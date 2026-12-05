@@ -44,12 +44,17 @@
       // reload or reconnect it comes back as an unconfirmed bubble with Resend
       this.pkey = "pend:" + key.slice(6);
       this.inflight = {};
-      this.onsubmit = function () {
+      this.onsubmit = function (ev) {
         var t = self.ta.value;
+        // the box keeps the text until the hub accepts it, so a second submit during an unanswered send would send
+        // it twice: it waits. Another text under the same key is a new message, so the key rotates first.
+        if (t.trim() && self.busy()) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+        var prev = self.inflight[self.idem.value];
+        if (prev && prev.text !== t) { self.idem.value = rid(); sessionStorage.setItem("idem:" + self.el.dataset.draft, self.idem.value); }
         if (t.trim()) self.pend(function (a) { a.push({ idem: self.idem.value, text: t, mode: (self.el.querySelector("[name=as]:checked") || {}).value || "send", at: Date.now() }); return a; });
-        // optimistic echo: LiveView serializes the form during this very event, so clear the box and show
-        // the bubble right after it (next task), without waiting for the server round trip. "send_failed"
-        // (or no answer within 6 s) puts the text back; "sent" confirms and the server bubble takes over.
+        // optimistic echo: LiveView serializes the form during this very event; the bubble is shown right after it
+        // (next task) without waiting for the server round trip. The box keeps the text: "sent" (accepted, sent or
+        // queued) clears it, "send_failed" leaves it there for another try.
         var idem = self.idem.value, att = self.el.querySelector(".attached");
         if (!t.trim() || (att && att.childElementCount) || !window.liveSocket || !liveSocket.isConnected()) return;
         setTimeout(function () { self.optimistic(idem, t); }, 0);
@@ -57,11 +62,11 @@
       this.el.addEventListener("submit", this.onsubmit, true);
       this.handleEvent("sent", function (p) {
         if (key !== "draft:" + p.nid) return;
-        // optimistic path: the box was cleared and the idem rotated at submit; the server bubble (same id)
-        // replaces the ghost in this patch
-        if (self.settle(p.idem)) return;
-        self.ta.value = ""; self.grow();
-        try { localStorage.removeItem(key); } catch (e) {}
+        // the hub took it (sent or queued): the text leaves the box only now, and only if the box still holds it;
+        // the server bubble (same id) replaces the ghost in this patch
+        var f = self.inflight[p.idem], same = !f || self.ta.value === f.text;
+        self.settle(p.idem);
+        if (same) { self.ta.value = ""; self.grow(); try { localStorage.removeItem(key); } catch (e) {} }
         self.idem.value = rid(); sessionStorage.setItem("idem:" + key, self.idem.value);
       });
       this.handleEvent("send_failed", function (p) {
@@ -100,9 +105,6 @@
     // transcript, never inside its stream) that the server's own pending bubble (same id) patches over
     optimistic: function (idem, text) {
       var self = this, nid = this.el.dataset.draft.slice(6), box = document.getElementById("pending-" + nid), gid = "e-pend-" + String(idem).replace(/[^A-Za-z0-9_-]/g, "_");
-      this.ta.value = ""; this.grow();
-      try { localStorage.removeItem(this.el.dataset.draft); } catch (e) {}
-      this.idem.value = rid(); sessionStorage.setItem("idem:" + this.el.dataset.draft, this.idem.value);
       var ghost = null;
       if (box && !document.getElementById(gid)) {
         ghost = document.createElement("div");
@@ -121,8 +123,13 @@
       clearTimeout(f.timer); delete this.inflight[idem];
       return true;
     },
-    // no answer within 6 s: the send may still have reached the server (a slow or lost reply), so the text is not
-    // put back (a resend would be a second message). The bubble says so; a late "sent" settles it, a late
+    // a send still awaiting its answer (the 6 s mark clears its timer): a submit waits for it
+    busy: function () {
+      for (var k in this.inflight) if (this.inflight[k] && this.inflight[k].timer) return true;
+      return false;
+    },
+    // no answer within 6 s: the send may still have reached the server (a slow or lost reply). The text stays in the
+    // box; a resend reuses its key, so the hub dedupes it. The bubble says so; a late "sent" settles it, a late
     // "send_failed" still reverts, and a reload or reconnect restores it from the saved pending list
     unconfirmed: function (idem) {
       var f = this.inflight[idem]; if (!f) return;
@@ -134,10 +141,8 @@
       var f = this.inflight[idem]; if (!f) return;
       clearTimeout(f.timer); delete this.inflight[idem];
       if (f.ghost && f.ghost.parentNode) f.ghost.parentNode.removeChild(f.ghost);
-      var cur = this.ta.value;
-      this.ta.value = cur ? f.text + "\n" + cur : f.text; this.grow();
-      try { localStorage.setItem(this.el.dataset.draft, this.ta.value); } catch (e) {}
-      if (!cur) { this.idem.value = idem; sessionStorage.setItem("idem:" + this.el.dataset.draft, idem); }
+      // the text never left the box (same key, so a retry is not a second message): put it back only if the box was emptied
+      if (!this.ta.value) { this.ta.value = f.text; this.grow(); try { localStorage.setItem(this.el.dataset.draft, f.text); } catch (e) {} }
     },
     submit: function () {
       var b = this.el.querySelector("[data-send]"); b ? b.click() : this.el.requestSubmit();
