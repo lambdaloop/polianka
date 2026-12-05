@@ -29,7 +29,14 @@ defmodule Polianka.CLI.Open do
 
   # ------------------------------------------------------------ default backend
 
-  def sessions, do: Runtime.sessions() |> Map.values()
+  # A core-only hub hosts no session (every topic runs on its topic node) and has no Edge.Runtime: it holds no
+  # manager, so `topic list` is empty and `topic owner` answers from the node registry (none or topic_node).
+  def sessions, do: if(edgeless?(), do: [], else: Runtime.sessions() |> Map.values())
+
+  @doc "True on a node whose roles run no edge (the core-only hub): it has no Edge.Runtime to ask."
+  def edgeless?(roles \\ Polianka.Config.get(:roles) || []),
+    do: "core" in roles and "edge" not in roles and "topic" not in roles
+
   def handle(cmd), do: Runtime.handle(cmd)
 
   def info(sid) do
@@ -110,11 +117,22 @@ defmodule Polianka.CLI.Open do
 
       true ->
         case find(api, slug, cwd) do
-          {:ok, mgr} -> live(api, mgr, slug, false, opts)
-          {:error, _} = e -> e
-          {:moved, row} -> {:error, Owner.moved_text(row)}
-          :none when slug == nil -> {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
-          :none -> create_open(api, slug, cwd, opts)
+          {:ok, mgr} ->
+            live(api, mgr, slug, false, opts)
+
+          {:error, _} = e ->
+            e
+
+          {:moved, row} ->
+            {:error, Owner.moved_text(row)}
+
+          :none when slug == nil ->
+            {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
+
+          :none ->
+            if api == __MODULE__ and edgeless?(),
+              do: {:error, "no edge here to create #{slug} on"},
+              else: create_open(api, slug, cwd, opts)
         end
     end
   end
