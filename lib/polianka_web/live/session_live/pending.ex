@@ -161,6 +161,10 @@ defmodule PoliankaWeb.SessionLive.Pending do
         do: p
   end
 
+  # a send the hub has not recorded yet is sent again at most this often (same idem key, so a
+  # recorded one is not doubled)
+  @max_retries 2
+
   # 87: a send runs through here; pending bubbles carry a state (:sending, :failed, :unconfirmed) and the
   # failed/unconfirmed ones get Resend (same idem key, so a send that did land is not duplicated)
   def do_send(socket, text, idem, mode, p) do
@@ -187,8 +191,40 @@ defmodule PoliankaWeb.SessionLive.Pending do
            at: at
          })}
 
+      # the page waited past its cap, but the write runs on in its task and the hub may still record it: queued,
+      # not refused (a refusal would put the text back beside a message that lands)
+      {:error, :still_running} ->
+        {:ok, queue_unsent(socket, text, idem, mode, at)}
+
       {:error, r} ->
         {:error, r, socket}
+    end
+  end
+
+  @doc false
+  def queue_unsent(socket, text, idem, mode, at) do
+    socket
+    |> put_pending(%{idem: idem, cid: nil, text: text, mode: mode, state: :queued, at: at, retries: 0})
+    |> schedule_check(idem)
+  end
+
+  # the hub never recorded the send: the same send again under its idem key (a command already recorded under that
+  # key answers with the stored one, so a retry cannot make a second message)
+  @doc false
+  def retry_unsent(socket, it) do
+    base = %{idem: it.idem, retries: Map.get(it, :retries, 0) + 1}
+
+    case Data.act(:send, [socket.assigns.nid, it.text, [mode: it.mode, idem_key: it.idem]]) do
+      {:ok, cid} ->
+        socket
+        |> put_pending(Map.merge(base, %{cid: (is_binary(cid) && cid) || nil, state: :sending}))
+        |> schedule_check(it.idem)
+
+      {:error, :still_running} ->
+        socket |> put_pending(Map.put(base, :state, :queued)) |> schedule_check(it.idem)
+
+      {:error, _} ->
+        put_pending(socket, Map.put(base, :state, :failed))
     end
   end
 
@@ -227,12 +263,18 @@ defmodule PoliankaWeb.SessionLive.Pending do
     end
   end
 
-  defp recheck(socket, _nid, _idem, nil), do: socket
+  @doc false
+  def recheck(socket, _nid, _idem, nil), do: socket
 
-  defp recheck(socket, nid, idem, it) do
+  @doc false
+  def recheck(socket, nid, idem, it) do
     st = check_state(socket, it)
     # still on its way (target restarting, queued behind a turn): keep checking so the bubble converges
     if st in @in_flight, do: Process.send_after(self(), {:pend_check, nid, idem}, min(Model.pend_ms(), 5_000))
-    put_pending(socket, %{idem: idem, state: st})
+
+    # a queued send the hub never recorded is sent again, up to @max_retries times; then it is Resend's
+    if st == :failed and Map.has_key?(it, :retries) and it.retries < @max_retries,
+      do: retry_unsent(socket, it),
+      else: put_pending(socket, %{idem: idem, state: st})
   end
 end
