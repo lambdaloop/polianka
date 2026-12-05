@@ -821,10 +821,12 @@ defmodule PoliankaWeb.SessionLiveTest do
   test "live stream partial and unknown node", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_delta", "text" => "typing…"}})
-    Process.sleep(200)
+    Polianka.TestWait.until(fn -> render(lv) =~ "typing…" end)
     assert render(lv) =~ "typing…"
     {:ok, _lv, html} = live(conn, "/n/zzz")
     assert html =~ "No such session"
+    # finish n1's text: LiveText is shared across tests, so an open row would leak into the next one
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_done"}})
   end
 
   test "TS root stream frames show live text, and a finished message reloads the transcript", %{conn: conn} do
@@ -855,7 +857,7 @@ defmodule PoliankaWeb.SessionLiveTest do
        }}
     )
 
-    Process.sleep(200)
+    Polianka.TestWait.until(fn -> render(lv) =~ "live words" end)
     html = render(lv)
     assert html =~ "live words"
     refute html =~ "NOT-MINE"
