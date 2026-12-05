@@ -21,6 +21,7 @@ Read values with `Polianka.Config.get/2`.
 | `auth_refresh_ms` | ms | `2000` | global, user | how long a session switch waits for the auth token refresh |
 | `backup_seg_stale_ms` | ms | `600000` | global, user | how old the last segment export may be before the backup status shows it stale |
 | `broker_git_ms` | ms | `3000` | global, user | timeout of the git calls the broker makes while applying approved changes |
+| `card_wake_receipt_s` | seconds | `30` | global, user | seconds a delegated-card wake waits for the session's turn or echo before it is retried |
 | `catalog_refresh_ms` | ms | `4000` | global, user | how long a model catalog request waits for a refresh before answering with the cached list |
 | `config_ttl_ms` | ms | `5000` | global, user | how long a home config.toml read is cached |
 | `counters_window_s` | seconds | `600` | global, user | length in seconds of the sliding window the counters alarm looks at |
@@ -96,6 +97,7 @@ Read values with `Polianka.Config.get/2`.
 | `cmd_sweep_ms` | ms | `30000` | global, test | command queue expiry sweep |
 | `hibernate_after_ms` | ms | `60000` | global, test | idle time before a topic or session server hibernates |
 | `parity_ms` | ms | `10000` | global, test | command log parity tick |
+| `topic_catch_up_s` | seconds | `15` | global, user | seconds between a topic server's checks of the store head for events whose pubsub copy it missed |
 | `topic_idle_stop_ms` | ms | `1800000` | global, test | idle time before a holderless topic stops (flag topic_idle_stop) |
 | `topic_idle_tick_ms` | ms | `5000` | global, test | topic cell idle check tick |
 | `warm_recent_ms` | ms | `86400000` | global, test | boot warmer only warms topics written within this window |

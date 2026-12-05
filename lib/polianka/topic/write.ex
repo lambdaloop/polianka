@@ -87,16 +87,65 @@ defmodule Polianka.Topic.Write do
   end
 
   def catch_up(st) do
-    case Restore.safe(fn -> st.store.read(st.store_name, st.topic, st.seq, 250) end) do
-      {:ok, l} when is_list(l) ->
-        catch_up_page(st, l)
-
-      l when is_list(l) ->
+    case read_after(st, 250) do
+      {:ok, l} ->
         catch_up_page(st, l)
 
       e ->
         Logger.warning("topic #{st.topic}: catch-up read failed #{inspect(e, limit: 5)}")
         st
+    end
+  end
+
+  defp read_after(st, limit) do
+    case Restore.safe(fn -> st.store.read(st.store_name, st.topic, st.seq, limit) end) do
+      {:ok, l} when is_list(l) -> {:ok, l}
+      l when is_list(l) -> {:ok, l}
+      e -> {:error, e}
+    end
+  end
+
+  @doc """
+  The `:catch_up_tick`: the store head past the folded seq means a foreign append missed this server's pubsub copy.
+  Folds the gap through `catch_up/1` and records `topic.caught_up` (`lag_ms`: age of the first missed event). Does
+  nothing while this server has appends in flight (they fold themselves) or when the head is not ahead.
+  """
+  def catch_up_tick(%{appends: appends} = st) when map_size(appends) > 0, do: st
+
+  def catch_up_tick(st) do
+    case Restore.safe(fn -> st.store.last_seq(st.store_name, st.topic) end) do
+      head when is_integer(head) and head > st.seq ->
+        lag = first_missed_lag_ms(st)
+        from = st.seq
+        st = catch_up(st)
+        if st.seq > from, do: record_caught_up(st, from, lag), else: st
+
+      _ ->
+        st
+    end
+  end
+
+  @doc "Arm the next `:catch_up_tick`, `topic_catch_up_s` seconds from now."
+  def arm_catch_up(st) do
+    Process.send_after(self(), :catch_up_tick, Polianka.Config.get(:topic_catch_up_s) * 1000)
+    st
+  end
+
+  defp first_missed_lag_ms(st) do
+    with {:ok, [%{"received_at" => at} | _]} <- read_after(st, 1),
+         {:ok, dt, _} <- DateTime.from_iso8601(at) do
+      DateTime.diff(DateTime.utc_now(), dt, :millisecond)
+    else
+      _ -> nil
+    end
+  end
+
+  defp record_caught_up(st, from, lag) do
+    ev = build(st, %{type: "topic.caught_up", payload: %{from_seq: from, to_seq: st.seq, lag_ms: lag}}, "hub")
+
+    case do_append(st, [ev]) do
+      {:ok, _, st} -> st
+      {:error, _, st} -> st
     end
   end
 

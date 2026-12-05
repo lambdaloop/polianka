@@ -95,7 +95,11 @@ defmodule Polianka.Topic.Server do
     Restore.follow(st)
 
     try do
-      {:ok, %{st | tools: Tools.new()} |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
+      {:ok,
+       %{st | tools: Tools.new()}
+       |> Restore.restore()
+       |> tap(fn _ -> send(self(), :resume_open) end)
+       |> Write.arm_catch_up()}
     catch
       {:store_unavailable, _} = e ->
         Logger.error("topic #{topic}: replay failed #{inspect(e)}")
@@ -311,6 +315,9 @@ defmodule Polianka.Topic.Server do
   def handle_info({:dev_committed, r}, st), do: Write.dev_committed(st, r)
 
   def handle_info(:parity_tick, st), do: {:noreply, st |> tap(&Parity.tick/1) |> CommandLog.resume_open()}
+
+  # folds foreign appends whose pubsub copy this server missed (topic_catch_up_s), then re-arms itself
+  def handle_info(:catch_up_tick, st), do: {:noreply, st |> Write.catch_up_tick() |> Write.arm_catch_up()}
 
   def handle_info(:resume_open, st), do: {:noreply, CommandLog.resume_open(st)}
   def handle_info(_, st), do: {:noreply, st}

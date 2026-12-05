@@ -99,7 +99,11 @@ defmodule Polianka.Config.Schema.Settings do
     {:worktree_root, :path, nil, :paths, [:global, :user], "directory new worktrees are created under"},
     {:latency_probe, :bool, true, :features, [:global, :user],
      "stamp each event's trip through the pipeline for the latency probe"},
-    {:runtime_dir, :path, nil, :paths, [:global, :user], "socket dir of the local adapters"}
+    {:runtime_dir, :path, nil, :paths, [:global, :user], "socket dir of the local adapters"},
+    {:topic_catch_up_s, :seconds, 15, :intervals, [:global, :user],
+     "seconds between a topic server's checks of the store head for events whose pubsub copy it missed"},
+    {:card_wake_receipt_s, :seconds, 30, :timeouts, [:global, :user],
+     "seconds a delegated-card wake waits for the session's turn or echo before it is retried"}
   ]
 
   @doc "The `%Key{}` declarations of this module."
