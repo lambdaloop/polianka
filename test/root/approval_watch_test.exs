@@ -103,3 +103,82 @@ defmodule Polianka.Root.ApprovalWatchTest do
     assert text =~ "waiting on the manager"
   end
 end
+
+defmodule Polianka.Root.ApprovalWatchStoreTest do
+  @moduledoc "A card another writer appended to the store, with no pubsub announcement, is still reminded on time."
+  use ExUnit.Case, async: false
+  @moduletag capture_log: true
+
+  alias Polianka.{EventStore, Topic}
+  alias Polianka.Root.Sweep
+
+  @now 1_800_000_000_000
+  @store :approval_watch_store
+  @cfg %{first: 300, every: 900, note: 900}
+
+  setup_all do
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    dir = Path.join(System.tmp_dir!(), "pe_approval_store_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+
+    start_supervised!(
+      {EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
+    Application.put_env(:polianka, Polianka.Topic,
+      store: EventStore,
+      store_name: @store,
+      projection: Polianka.Projection,
+      blobs: Polianka.Blobs
+    )
+
+    :ok
+  end
+
+  def rows(topic, table) do
+    case Topic.rows(topic, table) do
+      {:ok, rows} -> rows
+      _ -> []
+    end
+  end
+
+  def emit(_type, _node, _payload), do: :ok
+
+  test "a card appended to the store with no pubsub is reminded at five minutes once the sweep catches up" do
+    t = "t_approval_store_#{System.unique_integer([:positive])}"
+    {:ok, _pid} = Topic.ensure_started(t)
+    created = @now |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
+
+    ask = %{
+      "id" => "ask-store-#{System.unique_integer([:positive])}",
+      "node" => "n1",
+      "type" => "ask.created",
+      "class" => "behavior",
+      "origin" => "hub",
+      "ts" => created,
+      "payload" => %{
+        "id" => "A",
+        "node" => "n1",
+        "session" => "s1",
+        "route" => "manager",
+        "takeaway" => "delete build dir",
+        "created_at" => created
+      }
+    }
+
+    # a foreign writer commits straight to the store: no pubsub announcement reaches the topic server
+    {:ok, _} = EventStore.append(@store, t, [ask])
+    assert rows(t, "asks") == []
+
+    base = %{read: {__MODULE__, :rows, [t]}, emit: {__MODULE__, :emit, []}, now: @now + 300_000, cfg: @cfg}
+
+    # without the catch-up the projection is still blind to the card
+    assert {_, []} = Sweep.run(base, [])
+
+    assert {_, [%{"key" => "approval:A:1"}]} =
+             Sweep.run(Map.put(base, :catch_up, {Topic, :catch_up, [t]}), [])
+  end
+end

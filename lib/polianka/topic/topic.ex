@@ -211,6 +211,9 @@ defmodule Polianka.Topic do
   @doc "Forget the projection and replay the stream (see `Polianka.Topic.Restore.rebuild/1`). Long on a big topic."
   def rebuild(topic, timeout \\ 600_000), do: call(topic, :rebuild, timeout)
 
+  @doc "Fold the events a foreign writer committed to the store that this server missed over pubsub (the catch-up tick, now). `:ok` once it ran."
+  def catch_up(topic, timeout \\ Polianka.Config.get(:topic_call_ms)), do: call(topic, :catch_up, timeout)
+
   @doc """
   Create a command for the topic's root (hub.py `create_command`): sent now when the root is connected,
   queued when the op is queueable (wire `x-op-meta` q), else `{:error, :offline_node}`.

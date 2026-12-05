@@ -266,6 +266,8 @@ defmodule Polianka.Edge.Runtime.Roots do
   defp root_obligations(repo, topic, m, me) do
     [
       proposals: %{
+        # folds what the topic missed over pubsub, so the approval reminders see every open card
+        catch_up: {Polianka.Topic, :catch_up, [topic]},
         read: {Polianka.Edge.Runtime.Roots, :root_rows, [topic]},
         emit: {Polianka.Edge.Runtime.Roots, :root_emit, []}
       },

@@ -87,14 +87,23 @@ defmodule Polianka.Root.Sweep do
   @doc """
   Read rows via `read` (MFA, extra args then `table` -> list), emit resolutions via `emit` (MFA, extra args then
   `type, node, payload`). Returns `{resolved_count, [%{key, line}]}` for the caller to queue.
+  An optional `catch_up` (MFA, no extra args) runs first, so asks another writer appended to the store are read.
   """
   def run(%{read: read} = o, seen) do
+    catch_up(o)
     asks = call(read, ["asks"])
     plan = plan(call(read, ["proposals"]), asks, o[:now] || System.os_time(:millisecond), seen)
     have = MapSet.new(asks || [], & &1["id"])
 
     apply_plan(plan, o, have, {0, Polianka.Root.ApprovalWatch.run(o, seen, asks)})
   end
+
+  defp catch_up(%{catch_up: f}) do
+    call(f, [])
+    :ok
+  end
+
+  defp catch_up(_), do: :ok
 
   defp apply_plan(plan, %{emit: emit} = o, have, acc) do
     Enum.reduce(plan, acc, fn
