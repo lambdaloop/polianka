@@ -89,6 +89,8 @@ defmodule Polianka.Edge.Runtime.Answers do
             Logger.warning("edge runtime: action answer #{a["ask"]} rejected: #{e}")
 
           _ ->
+            # the store closes this ask below: the actions server's copy must stop counting it as waiting
+            if is_pid(actions), do: Polianka.Actions.Server.card_closed(actions, a["ask"])
             answer_or_hold(st, m, s, root, ask, text, a, kids)
         end
       end)

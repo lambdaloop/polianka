@@ -28,6 +28,7 @@ defmodule Polianka.ActionsRunnerTest do
             "s1" -> %{name: "worker-1", mode: "build"}
             "s2" -> %{name: "worker-2", mode: "build"}
             "rev" -> %{name: "rev", mode: nil}
+            "mgr" -> %{name: "manager", mode: nil, manager: true}
             _ -> nil
           end,
           env: fn -> [] end,
@@ -43,6 +44,7 @@ defmodule Polianka.ActionsRunnerTest do
         rt_dir: Path.join(dir, "rt"),
         dev_dir: Path.join(dir, "dev"),
         root_sid: "root",
+        topic: "t_selftest",
         deps: deps,
         handoff_poll_ms: 100
       )
@@ -217,7 +219,8 @@ defmodule Polianka.ActionsRunnerTest do
 
     assert_receive {:ev, "ask.created", "s1", ask, "Run deploy ext?"}
     assert ask["irreversible_class"] == "action" and ask["auto_assume"] == false
-    assert Enum.map(ask["options"], & &1["id"]) == ~w(approve grant_topic grant_all_topic reject)
+    # a manager-routed action card carries only approve and decline (standing grants are Lili's)
+    assert Enum.map(ask["options"], & &1["id"]) == ~w(approve reject)
     assert ask["gate"]["allows"] == "run deploy (target=ext)"
     assert ask["action_req"]["decl_hash"] |> is_binary()
 
@@ -233,6 +236,43 @@ defmodule Polianka.ActionsRunnerTest do
 
     :ok = Server.answer(s, b, %{"by" => "human", "option" => "reject", "text" => "not now"})
     assert wait_note("s1", ~r/Lili rejected/) =~ "\"not now\""
+  end
+
+  test "the manager runs its topic's declared action at once: no card, and the run is audited as the manager's", %{
+    tmp_dir: dir
+  } do
+    hub(dir, %{
+      "hot-reload-polianka-elixir" => %{"run" => "echo reloaded", "approve" => "ask", "modes" => ["build", "manager"]}
+    })
+
+    s = start(dir)
+
+    assert {:ok, %{details: d}} = Server.request(s, "mgr", %{"name" => "hot-reload-polianka-elixir", "why" => "ship"})
+    refute_received {:ev, "ask.created", _, _, _}
+    refute Map.has_key?(d, "ask")
+    assert d["approved_by"] == "manager"
+    assert wait_note("mgr", ~r/✓ done/) =~ "hot-reload-polianka-elixir"
+    assert Enum.any?(Server.snapshot(s).runs, &(&1["how"] == "manager"))
+  end
+
+  test "a card closed outside its answer, or answered as rejected, never blocks the same request", %{tmp_dir: dir} do
+    hub(dir, %{"deploy" => %{"run" => "echo deploy {target}", "args" => %{"target" => %{"enum" => ["ext"]}}}})
+    s = start(dir)
+    req = %{"name" => "deploy", "args" => %{"target" => "ext"}, "why" => "ship"}
+
+    assert {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", req)
+    # the store closed `a` after a timed-out answer: the next identical request opens a card, not "already waiting"
+    :ok = Server.card_closed(s, a)
+    assert {:ok, %{details: %{"ask" => b} = d}} = Server.request(s, "s1", req)
+    refute Map.has_key?(d, "duplicate")
+    assert b != a
+    assert {:error, :not_open} = Server.answer(s, a, %{"by" => "human", "option" => "approve"})
+
+    :ok = Server.answer(s, b, %{"by" => "human", "option" => "reject", "text" => "no"})
+    assert wait_note("s1", ~r/Lili rejected/) =~ "\"no\""
+    assert {:ok, %{details: %{"ask" => c} = d2}} = Server.request(s, "s1", req)
+    refute Map.has_key?(d2, "duplicate")
+    assert c != b
   end
 
   test "the topic's manager approves a card only under its delegation; the note names the manager", %{tmp_dir: dir} do
@@ -825,7 +865,11 @@ defmodule Polianka.ActionsRunnerTest do
           }
         )
 
-      assert {:ok, %{details: %{"ask" => _}}} = Server.request(s2, "root", %{"name" => "hot-reload-polianka-elixir"})
+      # the topic manager runs its own declared action at once under manager_all: no card, and no grant is used
+      assert {:ok, %{details: %{"approved_by" => "manager"} = details}} =
+               Server.request(s2, "root", %{"name" => "hot-reload-polianka-elixir"})
+
+      refute Map.has_key?(details, "grant")
     end
 
     # revoked: back to a card

@@ -243,6 +243,13 @@ defmodule Polianka.Actions.Request do
     dup_q = Enum.find(st.queued, &(&1["name"] == name and &1["args"] == values))
     dup = Enum.find(open_cards(st, sid), &(&1["action_req"]["name"] == name and &1["action_req"]["args"] == values))
     granted = if decl.approve == "auto", do: nil, else: Grants.find_grant(st, name, values, w.mode, sid)
+    self_run = decl.approve == "ask" and is_nil(granted) and manager_decides?(st, w)
+    # the manager's own request supersedes an open card for the same action: it runs or queues now, with no card
+    st =
+      if self_run and dup, do: withdraw(st, dup["id"], "superseded: the manager ran it directly", "manager"), else: st
+
+    dup = if self_run, do: nil, else: dup
+    c = Map.put(c, :self_run, self_run)
 
     cond do
       live && live["args"] == values ->
@@ -259,10 +266,10 @@ defmodule Polianka.Actions.Request do
           true
         )
 
-      live && (decl.approve != "ask" || granted) ->
+      live && (decl.approve != "ask" || granted || c.self_run) ->
         queue_behind(st, c, live, granted)
 
-      st.held and (decl.approve == "auto" or granted) ->
+      st.held and (decl.approve == "auto" or not is_nil(granted) or c.self_run) ->
         queue_held(st, c, granted)
 
       decl.approve == "auto" ->
@@ -271,12 +278,21 @@ defmodule Polianka.Actions.Request do
       granted ->
         run_granted(st, c, granted)
 
+      c.self_run ->
+        run_self(st, c)
+
       true ->
         Cards.open_card(st, sid, w, decl, values, summary, c.why)
     end
   end
 
   defp me(c), do: %{"sid" => c.sid, "name" => c.w.name, "ask" => nil}
+
+  # the topic's approval mode leaves action cards to its manager (manager_all): the manager's own request needs no card
+  defp manager_decides?(st, %{manager: true}),
+    do: Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(Map.get(st, :topic)), "action")
+
+  defp manager_decides?(_st, _w), do: false
 
   defp join_live(st, c, live) do
     st = put_run(st, add_requester(live, me(c))) |> save()
@@ -303,12 +319,16 @@ defmodule Polianka.Actions.Request do
   end
 
   # how the run was approved, charging a grant use when a standing grant covers it
-  defp approval(st, %{decl: decl, sid: sid, summary: summary}, granted) do
-    if decl.approve == "auto", do: {"auto", st}, else: {"grant #{granted}", Grants.use_grant(st, granted, sid, summary)}
+  defp approval(st, %{decl: decl, sid: sid, summary: summary} = c, granted) do
+    cond do
+      decl.approve == "auto" -> {"auto", st}
+      granted -> {"grant #{granted}", Grants.use_grant(st, granted, sid, summary)}
+      c.self_run -> {"manager", st}
+    end
   end
 
   defp queue_behind(st, %{decl: decl} = c, live, granted) do
-    if decl.approve != "auto" and !granted do
+    if decl.approve != "auto" and !granted and !c.self_run do
       Cards.open_card(st, c.sid, c.w, decl, c.values, c.summary, c.why)
     else
       {how, st} = approval(st, c, granted)
@@ -351,6 +371,17 @@ defmodule Polianka.Actions.Request do
       st,
       "Running #{c.summary} (standing grant #{granted}). You'll get one message with the outcome; continue other work or end your turn.",
       %{run: run["id"], grant: granted}
+    )
+  end
+
+  # the manager's own request for an ask action of its topic: runs at once with no card; the run is audited as "manager"
+  defp run_self(st, %{decl: decl} = c) do
+    {run, st} = Runs.start(st, c.sid, decl, c.values, "manager", nil, nil)
+
+    ok(
+      st,
+      "Running #{c.summary} now (the manager approves its topic's actions: no card). You'll get one message with the outcome (#{run["id"]}); continue other work or end your turn.",
+      %{run: run["id"], approved_by: "manager"}
     )
   end
 

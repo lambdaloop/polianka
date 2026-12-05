@@ -16,7 +16,16 @@
 #   --watch-seconds  post-load watch window (0 = no watch)
 #   --dry-run-watch  touch no node: run the post-load watch over EVENTS_FILE (lines "level<TAB>text"), health from
 #                    HOT_RELOAD_SIM_HEALTH (true|false, default true); exit 0 = keep, 3 = would restart
+# Exit 6: run from a topic sandbox (POLIANKA_ROLE=topic), which has no node name or cookie; use hub_action instead.
 set -euo pipefail
+# Topic sandboxes run with POLIANKA_ROLE=topic (rel/env.sh): no node name and no cookie, so the rpc below cannot run.
+# Refuse here with the route that works (exit 6); --check and --dry-run-watch touch no node and still run.
+if [[ "${POLIANKA_ROLE:-}" == topic || "${RELEASE_DISTRIBUTION:-}" == none ]]; then
+  case " $* " in
+    *" --check "*|*" --dry-run-watch "*) ;;
+    *) echo "hot-reload.sh cannot load a node from a topic sandbox (no node name or cookie). Ask for it with hub_action hot-reload-polianka-elixir (the manager's request runs this script on the host). Exit 6." >&2; exit 6 ;;
+  esac
+fi
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 REQ_NS=$(date +%s%N)

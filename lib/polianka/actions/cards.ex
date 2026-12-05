@@ -52,6 +52,14 @@ defmodule Polianka.Actions.Cards do
     end
   end
 
+  @doc "The ask store closed card `id` outside `answer/3` (its answer reply timed out): it no longer counts as waiting."
+  def closed(st, id) do
+    case st.cards[id] do
+      %{"status" => "open"} = a -> %{st | cards: Map.put(st.cards, id, Map.put(a, "status", "closed"))} |> save()
+      _ -> st
+    end
+  end
+
   def open_card(st, sid, w, decl, values, summary, why) do
     scope = Grants.grant_scope_of(decl, values)
     allows = Grants.describe_grant(scope)

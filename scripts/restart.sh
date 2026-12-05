@@ -5,7 +5,16 @@
 #   commit: the commit to run (default: the main branch tip). It must be on main; the checkout is detached at it, and it is
 #           built first (deploy.sh) when var/releases/current is another commit.
 # Refuses (exit 5) when the checkout has changed tracked or untracked source files (names them); --check is not refused.
+# Exit 6: run from a topic sandbox (POLIANKA_ROLE=topic), which has no node name or cookie; use hub_action instead.
 set -euo pipefail
+# Topic sandboxes run with POLIANKA_ROLE=topic (rel/env.sh): no node name and no cookie. Refuse here with the route
+# that works (exit 6); --check only runs the health check and still runs.
+if [[ "${POLIANKA_ROLE:-}" == topic || "${RELEASE_DISTRIBUTION:-}" == none ]]; then
+  case " $* " in
+    *" --check "*) ;;
+    *) echo "restart.sh cannot restart the node from a topic sandbox (no node name or cookie). Ask for it with hub_action restart-polianka-elixir (the manager's request runs this script on the host). Exit 6." >&2; exit 6 ;;
+  esac
+fi
 unit=polianka-elixir
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 

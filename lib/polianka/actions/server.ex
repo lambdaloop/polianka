@@ -78,6 +78,9 @@ defmodule Polianka.Actions.Server do
   @doc "Lili's answer to an action card (`ans`: `%{\"option\", \"text\"}`)."
   def answer(s, ask_id, ans), do: GenServer.call(s, {:answer, ask_id, ans}, call_timeout())
 
+  @doc "The ask store closed card `ask_id` outside `answer/3` (a timed-out answer): it stops counting as waiting."
+  def card_closed(s, ask_id), do: GenServer.cast(s, {:card_closed, ask_id})
+
   @doc "Runs, queue and open cards (for UIs and tests)."
   def snapshot(s), do: GenServer.call(s, :snapshot, call_timeout())
 
@@ -219,6 +222,7 @@ defmodule Polianka.Actions.Server do
   @impl true
   def handle_cast({:hold, true}, st), do: {:noreply, %{st | held: true}}
   def handle_cast({:hold, false}, st), do: {:noreply, Runs.release_held(%{st | held: false})}
+  def handle_cast({:card_closed, id}, st), do: {:noreply, Cards.closed(st, id)}
 
   @doc "grants.ts describeGrant for topic_action."
   defdelegate describe_grant(scope), to: Polianka.Actions.Grants
