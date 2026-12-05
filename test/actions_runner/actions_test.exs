@@ -416,6 +416,36 @@ defmodule Polianka.ActionsRunnerTest do
     assert {:ok, %{details: %{"ask" => _}, terminate: true}} = Server.request(s2, "s1", %{"name" => "other"})
   end
 
+  test "a standing grant runs the request at once: the stale open card for it is superseded", %{tmp_dir: dir} do
+    hub(dir, %{"deploy" => %{"run" => "echo deploying {target}", "args" => %{"target" => %{"enum" => ["ext", "hub"]}}}})
+    {:ok, grants} = Agent.start_link(fn -> [] end)
+    s = start(dir, %{grants: fn -> Agent.get(grants, & &1) end})
+
+    assert {:ok, %{details: %{"ask" => a}, terminate: true}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}})
+
+    assert_receive {:ev, "ask.created", "s1", _, _}
+
+    Agent.update(grants, fn _ ->
+      [
+        %{
+          "id" => "L_w",
+          "status" => "active",
+          "source_by" => "human",
+          "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}}
+        }
+      ]
+    end)
+
+    # not "already waiting for ... (a)": the grant covers the request, so it runs and the old card is cancelled
+    assert {:ok, %{details: %{"grant" => "L_w"}}} =
+             Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}})
+
+    assert_receive {:ev, "ask.cancelled", "s1", %{"ask" => ^a, "reason" => reason}, _}
+    assert reason =~ "superseded: a standing grant covers it"
+    wait_note("s1", ~r/deploy ext ✓ done/)
+  end
+
   test "same args join the live run; other args queue and drain", %{tmp_dir: dir} do
     hub(dir, %{
       "slow" => %{

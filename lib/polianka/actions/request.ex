@@ -244,11 +244,17 @@ defmodule Polianka.Actions.Request do
     dup = Enum.find(open_cards(st, sid), &(&1["action_req"]["name"] == name and &1["action_req"]["args"] == values))
     granted = if decl.approve == "auto", do: nil, else: Grants.find_grant(st, name, values, w.mode, sid)
     self_run = decl.approve == "ask" and is_nil(granted) and manager_decides?(st, w)
-    # the manager's own request supersedes an open card for the same action: it runs or queues now, with no card
-    st =
-      if self_run and dup, do: withdraw(st, dup["id"], "superseded: the manager ran it directly", "manager"), else: st
+    joins = (live != nil and live["args"] == values) or dup_q != nil
+    # a request that runs now (auto, a standing grant, or the manager's own topic action) never waits behind an open
+    # card for the same action: that stale card is superseded, so the request is not answered "already waiting"
+    runs_now = not joins and (decl.approve == "auto" or not is_nil(granted) or self_run)
 
-    dup = if self_run, do: nil, else: dup
+    st =
+      if runs_now and dup,
+        do: withdraw(st, dup["id"], supersede_why(granted, self_run), "manager"),
+        else: st
+
+    dup = if runs_now, do: nil, else: dup
     c = Map.put(c, :self_run, self_run)
 
     cond do
@@ -293,6 +299,10 @@ defmodule Polianka.Actions.Request do
     do: Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(Map.get(st, :topic)), "action")
 
   defp manager_decides?(_st, _w), do: false
+
+  defp supersede_why(_granted, true), do: "superseded: the manager ran it directly"
+  defp supersede_why(nil, _self_run), do: "superseded: it runs now"
+  defp supersede_why(_granted, _self_run), do: "superseded: a standing grant covers it and it runs now"
 
   defp join_live(st, c, live) do
     st = put_run(st, add_requester(live, me(c))) |> save()
