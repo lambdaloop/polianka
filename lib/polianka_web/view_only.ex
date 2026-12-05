@@ -39,9 +39,9 @@ defmodule PoliankaWeb.ViewOnly do
   Mint a view-only session cookie for `viewer`, valid until `exp` (unix seconds, clamped to
   `now + #{@max_ttl}`). Returns `%{cookie, name, exp, expires_at, base_url}`.
   """
-  def mint(viewer, exp, now \\ System.os_time(:second)) when is_binary(viewer) do
+  def mint(viewer, exp, now \\ System.os_time(:second), endpoint \\ PoliankaWeb.Endpoint)
+      when is_binary(viewer) do
     exp = min(exp, now + @max_ttl)
-    endpoint = PoliankaWeb.Endpoint
 
     opts =
       Plug.Session.init(
@@ -54,7 +54,7 @@ defmodule PoliankaWeb.ViewOnly do
 
     conn =
       Plug.Test.conn(:get, "/")
-      |> Map.put(:secret_key_base, endpoint.config(:secret_key_base))
+      |> Map.put(:secret_key_base, secret_key_base(endpoint))
       |> Plug.Session.call(opts)
       |> fetch_session()
       |> put_session(:user, "lili")
@@ -70,6 +70,24 @@ defmodule PoliankaWeb.ViewOnly do
       "expires_at" => exp |> DateTime.from_unix!() |> DateTime.to_iso8601(),
       "base_url" => base_url()
     }
+  end
+
+  @doc """
+  The secret that signs the cookie. Phoenix keeps it in the endpoint's config table, which exists only while
+  the endpoint runs; without it (no web endpoint in this role, or a restart in progress) the same value from
+  the application env (config/runtime.exs) is used, counted as `ets_missing:endpoint_config`.
+  """
+  def secret_key_base(endpoint \\ PoliankaWeb.Endpoint) do
+    if :ets.whereis(endpoint) == :undefined do
+      Polianka.Counters.fallback("ets_missing:endpoint_config", endpoint)
+
+      case Polianka.Config.module_opts(endpoint)[:secret_key_base] do
+        secret when is_binary(secret) -> secret
+        _ -> raise "no secret_key_base for #{inspect(endpoint)}: its config table is missing and the app env has none"
+      end
+    else
+      endpoint.config(:secret_key_base)
+    end
   end
 
   @doc "True when a session map (string keys) is a view cookie."

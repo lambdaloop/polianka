@@ -11,6 +11,7 @@ defmodule PoliankaWeb.Sidebar do
   import Phoenix.LiveView, only: [connected?: 1, attach_hook: 4]
   alias PoliankaWeb.Components.{Data, Jobs}
   alias PoliankaWeb.HomeLive.Pages
+  alias PoliankaWeb.PubSubWatch
   alias PoliankaWeb.Sidebar.Model
 
   # ------------------------------------------------------------------ lifecycle
@@ -32,6 +33,7 @@ defmodule PoliankaWeb.Sidebar do
       |> assign(:cur_topic, params_topic(params))
       |> attach_hook(:side_refresh, :handle_info, &side_refresh/2)
 
+    socket = if connected?(socket), do: PubSubWatch.watch(socket), else: socket
     {:cont, socket}
   end
 

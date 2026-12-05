@@ -55,7 +55,10 @@ defmodule Polianka.Upgrade.MessageKindsTest do
            {:handle_info, {:folded, "t_msgkinds"}},
            {:handle_info, {:folded, "t_msgkinds", [:session]}},
            {:handle_info, :vsn},
-           {:handle_info, {:rewarm, "t_msgkinds"}}
+           {:handle_info, {:rewarm, "t_msgkinds"}},
+           {:handle_info, {:resub, false}},
+           {:handle_info, {:resub, true}},
+           {:handle_info, {:DOWN, make_ref(), :process, self(), :normal}}
          ]},
       PageWarmer =>
         {%{},
@@ -67,7 +70,7 @@ defmodule Polianka.Upgrade.MessageKindsTest do
       LiveText =>
         {%{watchers: %{}, subs: %{}, buf: %{}, timer: nil},
          [
-           {:handle_cast, {:watch, self(), "t_msgkinds", "n_msgkinds"}},
+           {:handle_call, {:watch, self(), "t_msgkinds", "n_msgkinds"}},
            {:handle_info, {:stream, "n_msgkinds", %{"ev" => "text_delta", "text" => "hi"}}},
            {:handle_info,
             {:ext_stream, "t_msgkinds",
@@ -77,6 +80,7 @@ defmodule Polianka.Upgrade.MessageKindsTest do
              }}},
            {:handle_info, :flush},
            {:handle_info, {:unsub, "node:n_msgkinds"}},
+           {:handle_info, :resub},
            {:handle_info, {:DOWN, make_ref(), :process, self(), :normal}}
          ]}
     }

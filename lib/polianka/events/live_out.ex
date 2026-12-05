@@ -22,13 +22,21 @@ defmodule Polianka.Events.LiveOut do
 
   @doc "Hand a live event of session `sid` to the link, when there is one and it keeps up."
   def relay(sid, %{"ev" => k} = ev) when is_binary(sid) and (k == "text_delta" or k in @kinds) do
-    with pid when is_pid(pid) <- :persistent_term.get(@name, nil),
-         {:message_queue_len, n} when n < @max_queue <- Process.info(pid, :message_queue_len) do
-      send(pid, {:live, sid, ev})
+    case :persistent_term.get(@name, nil) do
+      pid when is_pid(pid) -> deliver(pid, sid, ev, k)
+      _ -> :ok
+    end
+  end
+
+  def relay(_, _), do: :ok
+
+  # a link that is busy or gone drops the event; counted as live_out:drop (the durable text_done and tool rows remain)
+  defp deliver(pid, sid, ev, k) do
+    case Process.info(pid, :message_queue_len) do
+      {:message_queue_len, n} when n < @max_queue -> send(pid, {:live, sid, ev})
+      _ -> Polianka.Counters.fallback("live_out:drop", k)
     end
 
     :ok
   end
-
-  def relay(_, _), do: :ok
 end

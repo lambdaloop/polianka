@@ -19,6 +19,8 @@ defmodule PoliankaWeb.PageCache do
   # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
   @vsn 1
 
+  alias Polianka.{Counters, PubSubSafe}
+
   defmodule State do
     @moduledoc false
     # vsn: code version last seen (nil until the first check); dirty: topic id => cache keys to read again
@@ -30,6 +32,8 @@ defmodule PoliankaWeb.PageCache do
   @ttl 300_000
   @refresh 30_000
   @rewarm_ms 3_000
+  # a background refresh that holds its claim this long was killed before it released it: the claim is taken over
+  @busy_ms 60_000
   # monotonic time can be negative
   @never -9_223_372_036_854_775_808
 
@@ -69,6 +73,39 @@ defmodule PoliankaWeb.PageCache do
     _ -> 0
   end
 
+  # ------------------------------------------------------------------ table
+
+  @doc """
+  Creates the cache table when it is missing. PageCache owns it: it creates the table in `init/1` and checks
+  again on its one-second tick, so a table lost with its owner is back within a second (`ets_missing:page_cache`
+  counts the losses and the reads that found no table).
+  """
+  def ensure_table do
+    if :ets.whereis(@cache) == :undefined do
+      :ets.new(@cache, [:named_table, :public, :set, read_concurrency: true, write_concurrency: true])
+      :created
+    else
+      :ok
+    end
+  rescue
+    # created by another process in the meantime
+    ArgumentError -> :ok
+  end
+
+  # a missing table reads as a miss (the value is computed, nothing is stored), and it is counted
+  defp lookup(ck) do
+    :ets.lookup(@cache, ck)
+  rescue
+    ArgumentError ->
+      ets_missing(:lookup)
+      []
+  end
+
+  defp ets_missing(op) do
+    Counters.fallback("ets_missing:page_cache", op)
+    :ok
+  end
+
   # ------------------------------------------------------------------ memo
 
   @doc """
@@ -76,7 +113,8 @@ defmodule PoliankaWeb.PageCache do
 
   opts: `scope:` the topic id the value belongs to, or a function of the value returning it (a fold of that
   topic drops the entry); `ttl:` hard age limit in ms; `refresh:` age after which a read also refreshes the
-  entry in the background.
+  entry in the background. A failed background refresh drops the entry (counted as `memo:refresh`): the next
+  read computes it again instead of serving the old value up to the ttl.
   """
   def memo(key, f, opts \\ []) do
     vsn = code_vsn()
@@ -84,18 +122,12 @@ defmodule PoliankaWeb.PageCache do
     now = System.monotonic_time(:millisecond)
     ttl = Keyword.get(opts, :ttl, @ttl)
 
-    case :ets.lookup(@cache, ck) do
+    case lookup(ck) do
       [{_, at, v, _}] when now - at < ttl ->
         refresh = Keyword.get(opts, :refresh, @refresh)
 
-        if now - at > refresh and :ets.insert_new(@cache, {{:memo_busy, vsn, key}, now}) do
-          Task.start(fn ->
-            try do
-              compute(ck, f, opts)
-            after
-              :ets.delete(@cache, {:memo_busy, vsn, key})
-            end
-          end)
+        if now - at > refresh and claim_busy(vsn, key, now) do
+          Task.start(fn -> refresh_entry(ck, f, opts, vsn, key) end)
         end
 
         v
@@ -103,8 +135,46 @@ defmodule PoliankaWeb.PageCache do
       _ ->
         compute(ck, f, opts)
     end
+  end
+
+  # one background refresh per key at a time; a claim older than @busy_ms belongs to a task that was killed
+  defp claim_busy(vsn, key, now) do
+    bk = {:memo_busy, vsn, key}
+
+    if :ets.insert_new(@cache, {bk, now}) do
+      true
+    else
+      case :ets.lookup(@cache, bk) do
+        [{_, t}] when now - t > @busy_ms -> :ets.insert(@cache, {bk, now})
+        _ -> false
+      end
+    end
   rescue
-    ArgumentError -> f.()
+    ArgumentError ->
+      ets_missing(:claim)
+      false
+  end
+
+  defp refresh_entry(ck, f, opts, vsn, key) do
+    compute(ck, f, opts)
+  catch
+    kind, reason ->
+      Counters.crash("memo:refresh", {kind, reason})
+      delete(ck)
+  after
+    release_busy(vsn, key)
+  end
+
+  defp release_busy(vsn, key) do
+    :ets.delete(@cache, {:memo_busy, vsn, key})
+  rescue
+    ArgumentError -> ets_missing(:release)
+  end
+
+  defp delete(ck) do
+    :ets.delete(@cache, ck)
+  rescue
+    ArgumentError -> ets_missing(:delete)
   end
 
   defp compute(ck, f, opts) do
@@ -112,12 +182,19 @@ defmodule PoliankaWeb.PageCache do
     v = f.()
     scope = scope(Keyword.get(opts, :scope), v)
 
-    # a fold of the topic while the read ran: the value may predate it, so it is not kept
-    unless scope == nil or match?({:error, _}, v) or inv_at(scope) >= t0 do
-      :ets.insert(@cache, {ck, System.monotonic_time(:millisecond), v, scope})
+    # a fold of the topic (or a lost fold, see drop_all/0) while the read ran: the value may predate
+    # it, so it is not kept
+    unless scope == nil or match?({:error, _}, v) or inv_at(scope) >= t0 or inv_at(:all) >= t0 do
+      put(ck, v, scope)
     end
 
     v
+  end
+
+  defp put(ck, v, scope) do
+    :ets.insert(@cache, {ck, System.monotonic_time(:millisecond), v, scope})
+  rescue
+    ArgumentError -> ets_missing(:insert)
   end
 
   defp scope(f, v) when is_function(f, 1) do
@@ -129,30 +206,29 @@ defmodule PoliankaWeb.PageCache do
   defp scope(s, _) when is_binary(s), do: s
   defp scope(_, _), do: nil
 
-  @doc "When (monotonic µs) the entries of `tid` were last dropped."
+  @doc "When (monotonic µs) the entries of `tid` were last dropped (`:all`: every entry was)."
   def inv_at(tid) do
-    case :ets.lookup(@cache, {:memo_inv, tid}) do
+    case lookup({:memo_inv, tid}) do
       [{_, t}] -> t
       _ -> @never
     end
-  rescue
-    ArgumentError -> @never
   end
 
   # ------------------------------------------------------------------ first-paint snapshot (dead render -> connected mount)
 
   @doc false
-  def put_snap(nid, tid, snap),
-    do: :ets.insert(@cache, {{:sess, code_vsn(), nid}, System.monotonic_time(:millisecond), snap, tid})
+  def put_snap(nid, tid, snap) do
+    :ets.insert(@cache, {{:sess, code_vsn(), nid}, System.monotonic_time(:millisecond), snap, tid})
+  rescue
+    ArgumentError -> ets_missing(:put_snap)
+  end
 
   @doc false
   def take_snap(nid, max_age) do
-    case :ets.lookup(@cache, {:sess, code_vsn(), nid}) do
+    case lookup({:sess, code_vsn(), nid}) do
       [{_, at, snap, _}] -> if System.monotonic_time(:millisecond) - at < max_age, do: snap
       _ -> nil
     end
-  rescue
-    ArgumentError -> nil
   end
 
   # ------------------------------------------------------------------ invalidation
@@ -165,7 +241,9 @@ defmodule PoliankaWeb.PageCache do
     :ets.select_delete(@cache, [{{{:sess, :_, :_}, :_, :_, tid}, [], [true]}])
     keys
   rescue
-    ArgumentError -> []
+    ArgumentError ->
+      ets_missing(:invalidate)
+      []
   end
 
   @doc """
@@ -196,11 +274,24 @@ defmodule PoliankaWeb.PageCache do
     :ets.select_delete(@cache, [{{{:sess, :_, :_}, :_, :_, tid}, [], [true]}])
     keys
   rescue
-    ArgumentError -> []
+    ArgumentError ->
+      ets_missing(:invalidate_transcript)
+      []
   end
 
   defp keep_on_transcript?({k, _}) when k == :cards, do: true
   defp keep_on_transcript?(_), do: false
+
+  # a fold announcement was lost (PubSub restarted): everything read so far may predate it. The :all mark stops
+  # reads that were still running from storing their value.
+  defp drop_all do
+    :ets.insert(@cache, {{:memo_inv, :all}, :erlang.monotonic_time(:microsecond)})
+    :ets.select_delete(@cache, [{{{:memo, :_, :_}, :_, :_, :_}, [], [true]}])
+    :ets.select_delete(@cache, [{{{:sess, :_, :_}, :_, :_, :_}, [], [true]}])
+    :ok
+  rescue
+    ArgumentError -> ets_missing(:drop_all)
+  end
 
   @doc "Drops every entry that belongs to another code version."
   def drop_old(vsn) do
@@ -208,14 +299,20 @@ defmodule PoliankaWeb.PageCache do
     :ets.select_delete(@cache, [{{{:sess, :"$1", :_}, :_, :_, :_}, [{:"/=", :"$1", vsn}], [true]}])
     :ok
   rescue
-    ArgumentError -> :ok
+    ArgumentError -> ets_missing(:drop_old)
   end
 
   # ------------------------------------------------------------------ process
 
   @impl true
   def init(_) do
-    if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.subscribe(Polianka.PubSub, @channel)
+    # PubSub links each subscriber to its registry partition: a PubSub restart sends an exit signal
+    # here. Trap it, so the process survives and the monitor on PubSub (see watch_folds/0) drives the
+    # resubscribe; a restart would lose the drop.
+    Process.flag(:trap_exit, true)
+    ensure_table()
+    # subscribe now, not after handle_continue: code_vsn there loads every module and can take seconds on a cold start
+    if watch_folds() != :ok, do: send(self(), {:resub, false})
     {:ok, %State{}, {:continue, :vsn}}
   end
 
@@ -241,19 +338,17 @@ defmodule PoliankaWeb.PageCache do
     {:noreply, if(keys == [], do: st, else: rewarm_later(st, tid, keys))}
   end
 
-  # code was (hot-)loaded: old entries are unreachable already, drop them and fill the busiest pages again
-  def handle_info(:vsn, st) do
-    Process.send_after(self(), :vsn, 1_000)
-    v = code_vsn()
-
-    if v != st.vsn do
-      drop_old(v)
-      Task.Supervisor.start_child(Polianka.Tasks, fn -> PoliankaWeb.PageWarmer.run() end)
-      {:noreply, %{st | vsn: v}}
-    else
-      {:noreply, st}
-    end
+  # the fold channel is a subscription in the PubSub process: a PubSub restart ends it. PageCache monitors
+  # PubSub (see watch_folds/0) and subscribes again once it is back.
+  def handle_info({:DOWN, _ref, :process, _pid, _why}, st) do
+    send(self(), {:resub, true})
+    {:noreply, st}
   end
+
+  def handle_info({:resub, lost?}, st), do: {:noreply, resub(st, lost?)}
+
+  # the tick also checks the table: a table lost with its owner is created again here
+  def handle_info(:vsn, st), do: {:noreply, vsn_tick(st)}
 
   def handle_info({:rewarm, tid}, st) do
     {keys, dirty} = Map.pop(st.dirty, tid, MapSet.new())
@@ -262,6 +357,49 @@ defmodule PoliankaWeb.PageCache do
   end
 
   def handle_info(_, st), do: {:noreply, st}
+
+  defp resub(st, lost?) do
+    ensure_table()
+
+    case watch_folds() do
+      :ok ->
+        if lost? do
+          drop_all()
+          Counters.fallback("pubsub:resubscribe", @channel)
+        end
+
+        st
+
+      :error ->
+        Process.send_after(self(), {:resub, lost?}, PubSubSafe.retry_ms())
+        st
+    end
+  end
+
+  # code was (hot-)loaded: old entries are unreachable already, drop them and fill the busiest pages again
+  defp vsn_tick(st) do
+    Process.send_after(self(), :vsn, 1_000)
+    if ensure_table() == :created, do: Counters.fallback("ets_missing:page_cache", :recreated)
+    v = code_vsn()
+
+    if v != st.vsn do
+      drop_old(v)
+      Task.Supervisor.start_child(Polianka.Tasks, fn -> PoliankaWeb.PageWarmer.run() end)
+      %{st | vsn: v}
+    else
+      st
+    end
+  end
+
+  defp watch_folds do
+    with pid when is_pid(pid) <- Process.whereis(Polianka.PubSub),
+         :ok <- PubSubSafe.subscribe(@channel) do
+      Process.monitor(pid)
+      :ok
+    else
+      _ -> :error
+    end
+  end
 
   defp warm_async(keys) do
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
