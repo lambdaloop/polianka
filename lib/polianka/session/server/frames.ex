@@ -47,6 +47,7 @@ defmodule Polianka.Session.Server.Frames do
     do: background_progress(ev, tid, st, d)
 
   def frame(%{"ev" => "wake_requested"} = ev, st, d), do: wake_requested(ev, st, d)
+  def frame(%{"ev" => "wake_fallback"} = ev, st, d), do: wake_fallback(ev, st, d)
   def frame(%{"ev" => "session_status"} = ev, st, d), do: session_status(ev, st, d)
   def frame(%{"ev" => "text_delta"} = ev, st, d), do: text_delta(ev, st, d)
   def frame(%{"ev" => "text_replace"} = ev, st, d), do: text_replace(ev, st, d)
@@ -254,6 +255,21 @@ defmodule Polianka.Session.Server.Frames do
     d = if Acks.wake_queued?(d, ev), do: d, else: %{d | follow_ups: :queue.in(Acks.wake_msg(d, ev), d.follow_ups)}
 
     if st == :idle,
+      do: Delivery.kick_follow_up(d),
+      else:
+        (
+          Persist.write_state(d, st)
+          {:keep_state, d}
+        )
+  end
+
+  # jcode woke the session itself because its wake was not acked in time (Acks.wake_fallback): recorded either way,
+  # and a wake it never injected goes out again as a queued message
+  defp wake_fallback(ev, st, d) do
+    {d, outcome} = Acks.wake_fallback(d, ev)
+    d = Fanout.fanout(d, Acks.fallback_event(d, ev, outcome))
+
+    if outcome == :requeued and st == :idle,
       do: Delivery.kick_follow_up(d),
       else:
         (

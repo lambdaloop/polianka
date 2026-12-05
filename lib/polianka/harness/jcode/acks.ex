@@ -249,6 +249,36 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   def wake_frame(_d, _f), do: nil
 
+  @doc """
+  Handle a `wake_fallback` frame: jcode's bridge woke the session itself because the wake went unacked past its
+  deadline. A wake still in `inflight` was sent and never injected, so it goes out again as a queued message under its
+  own id (jcode answers a duplicate if it had it). A wake still in the queue is already going out, and one that was
+  injected is settled out of `inflight`: both are left alone. Returns `{d, :requeued | :ignored}`.
+  """
+  def wake_fallback(d, %{"wake_id" => w}) when is_binary(w) and w != "" do
+    c = "wake:" <> w
+
+    case v2?(d) && Enum.split_with(Map.get(d, :inflight, []), &(not match?(%{"cmd_id" => ^c}, &1))) do
+      {keep, [m | _]} ->
+        {%{d | inflight: keep, follow_ups: :queue.in_r(redeliver(d, m), d.follow_ups)}, :requeued}
+
+      _ ->
+        {d, :ignored}
+    end
+  end
+
+  def wake_fallback(d, _f), do: {d, :ignored}
+
+  @doc "The `wake.fallback` event (a map for `publish/2`): a wake jcode woke for itself, and what was done with it."
+  def fallback_event(d, %{"wake_id" => w}, outcome),
+    do: %{
+      "ev" => "wake.fallback",
+      "id" => "wake:#{w}:fallback",
+      "node" => d.id,
+      "wake_id" => w,
+      "outcome" => to_string(outcome)
+    }
+
   @doc "Send the `wake_ack` (if the frame delivered a wake command) on the session's connection."
   def wake_ack(d, f) do
     if frame = wake_frame(d, f), do: Conn.cast(d.conn, frame)

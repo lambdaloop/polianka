@@ -10,7 +10,7 @@ defmodule Polianka.Session.Emit do
   alias Polianka.Events.Sink.{Local, Remote}
   alias Polianka.Session.{Delta, SinkHold}
 
-  @durable ~w(command.result user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision)
+  @durable ~w(command.result user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision wake.fallback)
 
   @doc "Event kinds that are stored besides text deltas."
   def durable, do: @durable

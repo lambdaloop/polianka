@@ -96,6 +96,34 @@ defmodule Polianka.Jcode.HarnessAcksTest do
     assert Acks.result(@old, %{"ev" => "message_injected", "client_msg_id" => "c1"}) == nil
   end
 
+  test "a wake jcode woke for itself is queued once when never injected, and ignored when injected or still queued" do
+    fb = %{"ev" => "wake_fallback", "session_id" => "J", "wake_id" => "w1"}
+    m = %{"cmd_id" => "wake:w1", "text" => "n", "accepted" => true}
+    sent = Map.merge(@v2, %{inflight: [m], follow_ups: :queue.new()})
+
+    {d, :requeued} = Acks.wake_fallback(sent, fb)
+    assert d.inflight == []
+    assert :queue.to_list(d.follow_ups) == [%{"cmd_id" => "wake:w1", "text" => "n"}]
+
+    # the requeued wake is already waiting for its turn: a second fallback adds nothing
+    assert {^d, :ignored} = Acks.wake_fallback(d, fb)
+
+    # injected (settled out of inflight): ignored
+    injected = Map.merge(@v2, %{inflight: [], follow_ups: :queue.new()})
+    assert {^injected, :ignored} = Acks.wake_fallback(injected, fb)
+
+    # still queued and not yet sent: left alone, not duplicated
+    queued = Map.merge(@v2, %{inflight: [], follow_ups: :queue.from_list([%{"cmd_id" => "wake:w1", "text" => "n"}])})
+    assert {^queued, :ignored} = Acks.wake_fallback(queued, fb)
+
+    # a legacy session has no wake acks: nothing is requeued
+    legacy = Map.merge(@old, %{inflight: [m], follow_ups: :queue.new()})
+    assert {^legacy, :ignored} = Acks.wake_fallback(legacy, fb)
+
+    assert %{"ev" => "wake.fallback", "wake_id" => "w1", "outcome" => "requeued"} =
+             Acks.fallback_event(d, fb, :requeued)
+  end
+
   test "wake_ack is sent when the wake's own message (client_msg_id wake:<id>) was injected or is a duplicate" do
     inj = %{"ev" => "message_injected", "client_msg_id" => "wake:w1"}
     assert Acks.wake_frame(@v2, inj) == %{req: "wake_ack", session_id: "J", wake_id: "w1"}
