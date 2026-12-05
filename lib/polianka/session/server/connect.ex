@@ -223,9 +223,10 @@ defmodule Polianka.Session.Server.Connect do
   def settle_steers(d, _how), do: d
 
   def connected(d, info, how, delivered \\ MapSet.new()) do
-    # first, so the edge reads the session row before this connection's first request can be adopted into it
-    HostDeps.connected(d.id, how)
-    d = Delivery.reply_waiters(d, :ok)
+    # first, so the edge reads the session row before this connection's first request can be adopted into it; prompts
+    # wait until it has made jcode run the row's model and effort (Delivery.model_hold?/1)
+    hold = HostDeps.connected(d.id, how)
+    d = d |> Map.put(:model_hold, hold) |> Delivery.reply_waiters(:ok)
     # a connect ends the "starting up" state the edge published: the session is working or idle from here on
     was_errored = Map.get(d, :resumed_from_error) == true or match?({"errored", _}, Map.get(d, :last_status))
     saved = Persist.read_state(d) || %{}
@@ -248,7 +249,8 @@ defmodule Polianka.Session.Server.Connect do
     d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false) |> Map.put(:save_req, nil) |> Resume.mark_saved()
     d = History.adopt_check(d, saved)
     Persist.write_state(d, state)
-    if state == :idle, do: Delivery.kick_follow_up(d), else: {:next_state, state, Delivery.flush_steers(d)}
+    res = if state == :idle, do: Delivery.kick_follow_up(d), else: {:next_state, state, Delivery.flush_steers(d)}
+    Delivery.with_model_hold_timer(res, hold)
   end
 
   defp log_attach(d, info, how, saved) do

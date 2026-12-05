@@ -42,6 +42,7 @@ Read values with `Polianka.Config.get/2`.
 | `land_check_repo_ms` | ms | `3600000` | global, user | timeout of the repo's own land check |
 | `live_stall_ms` | ms | `nil` | global, user | time without a frame after which the session page shows the stream as stalled |
 | `live_text_grace_ms` | ms | `nil` | global, user | grace period before streamed text is replaced by the final message |
+| `model_hold_ms` | ms | `15000` | global, user | how long a session's prompts wait after a connect for jcode to run the row's model and effort |
 | `outbox_deadline_ms` | ms | `600000` | global, user, topic | how long an outbox delivery to the edge may take before it is reported failed |
 | `parity_stale_ms` | ms | `600000` | global, user | parity run age after which it counts as stale |
 | `pend_confirm_ms` | ms | `8000` | global, user | how long a pending message waits for confirmation before the session page flags it |

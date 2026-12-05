@@ -2010,10 +2010,25 @@ defmodule Polianka.Edge.RuntimeTest do
       end)
 
       HostDeps.adopt("s1", %{"status" => "live", "model" => "anthropic/claude-sonnet-5-5", "thinking" => "high"})
-      HostDeps.connected("s1", :reused)
+      ref = HostDeps.connected("s1", :reused)
+      assert is_reference(ref)
 
-      assert_receive {:sent, %{req: "set_model", model: "claude:claude-sonnet-5-5"}}, 5_000
-      assert_receive {:sent, %{req: "set_reasoning_effort", effort: "high"}}, 5_000
+      # the session's prompts are held until both are sent: the release comes after the effort, never between
+      seen =
+        Stream.repeatedly(fn ->
+          receive do
+            {:sent, %{req: r}} -> r
+            {:model_hold_done, ^ref} -> :done
+          after
+            5_000 -> :timeout
+          end
+        end)
+        |> Enum.reduce_while([], fn m, acc ->
+          if m in [:done, :timeout], do: {:halt, [m | acc]}, else: {:cont, [m | acc]}
+        end)
+        |> Enum.reverse()
+
+      assert seen == ["set_model", "set_reasoning_effort", :done]
     end
 
     test "a reconnect to a jcode already on the row's model and effort sends nothing" do
@@ -2040,10 +2055,21 @@ defmodule Polianka.Edge.RuntimeTest do
       end)
 
       HostDeps.adopt("s1", %{"status" => "live", "model" => "claude/claude-opus-4-7", "thinking" => "high"})
-      HostDeps.connected("s1", :reused)
+      ref = HostDeps.connected("s1", :reused)
       assert_receive {:asked, _}, 5_000
-      Process.sleep(200)
+      # nothing to set: the held prompts go at once
+      assert_receive {:model_hold_done, ^ref}, 5_000
       refute_received {:sent, _}
+    end
+
+    test "a connect of a session still starting releases its prompts at once (the launch restore sets the model)" do
+      HostDeps.adopt("s1", %{"status" => "starting", "model" => "claude/claude-opus-4-7", "thinking" => "high"})
+      ref = HostDeps.connected("s1", :launched)
+      assert_receive {:model_hold_done, ^ref}, 1_000
+    end
+
+    test "a connect of a session with no edge runtime holds nothing" do
+      assert HostDeps.connected("no-such-session", :reused) == nil
     end
 
     test "a pick made while a reconnect check runs wins over the row the check read", %{rt: rt} do
@@ -2083,7 +2109,7 @@ defmodule Polianka.Edge.RuntimeTest do
       end)
 
       HostDeps.adopt("s1", %{"status" => "live", "model" => "anthropic/claude-sonnet-5-5", "thinking" => "high"})
-      HostDeps.connected("s1", :reused)
+      ref = HostDeps.connected("s1", :reused)
       assert_receive {:asked, _}, 5_000
 
       assert %{"accepted" => true} =
@@ -2100,6 +2126,8 @@ defmodule Polianka.Edge.RuntimeTest do
       Process.sleep(500)
       refute_received {:sent, %{req: "set_model", model: "claude:claude-sonnet-5-5"}}
       refute_received {:sent, %{req: "set_reasoning_effort", effort: "high"}}
+      # the check that gave way still lets the held prompts go
+      assert_receive {:model_hold_done, ^ref}, 5_000
     end
   end
 

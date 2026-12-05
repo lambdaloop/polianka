@@ -14,7 +14,7 @@ defmodule Polianka.Edge.TopicEdge.Casts do
 
   @doc false
   # a session connected: its model and effort are checked against the row before the connection's first adopt
-  def cast({:host_connected, sid, _how}, st), do: {:noreply, Models.on_connected(st, mod(st), sid)}
+  def cast({:host_connected, sid, _how, hold}, st), do: {:noreply, Models.on_connected(st, mod(st), sid, hold)}
   def cast(msg, st), do: do_cast(msg, st)
 
   defp do_cast({:host_publish, sid, type, payload, takeaway}, st) do

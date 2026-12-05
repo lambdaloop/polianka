@@ -22,6 +22,7 @@ defmodule Polianka.Session.Server.Infos do
   def info({:gate_done, cid, t0, decision}, _st, d), do: gate_done(cid, t0, decision, %{}, d)
   def info({:gate_done, cid, t0, decision, gi}, _st, d), do: gate_done(cid, t0, decision, gi, d)
   def info({:tool_deadline, _, _, _} = msg, _st, d), do: tool_deadline(msg, d)
+  def info({:model_hold_done, ref}, st, d), do: Delivery.release_model_hold(ref, st, d)
   def info({:EXIT, _, reason}, _st, _d) when reason in [:normal], do: :keep_state_and_data
   def info({:EXIT, _, reason}, _st, _d), do: {:stop, reason}
   def info(_msg, _st, _d), do: :keep_state_and_data

@@ -18,6 +18,7 @@ defmodule Polianka.Session.Server.Timers do
   def timeout(:errored_retry, :retry, st, d), do: errored_retry(st, d)
   def timeout(:foreign_stale, :check, st, d), do: foreign_stale(st, d)
   def timeout(:steer_settle, :check, st, d), do: steer_settle(st, d)
+  def timeout(:model_hold, ref, st, d), do: model_hold_expired(ref, st, d)
   def timeout(:stall, _, st, d), do: stall(st, d)
   def timeout(:continue, seq, st, d), do: continue(seq, st, d)
 
@@ -52,6 +53,16 @@ defmodule Polianka.Session.Server.Timers do
   end
 
   defp foreign_stale(_st, _d), do: :keep_state_and_data
+
+  defp model_hold_expired(ref, st, d) do
+    if Map.get(d, :model_hold) == ref,
+      do:
+        Logger.warning(
+          "session #{d.id}: model and effort not confirmed #{Polianka.Config.get(:model_hold_ms)} ms after the connect, sending the queue"
+        )
+
+    Delivery.release_model_hold(ref, st, d)
+  end
 
   # E2: jcode answers a steer cancel at once, so this runs only when that answer never came (link lost, jcode stuck).
   # The queue goes on; the listed steers stay until jcode settles them, so none is sent twice.

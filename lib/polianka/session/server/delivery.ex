@@ -154,8 +154,9 @@ defmodule Polianka.Session.Server.Delivery do
       )
 
   def kick_follow_up(d) do
-    if steer_hold?(d) do
-      # E2: follow-ups wait while jcode has not settled the steers (release_hold_if_settled/2 sends them)
+    if steer_hold?(d) or model_hold?(d) do
+      # E2: follow-ups wait while jcode has not settled the steers (release_hold_if_settled/2 sends them), and after a
+      # connect until the edge has set the row's model and effort (release_model_hold/3)
       {:next_state, :idle, queue_update(d)}
     else
       start_follow_up(d)
@@ -283,6 +284,34 @@ defmodule Polianka.Session.Server.Delivery do
   def steer_settle_ms, do: @steer_settle_ms
 
   def steer_hold?(d), do: Map.get(d, :steer_hold) == true
+
+  # After a connect jcode runs what it restored itself (its saved session or config default), not necessarily the row's
+  # model and effort: the edge sends those (Models.on_connected/4) and answers `{:model_hold_done, ref}`; until then
+  # (or model_hold_ms) a prompt waits in the queue, so no turn runs on the wrong model or the half-applied pair.
+  def model_hold?(d), do: Map.get(d, :model_hold) != nil
+
+  def with_model_hold_timer(res, nil), do: res
+
+  def with_model_hold_timer({:next_state, st, d}, ref),
+    do: {:next_state, st, d, [{{:timeout, :model_hold}, Polianka.Config.get(:model_hold_ms), ref}]}
+
+  def with_model_hold_timer({:next_state, st, d, acts}, ref),
+    do: {:next_state, st, d, acts ++ [{{:timeout, :model_hold}, Polianka.Config.get(:model_hold_ms), ref}]}
+
+  # the edge is done (or the wait ran out): the queue goes on. A ref from an older connect is ignored.
+  def release_model_hold(ref, st, d) do
+    if ref != nil and Map.get(d, :model_hold) == ref do
+      d = Map.put(d, :model_hold, nil)
+      cancel = [{{:timeout, :model_hold}, :cancel}]
+
+      case if(st == :idle, do: kick_follow_up(d), else: {:keep_state, d}) do
+        {:next_state, ns, d} -> {:next_state, ns, d, cancel}
+        {:keep_state, d} -> {:keep_state, d, cancel}
+      end
+    else
+      :keep_state_and_data
+    end
+  end
 
   def steer_timer(d, %{"ev" => k}) when k in ~w(turn_done turn_failed turn_stopped) do
     if steer_hold?(d), do: [{{:timeout, :steer_settle}, @steer_settle_ms, :check}], else: []

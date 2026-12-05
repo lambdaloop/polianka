@@ -181,20 +181,32 @@ defmodule Polianka.Edge.Runtime.Models do
 
   # a session connected (Session.Server -> HostDeps.connected): the row is read now, in the edge, before any request of
   # the new connection is adopted into it (casts arrive in order); the check runs in a task. A starting session is left
-  # to its launch restore. Returns `st` unchanged.
+  # to its launch restore. The session holds its prompts until `hold` ({pid, ref}) is released here, after model and
+  # effort are both sent, so no prompt runs on jcode's restored model or on the new model with the old effort.
+  # Returns `st` unchanged.
   @doc false
-  def on_connected(st, m, sid) do
+  def on_connected(st, m, sid, hold \\ nil) do
     case row(st, sid) do
       %{"status" => s} = r when s != "starting" ->
         want = Map.take(r, ["model", "thinking", "picked_at"])
-        Task.Supervisor.start_child(Polianka.Tasks, fn -> reassert(st, m, sid, want) end)
+
+        Task.Supervisor.start_child(Polianka.Tasks, fn ->
+          try do
+            reassert(st, m, sid, want)
+          after
+            release_hold(hold)
+          end
+        end)
 
       _ ->
-        :ok
+        release_hold(hold)
     end
 
     st
   end
+
+  defp release_hold({pid, ref}) when is_pid(pid), do: send(pid, {:model_hold_done, ref})
+  defp release_hold(_), do: :ok
 
   # Every connect that is not a launch (a reattach to a reused daemon, a daemon relaunched under a live session, a
   # manager reopened after its topic was closed) checks what jcode runs against the row: jcode restores its own saved

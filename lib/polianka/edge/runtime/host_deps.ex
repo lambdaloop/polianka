@@ -65,10 +65,17 @@ defmodule Polianka.Edge.Runtime.HostDeps do
 
   def adopt(_sid, _attrs), do: :ok
 
-  @doc "Session `sid` connected to jcode (`how`: launched, reused, ...): its runtime checks jcode runs the row's model and effort."
+  @doc """
+  Session `sid` connected to jcode (`how`: launched, reused, ...): its runtime checks jcode runs the row's model and
+  effort. Called from the session process: the runtime sends it `{:model_hold_done, ref}` once that check is done, and
+  the session holds its prompts until then. Returns the ref, or nil when there is no runtime (nothing to wait for).
+  """
   def connected(sid, how) when is_binary(sid) do
-    if pid = rt(sid), do: GenServer.cast(pid, {:host_connected, sid, how})
-    :ok
+    if pid = rt(sid) do
+      ref = make_ref()
+      GenServer.cast(pid, {:host_connected, sid, how, {self(), ref}})
+      ref
+    end
   end
 
   @doc "Deliver a note to `sid`; `wake?` false only reaches a busy session (as a soft steer)."

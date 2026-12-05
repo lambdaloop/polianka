@@ -8,7 +8,7 @@ defmodule Polianka.Session.DeliveryTest do
   alias Polianka.Test.FakeHarness
 
   defp boot(opts \\ []) do
-    id = "dl-#{System.unique_integer([:positive])}"
+    {id, opts} = Keyword.pop_lazy(opts, :id, fn -> "dl-#{System.unique_integer([:positive])}" end)
     base = Path.join(System.tmp_dir!(), "pe-dl-#{id}")
     home = Path.join(base, "home")
     run = Path.join(base, "run")
@@ -510,6 +510,56 @@ defmodule Polianka.Session.DeliveryTest do
 
       assert log =~ "delivery #{id} cmd=q-6 steered state=working"
       assert log =~ "delivery #{id} cmd=q-6 injected"
+    end
+  end
+
+  describe "model hold after a connect" do
+    # the test process stands in for the edge runtime: it gets the connect report and answers when the model is set
+    defp boot_held(opts \\ []) do
+      id = "dl-#{System.unique_integer([:positive])}"
+      {:ok, _} = Registry.register(Polianka.Registry, {:edge_rt_sid, id}, nil)
+      {id, h} = boot(Keyword.put(opts, :id, id))
+      assert_receive {:"$gen_cast", {:host_connected, ^id, _how, {pid, ref}}}, 5_000
+      {id, h, pid, ref}
+    end
+
+    test "a prompt waits until the edge has set the row's model and effort, then goes" do
+      {id, h, pid, ref} = boot_held()
+      :ok = Server.send_message(id, "first prompt", cmd_id: "mh-1", actor: "human")
+      Process.sleep(150)
+      assert sends(h) == []
+      send(pid, {:model_hold_done, ref})
+      wait(fn -> length(sends(h)) == 1 end)
+      assert [%{"content" => content}] = sends(h)
+      assert content =~ "first prompt"
+    end
+
+    test "a release from an older connect does not open the hold" do
+      {id, h, pid, ref} = boot_held()
+      :ok = Server.send_message(id, "first prompt", cmd_id: "mh-2", actor: "human")
+      send(pid, {:model_hold_done, make_ref()})
+      Process.sleep(150)
+      assert sends(h) == []
+      send(pid, {:model_hold_done, ref})
+      wait(fn -> length(sends(h)) == 1 end)
+    end
+
+    test "the queue goes when the edge never answers (model_hold_ms)" do
+      Application.put_env(:polianka, :model_hold_ms, 200)
+      on_exit(fn -> Application.delete_env(:polianka, :model_hold_ms) end)
+      {id, h, _pid, _ref} = boot_held()
+      :ok = Server.send_message(id, "first prompt", cmd_id: "mh-3", actor: "human")
+      Process.sleep(50)
+      assert sends(h) == []
+      wait(fn -> length(sends(h)) == 1 end, 3_000)
+      assert Map.get(sdata(id), :model_hold) == nil
+    end
+
+    test "a session with no edge runtime is not held" do
+      {id, h} = boot()
+      assert Map.get(sdata(id), :model_hold) == nil
+      :ok = Server.send_message(id, "first prompt", cmd_id: "mh-4", actor: "human")
+      wait(fn -> length(sends(h)) == 1 end)
     end
   end
 end
