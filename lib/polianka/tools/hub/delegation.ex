@@ -324,7 +324,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   A session under an active delegation opened a card the manager may answer (TS root.ts
   wakeForDelegatedCard, guards/delegation.ts delegatedWakeOption): wake the manager with the card
   id so it can hub_approve at once. Only for cards hub_approve would accept; one wake per card
-  (the delivery key is the ask id). Returns `{:ok, line}` after delivering, or `nil`.
+  (the delivery key is the ask id). Returns `{:ok, "msg:" <> key}`, `{:error, :not_wakeable}`, or `{:error, reason}`.
   """
   def wake_for_delegated_card(proj, topic, ask, now) do
     trow = Db.get(proj, "topics", topic)
@@ -334,7 +334,7 @@ defmodule Polianka.Tools.Hub.Delegation do
       proj: proj,
       topic: topic,
       ts: now,
-      key: "card" <> String.replace(to_string(ask["id"]), ~r/[^A-Za-z0-9]/, ""),
+      key: Polianka.Topic.CardWake.card_key(ask["id"]),
       session: nil,
       edge: if(is_binary(host) and host != "", do: host)
     }
@@ -348,11 +348,11 @@ defmodule Polianka.Tools.Hub.Delegation do
       line = wake_line(ctx, ask, d, opt)
 
       case deliver(ctx, root, "follow_up", line) do
-        {:ok, _} -> {:ok, line}
-        _ -> nil
+        {:ok, _} -> {:ok, "msg:" <> ctx.key}
+        {:error, e} -> {:error, e}
       end
     else
-      _ -> nil
+      _ -> {:error, :not_wakeable}
     end
   end
 

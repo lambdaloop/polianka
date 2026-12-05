@@ -105,31 +105,42 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
     "include" => ["build_spec"]
   }
 
+  # The wake text is the follow_up message pushed to the root session; the return value is only the cmd id.
+  defp woken(result) do
+    assert {:ok, _} = result
+
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "rpc" => %{"type" => "follow_up", "message" => m}}}}
+
+    m
+  end
+
   test "a delegated card wakes the manager with an hub_approve hint, once per card" do
-    assert {:ok, line} = Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
-    assert line =~ ~s(hub_approve{ask: "a_1", option: "approve"})
+    assert {:ok, "msg:card" <> _} = Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
 
     assert_receive {:pushed,
                     %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
 
     assert m =~ "a_1"
+    assert m =~ ~s(hub_approve{ask: "a_1", option: "approve"})
     # the same card does not wake twice
     Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 
   test "a spec card wakes the manager with no delegation, unless the topic turns specs_to_manager off" do
-    assert {:ok, line} = Hub.wake_for_delegated_card(proj(nil), @topic, ask("a_3", "build_spec"), @now)
-    assert line =~ ~s(hub_approve{ask: "a_3", option: "approve"})
-    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root}}}
+    assert {:ok, _} = Hub.wake_for_delegated_card(proj(nil), @topic, ask("a_3", "build_spec"), @now)
+
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"message" => m}}}}
+
+    assert m =~ ~s(hub_approve{ask: "a_3", option: "approve"})
 
     off = proj(nil, %{"specs_to_manager" => false})
-    assert nil == Hub.wake_for_delegated_card(off, @topic, ask("a_4", "build_spec"), @now)
+    assert {:error, :not_wakeable} = Hub.wake_for_delegated_card(off, @topic, ask("a_4", "build_spec"), @now)
     refute_receive {:pushed, _}, 100
   end
 
   test "cards that stay Lili's wake nobody" do
-    assert nil == Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_2", "action"), @now)
+    assert {:error, :not_wakeable} = Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_2", "action"), @now)
     refute_receive {:pushed, _}, 100
   end
 
@@ -139,7 +150,7 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
       |> Map.put("takeaway", %{"text" => "approve the map spec"})
       |> Map.put("access", %{"session_name" => %{"name" => "kid"}})
 
-    assert {:ok, line} = Hub.wake_for_delegated_card(proj(@d), @topic, a, @now)
+    line = woken(Hub.wake_for_delegated_card(proj(@d), @topic, a, @now))
     assert line =~ "approve the map spec"
     assert line =~ "kid:"
     assert Hub.wake_text(%{"x" => 1}) =~ "x"
@@ -169,25 +180,19 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
 
   test "a routed request wakes the manager with no delegation; a refused broad write wakes it to decline" do
     p = Db.replace(proj(nil), "grants", @grant)
-    assert {:ok, line} = Hub.wake_for_delegated_card(p, @topic, routed("a_r1", %{"jobs" => true}), @now)
+    line = woken(Hub.wake_for_delegated_card(p, @topic, routed("a_r1", %{"jobs" => true}), @now))
     assert line =~ "under the topic's approval mode"
     assert line =~ ~s(hub_approve{ask: "a_r1", option: "allow"})
 
-    assert_receive {:pushed,
-                    %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
-
-    assert m =~ "a_r1"
+    assert line =~ "a_r1"
 
     # a broad write the manager may not grant wakes it only to decline, with the refusal
     refused = refuse(routed("a_r2", %{"write" => ["/"]}), "a broad write (/, *, ~)")
-    assert {:ok, line2} = Hub.wake_for_delegated_card(p, @topic, refused, @now)
+    line2 = woken(Hub.wake_for_delegated_card(p, @topic, refused, @now))
     assert line2 =~ "outside your bounds"
     assert line2 =~ ~s(hub_approve{ask: "a_r2", option: "deny"})
 
-    assert_receive {:pushed,
-                    %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m2}}}}
-
-    assert m2 =~ "a_r2"
+    assert line2 =~ "a_r2"
   end
 
   defp move_card(id, route, dir) do
@@ -208,12 +213,15 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
   test "a folder move card inside Lili's topic grant wakes the manager; one routed to Lili, or out of the grant, does not" do
     g = put_in(@grant, ["scope", "access"], %{"write" => ["/srv/shared/**"]})
     p = Db.replace(proj(nil), "grants", g)
-    assert {:ok, line} = Hub.wake_for_delegated_card(p, @topic, move_card("a_m1", "manager", "/srv/shared/x"), @now)
+    line = woken(Hub.wake_for_delegated_card(p, @topic, move_card("a_m1", "manager", "/srv/shared/x"), @now))
     assert line =~ ~s(hub_approve{ask: "a_m1", option: "allow"})
-    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root}}}
 
-    assert nil == Hub.wake_for_delegated_card(p, @topic, move_card("a_m2", nil, "/srv/shared/x"), @now)
-    assert nil == Hub.wake_for_delegated_card(p, @topic, move_card("a_m3", "manager", "/srv/elsewhere"), @now)
+    assert {:error, :not_wakeable} =
+             Hub.wake_for_delegated_card(p, @topic, move_card("a_m2", nil, "/srv/shared/x"), @now)
+
+    assert {:error, :not_wakeable} =
+             Hub.wake_for_delegated_card(p, @topic, move_card("a_m3", "manager", "/srv/elsewhere"), @now)
+
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
 
     ctx = %{proj: p, topic: @topic}

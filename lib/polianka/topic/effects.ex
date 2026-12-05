@@ -88,8 +88,8 @@ defmodule Polianka.Topic.Effects do
         ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
         ask != nil do
       Polianka.Bg.start(
-        "topic #{st.topic} wake_for_delegated_card",
-        {Polianka.Tools.Hub, :wake_for_delegated_card, [st.proj, st.topic, ask, Write.now_iso()]}
+        "topic #{st.topic} card wake",
+        {Polianka.Topic.CardWake, :run, [st.proj, st.topic, ask, Write.now_iso()]}
       )
     end
 
