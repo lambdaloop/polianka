@@ -48,9 +48,12 @@ defmodule Polianka.Root.Server.Outbox do
   end
 
   def with_notices(%{notices: n} = st, text) when is_list(n) and n != [],
-    do: {%{st | notices: []}, Enum.join(n, "\n") <> "\n" <> text}
+    do: {%{st | notices: []}, Enum.map_join(n, "\n", &notice_text/1) <> "\n" <> text}
 
   def with_notices(st, text), do: {st, text}
+
+  defp notice_text({_subject, line}), do: line
+  defp notice_text(line), do: line
 
   def deliver_async(st, what, sid, text, how) do
     f = st.o[:deliver] || {Polianka.Root.Server, :no_deliver, []}
@@ -104,8 +107,11 @@ defmodule Polianka.Root.Server.Outbox do
     st = save(%{st | q: q})
 
     case fate do
-      :retry -> st |> notice_line("manager message not delivered (#{undelivered_reason(err)}); kept") |> arm()
-      :dead -> notice_line(st, "manager message not delivered (#{undelivered_reason(err)}); dropped")
+      :retry ->
+        st |> notice_line("manager message not delivered (#{undelivered_reason(err)}); kept", "undelivered") |> arm()
+
+      :dead ->
+        notice_line(st, "manager message not delivered (#{undelivered_reason(err)}); dropped", "undelivered")
     end
   end
 

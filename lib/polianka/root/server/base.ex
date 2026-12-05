@@ -15,11 +15,13 @@ defmodule Polianka.Root.Server.Base do
     end
   end
 
-  def notice_line(st, text) do
+  def notice_line(st, text, subject \\ nil) do
     Logger.warning("root #{st.topic}: #{text}")
-    # like pi's triggerTurn:false: held in memory, rides the next message the manager gets
+    # like pi's triggerTurn:false: held in memory, rides the next message the manager gets.
+    # With a subject, a newer notice on that subject replaces the older one (keep-last: the older one is stale).
     line = "[polianka] " <> to_string(text)
-    %{st | notices: Enum.uniq((st.notices || []) ++ [line]) |> Enum.take(-20)}
+    kept = Enum.reject(st.notices || [], &(subject != nil and match?({^subject, _}, &1)))
+    %{st | notices: Enum.uniq(kept ++ [{subject, line}]) |> Enum.take(-20)}
   end
 
   def save(st, clean \\ false) do

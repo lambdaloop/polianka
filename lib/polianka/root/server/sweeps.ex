@@ -18,7 +18,7 @@ defmodule Polianka.Root.Server.Sweeps do
 
     case Obligations.take_overdue(v, now(st)) do
       {[], _} ->
-        st
+        if Obligations.overdue_open?(v, now(st)), do: st, else: drop_overdue(st)
 
       {over, store} ->
         lines =
@@ -37,6 +37,14 @@ defmodule Polianka.Root.Server.Sweeps do
 
         {_, _, recs} = Wakes.record(st.wakes, "overdue", Enum.map_join(over, ", ", & &1["id"]), now(st))
         %{st | obl: store, wakes: recs, q: MgrQueue.add(st.q, item)} |> save()
+    end
+  end
+
+  # the pending Overdue item is stale once nothing owed by the manager is past OVERDUE any more
+  defp drop_overdue(st) do
+    case MgrQueue.drop(st.q, "overdue") do
+      {true, q} -> save(%{st | q: q})
+      {false, _} -> st
     end
   end
 

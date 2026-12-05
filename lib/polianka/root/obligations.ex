@@ -189,6 +189,11 @@ defmodule Polianka.Root.Obligations do
     end
   end
 
+  @doc "True while a row owed by the manager is past OVERDUE, whether it has woken the manager or not."
+  def overdue_open?(v, now) do
+    Enum.any?(list(v, now), &(&1["owed_by"] == v.root_sid and &1["age_s"] * 1000 > @overdue_ms))
+  end
+
   # ------------------------------------------------------------ store writers (obligations.ts stored facts)
   # Pure edits of the store map `%{"waits", "needs", "msgs", "nudged"}`; the Root.Server owns and saves it.
 
