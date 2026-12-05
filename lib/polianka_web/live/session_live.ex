@@ -26,6 +26,7 @@ defmodule PoliankaWeb.SessionLive do
     Commands,
     Composer,
     Header,
+    Lag,
     Load,
     Model,
     Panels,
@@ -47,6 +48,7 @@ defmodule PoliankaWeb.SessionLive do
       |> stream(:live, [])
       |> attach_hook(:shape_info, :handle_info, &__MODULE__.shape_info/2)
       |> attach_hook(:shape_event, :handle_event, &__MODULE__.shape_event/3)
+      |> Lag.watch()
 
     {:ok, Load.load(socket, nid)}
   end
@@ -144,6 +146,7 @@ defmodule PoliankaWeb.SessionLive do
           <Panels.hdr_ops :if={@root} tid={@tid} />
           <.task_card :if={assigns[:task]} t={@task} nid={@nid} node={@node} />
           <Panels.older :if={@more} />
+          <p :if={Lag.hint(assigns[:lag])} class="muted lag-hint" role="status">{Lag.hint(assigns[:lag])}</p>
           <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream" phx-hook="TxStick">
             <.entry :for={{id, e} <- @streams.entries} id={id} e={e} q={@root} me={g(@node, :name)} nid={@nid} />
           </div>

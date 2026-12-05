@@ -231,7 +231,9 @@ defmodule Polianka.Topic.Tables do
   end
 
   @doc "Mark `topic` ready at `seq`: the restore is complete."
-  def ready(topic, seq), do: :ets.insert(@meta, [{{:seq, topic}, seq}, {{:ready, topic}, true}])
+  def ready(topic, seq) do
+    :ets.insert(@meta, [{{:seq, topic}, seq}, {{:seq_at, topic}, now_ms()}, {{:ready, topic}, true}])
+  end
 
   @doc "Mark `topic` not ready (a Topic.Server restart: readers fall back until the next snapshot)."
   def unready(topic), do: if(tab(topic), do: :ets.insert(@meta, {{:ready, topic}, false}), else: :ok)
@@ -256,7 +258,7 @@ defmodule Polianka.Topic.Tables do
           Enum.each(gone, &:ets.delete(tid, &1))
         end)
 
-        :ets.insert(@meta, {{:seq, topic}, seq})
+        :ets.insert(@meta, [{{:seq, topic}, seq}, {{:seq_at, topic}, now_ms()}])
         :ok
     end
   end
@@ -312,6 +314,17 @@ defmodule Polianka.Topic.Tables do
 
   @doc "Sequence the tables reflect (`{:\"$seq\", topic}` of the spec), nil when unknown."
   def seq(topic), do: meta({:seq, topic})
+
+  @doc "Wall-clock ms when the projection of `topic` last moved to a new sequence, nil when unknown."
+  def seq_at(topic), do: meta({:seq_at, topic})
+
+  @doc "Topics whose tables are ready (any process, ETS only)."
+  def ready_topics do
+    case :ets.whereis(@meta) do
+      :undefined -> []
+      _ -> safe(fn -> :ets.select(@meta, [{{{:ready, :"$1"}, true}, [], [:"$1"]}]) end, [])
+    end
+  end
 
   @doc "The ETS table of `topic` once it is ready, else nil (the handle of a Store-backed projection)."
   def handle(topic), do: if(ready?(topic), do: tab(topic))
@@ -381,6 +394,8 @@ defmodule Polianka.Topic.Tables do
       )
 
   defp tab(topic), do: meta({:tab, topic})
+
+  defp now_ms, do: System.os_time(:millisecond)
 
   defp meta(key) do
     case :ets.whereis(@meta) do

@@ -1,13 +1,15 @@
 defmodule Polianka.Health do
   @moduledoc "One JSON health report: roles, protocol, uptime, supervisor children."
   alias Polianka.Commands.Stuck
-  alias Polianka.Health.Sampler
+  alias Polianka.Health.{Alive, Sampler}
+  alias Polianka.Topic.Lag
 
   def report do
     {up_ms, _} = :erlang.statistics(:wall_clock)
     banner = Polianka.EventStore.banner()
     watch = Polianka.EventStore.Watch.state()
     warm = :persistent_term.get({Polianka.Topic.Warmer, :state}, nil)
+    lag = Lag.report()
 
     %{
       ok: banner == nil and not watch.wedged,
@@ -26,7 +28,7 @@ defmodule Polianka.Health do
       sessions: count(Polianka.Sessions),
       topics: count(Polianka.Topics),
       otp: to_string(:erlang.system_info(:otp_release)),
-      downtime: Polianka.Health.Alive.downtime(),
+      downtime: Alive.downtime(),
       counters: Polianka.Counters.report(),
       latency: Polianka.Latency.report(),
       builds: Polianka.Jcode.Builds.health(),
@@ -34,7 +36,8 @@ defmodule Polianka.Health do
       commands_stuck: Stuck.report(),
       queues: Sampler.report(),
       topic_link: Polianka.TopicLink.Health.report(),
-      warnings: warnings()
+      topic_lag: lag,
+      warnings: warnings(lag)
     }
   end
 
@@ -48,8 +51,9 @@ defmodule Polianka.Health do
     }
   end
 
-  defp warnings do
-    Polianka.Health.Alive.warnings() ++
+  defp warnings(lag) do
+    Lag.warnings(lag) ++
+      Alive.warnings() ++
       Polianka.Health.Signals.all_warnings() ++
       Polianka.Counters.warnings() ++
       Polianka.Jcode.Builds.warnings() ++
