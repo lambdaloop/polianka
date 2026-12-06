@@ -6,6 +6,8 @@ defmodule PoliankaWeb.Read.Reports do
   alias PoliankaWeb.Read
   alias PoliankaWeb.Read.{Nodes, Topics}
 
+  require Logger
+
   @doc "Results of a topic, newest first, each with `\"node_name\"`. `status:` filter."
   @spec results(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row()])
   def results(tid, opts \\ []) do
@@ -170,11 +172,15 @@ defmodule PoliankaWeb.Read.Reports do
     end
   end
 
-  defp rep_rows(tid, table, t) do
-    case Read.rows(tid, table, t) do
-      {:ok, l} when is_list(l) -> l
-      _ -> []
-    end
+  defp rep_rows(tid, table, t), do: rows_or_none(Read.rows(tid, table, t), "report table #{table} of topic #{tid}")
+
+  @doc false
+  # A table read that failed shows no rows, but says so in the log (a silent empty hid missing claims).
+  def rows_or_none({:ok, l}, _what) when is_list(l), do: l
+
+  def rows_or_none(other, what) do
+    Logger.warning("#{what} unreadable, showing none: #{inspect(other, limit: 5)}")
+    []
   end
 
   @doc """
@@ -254,29 +260,36 @@ defmodule PoliankaWeb.Read.Reports do
 
   @doc "A session's turn reports (session.reported payloads, `at` filled from the event), newest first."
   def reported(nid, t \\ 2_000) do
-    case Read.q(
-           "SELECT ts, payload FROM events WHERE type = 'session.reported' AND node = ?1 ORDER BY rowid DESC",
-           [nid],
-           t
-         ) do
-      {:ok, rows} ->
-        for [ts, p] <- rows do
-          p =
-            if is_binary(p),
-              do:
-                (case JSON.decode(p) do
-                   {:ok, m} when is_map(m) -> m
-                   _ -> %{}
-                 end),
-              else: p || %{}
+    sql = "SELECT ts, payload FROM events WHERE type = 'session.reported' AND node = ?1 ORDER BY rowid DESC"
+    reported_rows(Read.q(sql, [nid], t), nid)
+  end
 
-          Map.put_new(p, "at", ts)
-        end
+  @doc false
+  # The rows of a `session.reported` read. A failed read or an undecodable payload is logged (and shows no report).
+  def reported_rows({:ok, rows}, nid) do
+    for [ts, p] <- rows, do: reported_payload(p, ts, nid)
+  end
 
-      _ ->
-        []
+  def reported_rows({:error, reason}, nid) do
+    Logger.warning("reported #{nid}: session.reported read failed, showing none: #{inspect(reason)}")
+    []
+  end
+
+  defp reported_payload(p, ts, nid) when is_binary(p) do
+    case JSON.decode(p) do
+      {:ok, m} when is_map(m) ->
+        Map.put_new(m, "at", ts)
+
+      other ->
+        Logger.warning(
+          "reported #{nid}: session.reported at #{ts} is not a JSON object, skipped: #{inspect(other, limit: 3)}"
+        )
+
+        %{"at" => ts}
     end
   end
+
+  defp reported_payload(p, ts, _nid), do: Map.put_new(p || %{}, "at", ts)
 
   @doc """
   A spawned session's task card: the full task text and the spawn's done_when/access, from its
