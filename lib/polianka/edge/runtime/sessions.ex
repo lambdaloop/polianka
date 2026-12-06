@@ -184,6 +184,8 @@ defmodule Polianka.Edge.Runtime.Sessions do
   end
 
   defp start_resume_attached(sid, s0, st, extra) do
+    # a resumed manager or root starts its topic's root and hosts when none is running (boot skipped it, or its start failed)
+    st = if s0, do: Roots.ensure_root(st, s0), else: st
     # H3: messages parked by an earlier failed launch are still in the session's queue and go first (released below)
     case s0 do
       nil ->
