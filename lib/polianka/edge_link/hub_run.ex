@@ -200,9 +200,7 @@ defmodule Polianka.EdgeLink.HubRun do
   defp args(frame), do: if(is_map(frame["args"]), do: frame["args"], else: %{})
 
   defp write(file, map) do
-    File.mkdir_p!(Path.dirname(file))
-    File.write!(file <> ".tmp", JSON.encode!(map))
-    File.rename!(file <> ".tmp", file)
+    :ok = Polianka.Persist.Raw.write_atomic(:export, file, JSON.encode!(map))
     map
   end
 

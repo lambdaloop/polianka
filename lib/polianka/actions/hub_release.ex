@@ -88,7 +88,12 @@ defmodule Polianka.Actions.HubRelease do
 
       :pending ->
         if System.monotonic_time(:millisecond) < deadline do
-          Process.sleep(poll)
+          # a timed wait between polls; the deadline above bounds the loop
+          receive do
+          after
+            poll -> :ok
+          end
+
           loop(rid, deadline, poll, o, tool_req)
         else
           refused("core did not report back before the deadline (its record: var/hub-run/#{rid}.json on core)")
