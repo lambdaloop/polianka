@@ -24,18 +24,30 @@ defmodule Polianka.EdgeLink.HubRunTest do
     %{dir: dir, exec: exec, edges: %{"ws1" => %{up: true, since: 0}, "down" => %{up: false, since: 0}}}
   end
 
-  defp frame(args, id \\ "hub-run-1"),
+  defp frame(args, id),
     do: %{"t" => "tool_req", "req_id" => id, "tool" => "_hub_run", "args" => args}
 
+  # opts: :id (the request id, default hub-run-1) and any HubRun opts (exec, checkout, edges)
   defp run(ctx, edge, args, extra \\ []) do
+    {id, extra} = Keyword.pop(extra, :id, "hub-run-1")
     defaults = [checkout: ctx.dir, exec: ctx.exec, edges: ctx.edges]
-    HubRun.res(edge, frame(args), Keyword.merge(defaults, extra))
+    HubRun.res(edge, frame(args, id), Keyword.merge(defaults, extra))
+  end
+
+  defp status(ctx, rid) do
+    HubRun.res(
+      "ws1",
+      %{"t" => "tool_req", "req_id" => "hub-status-1", "tool" => "_hub_run_status", "args" => %{"req_id" => rid}},
+      checkout: ctx.dir,
+      edges: ctx.edges
+    )
   end
 
   test "hot reload runs its fixed script in a systemd scope in the checkout", ctx do
     res = run(ctx, "ws1", %{"action" => "hot-reload-polianka-elixir"})
 
     assert %{"t" => "tool_res", "req_id" => "hub-run-1", "ok" => true, "details" => d} = res
+    assert d["state"] == "done" and d["ok"] == true
     assert d["exit"] == 0 and d["action"] == "hot-reload-polianka-elixir" and d["output"] == "reloaded\n"
 
     assert_received {:exec, argv, opts}
@@ -53,6 +65,13 @@ defmodule Polianka.EdgeLink.HubRunTest do
     assert opts.cwd == ctx.dir and opts.timeout_ms == 900_000
   end
 
+  test "the script gets the run's verdict file as POLIANKA_ACTION_RESULT", ctx do
+    run(ctx, "ws1", %{"action" => "hot-reload-polianka-elixir"}, id: "hub-run-file")
+    assert_received {:exec, _, opts}
+    assert {"POLIANKA_ACTION_RESULT", file} = List.keyfind(opts.env, "POLIANKA_ACTION_RESULT", 0)
+    assert file == Path.join(ctx.dir, "var/hub-run/hub-run-file.json")
+  end
+
   test "restart runs restart.sh with its own timeout", ctx do
     assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"})
     assert_received {:exec, argv, opts}
@@ -60,10 +79,10 @@ defmodule Polianka.EdgeLink.HubRunTest do
     assert opts.timeout_ms == 300_000
   end
 
-  test "deploy takes the jcode checkout and the commit sha, nothing else", ctx do
+  test "deploy takes the jcode checkout and the commit sha, nothing else, with its own timeout", ctx do
     assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "deploy", "sha" => "4d8572b6"})
 
-    assert_received {:exec, argv, _opts}
+    assert_received {:exec, argv, opts}
 
     assert Enum.take(argv, -4) == [
              "bash",
@@ -71,17 +90,65 @@ defmodule Polianka.EdgeLink.HubRunTest do
              Path.join(ctx.dir, "jcode"),
              "4d8572b6"
            ]
+
+    assert opts.timeout_ms == 1_800_000
   end
 
-  test "a non-zero exit answers ok true with the exit code, and the text says failed", ctx do
+  test "a failed run is a done verdict with ok false, and the text says failed", ctx do
     failing = fn argv, opts ->
       send(self(), {:exec, argv, opts})
       %{code: 3, signal: nil, stdout: "no restart\n", stderr: "", timed_out: false, error: nil}
     end
 
-    res = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: failing)
-    assert %{"ok" => true, "text" => text, "details" => %{"exit" => 3}} = res
+    res = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: failing, id: "hub-run-fail")
+    assert %{"ok" => true, "text" => text, "details" => %{"state" => "done", "ok" => false, "exit" => 3}} = res
     assert text =~ "failed (exit 3)"
+
+    # the verdict stays on core: a restarted topic asks for it by the request id
+    assert %{"ok" => true, "details" => %{"state" => "done", "ok" => false, "exit" => 3}} =
+             status(ctx, "hub-run-fail")
+  end
+
+  test "the script's own verdict keeps its ok and its line: a rollback is reported as one", ctx do
+    rolled = fn argv, opts ->
+      send(self(), {:exec, argv, opts})
+      {_, file} = List.keyfind(opts.env, "POLIANKA_ACTION_RESULT", 0)
+
+      File.write!(
+        file,
+        ~s|{"state":"done","ok":false,"ms":5,"line":"restart-polianka-elixir exit 1 (rolled back to /r/prev)"}\n|
+      )
+
+      %{code: 1, signal: nil, stdout: "", stderr: "", timed_out: false, error: nil}
+    end
+
+    res = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: rolled, id: "hub-run-rb")
+    assert %{"ok" => true, "text" => text, "details" => %{"ok" => false, "line" => line}} = res
+    assert line =~ "rolled back to /r/prev"
+    assert text == line
+  end
+
+  test "a repeat request answers from the record and runs nothing again", ctx do
+    assert %{"ok" => true, "details" => %{"ok" => true}} =
+             run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, id: "hub-run-keep")
+
+    assert_received {:exec, _, _}
+
+    assert %{"ok" => true, "details" => %{"state" => "done", "ok" => true}} =
+             run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, id: "hub-run-keep")
+
+    refute_received {:exec, _, _}
+  end
+
+  test "status for a request core has no record of is refused", ctx do
+    assert %{"ok" => false, "text" => text} = status(ctx, "hub-run-nope")
+    assert text =~ "no record"
+  end
+
+  test "a request id that is not hub-run-shaped is refused, nothing runs", ctx do
+    assert %{"ok" => false, "text" => text} = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, id: "../x")
+    assert text =~ "bad request id"
+    refute_received {:exec, _, _}
   end
 
   test "unknown names are refused without running anything", ctx do
@@ -134,19 +201,23 @@ defmodule Polianka.EdgeLink.HubRunTest do
       ctx.exec.(argv, opts)
     end
 
-    task = Task.async(fn -> run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: gated) end)
+    task =
+      Task.async(fn ->
+        run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: gated, id: "hub-run-first")
+      end)
+
     assert_receive {:started, runner}, 5_000
 
-    busy = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: ctx.exec)
+    busy = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: ctx.exec, id: "hub-run-busy")
     assert %{"ok" => false, "text" => text} = busy
     assert text =~ "already running"
 
     # another action is not blocked by it
-    assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "hot-reload-polianka-elixir"})
+    assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "hot-reload-polianka-elixir"}, id: "hub-run-other")
 
     send(runner, :go)
     assert %{"ok" => true} = Task.await(task)
-    assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"})
+    assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, id: "hub-run-after")
   end
 
   test "core routes _hub_run to the runner and pushes the answer to the edge socket", ctx do

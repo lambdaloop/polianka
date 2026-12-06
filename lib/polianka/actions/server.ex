@@ -170,6 +170,16 @@ defmodule Polianka.Actions.Server do
         %{st | live: Map.put(st.live, r["name"], r["id"])}
       end)
 
+    # a forwarded hub release run (this node is a topic sandbox): its verdict is on core, asked for until its deadline
+    {forwarded, open} = Enum.split_with(open, &Polianka.Actions.HubRelease.forwarded?(&1["name"]))
+
+    st =
+      Enum.reduce(forwarded, st, fn r, st ->
+        deadline = System.monotonic_time(:millisecond) + Polianka.Actions.HubRelease.wait_ms(r["name"])
+        Process.send_after(self(), {:poll_forwarded, r["id"], deadline}, st.handoff_poll_ms)
+        %{st | live: Map.put(st.live, r["name"], r["id"])}
+      end)
+
     st =
       Enum.reduce(open, st, fn r, st ->
         Runs.abort_run(st, r, "#{r["summary"]} ✗ aborted (the root restarted mid-run; state unknown)")
@@ -217,6 +227,8 @@ defmodule Polianka.Actions.Server do
   def handle_info({:landed, from, sid, p, key, res}, st), do: {:noreply, Request.landed(st, from, sid, p, key, res)}
   def handle_info(:release_held, st), do: {:noreply, Runs.release_held(st)}
   def handle_info({:poll_result, id, deadline}, st), do: {:noreply, Runs.poll_result(st, id, deadline)}
+
+  def handle_info({:poll_forwarded, id, deadline}, st), do: {:noreply, Runs.poll_forwarded(st, id, deadline)}
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true

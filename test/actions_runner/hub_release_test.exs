@@ -24,51 +24,46 @@ defmodule Polianka.Actions.HubReleaseTest do
 
   defp opts(extra \\ %{}), do: Map.merge(%{timeout_ms: 900_000, on_output: nil}, extra)
 
-  # a tool_req that records the frame and answers with `reply`
+  # core's answer to a forwarded run or a status: a done verdict unless `extra` says otherwise
+  defp done(extra \\ %{}) do
+    {:ok,
+     %{
+       "t" => "tool_res",
+       "ok" => true,
+       "details" =>
+         Map.merge(
+           %{"state" => "done", "ok" => true, "exit" => 0, "output" => "", "timed_out" => false, "error" => nil},
+           extra
+         )
+     }}
+  end
+
+  # a tool_req that records each frame (and its timeout) in this process, then answers with `reply`
   defp core(test, reply) do
     fn frame, timeout ->
       send(test, {:core_req, frame, timeout})
-      reply
+      if is_function(reply, 1), do: reply.(frame), else: reply
     end
   end
 
   test "a topic's hot reload run step is forwarded to core as _hub_run, not run in the sandbox", ctx do
     d = decl("hot-reload-polianka-elixir", ["bash", "/r/scripts/hot-reload.sh"])
+    exec = HubRelease.exec_for(d, %{}, ctx.base, tool_req: core(ctx.test_pid, done(%{"output" => "reloaded\n"})))
 
-    reply =
-      {:ok,
-       %{
-         "t" => "tool_res",
-         "ok" => true,
-         "details" => %{"exit" => 0, "output" => "reloaded\n", "timed_out" => false, "error" => nil}
-       }}
-
-    exec = HubRelease.exec_for(d, %{}, ctx.base, tool_req: core(ctx.test_pid, reply))
-
-    argv = ["bash", "/r/scripts/hot-reload.sh"]
-    r = exec.(argv, opts())
+    r = exec.(["bash", "/r/scripts/hot-reload.sh"], opts())
 
     assert_received {:core_req, frame, timeout}
     assert frame["tool"] == "_hub_run" and frame["t"] == "tool_req"
     assert frame["args"] == %{"action" => "hot-reload-polianka-elixir"}
     assert String.starts_with?(frame["req_id"], "hub-run-")
-    assert timeout == 900_000 + 60_000
+    assert timeout == 960_000
     assert r.code == 0 and r.stdout == "reloaded\n" and r.error == nil
     refute_received {:local, _, _}
   end
 
   test "deploy forwards its commit sha", ctx do
     d = decl("deploy", ["bash", "/r/scripts/deploy-jcode.sh", "/r/jcode", "{sha}"])
-
-    reply =
-      {:ok,
-       %{
-         "t" => "tool_res",
-         "ok" => true,
-         "details" => %{"exit" => 0, "output" => "", "timed_out" => false, "error" => nil}
-       }}
-
-    exec = HubRelease.exec_for(d, %{"sha" => "4d8572b6"}, ctx.base, tool_req: core(ctx.test_pid, reply))
+    exec = HubRelease.exec_for(d, %{"sha" => "4d8572b6"}, ctx.base, tool_req: core(ctx.test_pid, done()))
 
     assert %{code: 0} = exec.(["bash", "/r/scripts/deploy-jcode.sh", "/r/jcode", "4d8572b6"], opts())
     assert_received {:core_req, %{"args" => %{"action" => "deploy", "sha" => "4d8572b6"}}, _}
@@ -122,28 +117,93 @@ defmodule Polianka.Actions.HubReleaseTest do
     refute_received {:local, _, _}
   end
 
-  test "no link to core fails the step, with the reason", ctx do
+  test "a lost reply waits for core's verdict and reports its exit, not a failed refusal", ctx do
     d = decl("restart-polianka-elixir", ["bash", "/r/scripts/restart.sh"])
-    exec = HubRelease.exec_for(d, %{}, ctx.base, tool_req: fn _, _ -> {:error, :no_link} end)
+
+    lost_then_rolled_back = fn
+      %{"tool" => "_hub_run"} ->
+        {:error, :no_link}
+
+      %{"tool" => "_hub_run_status"} ->
+        done(%{
+          "ok" => false,
+          "exit" => 3,
+          "output" => "rolled back\n",
+          "line" => "restart-polianka-elixir exit 3 (rolled back to /r/prev)"
+        })
+    end
+
+    exec =
+      HubRelease.exec_for(d, %{}, ctx.base,
+        run: "r1",
+        poll_ms: 1,
+        wait_ms: 60_000,
+        tool_req: core(ctx.test_pid, lost_then_rolled_back)
+      )
 
     r = exec.(["bash", "/r/scripts/restart.sh"], opts())
-    assert r.code == nil and r.error == "no edge link to core"
+
+    assert r.code == 3 and r.stdout == "rolled back\n" and r.error == nil
+    assert_received {:core_req, %{"tool" => "_hub_run", "req_id" => "hub-run-r1"}, _}
+    assert_received {:core_req, %{"tool" => "_hub_run_status", "args" => %{"req_id" => "hub-run-r1"}}, _}
+    refute_received {:local, _, _}
+  end
+
+  test "a run still going on core is waited for until its verdict", ctx do
+    d = decl("deploy", ["bash", "/r/scripts/deploy-jcode.sh", "/r/jcode", "{sha}"])
+    Process.put(:polls, 0)
+
+    still_running = fn
+      %{"tool" => "_hub_run"} ->
+        {:ok, %{"t" => "tool_res", "ok" => true, "details" => %{"state" => "running"}}}
+
+      %{"tool" => "_hub_run_status"} ->
+        n = Process.get(:polls) + 1
+        Process.put(:polls, n)
+
+        if n < 2,
+          do: {:ok, %{"t" => "tool_res", "ok" => true, "details" => %{"state" => "running"}}},
+          else: done(%{"output" => "deployed\n"})
+    end
+
+    exec =
+      HubRelease.exec_for(d, %{"sha" => "4d8572b6"}, ctx.base,
+        run: "r3",
+        poll_ms: 1,
+        wait_ms: 60_000,
+        tool_req: core(ctx.test_pid, still_running)
+      )
+
+    assert %{code: 0, stdout: "deployed\n", error: nil} =
+             exec.(["bash", "/r/scripts/deploy-jcode.sh", "/r/jcode", "4d8572b6"], opts())
+
+    assert Process.get(:polls) == 2
+    refute_received {:local, _, _}
+  end
+
+  test "no verdict before the deadline fails the step as unknown, naming core's record", ctx do
+    d = decl("restart-polianka-elixir", ["bash", "/r/scripts/restart.sh"])
+
+    exec =
+      HubRelease.exec_for(d, %{}, ctx.base,
+        run: "r2",
+        poll_ms: 1,
+        wait_ms: 0,
+        tool_req: core(ctx.test_pid, fn _ -> {:error, :no_link} end)
+      )
+
+    r = exec.(["bash", "/r/scripts/restart.sh"], opts())
+
+    assert r.code == nil
+    assert r.error =~ "did not report back before the deadline"
+    assert r.error =~ "hub-run-r2.json"
     refute_received {:local, _, _}
   end
 
   test "core's output reaches the run log once", ctx do
     d = decl("hot-reload-polianka-elixir", ["bash", "/r/scripts/hot-reload.sh"])
-
-    reply =
-      {:ok,
-       %{
-         "t" => "tool_res",
-         "ok" => true,
-         "details" => %{"exit" => 0, "output" => "line\n", "timed_out" => false, "error" => nil}
-       }}
-
     test = ctx.test_pid
-    exec = HubRelease.exec_for(d, %{}, ctx.base, tool_req: core(test, reply))
+    exec = HubRelease.exec_for(d, %{}, ctx.base, tool_req: core(test, done(%{"output" => "line\n"})))
 
     exec.(["bash", "/r/scripts/hot-reload.sh"], opts(%{on_output: fn out -> send(test, {:logged, out}) end}))
     assert_received {:logged, "line\n"}

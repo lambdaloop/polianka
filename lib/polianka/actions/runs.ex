@@ -212,7 +212,8 @@ defmodule Polianka.Actions.Runs do
         env: d.env.() ++ [{"POLIANKA_ACTION_RESULT", result_path(log)}],
         exec: d.exec,
         sleep: d.sleep,
-        now: d.now_ms
+        now: d.now_ms,
+        hub_req: Map.get(d, :hub_req)
       }
     ])
   end
@@ -380,6 +381,41 @@ defmodule Polianka.Actions.Runs do
     else
       st = abort_run(st, r, "#{r["summary"]} ✗ aborted (the restart it started never reported back; state unknown)")
       drain(%{st | live: Map.delete(st.live, r["name"])} |> save(), r["name"])
+    end
+  end
+
+  # A forwarded hub release run (this node is a topic sandbox and restarted under it): its verdict is on core. It is
+  # asked for until the deadline, then the run is reported as aborted (state unknown).
+  def poll_forwarded(st, id, deadline) do
+    r = run_by_id(st, id)
+
+    if r == nil or r["state"] != "running" do
+      st
+    else
+      case Polianka.Actions.HubRelease.status(Polianka.Actions.HubRelease.request_id(id), st.deps[:hub_req]) do
+        {:done, d} ->
+          append_out(r)
+
+          decl =
+            read(st).actions[r["name"]] || %{name: r["name"], health: nil, restart_root: false, restart_hosts: "none"}
+
+          finish(st, id, %{decl | restart_root: false}, Polianka.Actions.HubRelease.verdict(d))
+
+        :pending ->
+          if System.monotonic_time(:millisecond) < deadline do
+            Process.send_after(self(), {:poll_forwarded, id, deadline}, st.handoff_poll_ms)
+            st
+          else
+            st =
+              abort_run(
+                st,
+                r,
+                "#{r["summary"]} ✗ aborted (core did not report back before the deadline; state unknown)"
+              )
+
+            drain(%{st | live: Map.delete(st.live, r["name"])} |> save(), r["name"])
+          end
+      end
     end
   end
 

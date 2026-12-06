@@ -45,12 +45,27 @@ if [[ "${1:-}" == "--check" ]]; then
 fi
 
 case "${1:-}" in -*) echo "usage: restart.sh [--check | commit]" >&2; exit 2 ;; esac
+
+# Core runs this for a topic's restart-polianka-elixir (Polianka.EdgeLink.HubRun) with POLIANKA_ACTION_RESULT, the
+# verdict file core and the topic read. The restart stops the unit that started this script, so the verdict is written
+# when the script exits, not after the restart. PE_NOTE adds what a rollback did. Every exit writes it, refusals too.
+pe_t0=$(date +%s%3N)
+PE_NOTE=""
+pe_result() {
+  [ -n "${POLIANKA_ACTION_RESULT:-}" ] || return 0
+  local rc=$1 ok=false
+  [ "$rc" = 0 ] && ok=true
+  printf '{"state":"done","ok":%s,"ms":%s,"line":"restart-polianka-elixir exit %s%s"}\n' \
+    "$ok" "$(( $(date +%s%3N) - pe_t0 ))" "$rc" "${PE_NOTE:+ ($PE_NOTE)}" > "$POLIANKA_ACTION_RESULT.tmp" \
+    && mv -f "$POLIANKA_ACTION_RESULT.tmp" "$POLIANKA_ACTION_RESULT"
+}
+trap 'pe_result $? || true' EXIT
 . "$ROOT/scripts/build-env.sh"
 pe_lock || exit 1
 pe_refuse_if_dirty || exit 5
 sha=$(pe_resolve_commit "${1:-}") || exit 5
 pe_detach_at "$sha" || exit 5
-trap 'pe_reattach_main "$sha"' EXIT
+trap 'rc=$?; pe_result "$rc" || true; pe_reattach_main "$sha"; exit "$rc"' EXIT
 if [ "$(cat "$(readlink -f "$ROOT/var/releases/current" 2>/dev/null)/.commit" 2>/dev/null || true)" != "$sha" ]; then
   echo "building $sha: var/releases/current is another commit" >&2
   "$ROOT/scripts/deploy.sh" "$sha" >&2 || exit 4
@@ -70,6 +85,13 @@ if [ -n "$prev" ] && [ "$prev" != "$cur" ] && [ -x "$prev/bin/polianka" ]; then
   ln -sfn "$prev" "$rels/current.new" && mv -T "$rels/current.new" "$rels/current"
   ln -sfn "$cur" "$rels/current.failed"
   systemctl --user restart "$unit"
-  health && echo "rolled back to $prev (the failed release is var/releases/current.failed)" >&2
+  if health; then
+    PE_NOTE="rolled back to $prev"
+    echo "rolled back to $prev (the failed release is var/releases/current.failed)" >&2
+  else
+    PE_NOTE="rolled back to $prev, which is not healthy either"
+  fi
+else
+  PE_NOTE="not healthy, and no previous release to roll back to"
 fi
 exit 1

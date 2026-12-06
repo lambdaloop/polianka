@@ -187,8 +187,9 @@ defmodule Polianka.EdgeLink.Core do
     :ok
   end
 
-  # a topic's declared hub release action (hot-reload, restart, deploy) runs here, with core's node name and cookie
-  def tool_req(edge, %{"tool" => "_hub_run"} = frame, reply_to, opts) do
+  # a topic's declared hub release action (hot-reload, restart, deploy) runs here, with core's node name and cookie;
+  # its verdict is asked for the same way (_hub_run_status: a topic that lost the reply, or restarted)
+  def tool_req(edge, %{"tool" => t} = frame, reply_to, opts) when t in ["_hub_run", "_hub_run_status"] do
     Polianka.Bg.start("core _hub_run", fn -> Polianka.EdgeLink.HubRun.push(reply_to, edge, frame, opts) end)
     :ok
   end

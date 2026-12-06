@@ -1,6 +1,7 @@
 defmodule Polianka.ActionsRestartHoldTest do
   @moduledoc "B63/B68 (TS c493d33, ca5321c): restart_root once per deploy; runs held across the root's relaunch."
-  use ExUnit.Case, async: true
+  # not async: one test sets POLIANKA_ROLE=topic, which must not leak into concurrent tests
+  use ExUnit.Case, async: false
   alias Polianka.Actions.Server
 
   @moduletag :tmp_dir
@@ -13,6 +14,7 @@ defmodule Polianka.ActionsRestartHoldTest do
   defp start(dir, opts \\ []) do
     me = self()
     {exec, opts} = Keyword.pop(opts, :deps_extra)
+    {hub_req, opts} = Keyword.pop(opts, :hub_req)
 
     deps = %{
       emit: fn t, n, p, tk -> send(me, {:ev, t, n, p, tk}) end,
@@ -28,6 +30,7 @@ defmodule Polianka.ActionsRestartHoldTest do
     }
 
     deps = if exec, do: Map.put(deps, :exec, exec), else: deps
+    deps = if hub_req, do: Map.put(deps, :hub_req, hub_req), else: deps
 
     {:ok, pid} =
       Server.start_link(
@@ -168,6 +171,74 @@ defmodule Polianka.ActionsRestartHoldTest do
     wait_note("s1", ~r/reload/)
     refute_receive {:restart_root, _, _}, 300
     assert [%{"state" => "done"}] = Server.snapshot(s2).runs
+  end
+
+  defp eventually(fun, n \\ 100) do
+    cond do
+      fun.() ->
+        :ok
+
+      n == 0 ->
+        flunk("condition not met in time")
+
+      true ->
+        Process.sleep(50)
+        eventually(fun, n - 1)
+    end
+  end
+
+  test "a forwarded hub release run is settled from core's verdict after the topic restarts under it", %{tmp_dir: dir} do
+    prev = System.get_env("POLIANKA_ROLE")
+    System.put_env("POLIANKA_ROLE", "topic")
+
+    on_exit(fn ->
+      if prev, do: System.put_env("POLIANKA_ROLE", prev), else: System.delete_env("POLIANKA_ROLE")
+    end)
+
+    me = self()
+    hub(dir, %{"hot-reload-polianka-elixir" => %{"run" => "sleep 30", "approve" => "auto"}})
+
+    # core never answers this forwarded run: the topic node is going down under it
+    lost = fn frame, _timeout ->
+      send(me, {:core_req, frame})
+      Process.sleep(:infinity)
+    end
+
+    s = start(dir, hub_req: lost)
+    {:ok, %{details: %{"run" => _}}} = Server.request(s, "s1", %{"name" => "hot-reload-polianka-elixir"})
+    assert_receive {:core_req, %{"tool" => "_hub_run", "req_id" => "hub-run-" <> _}}, 5_000
+    Process.sleep(300)
+    Process.unlink(s)
+    Process.exit(s, :kill)
+    flush_restarts()
+
+    # the restarted topic asks core for the verdict by request id and settles the run from it
+    verdict = fn frame, _timeout ->
+      send(me, {:core_req, frame})
+
+      {:ok,
+       %{
+         "t" => "tool_res",
+         "ok" => true,
+         "details" => %{
+           "state" => "done",
+           "ok" => false,
+           "exit" => 3,
+           "output" => "",
+           "timed_out" => false,
+           "error" => nil,
+           "line" => "hot-reload-polianka-elixir exit 3 (rolled back to /r/prev)",
+           "ms" => 5
+         }
+       }}
+    end
+
+    s2 = start(dir, hub_req: verdict, handoff_poll_ms: 100)
+    eventually(fn -> match?([%{"state" => "done"}], Server.snapshot(s2).runs) end)
+
+    assert_received {:core_req, %{"tool" => "_hub_run_status", "args" => %{"req_id" => "hub-run-" <> _}}}
+    assert [%{"state" => "done", "outcome" => "failed"}] = Server.snapshot(s2).runs
+    refute_received {:restart_root, _, _}
   end
 
   defp flush_restarts do
