@@ -50,7 +50,7 @@ defmodule Polianka.EventStore.LockHolders do
     text
     |> String.split("\n", trim: true)
     |> Enum.flat_map(&parse_line/1)
-    |> Enum.filter(fn {_type, _pid, d, i} -> i == ino and same_dev?(d, dev) end)
+    |> Enum.filter(fn {_type, _pid, d, i} -> same_ino?(i, ino) and same_dev?(d, dev) end)
     |> Enum.reject(fn {_type, pid, _, _} -> pid == me or pid in ["-1", "0"] end)
     |> Enum.uniq_by(fn {_type, pid, _, _} -> pid end)
   end
@@ -124,6 +124,10 @@ defmodule Polianka.EventStore.LockHolders do
     minor = (dev &&& 0xFF) ||| (dev >>> 12 &&& bnot(0xFF))
     major == ma and minor == mi
   end
+
+  # File.Stat's inode is the low 32 bits of the file id; on NFS the file id is 64 bits and /proc/locks prints all of
+  # them. Both sides are compared on their low 32 bits, so a lock on the file is found on either filesystem.
+  defp same_ino?(lock_ino, ino), do: (lock_ino &&& 0xFFFFFFFF) == (ino &&& 0xFFFFFFFF)
 
   defp info(pid, type, proc) do
     {ppid, start} = stat(proc, pid)

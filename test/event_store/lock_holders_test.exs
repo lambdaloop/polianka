@@ -22,9 +22,11 @@ defmodule Polianka.EventStore.LockHoldersTest do
     proc
   end
 
-  defp lock_line(n, pid, path) do
+  # wide: the 64-bit file id NFS prints in /proc/locks (File.Stat only has its low 32 bits)
+  defp lock_line(n, pid, path, wide \\ false) do
     %File.Stat{inode: ino, major_device: dev} = File.stat!(path)
     import Bitwise
+    ino = if wide, do: 1 <<< 40 ||| ino, else: ino
     ma = (dev >>> 8 &&& 0xFFF) ||| (dev >>> 32 &&& bnot(0xFFF))
     mi = (dev &&& 0xFF) ||| (dev >>> 12 &&& bnot(0xFF))
     hex = &(&1 |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(2, "0"))
@@ -91,6 +93,20 @@ defmodule Polianka.EventStore.LockHoldersTest do
     assert LockHolders.stop(h, proc: proc, self: 6) == {:error, :not_a_stray}
     stray = %{h | cmd: "sqlite3 x.db", uid: 2000}
     assert LockHolders.stop(stray, proc: proc, self: 6) == {:error, :other_user}
+  end
+
+  test "a lock printed with a 64-bit file id is found on the file, and another file's is not", %{tmp_dir: dir} do
+    db = Path.join(dir, "topic.db")
+    other = Path.join(dir, "other.db")
+    File.write!(db, "x")
+    File.write!(other, "x")
+    proc = fake_proc(dir, [{2_983_098, 1, ["python3", "/home/u/kernel.py"], "0"}])
+
+    wide = lock_line(1, 2_983_098, db, true)
+    assert [h] = LockHolders.holders(db, locks: wide, proc: proc, self: 77)
+    assert h.pid == 2_983_098
+    assert LockHolders.holders(db, locks: lock_line(1, 2_983_098, db), proc: proc, self: 77) == [h]
+    assert LockHolders.holders(db, locks: lock_line(1, 16, other, true), proc: proc, self: 77) == []
   end
 
   @holder """
