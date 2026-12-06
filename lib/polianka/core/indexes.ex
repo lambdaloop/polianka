@@ -9,8 +9,8 @@ defmodule Polianka.Core.Indexes do
   Topic servers call `note/2` for every event they fold, so the indexes follow each topic as it
   boots or replays. On start this process also rebuilds both tables from the store (the events that
   create those ids, read through the `events_type` index) so topics that are not loaded are indexed
-  too; `ready?/0` turns true when that is done. The tables are owned by this process; a crash empties
-  them and the rebuild and the folding topic servers refill them.
+  too; `ready?/0` turns true once a rebuild has read the store to its end. The tables are owned by
+  this process; a crash empties them and the rebuild and the folding topic servers refill them.
   """
   use GenServer
 
@@ -28,6 +28,7 @@ defmodule Polianka.Core.Indexes do
   @types ~w(session.spawned result.created ledger.appended ask.created watch.registered intent.recorded)
   @page 500
   @retries [500, 1_000, 2_000, 4_000]
+  @retry_ms 5_000
 
   @sessions :polianka_session_index
   @ids :polianka_id_index
@@ -59,16 +60,26 @@ defmodule Polianka.Core.Indexes do
 
   @impl true
   def handle_continue(:rebuild, %{rebuild: false} = st), do: ready(st)
+  def handle_continue(:rebuild, st), do: start_rebuild(st)
 
-  def handle_continue(:rebuild, st) do
+  @impl true
+  def handle_info({:rebuilt, n}, st) when is_integer(n), do: ready(st)
+
+  # A rebuild the store cut short (`:error`) leaves the id index partial. It stays not ready, so a lookup of an id it
+  # missed scans the topics (Reports.candidate_topics) instead of answering not_found, and the rebuild runs again.
+  def handle_info({:rebuilt, :error}, st) do
+    Process.send_after(self(), :retry_rebuild, @retry_ms)
+    {:noreply, st}
+  end
+
+  def handle_info(:retry_rebuild, st), do: start_rebuild(st)
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp start_rebuild(st) do
     me = self()
     {:ok, _} = Task.start_link(fn -> send(me, {:rebuilt, rebuild(st.store)}) end)
     {:noreply, st}
   end
-
-  @impl true
-  def handle_info({:rebuilt, _}, st), do: ready(st)
-  def handle_info(_, st), do: {:noreply, st}
 
   defp ready(st) do
     :ets.insert(@sessions, {:ready, true})
