@@ -4,6 +4,8 @@
 # runs). Session hosts are restarted afterwards by the action (restart_hosts: "jcode") and launch the new binary.
 #   deploy-jcode.sh <repo> <sha>      the checkout must contain <sha> (land it first)
 #   deploy-jcode.sh <repo> --current  print the installed current version
+# After the repoint the new build must answer `--version`. If it does not, current goes back to the previous build (checked the
+# same way), the verdict goes to $POLIANKA_ACTION_RESULT when that is set, and the script exits 1.
 set -euo pipefail
 REPO="$(cd "${1:?repo}" && pwd)"; cd "$REPO"
 B="${JCODE_BUILDS_DIR:-$HOME/.jcode/builds}"
@@ -96,6 +98,32 @@ elif [ -f "$SUP_SRC/mix.exs" ] && [ ! -x "$B/versions/$H/jcode-supervisor/bin/jc
     echo "note: mix not found, jcode-supervisor not built (jcode runs unsupervised)" >&2
   fi
 fi
+PREV_LINK="$(readlink "$B/current/jcode" 2>/dev/null || true)"
+PREV_H=""
+[ -n "$PREV_LINK" ] && PREV_H="$(basename "$(dirname "$PREV_LINK")")"
+[ "$PREV_H" = "$H" ] && PREV_H=""
 mkdir -p "$B/current"; ln -s "$B/versions/$H/jcode" "$B/current/jcode.new.$$" && mv -T "$B/current/jcode.new.$$" "$B/current/jcode"
 printf '%s\n' "$H" > "$B/current-version"
-echo "jcode current → $H (contains $SHA)"
+# Health: the binary that `jcode` on PATH runs must answer --version. On failure current goes back to the previous build (atomic, like
+# the repoint), current-version follows, and the verdict says what happened. Without a previous build there is nothing to go back to.
+jcode_healthy() { timeout 60 "$B/current/jcode" --version >/dev/null 2>&1; }
+deploy_verdict() { # <ok true|false> <line>: the run's record for core, when POLIANKA_ACTION_RESULT is set
+  [ -n "${POLIANKA_ACTION_RESULT:-}" ] || return 0
+  printf '{"state":"done","ok":%s,"line":"%s"}\n' "$1" "$2" > "$POLIANKA_ACTION_RESULT.tmp.$$" && mv -f "$POLIANKA_ACTION_RESULT.tmp.$$" "$POLIANKA_ACTION_RESULT"
+}
+if jcode_healthy; then
+  deploy_verdict true "deploy $H is current (contains $SHA)"
+  echo "jcode current → $H (contains $SHA)"
+  exit 0
+fi
+echo "jcode $H failed its health check" >&2
+if [ -z "$PREV_H" ] || [ ! -x "$B/versions/$PREV_H/jcode" ]; then
+  deploy_verdict false "deploy $SHA failed its health check; no previous build to roll back to"
+  exit 1
+fi
+ln -s "$B/versions/$PREV_H/jcode" "$B/current/jcode.prev.$$" && mv -T "$B/current/jcode.prev.$$" "$B/current/jcode"
+printf '%s\n' "$PREV_H" > "$B/current-version"
+if jcode_healthy; then NOTE="rolled back to $PREV_H"; else NOTE="rolled back to $PREV_H, which is not healthy either"; fi
+echo "jcode $H rolled back: $NOTE" >&2
+deploy_verdict false "deploy $SHA failed its health check: $NOTE"
+exit 1
