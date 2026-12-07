@@ -58,6 +58,9 @@ defmodule Polianka.Records.SettingsEdgeTest do
     {h, base}
   end
 
+  # the session's connect check is done (no connect model hold): a held prompt then waits on the pick gate only
+  defp connected!(id), do: wait_until(fn -> Map.get(elem(:sys.get_state(Server.via(id)), 1), :model_hold) == nil end)
+
   defp sends(h), do: for(%{"req" => "send_message"} = f <- FakeHarness.frames(h), do: f)
 
   describe "picks in new mode go through the record, every pick path" do
@@ -149,6 +152,85 @@ defmodule Polianka.Records.SettingsEdgeTest do
       # lane I's monitors: no record check and no NoWrongModelTurn breach
       Monitors.assert_zero(store)
       assert Log.counts(86_400_000)["NoWrongModelTurn"] == nil
+      File.rm_rf(base)
+    end
+
+    test "a pick the harness keeps refusing: the held prompt fails as not sent after pick_hold_ms, with the reason",
+         %{rt: rt} do
+      prev = Application.fetch_env(:polianka, :pick_hold_ms)
+      # the session server runs under the app supervisor: a process-local Config.put_test would not reach it
+      Application.put_env(:polianka, :pick_hold_ms, 400)
+
+      on_exit(fn ->
+        case prev do
+          {:ok, v} -> Application.put_env(:polianka, :pick_hold_ms, v)
+          :error -> Application.delete_env(:polianka, :pick_hold_ms)
+        end
+      end)
+
+      {h, base} = session_server("s1")
+      connected!("s1")
+      Harness.put(refuse: true)
+      %{"record_version" => _} = pick(rt, "claude-opus-4-7")
+      :ok = Server.send_message("s1", "held on a refused pick")
+      Process.sleep(150)
+      assert Server.info("s1").follow_ups == 1
+
+      # the hold ran out: the prompt is dropped, never sent on the old model, and the row says why
+      assert wait_until(fn -> Server.info("s1").follow_ups == 0 end)
+      assert sends(h) == []
+      {_st, d} = :sys.get_state(Server.via("s1"))
+      assert {_, "not sent: model or effort pick not confirmed in 400 ms"} = d.last_status
+      # the gate stays (the reconciler still retries the pick): delivery opens when the harness takes it
+      assert Settings.gated?("s1")
+      Harness.put(refuse: false)
+      assert wait_until(fn -> not Settings.gated?("s1") end)
+      :ok = Server.send_message("s1", "after the pick took")
+      assert wait_until(fn -> sends(h) != [] end)
+      assert [%{"content" => "after the pick took"}] = sends(h)
+      File.rm_rf(base)
+    end
+
+    test "two refused picks: each held prompt still fails pick_hold_ms after it was held, a newer pick does not reset it",
+         %{rt: rt} do
+      prev = Application.fetch_env(:polianka, :pick_hold_ms)
+      Application.put_env(:polianka, :pick_hold_ms, 400)
+
+      on_exit(fn ->
+        case prev do
+          {:ok, v} -> Application.put_env(:polianka, :pick_hold_ms, v)
+          :error -> Application.delete_env(:polianka, :pick_hold_ms)
+        end
+      end)
+
+      {h, base} = session_server("s1")
+      connected!("s1")
+      Harness.put(refuse: true)
+      %{"record_version" => _} = pick(rt, "claude-opus-4-7")
+      t0 = System.monotonic_time(:millisecond)
+      :ok = Server.send_message("s1", "held on the first pick")
+      Process.sleep(200)
+
+      # a re-pick before the first prompt's deadline (an effort pick), refused as well, and a second prompt held behind it
+      c = %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "set_thinking_level", "level" => "medium"}}
+      assert %{"record_version" => _} = Runtime.handle(rt, c)
+      :ok = Server.send_message("s1", "held on the second pick")
+      assert wait_until(fn -> Server.info("s1").follow_ups == 2 end)
+
+      # the first prompt goes at its own deadline, the second one stays until its own
+      assert wait_until(fn -> Server.info("s1").follow_ups == 1 end)
+      first = System.monotonic_time(:millisecond) - t0
+      assert first >= 400 and first < 600
+      assert wait_until(fn -> Server.info("s1").follow_ups == 0 end)
+      second = System.monotonic_time(:millisecond) - t0
+      assert second >= 600
+      assert sends(h) == []
+      {_st, d} = :sys.get_state(Server.via("s1"))
+      assert {_, "not sent: model or effort pick not confirmed in 400 ms"} = d.last_status
+      assert d.pick_held == %{}
+      # the harness takes the picks: the gate lifts and nothing pending is left for the next test
+      Harness.put(refuse: false)
+      assert wait_until(fn -> not Settings.gated?("s1") end)
       File.rm_rf(base)
     end
 

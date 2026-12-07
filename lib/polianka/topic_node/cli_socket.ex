@@ -189,7 +189,8 @@ defmodule Polianka.TopicNode.CliSocket do
        else: Map.put(Runtime.handle(ctx.runtime, cmd), "ok", true)
   end
 
-  defp verb(%{"verb" => "topic_op", "args" => args}, _srv, ctx, _snap) when is_list(args), do: topic_op(args, ctx)
+  defp verb(%{"verb" => "topic_op", "args" => args} = req, _srv, ctx, _snap) when is_list(args),
+    do: topic_op(args, Map.take(req, ["actor", "by"]), ctx)
 
   defp verb(%{"verb" => "hot_load", "script" => s, "new_ebin" => e, "mods" => m} = req, _srv, ctx, _snap)
        when is_binary(s) and is_binary(e) and is_list(m),
@@ -277,8 +278,9 @@ defmodule Polianka.TopicNode.CliSocket do
   end
 
   # `polianka topic rename|undo rename|preview rename-undo` of this node's own topic (bin/polianka-node rename),
-  # run here because the topic's events live in this node's topic.db
-  defp topic_op(args, ctx) do
+  # run here because the topic's events live in this node's topic.db. The request's `"actor"`/`"by"` say whose rename it
+  # is (a manager's, else Lili's) for its `topic_meta` record.
+  defp topic_op(args, actor, ctx) do
     ok? =
       case args do
         ["rename", tid, _name] -> tid == ctx.id
@@ -288,7 +290,7 @@ defmodule Polianka.TopicNode.CliSocket do
       end
 
     if ok? do
-      case Polianka.CLI.TopicOps.run(args) do
+      case Polianka.CLI.TopicOps.run(args, nil, actor) do
         {:print, text} -> %{"ok" => true, "print" => text}
         {:error, msg} -> %{"ok" => false, "error" => msg}
       end

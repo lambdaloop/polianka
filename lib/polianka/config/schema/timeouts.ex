@@ -47,6 +47,8 @@ defmodule Polianka.Config.Schema.Timeouts do
     {:ping_every_s, :seconds, 60, :timeouts, [:global, :user], "seconds between presence pings of an open page"},
     {:model_hold_ms, :ms, 15_000, :timeouts, [:global, :user],
      "how long a session's prompts wait after a connect for jcode to run the row's model and effort"},
+    {:pick_hold_ms, :ms, 120_000, :timeouts, [:global, :user],
+     "how long a prompt waits for an unconfirmed model or effort pick (records mode new) before it fails as not sent"},
     {:report_refresh_ms, :ms, 500, :timeouts, [:global, :user], "how often an open report page refreshes"},
     {:report_seen_ms, :ms, 3000, :timeouts, [:global, :user],
      "how long a report page stays open before it counts as seen"},

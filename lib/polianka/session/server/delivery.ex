@@ -157,6 +157,7 @@ defmodule Polianka.Session.Server.Delivery do
     if steer_hold?(d) or model_hold?(d) do
       # E2: follow-ups wait while jcode has not settled the steers (release_hold_if_settled/2 sends them), and after a
       # connect until the edge has set the row's model and effort (release_model_hold/3)
+      d = Polianka.Records.PickHold.arm(d)
       {:next_state, :idle, queue_update(d)}
     else
       start_follow_up(d)

@@ -466,8 +466,11 @@ defmodule Polianka.Records.Settings do
   runner already answered is lifted at once.
   """
   def gate(sid, version, kind \\ @session_kind) when is_integer(version) do
-    v = max(version, gate_version(sid) || 0)
+    old = gate_version(sid)
+    v = max(version, old || 0)
     :ets.insert(table(), {{:gate, sid}, v})
+    # the hold clock (`gate_age/1`) starts with the first gate and again with each newer pick
+    if old == nil or v > old, do: :ets.insert(table(), {{:gate_at, sid}, now()})
 
     case Store.get(store(), kind, sid, "seen") do
       %{state: "ok", seen_version: s} when is_integer(s) and s >= v -> ungate(sid, s)
@@ -501,6 +504,7 @@ defmodule Polianka.Records.Settings do
     case gate_version(sid) do
       v when is_integer(v) and (seen_version == :all or v <= seen_version) ->
         :ets.delete_object(table(), {{:gate, sid}, v})
+        :ets.delete(table(), {:gate_at, sid})
         if pid = GenServer.whereis(Polianka.Session.Server.via(sid)), do: send(pid, :records_gate_done)
         :ok
 
@@ -509,6 +513,18 @@ defmodule Polianka.Records.Settings do
     end
   rescue
     _ -> :ok
+  end
+
+  @doc "Milliseconds since delivery of `sid` was gated on its newest pick, or nil when it is not gated."
+  def gate_age(sid) do
+    with v when is_integer(v) <- gate_version(sid),
+         [{_, at}] <- :ets.lookup(@table, {:gate_at, sid}) do
+      now() - at
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
   end
 
   defp gate_version(sid) do

@@ -5,6 +5,7 @@ defmodule PoliankaWeb.Actions.Admin do
   alias Polianka.EventStore.Reader
   alias Polianka.Topic
   alias Polianka.Topic.{Merge, Move, Ops}
+  alias Polianka.TopicLink.MetaRec
   alias PoliankaWeb.Actions.Access
   alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Actions.Grants
@@ -286,6 +287,8 @@ defmodule PoliankaWeb.Actions.Admin do
   @doc """
   Rename a topic (hub-side like TS rename.py: a `topic.renamed` event, never sent to the root). Names are slugs
   (`[a-z0-9-]`, max 40); `{:error, :empty_name}` / `{:error, {:name_taken, tid}}`. Returns `{:ok, %{"name", "title", "from"}}`.
+  With the `topic_meta` switch `new` the rename is a `topic_meta` wanted version instead and the reply has
+  `"pending" => true` and its `"version"` (opts `:records_store`, `:writer`; `direct: true` is the hub's apply).
   """
   @spec rename_topic(String.t(), String.t(), keyword) :: {:ok, map} | {:error, term}
   def rename_topic(tid, new_name, opts \\ []) do
@@ -309,7 +312,11 @@ defmodule PoliankaWeb.Actions.Admin do
           {:error, {:name_taken, taken}}
 
         true ->
-          append_rename(tid, row, name, raw != name, opts)
+          # lane H: with topic_meta new the hub applies it from a wanted version (`MetaRec.route/2`)
+          case MetaRec.route(tid, opts) do
+            {:record, store} -> MetaRec.want_reply(store, tid, row, name, opts)
+            :direct -> append_rename(tid, row, name, raw != name, opts)
+          end
       end
     end
   end
