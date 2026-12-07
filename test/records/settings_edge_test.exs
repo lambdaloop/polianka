@@ -63,6 +63,32 @@ defmodule Polianka.Records.SettingsEdgeTest do
 
   defp sends(h), do: for(%{"req" => "send_message"} = f <- FakeHarness.frames(h), do: f)
 
+  defp topic_watches(topic, on?),
+    do: %{"op" => "topic_watches", "args" => %{"topic" => topic, "paused" => on?, "why" => "topic_archived"}}
+
+  # stands in for the topic's watch hub: forwards its casts to the test as {hub, msg}
+  defp fake_watch_hub(topic) do
+    me = self()
+
+    pid =
+      spawn_link(fn ->
+        Process.register(self(), Polianka.Edge.Runtime.Hosts.watches_name(topic))
+        send(me, :registered)
+        fwd = fn f ->
+          receive do
+            {:"$gen_cast", m} ->
+              send(me, {self(), m})
+              f.(f)
+          end
+        end
+
+        fwd.(fwd)
+      end)
+
+    assert_receive :registered
+    pid
+  end
+
   describe "picks in new mode go through the record, every pick path" do
     setup %{store: store} do
       mode!(store, "new")
@@ -395,6 +421,35 @@ defmodule Polianka.Records.SettingsEdgeTest do
 
       {:ok, ts} = Settings.in_edge("t1", fn st -> {st.topic_settings["t1"], st} end)
       assert ts["watches_paused"] == true and ts["auto_relaunch"] == false
+    end
+
+    # shared-edits J: with watch and topic_settings new, archive records watches_paused and the runner pauses the hub
+    test "new mode: topic_watches writes watches_paused, the runner pauses and resumes the watch hub",
+         %{rt: rt, store: store} do
+      mode!(store, "new", "topic_settings")
+      mode!(store, "new", "watch")
+      runner(store)
+      hub = fake_watch_hub("t1")
+
+      reply = Runtime.handle(rt, topic_watches("t1", true))
+      assert %{"paused" => true, "recorded" => true} = reply
+      assert %{data: %{"watches_paused" => true}} = Store.get(store, "topic_settings", "t1", "wanted")
+      assert_receive {^hub, {:topic_pause, true, "topic_archived"}}, 5_000
+
+      assert %{"paused" => false, "recorded" => true} = Runtime.handle(rt, topic_watches("t1", false))
+      assert_receive {^hub, {:topic_pause, false, "topic_archived"}}, 5_000
+      refute_receive {^hub, _}, 300
+    end
+
+    test "watch old: topic_watches pauses the hub directly and writes no record", %{rt: rt, store: store} do
+      mode!(store, "new", "topic_settings")
+      runner(store)
+      hub = fake_watch_hub("t1")
+
+      reply = Runtime.handle(rt, topic_watches("t1", true))
+      assert reply["paused"] == true and reply["recorded"] == nil
+      assert_receive {^hub, {:topic_pause, true, "topic_archived"}}, 5_000
+      assert Store.get(store, "topic_settings", "t1", "wanted") == nil
     end
   end
 

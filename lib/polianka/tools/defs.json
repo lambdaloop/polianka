@@ -1570,7 +1570,7 @@
   {
    "name": "hub_watch",
    "label": "Watch",
-   "description": "Watch long-running external work instead of polling: runs the read-only `check` every `every`, detects done/fail (regex, exit code, json), progress (regex → % + ETA), stalls and idleness, and wakes you with a short digest + your `wake` note. Register it in the turn you start the work, then end the turn. Typed kinds need no shell: kind job (LSF job ids), timer (at/in) or file (path, e.g. an exit-code file). Returns the first check result; a broken check or a rule that fires at once is flagged.",
+   "description": "Templates: lsf_job, training_run, outputs, download_copy, local_run, service_up, wait_session, timer (kind: <template>). Hand-written check only if none fits. Watch long-running external work instead of polling: runs the read-only `check` every `every`, detects done/fail (regex, exit code, json), progress (regex → % + ETA), stalls and idleness, and wakes you with a short digest + your `wake` note. Register it in the turn you start the work, then end the turn. Typed kinds need no shell: kind job (LSF job ids), timer (at/in) or file (path, e.g. an exit-code file). Returns the first check result; a broken check or a rule that fires at once is flagged.",
    "parameters": {
     "type": "object",
     "properties": {

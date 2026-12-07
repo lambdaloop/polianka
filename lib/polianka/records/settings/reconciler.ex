@@ -26,6 +26,7 @@ defmodule Polianka.Records.Settings.Reconciler do
   """
 
   use Polianka.Records.Reconciler
+  require Logger
 
   alias Polianka.Edge.Runtime.{Mirror, Models, Ops, SettingsCache}
   alias Polianka.Records.{Reconciler, Settings, Store}
@@ -244,6 +245,7 @@ defmodule Polianka.Records.Settings.Reconciler do
           st
         else
           all = Map.put(all, t, Map.merge(cur, diff))
+          pause_hub(t, diff)
           st |> Map.put(:topic_settings, all) |> SettingsCache.put(t, all, diff)
         end
 
@@ -251,6 +253,15 @@ defmodule Polianka.Records.Settings.Reconciler do
       {Map.put(Map.get(st.topic_settings, t, %{}), "autonomy", auto), st}
     end)
   end
+
+  # lane J: a changed watches_paused pauses or resumes the topic's watch hub (an archive pause, the old path's
+  # topic_watches reason). A cast only; a topic with no hub running has no armed watch to pause.
+  defp pause_hub(t, %{"watches_paused" => on?}) when is_boolean(on?) do
+    if hub = Polianka.Edge.Runtime.Hosts.watches(t), do: Polianka.Watches.topic_pause(hub, on?, "topic_archived")
+    Logger.info("records settings: topic #{t} watches_paused=#{on?} applied to the watch hub")
+  end
+
+  defp pause_hub(_t, _diff), do: :ok
 
   # ---- rollback: the old path takes over ----------------------------------------------------------------------
 

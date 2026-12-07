@@ -21,6 +21,8 @@ defmodule Polianka.Watches.Records do
   run; the records store must be reachable from there (see lanes/J.md, cross-BEAM gap).
   """
 
+  require Logger
+
   alias Polianka.Records.{Shadow, Store, Switch}
   alias Polianka.Watches.{Core, Scan, Verdict}
 
@@ -88,7 +90,7 @@ defmodule Polianka.Watches.Records do
     case mode(cfg) do
       {"old", _, _} -> old_fun.()
       {"shadow", store, topic} -> shadow_register(store, topic, spec, caller, {old_fun.(), cfg})
-      {"new", store, topic} -> new_register(store, topic, spec, caller, cfg)
+      {"new", store, topic} -> new_register(store, topic, spec, caller, cfg, old_fun)
     end
   end
 
@@ -125,18 +127,33 @@ defmodule Polianka.Watches.Records do
   defp outcome({:ok, _, _}), do: %{"armed" => true}
   defp outcome(_), do: %{"armed" => false}
 
-  defp new_register(store, topic, spec, caller, cfg) do
+  # a record that cannot be written (store down, busy, disk) arms the old way: the hub adopts it as a backfill
+  # record once the store takes writes again, so the watch is never lost to a store error. A timed-out write that
+  # did land arms twice (the record's id and the hub's): two wakes, never zero
+  defp new_register(store, topic, spec, caller, cfg, old_fun) do
     s = Core.normalize(Map.put(Core.stringify(spec), "owner", caller.owner), min_every: Map.get(cfg, :min_every, 15))
     id = "w_" <> Polianka.Tools.Id.ulid(now_ms(cfg))
 
     fields = want_fields(topic, Core.stringify(spec), caller, deadline(s, now_ms(cfg)))
 
-    case Store.want(store, writer(caller), @kind, id, fields) do
-      {:ok, _} -> await_armed(store, id, s, Map.get(cfg, :records_wait_ms, @wait_ms))
-      {:error, e} -> {:error, "watch record not written: #{inspect(e)}"}
+    case safe_want(store, writer(caller), id, fields) do
+      {:ok, _} ->
+        await_armed(store, id, s, Map.get(cfg, :records_wait_ms, @wait_ms))
+
+      {:error, e} ->
+        Logger.warning("watches #{topic}: watch record not written (#{inspect(e, limit: 5)}), armed by the hub path")
+        old_fun.()
     end
   rescue
     e in ArgumentError -> {:error, e.message}
+  end
+
+  defp safe_want(store, writer, id, fields) do
+    Store.want(store, writer, @kind, id, fields)
+  rescue
+    e -> {:error, Exception.message(e)}
+  catch
+    :exit, reason -> {:error, {:exit, reason}}
   end
 
   defp await_armed(store, id, s, wait_ms) do

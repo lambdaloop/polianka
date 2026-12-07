@@ -70,7 +70,7 @@ defmodule Polianka.Edge.Runtime.Hosts do
            [
              [
                name: watches_name(topic),
-               cfg: Map.merge(HostDeps.watches(opts[:watch_cfg]), %{topic: topic, dir: Path.join(dir, "watches")})
+               cfg: Map.merge(HostDeps.watches(opts[:watch_cfg], topic), %{topic: topic, dir: Path.join(dir, "watches")})
              ]
            ]}
       }
