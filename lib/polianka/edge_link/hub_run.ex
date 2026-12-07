@@ -321,17 +321,7 @@ defmodule Polianka.EdgeLink.HubRun do
     file = path(opts, id)
     t0 = System.os_time(:millisecond)
 
-    running =
-      write(file, %{
-        "state" => "running",
-        "action" => name,
-        "req_id" => id,
-        "started_ms" => t0,
-        # who owns the run: a core that restarts finds out whether it is still there (`live_or_gone/3`)
-        "core_pid" => System.pid(),
-        "boot_id" => Liveness.boot_id(),
-        "unit" => unit(id)
-      })
+    running = write(file, running_rec(id, name, t0))
 
     mirror(opts[:rec], id, running)
 
@@ -342,22 +332,37 @@ defmodule Polianka.EdgeLink.HubRun do
     code = r[:code]
     ok = code == 0 and r[:timed_out] != true and is_nil(r[:error])
     text = if ok, do: "#{name} ran (exit 0)", else: "#{name} failed (exit #{code || "none"})"
+    done = done_rec(id, name, r, ok, text, t0)
+    final = mirror(opts[:rec], id, settle(file, done))
+    Tools.to_res_frame(id, {:ok, %{"text" => final["line"] || text, "details" => final}})
+  end
 
-    done = %{
+  defp running_rec(id, name, t0) do
+    %{
+      "state" => "running",
+      "action" => name,
+      "req_id" => id,
+      "started_ms" => t0,
+      # who owns the run: a core that restarts finds out whether it is still there (`live_or_gone/3`)
+      "core_pid" => System.pid(),
+      "boot_id" => Liveness.boot_id(),
+      "unit" => unit(id)
+    }
+  end
+
+  defp done_rec(id, name, r, ok, text, t0) do
+    %{
       "state" => "done",
       "action" => name,
       "req_id" => id,
       "ok" => ok,
-      "exit" => code,
+      "exit" => r[:code],
       "timed_out" => r[:timed_out] == true,
       "error" => r[:error],
       "output" => tail(r[:stdout]),
       "line" => text,
       "ms" => System.os_time(:millisecond) - t0
     }
-
-    final = mirror(opts[:rec], id, settle(file, done))
-    Tools.to_res_frame(id, {:ok, %{"text" => final["line"] || text, "details" => final}})
   end
 
   # the script's own verdict keeps its ok and its line (restart.sh says what a rollback did); one that handed a
