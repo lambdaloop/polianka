@@ -141,6 +141,62 @@ defmodule Polianka.TopicLink.Replica do
     end
   end
 
+  @doc """
+  Fill holes of the hub copy of `topic` with the node's own `events` (copy repair, `Polianka.TopicLink.CopyCheck`):
+  each keeps its seq at or below the position (`EventStore.append_raw/5` `fill: true`). Idempotent by seq: a seq the
+  copy already holds is skipped, so a repeated fill writes nothing. An event whose id the hub store holds elsewhere
+  comes back with that other seq and fills nothing. Only seqs below the position are holes (anything above it is the
+  link's to apply, and a heal may just have lowered it): others are ignored. Filled events are announced and transcribed like applied ones.
+  `{:ok, filled_seqs, not_filled_events}` or `{:error, reason}`. Called by the copy's owner, `Hub.fill/4`.
+  """
+  @spec fill(term, String.t(), [map]) :: {:ok, [non_neg_integer], [map]} | {:error, term}
+  def fill(store, topic, events) when is_list(events) do
+    with :ok <- same_topic(events, topic),
+         true <- Enum.all?(events, &(is_integer(&1["seq"]) and is_binary(&1["id"]))) || {:error, :bad_event},
+         pos when is_integer(pos) <- position(store, topic),
+         below = Enum.filter(events, &(&1["seq"] < pos)),
+         {:ok, taken} <- taken_seqs(store, topic, Enum.map(below, & &1["seq"])) do
+      evs =
+        below
+        |> Enum.reject(&MapSet.member?(taken, &1["seq"]))
+        |> Enum.uniq_by(& &1["seq"])
+        |> Enum.map(&(&1 |> Map.drop(["rowid", "enc"]) |> Map.put("topic", topic)))
+
+      if evs == [], do: {:ok, [], []}, else: write_fill(store, topic, evs)
+    end
+  end
+
+  defp taken_seqs(_store, _topic, []), do: {:ok, MapSet.new()}
+
+  defp taken_seqs(store, topic, seqs) do
+    marks = Enum.map_join(2..(length(seqs) + 1), ",", &"?#{&1}")
+    sql = "SELECT seq FROM events WHERE topic = ?1 AND seq IN (#{marks})"
+
+    with {:ok, rows} <- EventStore.pool_read(store, sql, [topic | seqs], @timeout),
+         do: {:ok, MapSet.new(rows, fn [s] -> s end)}
+  end
+
+  defp write_fill(store, topic, evs) do
+    case EventStore.append_raw(store, evs, [], @timeout, fill: true) do
+      {:ok, got} ->
+        {filled, other} = evs |> Enum.zip(got) |> Enum.split_with(fn {e, s} -> s == e["seq"] end)
+        filled = Enum.map(filled, &elem(&1, 0))
+
+        if filled != [] do
+          EventStore.announce_stored(topic, filled)
+          Transcribe.cast(store, topic, filled)
+        end
+
+        {:ok, Enum.map(filled, & &1["seq"]), Enum.map(other, &elem(&1, 0))}
+
+      {:error, _} = e ->
+        e
+
+      other ->
+        {:error, other}
+    end
+  end
+
   defp same_topic(events, topic) do
     if Enum.all?(events, &(is_map(&1) and (&1["topic"] == nil or &1["topic"] == topic))),
       do: :ok,

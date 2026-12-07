@@ -93,12 +93,60 @@ defmodule Polianka.TopicLink.CopyCheckTest do
     assert {:ok, %{"state" => "healed", "from_seq" => 6}} = CopyCheck.check(env(h, n))
   end
 
-  test "a hole whose id the hub holds elsewhere is degraded, not filled", %{hub: h, node: n} do
+  test "a hole whose id the hub holds elsewhere is explained, then the copy is the same", %{hub: h, node: n} do
     put(n, Enum.map(1..4, &ev/1))
     put(h, [ev(1), ev(2), ev(4), ev(1, "elsewhere", "e3")])
 
-    assert {:ok, %{"state" => "degraded", "seqs" => [], "dups" => [dup]}} = CopyCheck.check(env(h, n))
-    assert dup == %{"seq" => 3, "id" => "e3", "held" => %{"topic" => "elsewhere", "seq" => 1}}
+    assert {:ok, %{"state" => "explained", "held" => 1, "open" => 0, "explained" => [[0, _, _, 1]] = expl}} =
+             CopyCheck.check(env(h, n))
+
+    assert {:ok, %{"state" => "same", "count" => 3, "held" => 1, "explained" => ^expl}} =
+             CopyCheck.check(Map.put(env(h, n), :explained, expl))
+
+    # a new hole in an explained block opens it again: filled, the held one stays explained
+    put(n, [ev(5)])
+    put(h, [ev(6, "t", "e6")])
+    put(n, [ev(6)])
+    env = Map.put(env(h, n), :explained, expl)
+    assert {:ok, %{"state" => "filled", "seqs" => [5]}} = CopyCheck.check(env)
+    assert {:ok, %{"state" => "explained", "held" => 1} = r} = CopyCheck.check(env)
+    assert {:ok, %{"state" => "same", "held" => 1}} = CopyCheck.check(%{env | explained: r["explained"]})
+  end
+
+  # the live case (records-build STATE 7.1): a topic copy with holes over many blocks, most of them echo rows whose
+  # id the hub holds in `_cmd:`, some plain: passes fill the plain ones and explain the rest, then the copy is ok
+  test "holes over more blocks than a pass compares are filled or explained pass by pass", %{hub: h, node: n} do
+    b = CopyCheck.block()
+    last = b * 10 + 5
+    held = for k <- 0..9, do: k * b + 7
+    plain = for k <- 0..9, rem(k, 3) == 0, do: k * b + 9
+    put(n, Enum.map(1..last, &ev/1))
+    put(h, Enum.map(Enum.to_list(1..last) -- (held ++ plain), &ev/1))
+    put(h, Enum.map(held, &ev(&1, "_cmd:t", "e#{&1}")))
+    me = self()
+
+    put = fn evs ->
+      send(me, {:put, length(evs)})
+      Replica.fill(h, "t", evs)
+    end
+
+    results =
+      Enum.reduce_while(1..10, {[], []}, fn _, {rs, expl} ->
+        {:ok, r} =
+          CopyCheck.check(%{env(h, n) | heal: fn _ -> flunk("no heal") end} |> Map.merge(%{put: put, explained: expl}))
+
+        if r["state"] == "same", do: {:halt, Enum.reverse([r | rs])}, else: {:cont, {[r | rs], r["explained"] || expl}}
+      end)
+
+    # pass 1 compares blocks 0..7 (fills the plain holes of 0, 3, 6), pass 2 the refilled blocks and 8, 9
+    assert ["filled", "filled", "explained", "same"] = Enum.map(results, & &1["state"])
+    assert Enum.flat_map(results, &(&1["seqs"] || [])) == plain
+    assert %{"held" => 10, "count" => count} = List.last(results)
+    assert count == last - length(held)
+    assert_received {:put, 3}
+    assert_received {:put, 1}
+    # what is left are the held echoes only: the first one is the copy's only prefix gap
+    assert [%{"prop" => "CopyIsPrefix", "want" => 7}] = CopyCheck.violations(n, h, "t")
   end
 
   test "only differing blocks are compared, across block borders", %{hub: h, node: n} do

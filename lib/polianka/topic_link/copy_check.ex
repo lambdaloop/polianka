@@ -9,16 +9,18 @@ defmodule Polianka.TopicLink.CopyCheck do
 
     * a hub row the node does not hold at that seq (other id, or no row): the hub copy diverged from there,
       `heal` moves the hub rows from that seq aside and the node resends (`Polianka.TopicLink.Hub.heal_from/3`);
-    * a node row missing in the hub copy (a hole): the node sends the rows and the hub fills them in place
-      (`EventStore.append_raw/5` `fill: true`); a row whose id the hub store holds elsewhere is not repairable
-      here and reported (`degraded`).
+    * a node row missing in the hub copy (a hole): the hub pulls the rows by seq (`copy_rows`) and the copy's owner
+      fills them in place (`Polianka.TopicLink.Hub.fill/4`, `Replica.fill/3`, idempotent by seq); a row whose id
+      the hub store holds in another topic cannot be filled and its block is recorded as explained (`check/1`).
 
-  Pure over its environment so it is tested without a link: `env` is `%{store, topic, ask, heal}`, `ask` is
-  `fn q, args -> {:ok, map} | {:error, reason}` reaching the node's `answer/4`, `heal` is `fn seq -> :ok | error`.
+  Pure over its environment so it is tested without a link: `env` is `%{store, topic, ask, heal}` plus options
+  (`check/1`), `ask` is `fn q, args -> {:ok, map} | {:error, reason}` reaching the node's `answer/4`, `heal` is
+  `fn seq -> :ok | error`.
   """
 
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
+  alias Polianka.TopicLink.Replica
 
   @block 4096
   @timeout 30_000
@@ -167,25 +169,43 @@ defmodule Polianka.TopicLink.CopyCheck do
   @doc """
   One check of the hub copy against the node. Results (`"state"`):
 
-    * `"same"`: the copy is a prefix (`count`, `hash`, `home_seq` = the node's head, `upto`);
+    * `"same"`: the copy is a prefix (`count`, `hash`, `home_seq` = the node's head, `upto`), apart from the
+      `explained` blocks (`held`: their holes, all node rows whose id the hub store holds in another topic);
     * `"healed"`: the copy diverged at `from_seq`, the hub rows from there were set aside (the node resends);
-    * `"filled"`: holes `seqs` were filled from the node;
-    * `"degraded"`: holes that cannot be filled (`dups`: the id is held elsewhere in the hub store);
-    * with `repair: false` in `env` (shadow mode) nothing changes: `"diverged"` (`from_seq`) or `"holes"` (`seqs`);
+    * `"filled"`: holes `seqs` were filled from the node (`held`: holes that could not be, see below);
+    * `"explained"`: the blocks compared this pass only hold held holes, more differing blocks remain;
+    * with `repair: false` in `env` (shadow mode) nothing is healed: `"diverged"` (`from_seq`); with `fill: false`
+      (default: `repair`) no hole is filled: `"holes"` (`seqs`).
 
-  or `{:error, reason}` (node not reachable, store error). After `healed`/`filled` the next check confirms.
+  A hole whose node id the hub store holds in another topic (a `_cmd:` echo, `docs/topic-node.md`) cannot be filled
+  (ids are unique per store): its block is recorded in `explained` as `[block, hub_hash, node_hash, held]` (hashes
+  cut to 16 hex) and skipped while both its digests stay the same. The caller passes the last result's `explained`
+  back in `env` (`explained`), so a long tail of such blocks is compared once, #{@max_blocks} blocks a pass.
+
+  `env`: `store`, `topic`, `ask`, `heal`, optional `repair` (default true), `fill`, `explained`, and `put`
+  (`fn events -> {:ok, filled_seqs, not_filled} | {:error, reason}`, the hub copy owner's write: `Hub.fill/4`;
+  default `Replica.fill/3` on `store`). `{:error, reason}` when the node is not reachable or the store fails.
+  After `healed`/`filled`/`explained` the next check confirms.
   """
   def check(%{store: store, topic: topic, ask: ask0} = env) do
     ask = asker(ask0)
-    env = %{env | ask: ask}
+    repair = Map.get(env, :repair, true)
+
+    env =
+      env
+      |> Map.merge(%{ask: ask, repair: repair})
+      |> Map.put_new(:fill, repair)
+      |> Map.put_new(:explained, [])
+      |> Map.put_new_lazy(:put, fn -> &Replica.fill(store, topic, &1) end)
 
     with {:ok, upto} <- head(store, topic),
          {:ok, mine} <- sums(store, topic, upto),
          {:ok, theirs} <- ask.("copy_sum", %{"upto" => upto}) do
       if mine["hash"] == theirs["hash"] and mine["count"] == theirs["count"] do
-        {:ok, same(mine, theirs)}
+        {:ok, same(mine, theirs, [])}
       else
-        compare(env, upto, differing(mine["blocks"], theirs["blocks"]))
+        {open, kept} = split_explained(differing(mine["blocks"], theirs["blocks"]), env.explained)
+        if open == [], do: {:ok, same(mine, theirs, kept)}, else: compare(env, upto, open, kept)
       end
     end
   end
@@ -205,8 +225,8 @@ defmodule Polianka.TopicLink.CopyCheck do
     end
   end
 
-  defp same(mine, theirs),
-    do: %{
+  defp same(mine, theirs, explained) do
+    base = %{
       "state" => "same",
       "count" => mine["count"],
       "hash" => mine["hash"],
@@ -214,34 +234,90 @@ defmodule Polianka.TopicLink.CopyCheck do
       "home_seq" => theirs["head"]
     }
 
-  # block numbers whose digest differs (or that one side lacks)
+    if explained == [], do: base, else: Map.merge(base, explained_data(explained))
+  end
+
+  defp explained_data(explained),
+    do: %{"explained" => explained, "held" => explained |> Enum.map(&List.last/1) |> Enum.sum()}
+
+  # differing blocks as `{b, hub_hash, node_hash}` (nil hash: that side lacks the block)
   defp differing(mine, theirs) do
     index = fn blocks -> Map.new(blocks, fn [b, n, h] -> {b, {n, h}} end) end
     {m, t} = {index.(mine), index.(theirs)}
+    hash = fn side, b -> with {_n, h} <- Map.get(side, b), do: String.slice(h, 0, 16) end
 
     (Map.keys(m) ++ Map.keys(t))
     |> Enum.uniq()
     |> Enum.filter(&(Map.get(m, &1) != Map.get(t, &1)))
     |> Enum.sort()
+    |> Enum.map(&{&1, hash.(m, &1), hash.(t, &1)})
   end
 
-  defp compare(env, upto, blocks) do
-    blocks
-    |> Enum.take(@max_blocks)
-    |> Enum.reduce_while({:ok, nil, []}, fn b, {:ok, wrong, missing} ->
+  # a block explained before with the same digests on both sides needs no new look
+  defp split_explained(blocks, explained) do
+    known = Map.new(for [b, h, n, held] <- explained, do: {{b, h, n}, held})
+
+    {open, kept} = Enum.split_with(blocks, &(not Map.has_key?(known, &1)))
+    {open, Enum.map(kept, fn {b, h, n} = k -> [b, h, n, known[k]] end)}
+  end
+
+  defp compare(env, upto, open, kept) do
+    {now, later} = Enum.split(open, @max_blocks)
+
+    now
+    |> Enum.reduce_while({:ok, nil, [], []}, fn {b, _, _} = blk, {:ok, nil, missing, expl} ->
       case block_diff(env, b, upto) do
-        {:ok, nil, more} -> {:cont, {:ok, wrong, missing ++ more}}
+        {:ok, nil, more} -> {:cont, explain(env, blk, more, missing, expl)}
         # everything from the first wrong row is replaced by heal: later blocks do not matter
-        {:ok, seq, more} -> {:halt, {:ok, seq, missing ++ more}}
+        {:ok, seq, _more} -> {:halt, {:ok, seq, missing, expl}}
         e -> {:halt, e}
       end
     end)
     |> case do
-      {:ok, nil, []} -> {:error, "digests differ but no row does (the copy moved during the check)"}
-      {:ok, nil, missing} -> fill(env, Enum.take(missing, @max_fill))
-      {:ok, seq, _} -> heal(env, seq)
-      e -> e
+      {:ok, nil, [], []} ->
+        {:error, "digests differ but no row does (the copy moved during the check)"}
+
+      # only held holes this pass: the next pass skips these blocks and looks at the rest (or finds the copy same)
+      {:ok, nil, [], expl} ->
+        {:ok, Map.merge(%{"state" => "explained", "open" => length(later)}, explained_data(kept ++ expl))}
+
+      {:ok, nil, missing, expl} ->
+        fill(env, Enum.take(missing, @max_fill), kept ++ expl)
+
+      {:ok, seq, _, _} ->
+        heal(env, seq)
+
+      e ->
+        e
     end
+  end
+
+  # the holes of one block (`[seq, id]`): those whose id the hub store holds elsewhere cannot be filled; a block with
+  # only those is explained, the others are to fill
+  defp explain(%{store: store}, {b, h, n}, holes, missing, expl) do
+    held = held_ids(store, Enum.map(holes, &List.last/1))
+    fillable = Enum.reject(holes, fn [_s, id] -> MapSet.member?(held, id) end)
+
+    cond do
+      holes == [] -> {:ok, nil, missing, expl}
+      fillable == [] -> {:ok, nil, missing, expl ++ [[b, h, n, length(holes)]]}
+      true -> {:ok, nil, missing ++ fillable, expl}
+    end
+  end
+
+  defp held_ids(_store, []), do: MapSet.new()
+
+  defp held_ids(store, ids) do
+    ids
+    |> Enum.chunk_every(500)
+    |> Enum.reduce(MapSet.new(), fn chunk, acc ->
+      marks = Enum.map_join(1..length(chunk), ",", &"?#{&1}")
+
+      case EventStore.pool_read(store, "SELECT id FROM events WHERE id IN (#{marks})", chunk, @timeout) do
+        {:ok, rows} -> Enum.reduce(rows, acc, fn [id], a -> MapSet.put(a, id) end)
+        e -> raise "copy check: held ids read failed: #{inspect(e)}"
+      end
+    end)
   end
 
   defp block_diff(%{store: store, topic: topic, ask: ask}, b, upto) do
@@ -256,12 +332,12 @@ defmodule Polianka.TopicLink.CopyCheck do
     end
   end
 
-  # the first hub row the node does not have at that seq, and the node's seqs the hub lacks
+  # the first hub row the node does not have at that seq, and the node's rows (`[seq, id]`) the hub lacks
   defp compare_rows(mine, theirs) do
     node = Map.new(theirs, fn [s, id] -> {s, id} end)
     hub = Map.new(mine, fn [s, id] -> {s, id} end)
     wrong = Enum.find(mine, fn [s, id] -> node[s] != id end)
-    missing = for [s, _] <- theirs, not Map.has_key?(hub, s), do: s
+    missing = for [s, _] = row <- theirs, not Map.has_key?(hub, s), do: row
     {:ok, wrong && hd(wrong), missing}
   end
 
@@ -276,42 +352,22 @@ defmodule Polianka.TopicLink.CopyCheck do
     end
   end
 
-  defp fill(%{repair: false}, seqs), do: {:ok, %{"state" => "holes", "seqs" => seqs}}
+  defp fill(%{fill: false}, rows, expl),
+    do: {:ok, with_explained(%{"state" => "holes", "seqs" => Enum.map(rows, &hd/1)}, expl)}
 
-  defp fill(%{store: store, topic: topic, ask: ask}, seqs) do
-    case ask.("copy_rows", %{"seqs" => seqs}) do
-      {:ok, %{"events" => evs}} -> put_rows(store, topic, evs)
+  # pull the missing rows by seq from the node, the hub copy's owner writes them (idempotent by seq)
+  defp fill(%{ask: ask, put: put}, rows, expl) do
+    with {:ok, %{"events" => evs}} when is_list(evs) <- ask.("copy_rows", %{"seqs" => Enum.map(rows, &hd/1)}),
+         {:ok, filled, not_filled} <- put.(evs) do
+      # a row the node holds under an id the hub has elsewhere since the check: next pass explains its block
+      r = %{"state" => "filled", "seqs" => filled, "not_filled" => Enum.map(not_filled, & &1["seq"])}
+      {:ok, with_explained(r, expl)}
+    else
       {:ok, other} -> {:error, "bad copy_rows answer: #{inspect(other, limit: 5)}"}
-      e -> e
+      {:error, e} -> {:error, "fill failed: #{inspect(e, limit: 5)}"}
     end
   end
 
-  defp put_rows(store, topic, evs) do
-    evs = Enum.map(evs, &(&1 |> Map.drop(["rowid", "enc"]) |> Map.put("topic", topic)))
-
-    case EventStore.append_raw(store, evs, [], @timeout, fill: true) do
-      {:ok, got} ->
-        # the store keeps an id once: an id it holds elsewhere comes back with that other seq, nothing is filled
-        dups = for {ev, s} <- Enum.zip(evs, got), s != ev["seq"], do: dup(store, ev)
-        filled = for {ev, s} <- Enum.zip(evs, got), s == ev["seq"], do: s
-        if filled != [], do: EventStore.announce_stored(topic, Enum.filter(evs, &(&1["seq"] in filled)))
-
-        if dups == [],
-          do: {:ok, %{"state" => "filled", "seqs" => filled}},
-          else: {:ok, %{"state" => "degraded", "seqs" => filled, "dups" => dups}}
-
-      e ->
-        {:error, "fill failed: #{inspect(e)}"}
-    end
-  end
-
-  defp dup(store, ev) do
-    held =
-      case EventStore.pool_read(store, "SELECT topic, seq FROM events WHERE id = ?1", [ev["id"]], @timeout) do
-        {:ok, [[t, s]]} -> %{"topic" => t, "seq" => s}
-        _ -> nil
-      end
-
-    %{"seq" => ev["seq"], "id" => ev["id"], "held" => held}
-  end
+  defp with_explained(r, []), do: r
+  defp with_explained(r, expl), do: Map.merge(r, explained_data(expl))
 end

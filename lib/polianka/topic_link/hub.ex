@@ -104,6 +104,17 @@ defmodule Polianka.TopicLink.Hub do
   def heal_from(hub \\ __MODULE__, topic, from_seq) when is_integer(from_seq) and from_seq > 0,
     do: GenServer.call(hub, {:heal_from, topic, from_seq}, @call_timeout)
 
+  @doc """
+  Copy repair (`Polianka.TopicLink.CopyCheck`): fill holes of the hub copy of `topic` with the node's own `events`
+  (fetched by `copy_rows`), each at its seq, through the copy's owner. Idempotent by seq (`Replica.fill/3`).
+  `{:ok, filled_seqs, not_filled_events}` or `{:error, reason}`; a timeout means the store is busy.
+  """
+  def fill(hub \\ __MODULE__, topic, events, timeout \\ 60_000) when is_list(events) do
+    GenServer.call(hub, {:fill, topic, events, timeout}, timeout + 1_000)
+  catch
+    :exit, reason -> {:error, {:busy, inspect(reason)}}
+  end
+
   @doc "The `hello` caps the node of `topic` last linked with during this hub run (`nil` when never)."
   def known_caps(topic), do: :persistent_term.get({__MODULE__, :caps, topic}, nil)
 
@@ -204,6 +215,24 @@ defmodule Polianka.TopicLink.Hub do
       %{pid: pid} -> {:reply, :ok, heal(st, topic, pid, seq)}
       nil -> {:reply, {:error, :node_down}, st}
     end
+  end
+
+  # the write runs in a task (no store IO in this callback) and replies itself; seqs at or above the position are
+  # left to the link, so a fill never races an `events` frame or a heal (`Replica.fill/3`)
+  def handle_call({:fill, topic, evs, timeout}, from, st) do
+    store = st.store
+
+    Task.Supervisor.start_child(
+      Polianka.Tasks,
+      fn ->
+        reply = Replica.fill(store, topic, evs)
+        Logger.info("topic link #{topic}: copy fill #{inspect(reply, limit: 5)}")
+        GenServer.reply(from, reply)
+      end,
+      shutdown: timeout
+    )
+
+    {:noreply, st}
   end
 
   def handle_call({:command_status, topic, key}, _from, st), do: {:reply, Inbox.status(st.store, topic, key), st}

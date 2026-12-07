@@ -6,7 +6,7 @@ defmodule Polianka.TopicLink.WsE2eTest do
   alias Polianka.EventStore
   alias Polianka.TestWait
   alias Polianka.Topic.HostAuth
-  alias Polianka.TopicLink.{Catalog, Hub, Replica}
+  alias Polianka.TopicLink.{Catalog, CopyCheck, Hub, Replica}
   alias Polianka.TopicNode.Link
 
   @moduletag :tmp_dir
@@ -113,5 +113,43 @@ defmodule Polianka.TopicLink.WsE2eTest do
 
     assert {:ok, %{"state" => "same", "count" => 300, "home_seq" => 300}} = Polianka.TopicLink.CopyCheck.check(env)
     assert {:ok, {[], _cursor}} = Polianka.TopicLink.RecordsLink.since(link, @topic, 0)
+  end
+
+  # records-build STATE 7.1: the hub copy misses rows of the node (one of them an echo whose id the hub holds in
+  # another topic); the check pulls the missing seqs over the link and the hub's copy owner fills them
+  test "holes in the hub copy are pulled from the node over the wire and filled by the hub", c do
+    seed(c.node, 300)
+    {:ok, node_evs} = EventStore.read(c.node, @topic, 0, 300)
+    node_evs = Enum.map(node_evs, &Map.drop(&1, ["rowid", "enc"]))
+    holes = [50, 120, 121, 260]
+    # the hub copy stops at 290 (the link sends the rest) and lacks the holes and 200; the topic lives on host1
+    :ok = Catalog.put(c.hubstore, @topic, Catalog.moved_row("host1", 0, nil, nil))
+
+    {:ok, _} =
+      EventStore.append_raw(c.hubstore, Enum.reject(node_evs, &(&1["seq"] in [200 | holes] or &1["seq"] > 290)))
+
+    echo = node_evs |> Enum.find(&(&1["seq"] == 200)) |> Map.merge(%{"topic" => "_cmd:" <> @topic, "seq" => 1})
+    {:ok, _} = EventStore.append_raw(c.hubstore, [echo])
+
+    link = start_link!(c, "tok1")
+    TestWait.until(fn -> Replica.position(c.hubstore, @topic) == 300 end, 20_000)
+    TestWait.until(fn -> Link.state(link).phase == :synced end, 5_000)
+
+    env = %{
+      store: c.hubstore,
+      topic: @topic,
+      ask: fn q, args -> Hub.ask(c.hub, @topic, q, args, 5_000) end,
+      heal: fn seq -> flunk("no heal expected, got #{seq}") end,
+      put: fn evs -> Hub.fill(c.hub, @topic, evs, 5_000) end
+    }
+
+    assert {:ok, %{"state" => "filled", "seqs" => ^holes}} = CopyCheck.check(env)
+    assert {:ok, %{"state" => "explained", "held" => 1} = r} = CopyCheck.check(env)
+    env = Map.put(env, :explained, r["explained"])
+    assert {:ok, %{"state" => "same", "count" => 299, "held" => 1, "home_seq" => 300}} = CopyCheck.check(env)
+    # a repeated fill is a no-op by seq
+    assert {:ok, [], []} = Hub.fill(c.hub, @topic, Enum.filter(node_evs, &(&1["seq"] in holes)), 5_000)
+    assert {:ok, evs} = EventStore.read(c.hubstore, @topic, 0, 400)
+    assert Enum.map(evs, & &1["seq"]) == Enum.to_list(1..300) -- [200]
   end
 end
