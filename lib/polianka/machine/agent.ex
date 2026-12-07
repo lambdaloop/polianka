@@ -71,6 +71,8 @@ defmodule Polianka.Machine.Agent do
 
       owner = owner(host)
       :persistent_term.put({__MODULE__, :store}, store)
+      # topic access reads this machine's grant records at call time (issue #11)
+      Polianka.Broker.Grants.put_records_store(store)
 
       state =
         Map.merge(

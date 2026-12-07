@@ -8,6 +8,7 @@ defmodule Polianka.Machine.AgentTest do
     prev = System.get_env("POLIANKA_ROLE")
     on_exit(fn -> if prev, do: System.put_env("POLIANKA_ROLE", prev), else: System.delete_env("POLIANKA_ROLE") end)
     System.delete_env("POLIANKA_ROLE")
+    on_exit(fn -> :persistent_term.erase({Polianka.Broker.Grants, :records_store}) end)
     :ok
   end
 
@@ -32,6 +33,8 @@ defmodule Polianka.Machine.AgentTest do
     assert Process.alive?(sup)
     assert File.exists?(Agent.store_path(root, "h1"))
     assert Agent.store() == :agent_t_store
+    # topic access reads grant records from this store at call time
+    assert Polianka.Broker.Grants.records_store() == :agent_t_store
     store = :agent_t_store
     Switch.set(store, "lili", "release", "h1", "new")
     {:ok, _} = Store.want(store, "hub", "release", "h1", owner: "machine:h1", data: %{"version" => "v1"})
