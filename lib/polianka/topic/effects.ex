@@ -81,9 +81,16 @@ defmodule Polianka.Topic.Effects do
 
   # Native topics: a new card from a session under an active delegation wakes the manager (TS
   # root.ts wakeForDelegatedCard). Delivered off-process via MFA so the server never blocks.
+  # A moved topic is only a copy here (the hub following its topic node): the node wakes for its own cards, a wake
+  # from the copy writes a record no runner here advances (stuck past its deadline) and sends the wake twice.
   def wake_delegated(%{native: nil}, _fresh), do: :ok
 
   def wake_delegated(st, fresh) do
+    if Map.get(Polianka.Topic.Owner.marks(), st.topic) != :moved, do: wake_cards(st, fresh)
+    :ok
+  end
+
+  defp wake_cards(st, fresh) do
     for %{"type" => "ask.created", "payload" => %{"id" => id}} <- fresh,
         ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
         ask != nil do
@@ -95,8 +102,6 @@ defmodule Polianka.Topic.Effects do
         )
       end)
     end
-
-    :ok
   end
 
   # R43/X10: a turn end or a human ledger write marks dev/ dirty; the repo's debouncer commits later and reports back
