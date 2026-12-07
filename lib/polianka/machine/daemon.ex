@@ -63,7 +63,8 @@ defmodule Polianka.Machine.Daemon do
   end
 
   @doc "Record that `sid`'s daemon went away on its own (not counted as a failed start)."
-  def exited(sid, reason \\ "exited", server \\ __MODULE__), do: GenServer.call(server, {:exited, sid, reason}, @call_ms)
+  def exited(sid, reason \\ "exited", server \\ __MODULE__),
+    do: GenServer.call(server, {:exited, sid, reason}, @call_ms)
 
   @doc "Forget `sid`'s failure count (a decider re-wanted it)."
   def clear(sid, server \\ __MODULE__), do: GenServer.call(server, {:clear, sid}, @call_ms)

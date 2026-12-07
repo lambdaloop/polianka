@@ -23,11 +23,16 @@ defmodule PoliankaWeb.MachineIndexLive do
     # each call is bounded by Pages.call_ms; the stream timeout is a backstop that marks the topic down
     homed =
       Pages.topics()
-      |> Task.async_stream(&topic(&1, host), timeout: Pages.call_ms() + 1_000, on_timeout: :kill_task, zip_input_on_exit: true)
+      |> Task.async_stream(&topic(&1, host),
+        timeout: Pages.call_ms() + 1_000,
+        on_timeout: :kill_task,
+        zip_input_on_exit: true
+      )
       |> Enum.map(fn
         {:ok, t} -> t
         {:exit, {tid, why}} -> topic_down(tid, {:exit, why})
       end)
+
     assign(socket, host: host, homed: homed, index: index())
   end
 

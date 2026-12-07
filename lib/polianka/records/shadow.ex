@@ -219,7 +219,9 @@ defmodule Polianka.Records.Shadow do
   defp start_table do
     spec = %{
       id: __MODULE__.TableOwner,
-      start: {Agent, :start_link, [fn -> :ets.new(@table, [:named_table, :public, :set, write_concurrency: true, read_concurrency: true]) end]}
+      start:
+        {Agent, :start_link,
+         [fn -> :ets.new(@table, [:named_table, :public, :set, write_concurrency: true, read_concurrency: true]) end]}
     }
 
     _ = Supervisor.start_child(Polianka.Aux, spec)
