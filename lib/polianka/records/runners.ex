@@ -34,7 +34,9 @@ defmodule Polianka.Records.Runners do
     {:topic, ~w(adhoc), Polianka.Records.Requests.Adhoc, state: &Polianka.Records.Requests.runner_state/1},
     {:topic, ~w(spawn), Polianka.Records.Requests.Spawn, state: &Polianka.Records.Requests.runner_state/1},
     {:topic, ~w(handoff), Polianka.Records.Requests.Handoff, state: &Polianka.Records.Requests.runner_state/1},
-    {:topic, ~w(session_run), Polianka.Records.Requests.SessionRun, state: &Polianka.Records.Requests.runner_state/1}
+    {:topic, ~w(session_run), Polianka.Records.Requests.SessionRun, state: &Polianka.Records.Requests.runner_state/1},
+    # J: watch records (c11); the reconciler is idle while the topic's watch mode is "old"
+    {:topic, ["watch"], Polianka.Watches.Reconciler, [sweep_ms: 30_000, state: &Polianka.Watches.Reconciler.state/1]}
   ]
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
@@ -74,7 +76,8 @@ defmodule Polianka.Records.Runners do
 
         # an entry may build its reconciler state from the runner context (store, owner, home state)
         run_opts = with_state(Keyword.merge(base, extra), %{store: store, owner: owner, state: opts[:state]})
-        Supervisor.child_spec({Runner, run_opts}, id: {Runner, mod})
+        Supervisor.child_spec({Runner, run_opts}, id: {Runner, mod}),
+        Supervisor.child_spec({Runner, base |> Keyword.merge(extra) |> state_for(store)}, id: {Runner, mod})
       end
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 60)
@@ -85,7 +88,9 @@ defmodule Polianka.Records.Runners do
       fun when is_function(fun, 1) -> Keyword.put(run_opts, :state, fun.(ctx))
       _ -> run_opts
     end
-  end
+  end,
+  # an entry's `state` may be a 1-arity function of the runner's store (state built from the store it runs on)
+  defp state_for(o, store), do: if(is_function(o[:state], 1), do: Keyword.put(o, :state, o[:state].(store)), else: o)
 
   defp reader(owner, mod), do: owner <> "/" <> (mod |> Module.split() |> Enum.join("."))
 end

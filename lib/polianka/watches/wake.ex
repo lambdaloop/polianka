@@ -22,7 +22,7 @@ defmodule Polianka.Watches.Wake do
   @doc "`{items sorted by kind, text, details, steer?}` of a flushed batch."
   def compose(items, order) do
     items = Enum.sort_by(items, &order.(&1.kind))
-    steer = Enum.any?(items, &(&1.kind in ["failed", "stalled", "idle", "error"]))
+    steer = Enum.any?(items, &(&1.kind in ["failed", "stalled", "idle", "error", "broken", "unmatched"]))
     details = %{"watches" => Enum.map(items, & &1.id), "kinds" => Enum.map(items, & &1.kind)}
     {items, Enum.map_join(items, "\n\n", & &1.text), details, steer}
   end

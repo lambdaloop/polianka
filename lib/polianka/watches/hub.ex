@@ -17,7 +17,7 @@ defmodule Polianka.Watches.Hub do
   """
   use GenServer
   alias Polianka.Commands.Queue
-  alias Polianka.Watches.Hub.{Armed, Guards, Snapshot, Wakes}
+  alias Polianka.Watches.Hub.{Armed, Guards, RecordsLink, Snapshot, Wakes}
   alias Polianka.Watches.Restore
 
   @vsn 4
@@ -142,6 +142,8 @@ defmodule Polianka.Watches.Hub do
   def do_call({:restore, rows, guard_rows, wake_rows}, _from, st),
     do: reply(Armed.restore(st, rows, guard_rows, wake_rows))
 
+  def do_call(:cfg, _from, st), do: {:reply, st.cfg, st}
+  def do_call({:records_reports, id}, _from, st), do: {:reply, RecordsLink.reports(st, id), st}
   def do_call(:carryover, _from, st), do: {:reply, Map.get(st, :carryover), st}
   def do_call({:lookup, id_or_name}, _from, st), do: {:reply, Armed.lookup(st, id_or_name), st}
   def do_call(:armed, _from, st), do: {:reply, Enum.map(st.armed, fn {id, a} -> {id, a.pid} end), st}
@@ -183,7 +185,13 @@ defmodule Polianka.Watches.Hub do
   def do_cast({:queue_wake, w, kind, digest, pid}, st), do: do_cast({:queue_wake, w, kind, digest, pid, nil}, st)
 
   def do_cast({:queue_wake, w, kind, digest, pid, wid}, st),
-    do: {:noreply, Wakes.queue_wake(st, w, kind, digest, pid, wid)}
+    do: {:noreply, st |> Wakes.queue_wake(w, kind, digest, pid, wid) |> RecordsLink.woke(w["owner"])}
+
+  # records path (shadow/new mode): watch reports for the reconciler, which reads and acks them
+  def do_cast({:records_report, id, rep}, st), do: {:noreply, RecordsLink.report(st, id, rep)}
+  def do_cast({:records_runner, pid}, st), do: {:noreply, RecordsLink.runner(st, pid)}
+  def do_cast({:records_ack, id, what}, st), do: {:noreply, RecordsLink.ack(st, id, what, "new")}
+  def do_cast({:records_ack, id, what, m}, st), do: {:noreply, RecordsLink.ack(st, id, what, m)}
 
   def do_cast({:beat, pid, w}, st), do: {:noreply, Armed.beat(st, pid, w)}
   def do_cast({:untrack, id}, st), do: {:noreply, Armed.untrack(st, id)}
@@ -209,7 +217,7 @@ defmodule Polianka.Watches.Hub do
     {:noreply, st}
   end
 
-  def do_info(:tick, st), do: {:noreply, Armed.tick(st)}
+  def do_info(:tick, st), do: {:noreply, st |> Armed.tick() |> RecordsLink.tick()}
   def do_info(:sweep, st), do: {:noreply, Armed.sweep_overdue(st, st.cfg.now.())}
   def do_info(:checkpoint, st), do: {:noreply, Armed.checkpoint(st, st.cfg.now.())}
   def do_info({:flush, owner}, st), do: {:noreply, Wakes.flush(st, owner)}

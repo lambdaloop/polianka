@@ -22,6 +22,8 @@ defmodule Polianka.Watches.Hub.Armed do
     try do
       s = Core.normalize(Map.put(Core.stringify(spec), "owner", caller.owner), min_every: st.cfg.min_every)
 
+      can_wait!(st, s)
+
       if Enum.any?(st.armed, fn {_, a} -> a.name == s["name"] end),
         do: raise(ArgumentError, "name_taken: an armed watch named #{s["name"]} exists")
 
@@ -29,7 +31,7 @@ defmodule Polianka.Watches.Hub.Armed do
       {g, st} = Guards.guard(st, s["guard"])
       if g["state"] == "tripped" and g["kind"] == "hard", do: raise(ArgumentError, Guards.hard_text(st, s["guard"], g))
       s = Map.put_new_lazy(s, "cwd", fn -> st.cfg.default_cwd.(caller.owner) end)
-      w = Core.new_watch(s, caller, now(st), sandboxed: st.cfg.sandboxed)
+      w = Core.new_watch(s, caller, now(st), watch_opts(st, caller))
       emit(st, "watch.registered", w["owner"], w, nil)
       {:ok, pid} = start_watch(st, w, first_check: true)
       advisory = if g["state"] == "tripped", do: Guards.advisory_text(st, s["guard"], g)
@@ -38,6 +40,19 @@ defmodule Polianka.Watches.Hub.Armed do
       e in ArgumentError -> {{:error, e.message}, st}
     end
   end
+
+  defp can_wait!(st, s) do
+    if s["template"] == "wait_session" and not is_function(Map.get(st.cfg, :session_status), 2),
+      do: raise(ArgumentError, "kind wait_session: this hub cannot read sessions; use the session tools")
+  end
+
+  # a record-armed watch (records new mode) keeps the record's id
+  defp watch_opts(st, %{watch_id: id}) when is_binary(id) do
+    if Map.has_key?(st.armed, id), do: raise(ArgumentError, "id_taken: #{id} is armed")
+    [sandboxed: st.cfg.sandboxed, id: id]
+  end
+
+  defp watch_opts(st, _caller), do: [sandboxed: st.cfg.sandboxed]
 
   @doc false
   def restore(st, rows, guard_rows, wake_rows) do
