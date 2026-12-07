@@ -227,10 +227,12 @@ defmodule Polianka.Records.Migrate do
   `Polianka.TopicNode.CliSocket`, into `<topic dir>/backups/`). A topic no node homes here and the hub does not
   link (hub-hosted) is copied from the hub-held store (`Polianka.Topic.Store.name/1`) into
   `<backup_dir>/records/<topic>/`. Returns `{:ok, path}`, `{:error, :node_down}` (the node does not answer),
-  `{:error, :node_not_local}` (linked from another machine: run it there) or `{:error, reason}`.
+  `{:error, :node_not_local}` (linked from another machine, or homed on a node the catalog names and no link is up:
+  run it there), `{:error, {:unknown_topic, topic}}` (no node homes it and the hub holds no event of it) or
+  `{:error, reason}`.
 
   Options: `topics_dir` (`Polianka.Machine.Pages.topics_dir/0`), `backup_dir` (`config :backup_dir`),
-  `topic_store`, `hub`, `backup_ms` (10 min).
+  `topic_store`, `catalog_store` (`Polianka.EventStore`), `hub`, `backup_ms` (10 min).
   """
   def backup_topic(topic, opts \\ []) when is_binary(topic) do
     timeout = opts[:backup_ms] || 600_000
@@ -250,8 +252,32 @@ defmodule Polianka.Records.Migrate do
         {:error, :node_not_local}
 
       true ->
-        hub_backup(topic, opts, timeout)
+        hub_hosted_backup(topic, opts, timeout)
     end
+  end
+
+  # Only a topic the hub really hosts is copied from the hub-held store: a topic homed on a node of another machine
+  # (catalog owner `topic_node`) whose link is down, or a topic with no events at all, would otherwise "back up"
+  # a store that holds no real copy of it and let the flip go ahead.
+  defp hub_hosted_backup(topic, opts, timeout) do
+    store = opts[:topic_store] || Polianka.Topic.Store.name(topic)
+    catalog = opts[:catalog_store] || Polianka.EventStore
+
+    case Polianka.TopicLink.Catalog.get!(catalog, topic) do
+      %{"owner" => "topic_node"} ->
+        {:error, :node_not_local}
+
+      _ ->
+        case Polianka.EventStore.Reader.last_seq(store, topic) do
+          n when is_integer(n) and n > 0 -> hub_backup(topic, opts, timeout)
+          n when is_integer(n) -> {:error, {:unknown_topic, topic}}
+          e -> {:error, {:store, e}}
+        end
+    end
+  rescue
+    e -> {:error, {:catalog, Exception.message(e)}}
+  catch
+    :exit, why -> {:error, {:store, why}}
   end
 
   defp topic_dir(topic, opts) do
