@@ -129,6 +129,21 @@ defmodule Polianka.TopicNode.BootTest do
     assert opts[:window_epoch] == 0
   end
 
+  test "a node with a hub url points its records users at its own topic store", %{tmp_dir: dir} do
+    # Records.Link once read Polianka.EventStore, which a topic node does not run: it crashed every tick and the
+    # rest_for_one restarts took the whole node (runtime included) down every 8 s
+    cfg = [id: "tl", topics_dir: dir, hub_url: "ws://127.0.0.1:1/ws/topic", hub_token: "t"]
+    assert {:ok, {_, specs}} = TopicNode.init(cfg)
+    store = Polianka.Topic.Stores.via("tl")
+
+    %{start: {_, _, [rl]}} = Enum.find(specs, &(&1.id == Polianka.Records.Link))
+    assert rl[:store] == store
+    %{start: {_, _, [link]}} = Enum.find(specs, &(&1.id == Polianka.TopicNode.Link))
+    assert link[:records_store] == store
+    %{start: {_, _, [cli]}} = Enum.find(specs, &(&1.id == Polianka.TopicNode.CliSocket))
+    assert cli[:records_store] == store
+  end
+
   test "a migrated node says the window epoch of its export in hello", %{tmp_dir: dir} do
     # the hub nacks stale_owner when the hello epoch is below the catalog row's, so a moved topic never linked
     File.mkdir_p!(Path.join(dir, "tl"))

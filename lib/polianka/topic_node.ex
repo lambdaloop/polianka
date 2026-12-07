@@ -70,6 +70,10 @@ defmodule Polianka.TopicNode do
         kv -> kv
       end)
 
+  # the node's records live in its own topic.db store (Boot.prepare opened it under this name); a topic node runs
+  # no Polianka.EventStore, so a default of that name crashed Records.Link every tick and took the node down
+  defp records_store(cfg), do: Polianka.Topic.Stores.via(cfg[:id])
+
   @doc false
   # the runtime's own events (session.paused, ...) take the direct path to this node's writer
   def publish(sid, topic, ev), do: Polianka.Events.Sink.Local.publish_nowait(nil, sid, topic, ev)
@@ -86,7 +90,7 @@ defmodule Polianka.TopicNode do
         children ++
           [
             {nil, {Link, link_opts(cfg, rt, url)}},
-            {nil, {Polianka.Records.Link, store: Polianka.EventStore, topic: cfg[:id]}}
+            {nil, {Polianka.Records.Link, store: records_store(cfg), topic: cfg[:id]}}
           ]
     end
   end
@@ -100,6 +104,7 @@ defmodule Polianka.TopicNode do
       window_epoch: export_epoch(cfg),
       token: cfg[:hub_token],
       transport_opts: [url: url],
+      records_store: records_store(cfg),
       apply_fun: &Runtime.handle(rt, &1),
       status_fun: fn -> %{"sessions" => live_sessions(rt)} end
     ]
@@ -183,7 +188,7 @@ defmodule Polianka.TopicNode do
       {Polianka.Sessions,
        {DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}},
       {nil, {Runtime, runtime_opts(cfg)}},
-      {nil, {CliSocket, [cfg: cfg, runtime: rt]}},
+      {nil, {CliSocket, [cfg: cfg, runtime: rt, records_store: records_store(cfg)]}},
       {nil, {Holders, [cfg: cfg]}}
     ]
     |> List.insert_at(7, machine_children(cfg))
