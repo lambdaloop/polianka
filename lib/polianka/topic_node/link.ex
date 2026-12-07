@@ -217,7 +217,9 @@ defmodule Polianka.TopicNode.Link do
       acked_seq: pos.acked_seq,
       release: st.o[:release],
       token: st.o[:token],
-      caps: ["append"]
+      # records (lane D1): the hub routes messages as records only to a node that says it reads them (c13 rule 5)
+      # records (lane D1): this node reads `message` records (MessagePull); other kinds add their cap when they do
+      caps: ["append", "records/1", Polianka.Records.Switch.kind_cap("message")]
     }
   end
 
@@ -411,6 +413,11 @@ defmodule Polianka.TopicNode.Link do
       expired?(c) ->
         record(st, c)
         finish_cmd(%{st | cmds: MapSet.put(st.cmds, id)}, id, "expired", "expired before it reached the node")
+
+      # a message the records path already handed (rollback re-pushes it): answer, never deliver twice (lane D1)
+      why = Polianka.Records.Message.taken(st.o[:records_store] || Polianka.EventStore, id) ->
+        record(st, c)
+        finish_cmd(%{st | cmds: MapSet.put(st.cmds, id)}, id, "delivered", why)
 
       true ->
         record(st, c)

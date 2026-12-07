@@ -314,7 +314,7 @@ defmodule Polianka.TopicNode.LinkTest do
     seed(c.store, 2)
     link = start_link!(c)
     {conn, h} = hello!(link)
-    assert h["caps"] == ["append"]
+    assert h["caps"] == ["append", "records/1", "records/1:message"]
 
     hub(
       link,

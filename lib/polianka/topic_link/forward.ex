@@ -44,6 +44,33 @@ defmodule Polianka.TopicLink.Forward do
     end
   end
 
+  @doc """
+  Records (lane D1): how a message for `topic` travels. `:records` when the topic's `message` switch is `new` (the
+  hub stores a `message` request owned by the node and no longer sends `cmds`/`append` frames for it), `:shadow` when
+  it is `shadow` (old path delivers, a record follows), `:old` otherwise and for hub-owned topics.
+  `caps`: the node's last hello caps; mode `new` is `:old` while they lack `records/1:message` (c13 rule 5). `:any`
+  (node side) skips the check.
+  """
+  @spec message_route(term, String.t(), Enumerable.t() | nil | :any) :: :old | :shadow | :records
+  def message_route(store, topic, caps \\ :any) do
+    alias Polianka.Records.Switch
+
+    mode =
+      if caps == :any,
+        do: Switch.mode(store, "message", topic),
+        else: Switch.link_mode(store, "message", topic, caps)
+
+    case mode do
+      "new" -> :records
+      "shadow" -> :shadow
+      _ -> :old
+    end
+  rescue
+    e ->
+      Logger.error("topic #{topic}: message switch unreadable, using the old path: #{Exception.message(e)}")
+      :old
+  end
+
   @doc "Does a topic node own `topic` (cached, flag off: false)?"
   @spec node_owned?(String.t()) :: boolean
   def node_owned?(topic) do
