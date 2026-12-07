@@ -29,7 +29,8 @@ defmodule Polianka.Watches.Reconciler do
   alias Polianka.Watches
   alias Polianka.Watches.Records
 
-  @doc "Runner state for the runners entry: the runner's own store."
+  @doc "Runner state for the runners entry: the runner's own store (from the runner context map)."
+  def state(%{store: store}), do: %{store: store}
   def state(store), do: %{store: store}
 
   @impl true

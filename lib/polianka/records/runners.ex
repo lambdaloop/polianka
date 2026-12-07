@@ -76,8 +76,7 @@ defmodule Polianka.Records.Runners do
 
         # an entry may build its reconciler state from the runner context (store, owner, home state)
         run_opts = with_state(Keyword.merge(base, extra), %{store: store, owner: owner, state: opts[:state]})
-        Supervisor.child_spec({Runner, run_opts}, id: {Runner, mod}),
-        Supervisor.child_spec({Runner, base |> Keyword.merge(extra) |> state_for(store)}, id: {Runner, mod})
+        Supervisor.child_spec({Runner, run_opts}, id: {Runner, mod})
       end
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 60)
@@ -88,9 +87,7 @@ defmodule Polianka.Records.Runners do
       fun when is_function(fun, 1) -> Keyword.put(run_opts, :state, fun.(ctx))
       _ -> run_opts
     end
-  end,
-  # an entry's `state` may be a 1-arity function of the runner's store (state built from the store it runs on)
-  defp state_for(o, store), do: if(is_function(o[:state], 1), do: Keyword.put(o, :state, o[:state].(store)), else: o)
+  end
 
   defp reader(owner, mod), do: owner <> "/" <> (mod |> Module.split() |> Enum.join("."))
 end
