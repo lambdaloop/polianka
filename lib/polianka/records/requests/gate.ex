@@ -51,6 +51,7 @@ defmodule Polianka.Records.Requests.Gate do
   # a command the old op would refuse at once (no session) stays on the old path for its old error
   defp request("spawn", %{"session" => sid} = cmd, _topic) when is_binary(sid) and sid != "" do
     data = Map.take(cmd, ~w(model thinking effort prompt parent role explicit))
+    # the request id is the session id, so a resent spawn is the same request
     {:ok, %{sid: sid, data: Map.put(data, "cmd", Map.delete(cmd, "records_request"))}}
   end
 
@@ -58,12 +59,14 @@ defmodule Polianka.Records.Requests.Gate do
     a = Map.merge(cmd["args"] || %{}, Map.take(cmd, ~w(node when)))
 
     case a["node"] || cmd["session"] do
-      sid when is_binary(sid) and sid != "" -> {:ok, %{sid: sid, data: %{"when" => a["when"]}}}
+      sid when is_binary(sid) and sid != "" -> {:ok, %{sid: sid, cid: cid(cmd), data: %{"when" => a["when"]}}}
       _ -> :old
     end
   end
 
   defp request(_kind, _cmd, _topic), do: :old
+
+  defp cid(cmd), do: cmd["cmd_id"] || cmd["id"]
 
   defp write(store, kind, topic, req) do
     res =
@@ -71,7 +74,7 @@ defmodule Polianka.Records.Requests.Gate do
         case kind do
           "spawn" -> Spawn.submit(store, @writer, topic, req.sid, req.data)
           # every handoff command is its own request: a later choice is not the earlier record
-          "handoff" -> Handoff.submit(store, @writer, topic, req.sid, req.data, id: handoff_id(req.sid))
+          "handoff" -> Handoff.submit(store, @writer, topic, req.sid, req.data, id: handoff_id(req.sid, req.cid))
         end
       end)
 
@@ -85,7 +88,16 @@ defmodule Polianka.Records.Requests.Gate do
     end
   end
 
-  defp handoff_id(sid), do: "#{Handoff.id(sid)}:#{System.os_time(:millisecond)}-#{System.unique_integer([:positive])}"
+  # one identity per command end to end: a resent command (same command id) is the same request; only a command
+  # with no id gets a fresh one
+  defp handoff_id(sid, cid) when is_binary(cid) and cid != "", do: "#{Handoff.id(sid)}:#{cid}"
+
+  defp handoff_id(sid, _),
+    do: "#{Handoff.id(sid)}:#{System.os_time(:millisecond)}-#{System.unique_integer([:positive])}"
+
+  @doc "Ops this gate writes as requests."
+  def gated?(%{"op" => op}), do: is_map_key(@ops, op)
+  def gated?(_), do: false
 
   defp answer(kind, sid, %{state: "done"} = r, _id) do
     res = r.data["result"] || %{}

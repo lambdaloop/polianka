@@ -13,6 +13,7 @@ defmodule Polianka.Records.Requests.GateTest do
   alias Polianka.Records.Requests.{Gate, Handoff, Spawn}
   alias Polianka.Records.Store
   alias Polianka.Records.Switch
+  alias Polianka.TopicNode.Link
 
   @t "t1"
 
@@ -84,6 +85,24 @@ defmodule Polianka.Records.Requests.GateTest do
     assert_receive {:handoff, %{"when" => "after_task"}}
     assert length(reqs(s, "handoff")) == 2
     refute_received {:old, _}
+  end
+
+  test "new: a resent handoff command (same command id) is one request", %{store: s} do
+    {:ok, _} = Switch.set(s, "lili", "handoff", @t, "new")
+    cmd = %{"op" => "handoff", "cmd_id" => "c-1", "args" => %{"node" => "s9", "when" => "now"}}
+
+    assert %{"accepted" => true, "handoff" => "now"} = gate(cmd, s)
+    assert %{"accepted" => true, "handoff" => "now"} = gate(cmd, s)
+    assert [%{id: "s9:handoff:c-1"}] = reqs(s, "handoff")
+    assert_receive {:handoff, _}
+    refute_receive {:handoff, _}, 200
+    refute_received {:old, _}
+  end
+
+  test "the hub link threads its command id into gated commands only" do
+    assert %{"cmd_id" => "k1"} = Link.with_cmd_id(%{"op" => "handoff"}, "k1")
+    assert %{"cmd_id" => "own"} = Link.with_cmd_id(%{"op" => "spawn", "cmd_id" => "own"}, "k1")
+    assert %{"op" => "send"} == Link.with_cmd_id(%{"op" => "send"}, "k1")
   end
 
   test "old, other ops and the runner's own marked command run the old command", %{store: s} do

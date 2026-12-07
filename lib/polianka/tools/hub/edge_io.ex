@@ -266,7 +266,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     io(
       {:node_cmd, idem_key},
       {:error, "this topic node did not answer the command"},
-      fn -> node_apply(cmd) end,
+      fn -> node_apply(Polianka.TopicNode.Link.with_cmd_id(cmd, idem_key)) end,
       timeout
     )
   end
