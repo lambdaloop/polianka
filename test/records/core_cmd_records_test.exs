@@ -40,6 +40,7 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
   end
 
   defp core(store) do
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"core_cmd_rec_#{System.unique_integer([:positive])}"
     start_supervised!({Core, name: name, store: store}, id: name)
     name

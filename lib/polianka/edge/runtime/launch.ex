@@ -17,6 +17,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   require Logger
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Fs
+  alias Polianka.Machine.Daemon
   alias Polianka.Records.{Kinds, Switch}
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
@@ -137,7 +138,7 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   defp daemon_for(st, s) do
     store = st.o |> List.wrap() |> records_store() |> Keyword.get(:records_store)
-    daemon = Keyword.get(List.wrap(st.o), :daemon, Polianka.Machine.Daemon)
+    daemon = Keyword.get(List.wrap(st.o), :daemon, Daemon)
 
     cond do
       not (store && is_binary(s["topic"]) && Switch.mode(store, "session_run", s["topic"]) == "new") ->
@@ -163,13 +164,13 @@ defmodule Polianka.Edge.Runtime.Launch do
       r
     end
 
-    go = fn -> Polianka.Machine.Daemon.start_session(sid, server: daemon, start: start) end
+    go = fn -> Daemon.start_session(sid, server: daemon, start: start) end
 
     r =
       case go.() do
         # the runtime launches only a session it does not hold live: a daemon still marked running is one whose
         # exit was never reported (nothing tells the guard), so it is marked gone and the start tried once more
-        {:error, :running} -> with(:ok <- Polianka.Machine.Daemon.exited(sid, "relaunch", daemon), do: go.())
+        {:error, :running} -> with(:ok <- Daemon.exited(sid, "relaunch", daemon), do: go.())
         r -> r
       end
 
