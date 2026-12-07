@@ -499,6 +499,8 @@ defmodule Polianka.Records.RequestsTest do
 
     test "a tracked session goes through the daemon with the busy check (NoKillMidTool)" do
       me = self()
+      # the daemon is a named process: a loaded module with no process is a topic node (no daemon)
+      start_supervised!(named(TrackedDaemon))
 
       stop = fn ->
         send(me, :stopped)
@@ -509,6 +511,57 @@ defmodule Polianka.Records.RequestsTest do
       refute_received :stopped
       assert {:ok, %{}} = Edge.stop("s1", "paused", stop, daemon: TrackedDaemon, busy?: fn -> false end)
       assert_received :stopped
+    end
+
+    defmodule StartDaemon do
+      @moduledoc "Lane A's daemon start guard: runs `start` when the lease holds."
+      def start_session(_sid, opts), do: if(opts[:lease?].(), do: ok(opts[:start].()), else: {:error, :no_lease})
+      def running?(_sid), do: raise("not on a topic node")
+      def stop_session(_sid, _why, _opts), do: raise("not on a topic node")
+      defp ok({:ok, _}), do: :ok
+      defp ok(other), do: other
+    end
+
+    test "a topic node runs no daemon: start and stop go straight to the command (no noproc)" do
+      me = self()
+      start = fn -> reply(me, :started, {:ok, %{"started" => true}}) end
+      stop = fn -> reply(me, :stopped, {:ok, %{"paused" => true}}) end
+
+      # the real daemon module is loaded in this build but its process is not running here
+      assert Code.ensure_loaded?(Polianka.Machine.Daemon) and Process.whereis(Polianka.Machine.Daemon) == nil
+      assert {:ok, %{"started" => true}} = Edge.start("s2", start, fn -> true end)
+      assert_received :started
+      assert {:ok, %{"paused" => true}} = Edge.stop("s2", "paused", stop, busy?: fn -> false end)
+      assert_received :stopped
+    end
+
+    test "a loaded daemon module with no process is skipped" do
+      me = self()
+      start = fn -> reply(me, :started, {:ok, %{"started" => true}}) end
+      stop = fn -> reply(me, :stopped, {:ok, %{"paused" => true}}) end
+
+      assert {:ok, %{"started" => true}} = Edge.start("s1", start, fn -> false end, daemon: StartDaemon)
+      assert_received :started
+      assert {:ok, %{"paused" => true}} = Edge.stop("s1", "paused", stop, daemon: StartDaemon)
+      assert_received :stopped
+    end
+
+    defp reply(pid, msg, r) do
+      send(pid, msg)
+      r
+    end
+
+    defp named(mod), do: %{id: mod, start: {Agent, :start_link, [fn -> nil end, [name: mod]]}}
+
+    test "a running daemon guards the start with its lease check" do
+      me = self()
+      start_supervised!(named(StartDaemon))
+      start = fn -> reply(me, :started, {:ok, %{}}) end
+
+      assert {:error, ":no_lease"} = Edge.start("s1", start, fn -> false end, daemon: StartDaemon)
+      refute_received :started
+      assert {:ok, %{}} = Edge.start("s1", start, fn -> true end, daemon: StartDaemon)
+      assert_received :started
     end
   end
 end

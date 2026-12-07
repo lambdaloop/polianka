@@ -2,8 +2,9 @@ defmodule Polianka.Records.Requests.Edge do
   @moduledoc """
   The old edge runtime as seen by request reconcilers: a session's status, the topic start gate, and one old
   edge command applied (`Polianka.Edge.Runtime.handle/2`). Starts and stops go through lane A's
-  `Polianka.Machine.Daemon` (`start_session/2`, `stop_session/3`, lease and busy guards) when it is loaded, else
-  straight to the command. Every function returns, it never raises.
+  `Polianka.Machine.Daemon` (`start_session/2`, `stop_session/3`, lease and busy guards) when it is loaded and
+  its process runs (machine agents only: a topic node runs no daemon), else straight to the command. Every
+  function returns, it never raises.
   """
 
   alias Polianka.Edge.Runtime
@@ -49,16 +50,19 @@ defmodule Polianka.Records.Requests.Edge do
 
   @doc """
   Start `sid` with `start` (an `apply_cmd/1` call), guarded by the daemon's lease check `lease?`. A daemon that
-  already runs `sid` counts as started.
+  already runs `sid` counts as started. With no running daemon (a topic node) `start` runs directly.
+  Opt `daemon:` (tests).
   """
-  def start(sid, start, lease?) do
-    if daemon?(:start_session, 2) do
+  def start(sid, start, lease?, opts \\ []) do
+    daemon = Keyword.get_lazy(opts, :daemon, &daemon/0)
+
+    if up?(daemon, :start_session, 2) do
       key = {__MODULE__, make_ref()}
       run = fn -> keep(key, start.()) end
 
       # lane A's daemon may not be compiled in: no remote call the compiler would check
       # credo:disable-for-next-line Credo.Check.Refactor.Apply
-      case apply(daemon(), :start_session, [sid, [start: run, lease?: lease?]]) do
+      case apply(daemon, :start_session, [sid, [start: run, lease?: lease?]]) do
         :ok -> Process.delete(key) || {:ok, %{}}
         {:error, :running} -> {:ok, %{"already" => "running"}}
         {:error, why} -> Process.delete(key) |> failed(why)
@@ -81,7 +85,7 @@ defmodule Polianka.Records.Requests.Edge do
     daemon = Keyword.get_lazy(opts, :daemon, &daemon/0)
     busy? = Keyword.get(opts, :busy?, fn -> busy?(sid) end)
 
-    if exported?(daemon, :stop_session, 3) and tracked?(daemon, sid) do
+    if up?(daemon, :stop_session, 3) and tracked?(daemon, sid) do
       key = {__MODULE__, make_ref()}
       run = fn -> keep(key, stop.()) end
 
@@ -109,7 +113,10 @@ defmodule Polianka.Records.Requests.Edge do
 
   defp exported?(mod, fun, arity), do: Code.ensure_loaded?(mod) and function_exported?(mod, fun, arity)
 
-  defp daemon?(fun, arity), do: exported?(daemon(), fun, arity)
+  # loaded is not enough: the daemon is a named process only machine agents start (agent.ex), a call to it on a
+  # topic node exits noproc
+  defp up?(nil, _fun, _arity), do: false
+  defp up?(mod, fun, arity), do: exported?(mod, fun, arity) and is_pid(Process.whereis(mod))
 
   # the daemon runs `start`/`stop` in the calling process: the command's own reply is kept for the result
   defp keep(key, r) do
