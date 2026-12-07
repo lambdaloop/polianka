@@ -32,6 +32,7 @@ defmodule Polianka.Config.Schema do
     Polianka.Config.Schema.Limits,
     Polianka.Config.Schema.Settings,
     Polianka.Config.Schema.Misc,
+    Polianka.Config.Schema.Pages,
     Polianka.Config.Schema.Seams
   ]
 

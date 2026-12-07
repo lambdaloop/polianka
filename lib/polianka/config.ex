@@ -48,6 +48,10 @@ defmodule Polianka.Config do
   @spec module_opts(module) :: keyword
   def module_opts(mod) when is_atom(mod), do: Application.get_env(:polianka, mod) || []
 
+  @doc "Replace the options stored under a module name in the app env (an endpoint's config, read by Phoenix at its start)."
+  @spec put_module_opts(module, keyword) :: :ok
+  def put_module_opts(mod, opts) when is_atom(mod) and is_list(opts), do: Application.put_env(:polianka, mod, opts)
+
   @doc "Set a `:global` key in the running node's app env (live operations such as `polianka-migrate node-setup`). Not persisted: a restart reads the config again."
   @spec put_runtime(atom, term) :: :ok
   def put_runtime(key, value) when is_atom(key) do

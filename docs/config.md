@@ -42,11 +42,14 @@ Read values with `Polianka.Config.get/2`.
 | `land_check_repo_ms` | ms | `3600000` | global, user | timeout of the repo's own land check |
 | `live_stall_ms` | ms | `nil` | global, user | time without a frame after which the session page shows the stream as stalled |
 | `live_text_grace_ms` | ms | `nil` | global, user | grace period before streamed text is replaced by the final message |
+| `machine_pages_address_ttl_ms` | ms | `20000` | global, user | how old the published page_address file may be before a topic node ignores it |
+| `machine_pages_call_ms` | ms | `2000` | global, user | how long one machine pages call into a topic node (its cli.sock) may take |
 | `model_hold_ms` | ms | `15000` | global, user | how long a session's prompts wait after a connect for jcode to run the row's model and effort |
 | `outbox_deadline_ms` | ms | `600000` | global, user, topic | how long an outbox delivery to the edge may take before it is reported failed |
 | `parity_stale_ms` | ms | `600000` | global, user | parity run age after which it counts as stale |
 | `pend_confirm_ms` | ms | `8000` | global, user | how long a pending message waits for confirmation before the session page flags it |
 | `pend_row_slack_ms` | ms | `10000` | global, user | how long before a send's acknowledgement a stored row may still be taken for that send (jcode writes the row while it acknowledges) |
+| `pick_hold_ms` | ms | `120000` | global, user | how long a prompt waits for an unconfirmed model or effort pick (records mode new) before it fails as not sent |
 | `ping_every_s` | seconds | `60` | global, user | seconds between presence pings of an open page |
 | `render_timeout_ms` | ms | `20000` | global, user | export render timeout |
 | `repo_admin_ms` | ms | `60000` | global, user | worktree repo admin command timeout |
@@ -97,6 +100,9 @@ Read values with `Polianka.Config.get/2`.
 |---|---|---|---|---|
 | `cmd_sweep_ms` | ms | `30000` | global, test | command queue expiry sweep |
 | `hibernate_after_ms` | ms | `60000` | global, test | idle time before a topic or session server hibernates |
+| `machine_pages_hint_ms` | ms | `100` | global, user | how often the machine pages readers check homed topics for change hints |
+| `machine_pages_serves_ms` | ms | `1000` | global, user | how long a machine pages `serves?/1` answer is cached |
+| `page_pull_ms` | ms | `2000` | global, user | how often a page cursor pulls its views |
 | `parity_ms` | ms | `10000` | global, test | command log parity tick |
 | `topic_catch_up_s` | seconds | `15` | global, user | seconds between a topic server's checks of the store head for events whose pubsub copy it missed |
 | `topic_idle_stop_ms` | ms | `1800000` | global, test | idle time before a holderless topic stops |
@@ -153,6 +159,7 @@ Read values with `Polianka.Config.get/2`.
 | `export_dir` | path | `nil` | global, user | directory the static export view writes to (off when nil) |
 | `inbox_human_path` | path | `nil` | global, user | file the human inbox reads its messages from |
 | `live_data_dir` | path | `"/nvme1/karashchukl/polianka-data"` | global, user | data directory of the live hub, used to resolve project roots |
+| `machine_topics_dir` | any | `nil` | global, user | topics dir the machine pages scan for homed topics (default POLIANKA_TOPICS_DIR, else the topic node's) |
 | `parity_dir` | path | `"var/parity"` | global, test | command log parity directory |
 | `prompts_dir` | path | `nil` | global, user | directory of the role prompt files (built-in text when missing) |
 | `runtime_dir` | path | `nil` | global, user | socket dir of the local adapters |
@@ -186,6 +193,8 @@ Read values with `Polianka.Config.get/2`.
 | `erofs_alert` | bool | `true` | global, user | report a write inside a session's recorded write access that the sandbox refused (read-only file system) |
 | `latency_probe` | bool | `true` | global, user | stamp each event's trip through the pipeline for the latency probe |
 | `launch_bind_check` | bool | `true` | global, user | refuse to launch a session whose sandbox does not bind writable a folder its access record grants for writing |
+| `machine_agent` | bool | `false` | global, user | start the machine agent (releases, sandboxes) under the edge supervisor (never on a POLIANKA_ROLE=topic node) |
+| `machine_pages` | bool | `false` | global, user | the machine agent serves session pages of its homed topics (`Polianka.Machine.Pages`), off under :records_rollback |
 | `require_child_sandbox` | bool | `false` | global, user | refuse to start a non-manager session without a sandbox |
 | `require_tool_gate` | bool | `false` | global, user | refuse to start an unsandboxed session on a daemon without the session tool gate |
 | `sandbox` | bool | `false` | global, user | default sandbox policy of a session daemon (access and worktree as repo) |
@@ -238,15 +247,26 @@ Read values with `Polianka.Config.get/2`.
 | `ext_hosts` | map | `%{}` | global, user | token to alias map of the external hosts allowed to connect |
 | `ffmpeg` | string | `"ffmpeg"` | global, user | ffmpeg binary used to derive audio and video blobs (default ffmpeg on PATH) |
 | `harness` | any | `nil` | global | harness implementation module (default Polianka.Harness.Jcode) |
+| `home_cookie_key` | any | `nil` | deploy | cookie key every paired machine shares so a hub session cookie verifies on the machine pages (default the hub endpoint's secret) |
 | `host_id` | any | `nil` | global, user | identifier of this host (defaults to a generated one kept for the VM) |
 | `host_pull_cmd` | any | `nil` | global, user | function replacing the round trip that pulls subagent pages from a host |
 | `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |
 | `locality` | any | `:auto` | global, user | whether this node is :local to the hub or :remote |
+| `machine_pages_port` | int | `4410` | global, user | port the machine pages endpoint listens on |
 | `migration_fault` | string | `""` | global | fault injection for the migration window rehearsal: point=action list, e.g. after:close=exit (blank: none) |
 | `migration_window_enabled` | bool | `false` | global | allow `polianka migrate window|rollback` to run (off: both refuse, status and --dry-run still work) |
+| `page_address` | any | `nil` | global, user | address a topic node's pages reconciler publishes (default the machine agent's, else this endpoint's url) |
+| `page_allowed_logins` | list | `[]` | global, user | tailnet logins allowed on the machine pages |
+| `page_hub_store` | module | `Polianka.EventStore` | global | store the home redirect reads switches from (default the event store) |
+| `page_hub_url` | any | `nil` | global, user | the hub's url: machine pages send logins and unserved pages there (nil: answer 404) |
+| `page_message_mod` | module | `Polianka.Records.Message` | global | module the pages send messages through (default Polianka.Records.Message) |
+| `page_store` | module | `nil` | global | records store the topic-home pages read (default the topic store) |
+| `page_topic` | any | `nil` | global, user | topic this node is home of (default the topic node's id, nil on the hub) |
+| `records_monitor_ms` | ms | `60000` | global, user | records monitors (c15 s2): how often the hub runs every monitor check (the /monitors page) |
 | `records_rollback` | bool | `false` | global, user | records migration (c13 rule 4): force every kind and topic back to the old path |
 | `remote_edges` | bool | `false` | global, user | let a paired remote edge create topics over /ws/edge (POLIANKA_REMOTE_EDGES=1) |
 | `store_stop_strays` | bool | `true` | global, user | event store: at open, SIGTERM a stray of ours (agent ipython kernel, sqlite3, a scripts/ python) holding the file's lock |
+| `tailscale_whois` | any | `nil` | global | {module, function} taking the conn and returning the tailnet login (default the tailscale-user-login header) |
 | `test_broker_ctx` | any | `nil` | test | test seam: function of a session id returning its scratch dirs, temp dirs (`:temp_dirs`), private tmp and topic folders for broker checks |
 | `test_broker_publish` | any | `nil` | test | test seam: function replacing the broker's event publish |
 | `test_broker_wake` | any | `nil` | test | test seam: function replacing the broker's session wake |
