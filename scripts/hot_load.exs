@@ -81,7 +81,8 @@ infos =
       old_struct: old_struct,
       new_struct: new_struct,
       live_structs: live,
-      code_change?: Enum.filter(owners, &function_exported?(&1, :code_change, 3)),
+      # gen_server code_change/3, gen_statem code_change/4: :sys.change_code calls either
+      code_change?: Enum.filter(owners, &(function_exported?(&1, :code_change, 3) or function_exported?(&1, :code_change, 4))),
       old_code_blocked?: loaded? and :erlang.check_old_code(mod) and not :code.soft_purge(mod),
       removed_exports: removed_exports.(mod, loaded?, m)
     }
@@ -106,7 +107,7 @@ case Decide.preload_all(infos) do
         mod
       end
 
-    # structs that changed under processes whose module has code_change/3: migrate their state now
+    # structs that changed under processes whose module has code_change/3 or /4: migrate their state now
     for %{mod: mod, old_struct: o, new_struct: n, live_structs: live, code_change?: cc} <- infos,
         Decide.struct_changed?(o, n),
         {pid, owner} <- Map.get(live, mod, []),

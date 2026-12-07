@@ -420,7 +420,8 @@ defmodule Polianka.Session.Server do
 
   # v4 lacked adopted (false: not taken over from a TS host)
   # v5 lacked tool_in, v4 also adopted
-  def code_change(_old, state, %{vsn: v} = m, _extra) when v in [4, 5, 6] do
+  # a v7 smaller than the struct predates pick_held (added without a bump)
+  def code_change(_old, state, %{vsn: v} = m, _extra) when v in [4, 5, 6, 7] do
     m = Map.from_struct(m)
     {:ok, state, %{struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn])) | vsn: 7}}
   end

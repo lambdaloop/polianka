@@ -70,7 +70,7 @@ neither checked nor listed as an exception.
 | `Polianka.Records.Runner` | `:hint_filter` (test-only fault hook, `nil` in prod); reconciler `:state` is lane data and must hold no local funs | map; workers are short-lived `spawn_link` passes | OK (not run: needs a store and PubSub) |
 | `Polianka.Records.Link` | none (link is a server name, store a name) | map of store, topic, link name, interval | OK (init checked in test/hot_load/state_shape_test.exs). Only on topic nodes with a hub url; idles under rollback and while every kind of the topic is `old` |
 | `Polianka.Session.Budget` | default `:now` was `&now/0` (local capture) | map, vsn 2 | **fixed**: `&Budget.now/0` (tested) |
-| `Polianka.Session.Server` (gen_statem) | none in `Data` | struct, `@vsn 7`, code_change with `map_size` guard | OK (not owned; audited only). `pick_held` added without a bump: `Polianka.Records.PickHold` reads it with `Map.get` and writes it with `Map.put`, so a hot-loaded old `Data` without the key works |
+| `Polianka.Session.Server` (gen_statem) | none in `Data` | struct, `@vsn 7`, code_change with `map_size` guard | OK (not owned; audited only). `pick_held` added without a bump: `Polianka.Records.PickHold` reads it with `Map.get` and writes it with `Map.put`, so a hot-loaded old `Data` without the key works. The v7 `code_change/4` clause fills it in, and `scripts/hot_load.exs` counts a gen_statem's `code_change/4` so the load is not refused |
 | `Polianka.SlowLog` | telemetry handler `&__MODULE__.handle_event/4` (external) | map | OK |
 | `Polianka.Health.Alive` | none | map (path, interval) | OK |
 | `Polianka.Janitor` | none | list of options | OK |
