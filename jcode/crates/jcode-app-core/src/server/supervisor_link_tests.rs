@@ -1664,3 +1664,13 @@ async fn records_new_session_close_cancels_its_requests() {
     let row = store.get("task", "t-1", "request").unwrap();
     assert_eq!(row.state.as_deref(), Some("cancelled"));
 }
+
+#[cfg(unix)]
+#[test]
+fn only_the_supervisor_child_connects() {
+    assert!(parent_is_supervisor(None, 42));
+    assert!(parent_is_supervisor(Some("42"), 42));
+    assert!(parent_is_supervisor(Some(" 42\n"), 42));
+    assert!(!parent_is_supervisor(Some("136"), 42));
+    assert!(!parent_is_supervisor(Some("junk"), 42));
+}

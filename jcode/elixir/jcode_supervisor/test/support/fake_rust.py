@@ -16,6 +16,8 @@ JCODE_GENERATION and JCODE_RELOAD_TOKEN, and appends one JSON line per event to 
   badtoken          hello start=reload with a wrong token, then wait
   close             hello, close the socket, keep running
   reconnect         hello, close the socket, connect again, hello fresh, then normal
+  intruder          hello, then a second process on the same socket sends hello fresh; the
+                    first connection then serves until it is closed (logs eof if evicted)
   nohello           never connect
   exit              exit --code at once
   script            hello, then the steps of --script FILE (JSON {"1": [...], "2": [...], "*": [...]} by generation):
@@ -234,6 +236,10 @@ def main():
         forever()
     if mode == "exit_after_hello":
         os._exit(code)
+    if mode == "intruder":
+        threading.Thread(target=hello, args=(Conn(),), kwargs={"start": "fresh"}, daemon=True).start()
+        conn.serve()
+        os._exit(0)
     if mode == "shutdown":
         conn.call("session.open", {"session_id": "ses_a", "cwd": "/tmp"})
         conn.call("session.open", {"session_id": "ses_b", "cwd": "/tmp", "parent_session_id": "ses_a"})

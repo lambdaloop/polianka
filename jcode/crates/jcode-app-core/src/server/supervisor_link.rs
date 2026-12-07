@@ -28,6 +28,8 @@ pub const DISCONNECT_FORCE_EXIT_AFTER: Duration = Duration::from_secs(4);
 pub const ENV_SOCK: &str = "JCODE_SUPERVISOR_SOCK";
 pub const ENV_GENERATION: &str = "JCODE_GENERATION";
 pub const ENV_RELOAD_TOKEN: &str = "JCODE_RELOAD_TOKEN";
+#[cfg(unix)]
+const ENV_SUPERVISOR_PID: &str = "JCODE_SUPERVISOR_PID";
 
 pub use jcode_supervisor_protocol::{
     CancelSignal, DeliverReq, DeliverResult, ScheduleCreateReq, ScheduleCreateRes,
@@ -1682,6 +1684,17 @@ mod link {
 #[cfg(unix)]
 static LINK: std::sync::OnceLock<SupervisorLink> = std::sync::OnceLock::new();
 
+/// True when this process is a direct child of the supervisor named in
+/// `JCODE_SUPERVISOR_PID`. Without that variable (older supervisors) there is
+/// nothing to check.
+#[cfg(unix)]
+fn parent_is_supervisor(supervisor_pid: Option<&str>, ppid: libc::pid_t) -> bool {
+    match supervisor_pid {
+        None => true,
+        Some(value) => value.trim().parse::<libc::pid_t>().is_ok_and(|pid| pid == ppid),
+    }
+}
+
 /// Connects to the supervisor named in the environment, if any. Returns
 /// `Ok(false)` when unsupervised. On a lost supervisor the server gets
 /// SIGTERM (its normal graceful shutdown) and a forced exit after
@@ -1691,6 +1704,18 @@ pub async fn connect_from_env(info: HelloInfo) -> Result<bool, LinkError> {
     let Some(config) = SupervisorConfig::from_env() else {
         return Ok(false);
     };
+    // A process that only inherited the supervisor's environment (a test run, a
+    // tool child) must not hello the live supervisor: its hello would take over
+    // the link. SAFETY: getppid(2) takes no arguments and cannot fail.
+    let ppid = unsafe { libc::getppid() };
+    let supervisor_pid = std::env::var(ENV_SUPERVISOR_PID).ok();
+    if !parent_is_supervisor(supervisor_pid.as_deref(), ppid) {
+        crate::logging::warn(&format!(
+            "Not connecting to the supervisor socket: parent pid {ppid} is not {ENV_SUPERVISOR_PID}={}",
+            supervisor_pid.as_deref().unwrap_or("")
+        ));
+        return Ok(false);
+    }
     let hook: DisconnectHook = Box::new(|| {
         std::thread::spawn(|| {
             std::thread::sleep(DISCONNECT_FORCE_EXIT_AFTER);

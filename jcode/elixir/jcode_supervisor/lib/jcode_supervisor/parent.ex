@@ -635,7 +635,7 @@ defmodule JcodeSupervisor.Parent do
   end
 
   defp hello(state, socket, %Frame{id: id, body: body}) do
-    case check_hello(state, body) do
+    case check_hello(state, socket, body) do
       :ok ->
         state = if state.conn != socket, do: drop_conn(state), else: state
         if state.hello_timer, do: Process.cancel_timer(state.hello_timer)
@@ -682,17 +682,23 @@ defmodule JcodeSupervisor.Parent do
     end
   end
 
-  defp check_hello(state, body) do
+  defp check_hello(state, socket, body) do
     with :ok <- valid(Schema.validate(%{"$ref" => "#/$defs/HelloRustReq"}, body)),
          :ok <- same_generation(state, body["generation"]) do
       case {body["start"], state.phase} do
-        {"fresh", phase} when phase in [:starting, :up] -> :ok
+        {"fresh", phase} when phase in [:starting, :up] -> fresh_slot(state, socket)
         {"fresh", _} -> {:error, "a reload start needs start: reload and the reload token"}
         {"reload", :reloading} -> check_token(state.expect_token, body["reload_token"])
         {"reload", _} -> {:error, "no reload is in progress"}
       end
     end
   end
+
+  # A fresh hello must not take over a live connection: a second process that inherited the socket
+  # path would otherwise evict the Rust server, which then shuts itself down.
+  defp fresh_slot(%{conn: nil}, _socket), do: :ok
+  defp fresh_slot(%{conn: socket}, socket), do: :ok
+  defp fresh_slot(_state, _socket), do: {:error, "another jcode server is already connected to this supervisor"}
 
   defp same_generation(%{generation: n}, n), do: :ok
   defp same_generation(%{generation: n}, got), do: {:error, "generation #{inspect(got)} does not match #{n}"}
