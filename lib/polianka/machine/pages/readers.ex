@@ -49,7 +49,7 @@ defmodule Polianka.Machine.Pages.Readers do
     st = %{
       dir: Keyword.fetch!(opts, :topics_dir),
       every: Keyword.get(opts, :rescan_ms, 5_000),
-      hint_ms: Keyword.get(opts, :hint_ms, Application.get_env(:polianka, :machine_pages_hint_ms, 100)),
+      hint_ms: Keyword.get(opts, :hint_ms, Polianka.Config.get(:machine_pages_hint_ms)),
       seqs: %{}
     }
 

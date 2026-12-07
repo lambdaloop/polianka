@@ -49,7 +49,7 @@ defmodule PoliankaWeb.MachineIndexLive do
     _, _ -> []
   end
 
-  defp hub(path), do: String.trim_trailing(Application.get_env(:polianka, :page_hub_url) || "", "/") <> path
+  defp hub(path), do: String.trim_trailing(Polianka.Config.get(:page_hub_url) || "", "/") <> path
 
   @impl true
   def handle_info({:page_tick, :hint, _tid}, s), do: {:noreply, load(s)}

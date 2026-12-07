@@ -79,7 +79,7 @@ defmodule PoliankaWeb.MachineGate do
   defp session(:none, path), do: hub(path)
 
   defp hub(path) do
-    case Application.get_env(:polianka, :page_hub_url) do
+    case Polianka.Config.get(:page_hub_url) do
       h when is_binary(h) and h != "" -> {:to, String.trim_trailing(h, "/") <> path}
       _ -> :none
     end

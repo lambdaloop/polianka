@@ -20,7 +20,7 @@ defmodule Polianka.Machine.Agent do
 
   @doc "Whether the edge should start the agent (config `:machine_agent`, never in a topic sandbox)."
   def enabled? do
-    Application.get_env(:polianka, :machine_agent, false) == true and System.get_env("POLIANKA_ROLE") != "topic"
+    Polianka.Config.get(:machine_agent) == true and System.get_env("POLIANKA_ROLE") != "topic"
   end
 
   @doc "This machine's name (`POLIANKA_NODE_HOST`, as `bin/polianka-node`, else the hostname)."

@@ -15,7 +15,7 @@ defmodule PoliankaWeb.TailscaleWhois do
 
   @spec login(Plug.Conn.t()) :: String.t() | nil
   def login(conn) do
-    case Application.get_env(:polianka, :tailscale_whois) do
+    case Polianka.Config.get(:tailscale_whois) do
       {m, f} -> apply(m, f, [conn])
       _ -> header_login(conn)
     end

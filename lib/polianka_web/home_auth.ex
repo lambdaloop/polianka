@@ -37,7 +37,7 @@ defmodule PoliankaWeb.HomeAuth do
 
   defp check(conn, opts) do
     login = Keyword.get(opts, :login, &TailscaleWhois.login/1).(conn)
-    allowed = Keyword.get_lazy(opts, :allowed, fn -> Application.get_env(:polianka, :page_allowed_logins, []) end)
+    allowed = Keyword.get_lazy(opts, :allowed, fn -> Polianka.Config.get(:page_allowed_logins) end)
     store = Keyword.get_lazy(opts, :store, fn -> access_store(conn) end)
 
     cond do
@@ -62,7 +62,7 @@ defmodule PoliankaWeb.HomeAuth do
   @doc false
   def event(login, _event, _params, socket, store \\ nil) do
     if revoked?(store || access_store(socket), login),
-      do: {:halt, Phoenix.LiveView.redirect(socket, external: Application.get_env(:polianka, :page_hub_url, "/"))},
+      do: {:halt, Phoenix.LiveView.redirect(socket, external: Polianka.Config.get(:page_hub_url) || "/")},
       else: {:cont, socket}
   end
 
@@ -84,7 +84,7 @@ defmodule PoliankaWeb.HomeAuth do
   defp refuse(conn, why), do: conn |> send_resp(403, why) |> halt()
 
   defp to_login(conn) do
-    case Application.get_env(:polianka, :page_hub_url) do
+    case Polianka.Config.get(:page_hub_url) do
       hub when is_binary(hub) ->
         url = String.trim_trailing(hub, "/") <> "/login?" <> URI.encode_query(%{"next" => HomeRedirect.path(conn)})
         conn |> Phoenix.Controller.redirect(external: url) |> halt()

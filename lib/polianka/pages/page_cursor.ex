@@ -13,7 +13,6 @@ defmodule Polianka.Pages.PageCursor do
   alias Polianka.Records.Switch
 
   @kind "page"
-  @tick_ms 2_000
 
   defstruct [:store, :topic, :session, cursor: 0, pulls: 0, changes: 0]
 
@@ -27,10 +26,10 @@ defmodule Polianka.Pages.PageCursor do
         }
 
   @doc "Pull period, in ms (`config :polianka, :page_pull_ms`)."
-  def tick_ms, do: Application.get_env(:polianka, :page_pull_ms, @tick_ms)
+  def tick_ms, do: Polianka.Config.get(:page_pull_ms)
 
   @doc "The store a page reads: the home store of the node serving it."
-  def store, do: Application.get_env(:polianka, :page_store) || Polianka.Topic.store_name()
+  def store, do: Polianka.Config.get(:page_store) || Polianka.Topic.store_name()
 
   @doc """
   A cursor at the view's current seq, or `nil` when `topic`'s page switch is `"old"`, the tables are missing or

@@ -28,7 +28,7 @@ defmodule PoliankaWeb.HomeRedirect do
   def home?, do: is_binary(PoliankaWeb.Read.Home.topic())
 
   defp redirect_home(conn, opts) do
-    store = Keyword.get(opts, :store) || Application.get_env(:polianka, :page_hub_store, Polianka.EventStore)
+    store = Keyword.get(opts, :store) || Polianka.Config.get(:page_hub_store)
 
     with serving when map_size(serving) > 0 <- serving(store),
          tid when is_binary(tid) <- topic(conn.path_params),

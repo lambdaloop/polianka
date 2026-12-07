@@ -21,7 +21,7 @@ defmodule PoliankaWeb.Read.Home do
 
   @doc "The topic this node is home of: `config :polianka, :page_topic`, else the topic node's id, else nil (hub)."
   def topic do
-    Application.get_env(:polianka, :page_topic) ||
+    Polianka.Config.get(:page_topic) ||
       if Code.ensure_loaded?(Polianka.TopicNode.Boot), do: safe(fn -> Polianka.TopicNode.Boot.config()[:id] end)
   end
 

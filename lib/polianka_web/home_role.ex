@@ -28,7 +28,7 @@ defmodule PoliankaWeb.HomeRole do
   end
 
   defp to_hub(conn) do
-    case Application.get_env(:polianka, :page_hub_url) do
+    case Polianka.Config.get(:page_hub_url) do
       hub when is_binary(hub) ->
         conn
         |> Phoenix.Controller.redirect(external: String.trim_trailing(hub, "/") <> HomeRedirect.path(conn))

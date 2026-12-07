@@ -59,7 +59,7 @@ defmodule Polianka.Records.Settings do
   def edge, do: conf(:edge, Polianka.Edge.Runtime)
 
   @doc false
-  def conf(key, default), do: Keyword.get(Application.get_env(:polianka, __MODULE__, []), key, default)
+  def conf(key, default), do: Keyword.get(Polianka.Config.module_opts(__MODULE__), key, default)
 
   @doc """
   Mode for `kind` on `topic`; any failure reading the switch counts as `"old"`. The switch is read at most once per

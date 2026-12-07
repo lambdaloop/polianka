@@ -12,11 +12,10 @@ defmodule Polianka.Pages.Send do
   alias Polianka.Records.Switch
   alias PoliankaWeb.Read.Home
 
-  @message Polianka.Records.Message
   @writer "lili"
 
   @doc "The records module used (`config :polianka, :page_message_mod`, for tests)."
-  def message_mod, do: Application.get_env(:polianka, :page_message_mod, @message)
+  def message_mod, do: Polianka.Config.get(:page_message_mod)
 
   @doc "True when a send to `nid` goes through a `message` record."
   @spec on?(String.t(), keyword) :: boolean

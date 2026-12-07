@@ -60,7 +60,7 @@ defmodule Polianka.Pages.Reconciler do
   this node's own endpoint.
   """
   def default_address do
-    Application.get_env(:polianka, :page_address) || machine_url() || endpoint_url()
+    Polianka.Config.get(:page_address) || machine_url() || endpoint_url()
   end
 
   defp machine_url do

@@ -32,7 +32,7 @@ defmodule Polianka.Machine.Pages do
   @table Readers.table()
 
   @doc "Whether the machine agent starts the pages endpoint."
-  def on?, do: Application.get_env(:polianka, :machine_pages, false) == true and not Switch.rollback?()
+  def on?, do: Polianka.Config.get(:machine_pages) == true and not Switch.rollback?()
 
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -55,7 +55,7 @@ defmodule Polianka.Machine.Pages do
 
   @doc "The topics dir of this machine (`config :machine_topics_dir`, `POLIANKA_TOPICS_DIR`, the node default)."
   def topics_dir do
-    Application.get_env(:polianka, :machine_topics_dir) || System.get_env("POLIANKA_TOPICS_DIR") ||
+    Polianka.Config.get(:machine_topics_dir) || System.get_env("POLIANKA_TOPICS_DIR") ||
       Polianka.TopicNode.Boot.config()[:topics_dir]
   end
 
@@ -79,7 +79,7 @@ defmodule Polianka.Machine.Pages do
   end
 
   @doc "How long one call into a topic node may take (`config :machine_pages_call_ms`)."
-  def call_ms, do: Application.get_env(:polianka, :machine_pages_call_ms, 2_000)
+  def call_ms, do: Polianka.Config.get(:machine_pages_call_ms)
 
   defp request(path, op, timeout) do
     line = JSON.encode!(%{"verb" => "page", "call" => Base.encode64(:erlang.term_to_binary(op))})
@@ -214,7 +214,7 @@ defmodule Polianka.Machine.Pages do
     do: Switch.mode(st, "page", tid) == "new" and not moved?(st, tid, host)
 
   @doc "How long a `serves?/1` answer is kept (`config :machine_pages_serves_ms`)."
-  def serves_ms, do: Application.get_env(:polianka, :machine_pages_serves_ms, 1_000)
+  def serves_ms, do: Polianka.Config.get(:machine_pages_serves_ms)
 
   @doc "The PubSub topic a homed topic's change hints go out on (`Polianka.Machine.Pages.Readers`)."
   def hint_topic(tid), do: "machine_pages:" <> tid
@@ -240,7 +240,7 @@ defmodule Polianka.Machine.Pages do
   def address_file(dir), do: Path.join(dir, "page_address")
 
   @doc "How old the address file may be before a topic node ignores it (`config :machine_pages_address_ttl_ms`)."
-  def address_ttl_ms, do: Application.get_env(:polianka, :machine_pages_address_ttl_ms, 20_000)
+  def address_ttl_ms, do: Polianka.Config.get(:machine_pages_address_ttl_ms)
 
   @doc """
   The address a machine agent published in `dir`, or nil when there is none or it was not rewritten within
@@ -273,11 +273,11 @@ defmodule Polianka.Machine.Pages do
   # The endpoint's config: the hub endpoint's (layouts, LiveView salt, pubsub) with this machine's listener and
   # the cookie key every paired machine shares (`:home_cookie_key`), so a hub session cookie verifies here.
   defp configure_endpoint(opts) do
-    base = Application.get_env(:polianka, PoliankaWeb.Endpoint, [])
-    port = Keyword.get(opts, :port, Application.get_env(:polianka, :machine_pages_port, 4410))
+    base = Polianka.Config.module_opts(PoliankaWeb.Endpoint)
+    port = Keyword.get(opts, :port, Polianka.Config.get(:machine_pages_port))
 
     secret =
-      Application.get_env(:polianka, :home_cookie_key) || base[:secret_key_base] ||
+      Polianka.Config.get(:home_cookie_key) || base[:secret_key_base] ||
         Base.encode64(:crypto.strong_rand_bytes(48))
 
     own = [server: Keyword.get(opts, :server, true), http: [ip: {0, 0, 0, 0}, port: port], secret_key_base: secret]
@@ -288,8 +288,8 @@ defmodule Polianka.Machine.Pages do
       keep
       |> Keyword.merge(own)
       |> Keyword.merge(url)
-      |> Keyword.merge(Application.get_env(:polianka, PoliankaWeb.HomeEndpoint, []))
+      |> Keyword.merge(Polianka.Config.module_opts(PoliankaWeb.HomeEndpoint))
 
-    Application.put_env(:polianka, PoliankaWeb.HomeEndpoint, cfg)
+    Polianka.Config.put_module_opts(PoliankaWeb.HomeEndpoint, cfg)
   end
 end
