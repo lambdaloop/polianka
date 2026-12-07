@@ -219,12 +219,15 @@ defmodule Polianka.EventStore do
   or whose `"rowid"` is taken, fails the request (`{:error, {:seq_conflict, topic,
   seq, last}}` or the SQLite constraint error) unless `renumber: true` is given, in
   which case such events get the next seq and a fresh rowid; the returned seqs are
-  the mapping.
+  the mapping. `fill: true` (copy repair, `Polianka.TopicLink.CopyCheck`) keeps a given seq at or below the last one:
+  the event fills a hole, a taken seq fails with the SQLite constraint error.
   """
   def append_raw(store, events, meta \\ [], timeout \\ 60_000, opts \\ []) do
+    mode = if opts[:fill] == true, do: :fill, else: opts[:renumber] == true
+
     with true <- Enum.all?(events, &(is_map(&1) and is_binary(&1["topic"]))) || {:error, :bad_event},
          {:ok, evs} <- encode_events(events, true) do
-      call(store, {:raw, evs, meta, opts[:renumber] == true}, timeout)
+      call(store, {:raw, evs, meta, mode}, timeout)
     end
   end
 

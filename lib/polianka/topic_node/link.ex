@@ -39,7 +39,7 @@ defmodule Polianka.TopicNode.Link do
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
   alias Polianka.Topic
-  alias Polianka.TopicLink.Proto
+  alias Polianka.TopicLink.{CopyCheck, Proto}
   alias Polianka.TopicNode.Link.Transport.Ws
   alias Polianka.TopicNode.Outbox
 
@@ -59,6 +59,14 @@ defmodule Polianka.TopicNode.Link do
 
   @doc "Connection phase and positions (`:down | :hello | :synced | :parked | :stopped`)."
   def state(server \\ __MODULE__), do: GenServer.call(server, :state, @call_ms)
+
+  @doc """
+  Ask the hub `q` with `args` over the link (lane G: `records_since`, `records_see`, see
+  `Polianka.TopicLink.RecordsLink`): `{:ok, map}` or `{:error, reason}` (`:down` when not synced, `:timeout`).
+  """
+  def ask(server \\ __MODULE__, q, args, timeout \\ 30_000) when is_binary(q) and is_map(args) do
+    GenServer.call(server, {:ask, q, args, timeout}, timeout + @call_ms)
+  end
 
   @doc "Leave `:parked` and connect again."
   def unpark(server \\ __MODULE__), do: GenServer.cast(server, :unpark)
@@ -97,7 +105,8 @@ defmodule Polianka.TopicNode.Link do
       cmds: MapSet.new(),
       nack: nil,
       epoch: System.os_time(:second),
-      live: false
+      live: false,
+      ask: false
     }
 
     LiveOut.register()
@@ -113,6 +122,25 @@ defmodule Polianka.TopicNode.Link do
 
   @impl true
   def handle_call(:store, _from, st), do: {:reply, st.store, st}
+
+  # a hub that did not welcome with `"ask"` does not answer questions (older hubs close on unknown frames)
+  def handle_call({:ask, _q, _args, _timeout}, _from, %{phase: :synced, mode: :normal, ask: false} = st),
+    do: {:reply, :no_cap, st}
+
+  def handle_call({:ask, q, args, timeout}, from, %{phase: :synced, mode: :normal, ask: true} = st) do
+    id = "nask_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+
+    case send_frame(st, Proto.ask(id, q, args)) do
+      :ok ->
+        Process.send_after(self(), {:ask_timeout, id}, timeout)
+        {:noreply, Map.put(st, :asks, Map.put(Map.get(st, :asks, %{}), id, from))}
+
+      _ ->
+        {:reply, {:error, :down}, st}
+    end
+  end
+
+  def handle_call({:ask, _q, _args, _timeout}, _from, st), do: {:reply, {:error, :down}, st}
 
   def handle_call(:state, _from, st),
     do: {:reply, %{phase: st.phase, acked: st.acked, sent: st.sent, conn: st.conn, nack: st.nack}, st}
@@ -160,6 +188,13 @@ defmodule Polianka.TopicNode.Link do
     {:noreply, st}
   end
 
+  def handle_info({:answer_done, frame}, st) do
+    send_frame(st, frame)
+    {:noreply, st}
+  end
+
+  def handle_info({:ask_timeout, id}, st), do: {:noreply, reply_ask(st, id, {:error, :timeout})}
+
   def handle_info(:unpark_try, %{phase: :parked} = st), do: {:noreply, connect(%{st | phase: :down})}
   def handle_info(:unpark_try, st), do: {:noreply, st}
 
@@ -186,7 +221,13 @@ defmodule Polianka.TopicNode.Link do
 
   defp disconnect(st) do
     st.transport.close(st.conn)
-    retry(%{st | conn: nil, phase: :down})
+    retry(%{fail_asks(st) | conn: nil, phase: :down})
+  end
+
+  # questions sent on a closed conn get no answer: their callers hear :down now, not at their timeout
+  defp fail_asks(st) do
+    for {_id, from} <- Map.get(st, :asks, %{}), do: GenServer.reply(from, {:error, :down})
+    Map.put(st, :asks, %{})
   end
 
   defp retry(st) do
@@ -197,7 +238,7 @@ defmodule Polianka.TopicNode.Link do
 
   defp stop_link(st, phase) do
     if st.conn, do: st.transport.close(st.conn)
-    %{st | conn: nil, phase: phase}
+    %{fail_asks(st) | conn: nil, phase: phase}
   end
 
   defp send_frame(%{conn: nil}, _), do: {:error, :down}
@@ -217,7 +258,7 @@ defmodule Polianka.TopicNode.Link do
       acked_seq: pos.acked_seq,
       release: st.o[:release],
       token: st.o[:token],
-      caps: ["append"]
+      caps: ["append", "ask"]
     }
   end
 
@@ -279,9 +320,32 @@ defmodule Polianka.TopicNode.Link do
     st
   end
 
+  # lane G: the hub asks about this topic's store (copy check, `Polianka.TopicLink.CopyCheck.answer/4`); the
+  # answer is read in a task, the Link only sends it
+  defp frame(%{"t" => "ask", "id" => id, "q" => q} = f, %{mode: :normal} = st) when is_binary(id) do
+    me = self()
+    store = st.store
+    topic = st.topic
+    args = f["args"] || %{}
+
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      send(me, {:answer_done, Proto.answer(id, CopyCheck.answer(store, topic, q, args))})
+    end)
+
+    st
+  end
+
+  defp frame(%{"t" => "answer", "id" => id} = f, st), do: reply_ask(st, id, Proto.answer_result(f))
+
   defp frame(%{"t" => "ack"} = f, st), do: acked(st, f)
   defp frame(%{"t" => "cmds", "cmds" => cmds}, %{mode: :normal} = st), do: Enum.reduce(cmds, st, &command/2)
   defp frame(_ignored, st), do: st
+
+  defp reply_ask(st, id, result) do
+    {from, asks} = Map.pop(Map.get(st, :asks, %{}), id)
+    if from, do: GenServer.reply(from, result)
+    Map.put(st, :asks, asks)
+  end
 
   defp send_live(st, sid, ev) do
     text = Proto.encode(Proto.live(sid, ev))
@@ -291,7 +355,9 @@ defmodule Polianka.TopicNode.Link do
   end
 
   defp welcomed(st, f) do
-    st = Map.merge(st, %{live: f["live"] == true and st.mode == :normal, blobs: f["blobs"] == true})
+    st =
+      Map.merge(st, %{live: f["live"] == true and st.mode == :normal, blobs: f["blobs"] == true, ask: f["ask"] == true})
+
     do_welcomed(st, f)
   end
 
