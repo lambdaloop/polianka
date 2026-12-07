@@ -5,6 +5,8 @@ defmodule PoliankaWeb.Components.Data do
   swap in a stub. Every call is bounded (2 s, spec §10): a slow or crashing read returns
   `{:error, :timeout | reason}` and the page shows a placeholder, never a crash.
   """
+  alias Polianka.Pages.Send
+
   @timeout 2_000
 
   def read_mod, do: Polianka.Config.get(:test_web_read)
@@ -24,11 +26,27 @@ defmodule PoliankaWeb.Components.Data do
     if stub?, do: mod, else: PoliankaWeb.Read.MessageStatus
   end
 
-  defp mod_for(_), do: read_mod()
+  # records pages (lane L): the reads the topic's home serves go through Read.Select (by the `page` switch),
+  # unless a test stub is the read module
+  defp mod_for(fun) do
+    mod = read_mod()
+    if mod == PoliankaWeb.Read and PoliankaWeb.Read.Select.routes?(fun), do: PoliankaWeb.Read.Select, else: mod
+  end
 
   # A write is never killed midway: past the cap the caller stops waiting (`{:error, :still_running}`)
   # and the action runs on in a task that outlives the page process.
-  def act(fun, args, timeout \\ @timeout) do
+  def act(fun, args, timeout \\ @timeout)
+
+  # records messages (lane D1 hook, lane L): on a topic's home with the `message` switch new, a send is a
+  # record write (Polianka.Pages.Send) that returns the request id at once; the bubble then reads the request
+  # state. Everywhere else (the hub, old and shadow) the old capped task runs unchanged.
+  def act(:send, [nid, _text, _opts] = args, timeout) do
+    if Send.on?(nid), do: safe_apply(Send, :send, args), else: act_task(:send, args, timeout)
+  end
+
+  def act(fun, args, timeout), do: act_task(fun, args, timeout)
+
+  defp act_task(fun, args, timeout) do
     mod = actions_mod()
     task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> safe_apply(mod, fun, args) end)
 
