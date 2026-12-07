@@ -166,4 +166,22 @@ defmodule Polianka.Records.StoreTest do
     source = Store.store_id(s)
     assert_receive {:records_hint, ^source, ^seq}
   end
+
+  test "writers of one conn from many processes never nest a transaction" do
+    s = conn_store()
+
+    results =
+      1..16
+      |> Task.async_stream(
+        fn i ->
+          for j <- 1..20, do: Store.want(s, "lili", "session_settings", "s#{i}_#{j}", owner: "node:t1")
+        end,
+        max_concurrency: 16,
+        timeout: 30_000
+      )
+      |> Enum.flat_map(fn {:ok, rs} -> rs end)
+
+    assert Enum.reject(results, &match?({:ok, _}, &1)) == []
+    assert length(Store.list(s, kind: "session_settings", half: "wanted")) == 320
+  end
 end

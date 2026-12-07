@@ -22,8 +22,11 @@ defmodule Polianka.Records.Store do
     res =
       case store do
         # one SQLite connection takes one transaction at a time: serialize writers of the same connection
+        # (resource `{module, db}`, requester `self()`: a shared requester would let every writer in at once)
         {:conn, db} ->
-          :global.trans({__MODULE__, db}, fn -> Sql.transact(db, fn -> Sql.apply_ops(db, writer, ops, now_ms()) end) end)
+          :global.trans({{__MODULE__, db}, self()}, fn ->
+            Sql.transact(db, fn -> Sql.apply_ops(db, writer, ops, now_ms()) end)
+          end)
 
         server ->
           EventStore.records(server, writer, ops)
