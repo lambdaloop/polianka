@@ -30,8 +30,9 @@ defmodule Polianka.TopicLink.Catalog do
     * `"home"`: the host the topic lives on, always set. A live row's home is the core host (`core_host/0`), so a
       record of a live topic never reads as an empty home on the lane H side.
     * `"slug"`, `"cwd"`: the topic's folder (nil when unknown).
-    * `"from"`, `"open"`: lane H's move/close state (`Polianka.TopicLink.HomeRec`), untouched by catalog writes
-      except that a catalog write naming another home drops `"from"` (the old move is over).
+    * `"from"`, `"open"`: lane H's move/close state (`Polianka.TopicLink.HomeRec`), never touched by catalog
+      writes: `"from"` stays through a catalog write during a move, even one naming another home (a hello/take
+      verdict), and only lane H drops it once the home passed its handoff.
     * `"row"`: the owner catalog row this record was last written from, with `"home"` set (for a live row: the core
       host). It is the catalog row only while its `"home"` still equals the record's `"home"`: a lane H write that
       moves the home (a move, Lili) leaves it stale, and the row is then derived from `"home"`: the core host is
@@ -39,7 +40,9 @@ defmodule Polianka.TopicLink.Catalog do
       reads back as a live row, and a move back to the stamped home reads that home's last catalog row.
 
   Older records are read too: data with an `"owner"` and no `"row"` (this adapter's first shape) is the row itself;
-  data with neither (lane H's first shape) is derived from `"home"`. `backfill/1` rewrites both into this shape.
+  data with neither (lane H's first shape) is derived from `"home"`. `backfill/1` rewrites both into this shape
+  (in shadow mode only topics with an entity row: an older record without one is left as is and reads through
+  `home_row/2`).
   Every record write here is a compare-and-set on the version it was computed from (`expect:`), retried on a
   conflict.
   """
@@ -110,6 +113,12 @@ defmodule Polianka.TopicLink.Catalog do
   @spec put(term, String.t(), map) :: :ok | {:error, term}
   def put(store, topic, %{} = row), do: write_rows(store, %{topic => row}, nil, Polianka.Config.get(:store_call_ms))
 
+  @doc false
+  # `put/3` computed from the records snapshot `recs` (`%{topic => record}`, possibly stale): the seam the
+  # compare-and-set retry is tested through
+  def put_from(store, topic, %{} = row, recs),
+    do: write_rows(store, %{topic => row}, nil, Polianka.Config.get(:store_call_ms), recs)
+
   @doc "The migration window states."
   def window_states, do: @states
 
@@ -136,10 +145,10 @@ defmodule Polianka.TopicLink.Catalog do
   @spec put_many(term, %{String.t() => map}, map | nil) :: :ok | {:error, term}
   def put_many(store, rows, window \\ nil), do: write_rows(store, rows, window, 120_000)
 
-  defp write_rows(store, rows, window, timeout) do
+  defp write_rows(store, rows, window, timeout, recs \\ nil) do
     modes = safe_modes(store)
 
-    recs = if modes == %{}, do: %{}, else: records(store)
+    recs = if modes == %{}, do: %{}, else: recs || records(store)
 
     with :ok <- put_records(store, rows, modes, recs) do
       # new-mode topics live in their record only; the others keep their entity row (and its hand-back marker)
@@ -196,14 +205,13 @@ defmodule Polianka.TopicLink.Catalog do
 
   @doc """
   The `topic_home` wanted data for owner row `row` (see the moduledoc), keeping what `prev` (the record's current
-  data, or nil) holds besides the row: lane H's `"open"`, its `"from"` while the home stays, `"slug"`/`"cwd"` the
+  data, or nil) holds besides the row: lane H's `"open"` and `"from"`, `"slug"`/`"cwd"` the
   row does not name, and any other key.
   """
   @spec home_data(map, map | nil, String.t()) :: map
   def home_data(row, prev, core \\ core_host()) do
     home = row_home(row, core)
     prev = keep(prev)
-    prev = if prev["home"] == home, do: prev, else: Map.delete(prev, "from")
 
     Map.merge(prev, %{
       "home" => home,
@@ -369,7 +377,9 @@ defmodule Polianka.TopicLink.Catalog do
 
   defp read_record(store, topic, r, row), do: take_back(store, r, row, marker(store, topic)) || row || @live
 
-  defp catalog_record_row(%Record{state: "active", data: %{"row" => %{"home" => h}, "home" => h}} = r), do: record_row(r)
+  defp catalog_record_row(%Record{state: "active", data: %{"row" => %{"home" => h}, "home" => h}} = r),
+    do: record_row(r)
+
   defp catalog_record_row(%Record{state: "active", data: %{"owner" => _} = d} = r) when not is_map_key(d, "row"),
     do: record_row(r)
 
