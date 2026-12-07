@@ -20,6 +20,10 @@ defmodule Polianka.Records.Kinds do
   # Data shapes agreed between lanes (build/answers.md):
   #   grant: class, pattern, args, sid, expires_ms, via, why, state ("active" | "revoked" | "expired")
   #   once-only requests carry `effect_key` in data
+  #   message (D1, `Polianka.Records.Message.send/6`): op (rpc type: prompt|steer|follow_up|abort|...), sid,
+  #     client_id, cmd (the old command frame, which carries text, args, actor, via), at, effect_key, shadow;
+  #     the old expires_at is the record's deadline_ms
+  #   presence (D1, `Polianka.Records.Presence`): forced, until_ms, via
   @deciders ~w(lili manager hub)
 
   @kinds %{
