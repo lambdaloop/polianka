@@ -17,7 +17,15 @@ defmodule Polianka.Records.Runners do
   alias Polianka.Records.Runner
 
   # Lanes: add `{home, kinds, Module, opts}` here (one line each, keep sorted by lane).
-  @entries []
+  @entries [
+    # lane E: requests (owner node:<topic>; each checks its switch and does nothing while "old")
+    {:topic, ~w(land), Polianka.Records.Requests.Land, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(prune), Polianka.Records.Requests.Prune, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(adhoc), Polianka.Records.Requests.Adhoc, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(spawn), Polianka.Records.Requests.Spawn, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(handoff), Polianka.Records.Requests.Handoff, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(session_run), Polianka.Records.Requests.SessionRun, state: &Polianka.Records.Requests.runner_state/1}
+  ]
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
   def entries(home) do
@@ -54,10 +62,19 @@ defmodule Polianka.Records.Runners do
           reader: reader(owner, mod)
         ]
 
-        Supervisor.child_spec({Runner, Keyword.merge(base, extra)}, id: {Runner, mod})
+        # an entry may build its reconciler state from the runner context (store, owner, home state)
+        run_opts = with_state(Keyword.merge(base, extra), %{store: store, owner: owner, state: opts[:state]})
+        Supervisor.child_spec({Runner, run_opts}, id: {Runner, mod})
       end
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 60)
+  end
+
+  defp with_state(run_opts, ctx) do
+    case run_opts[:state] do
+      fun when is_function(fun, 1) -> Keyword.put(run_opts, :state, fun.(ctx))
+      _ -> run_opts
+    end
   end
 
   defp reader(owner, mod), do: owner <> "/" <> (mod |> Module.split() |> Enum.join("."))
