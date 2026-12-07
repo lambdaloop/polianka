@@ -19,6 +19,8 @@ defmodule Polianka.Config.Schema.Seams do
      "test seam: function that creates a topic from the home page"},
     {:test_land_check_scope_of, :fun, &Polianka.Edge.Runtime.HostDeps.scope_of/1, :seams, [:test],
      "test seam: function giving the scope (sandbox input) of the session whose land check runs"},
+    {:test_land_records_store, :fun, nil, :seams, [:test],
+     "test seam: function giving the records store of a topic for land requests (default the node's topic store)"},
     {:test_launch_slots, :module, nil, :seams, [:test],
      "test seam: number of concurrent jcode daemon boots allowed (default 16)"},
     {:test_native_command_sender, :module, nil, :seams, [:test],

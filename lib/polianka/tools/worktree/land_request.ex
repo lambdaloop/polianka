@@ -100,7 +100,7 @@ defmodule Polianka.Tools.Worktree.LandRequest do
 
   @doc "The topic's records store when this node runs its land runner, else nil."
   def store_for(topic) do
-    case Application.get_env(:polianka, :test_land_records_store) do
+    case Polianka.Config.get(:test_land_records_store) do
       f when is_function(f, 1) -> f.(topic)
       _ -> node_store(topic)
     end

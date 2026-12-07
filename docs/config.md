@@ -219,6 +219,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_event_sink` | any | `nil` | test | test seam: :remote pins the event sink to the edge link path (tests of the remote edge) |
 | `test_home_topic_create` | fun | `&Polianka.Topic.create/2` | test | test seam: function that creates a topic from the home page |
 | `test_land_check_scope_of` | fun | `&Polianka.Edge.Runtime.HostDeps.scope_of/1` | test | test seam: function giving the scope (sandbox input) of the session whose land check runs |
+| `test_land_records_store` | fun | `nil` | test | test seam: function giving the records store of a topic for land requests (default the node's topic store) |
 | `test_launch_slots` | module | `nil` | test | test seam: number of concurrent jcode daemon boots allowed (default 16) |
 | `test_native_command_sender` | module | `nil` | test | test seam: function sending native commands from a topic |
 | `test_node_apply` | fun | `nil` | test | test seam: function applying a hub command on a topic node (default Polianka.Edge.Runtime.handle/1) |
