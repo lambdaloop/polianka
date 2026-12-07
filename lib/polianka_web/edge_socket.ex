@@ -142,7 +142,7 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   defp live(_, _, st), do: close(4000, "bad_frame", st)
 
   defp register(edge, f, st) do
-    case Core.register(edge, self(), st.core, Map.take(f, ["host_id", "blob_dir"])) do
+    case Core.register(edge, self(), st.core, Map.take(f, ["host_id", "blob_dir", "caps"])) do
       {:ok, %{ack: a, policy: p, cmds: cmds} = ok} ->
         Process.send_after(self(), :idle_check, opt(st, :idle_ms, 30_000))
         w = %{"t" => "welcome", "ack" => a, "policy" => p, "grants" => ok[:grants], "proto" => f["proto"]}

@@ -132,6 +132,19 @@ defmodule Polianka.Records.GrantSyncTest do
     assert Enum.sort(Enum.map(rows, & &1["id"])) == ["ga", "gb"]
   end
 
+  test "register passes the hello caps: an edge that reads grant records skips new topics", %{store: s} do
+    {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
+    {:ok, _} = EventStore.append(s, "tb", [hello("edge1"), created("gb", "tb")])
+    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "new")
+    name = {:via, Registry, {Polianka.Registry, {:core_gsync, make_ref()}}}
+    {:ok, _} = Core.start_link(name: name, store: s)
+    assert {:ok, %{grants: rows}} = Core.register("edge1", self(), name, %{"caps" => Switch.caps()})
+    assert Enum.map(rows, & &1["id"]) == ["gb"]
+    # caps that are not a list of strings count as none: every grant stays in the welcome
+    assert {:ok, %{grants: rows}} = Core.register("edge1", self(), name, %{"caps" => "records/1"})
+    assert Enum.sort(Enum.map(rows, & &1["id"])) == ["ga", "gb"]
+  end
+
   test "the hub tick does nothing until a grant switch record exists", %{store: s} do
     {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
     {:ok, _} = GrantFold.sync_async(s, nil)

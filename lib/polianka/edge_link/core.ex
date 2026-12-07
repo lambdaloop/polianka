@@ -321,6 +321,7 @@ defmodule Polianka.EdgeLink.Core do
       end
 
       ref = Process.monitor(pid)
+      caps = hello_caps(info)
       info = if is_map(info), do: Map.take(info, ["host_id", "blob_dir"]), else: %{}
       st = Map.update(st, :edge_info, %{edge => info}, &Map.put(&1, edge, info))
 
@@ -334,7 +335,7 @@ defmodule Polianka.EdgeLink.Core do
       # the grant snapshot is folded off the core process (a cold fold pages the whole log), which
       # answers the register itself; core keeps serving other edges meanwhile
       welcome = %{ack: last, policy: st.policy, cmds: pending_cmds(st, edge)}
-      grants_async(from, welcome, edge, st)
+      grants_async(from, welcome, edge, caps, st)
       {:noreply, st}
     else
       {:error, e} ->
@@ -758,8 +759,12 @@ defmodule Polianka.EdgeLink.Core do
   # (`Polianka.Broker.Grants.restore/2`), limited to the topics that edge serves (`GrantFold.rows/2`). The
   # fold is incremental (`GrantFold.advance/2` reads only events past the cached rowid) and runs in a task
   # that replies to the register; a read failure sends no list, never an empty one.
-  defp grants_async(from, welcome, edge, st),
-    do: GrantFold.reply_async(from, welcome, edge, st.store, st.grant_cache)
+  defp grants_async(from, welcome, edge, caps, st),
+    do: GrantFold.reply_async(from, welcome, edge, st.store, st.grant_cache, caps)
+
+  # the edge's hello caps (a list of strings), else nil: an edge without caps keeps every grant in its welcome
+  defp hello_caps(%{"caps" => caps}) when is_list(caps), do: if(Enum.all?(caps, &is_binary/1), do: caps)
+  defp hello_caps(_), do: nil
 
   defp warm_grants(st), do: GrantFold.warm(st.store)
   defp grant_sync_tick, do: Process.send_after(self(), :grant_sync, 5_000)
