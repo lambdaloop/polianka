@@ -440,5 +440,18 @@ defmodule Polianka.Records.TopicMoveFixTest do
       assert :skip = MetaRec.reconcile(pair, {:ok, "one"}, %{store: s, world: {Names, names}})
       assert {:ok, "one"} = Names.name(names, @topic)
     end
+
+    test "shadow: a failed read of the name is skipped, not counted as a differ", %{store: s} do
+      names = Names.new(%{@topic => "one"})
+      meta_mode(s, "shadow")
+      {:ok, _} = MetaRec.rename(s, "lili", @topic, "one")
+      pair = Store.pair(s, "topic_meta", @topic)
+      ctx = %{store: s, world: {Names, names}}
+      Polianka.Records.Shadow.reset("topic_meta", @topic)
+      assert :skip = MetaRec.reconcile(pair, {:error, "cannot read the name of #{@topic}: :timeout"}, ctx)
+      assert %{differ: 0, same: 0} = Polianka.Records.Shadow.report("topic_meta", @topic)
+      assert :skip = MetaRec.reconcile(pair, {:ok, "one"}, ctx)
+      assert %{differ: 0, same: 1} = Polianka.Records.Shadow.report("topic_meta", @topic)
+    end
   end
 end

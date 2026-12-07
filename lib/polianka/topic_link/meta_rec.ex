@@ -125,6 +125,12 @@ defmodule Polianka.TopicLink.MetaRec do
 
   defp seen_ok?(w, s), do: s != nil and s.seen_version == w.version and s.state == "ok"
 
+  # a failed read of the name (the node is down or busy) has no old answer to compare: logged, not counted
+  defp shadow(w, {:error, cause}) do
+    Logger.info("topic_meta shadow #{w.id}: skipped, #{cause}")
+    :skip
+  end
+
   defp shadow(w, actual) do
     old = %{name: with({:ok, n} <- actual, do: n)}
     Shadow.compare(@kind, w.id, old, %{name: (w.data || %{})["name"]})
