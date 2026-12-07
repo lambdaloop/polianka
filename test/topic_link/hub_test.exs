@@ -332,5 +332,23 @@ defmodule Polianka.TopicLink.HubTest do
       Hub.asked(c.hub, @topic, self(), Proto.ask("q2", "records_since", %{"cursor" => 0, "owner" => "hub"}))
       assert_receive {:topic_push, %{"t" => "answer", "id" => "q2", "error" => "not yours" <> _}}, 1_000
     end
+
+    test "the node's hub run question reaches core's hub run handler and gets its tool result back", c do
+      link!(c, %{"caps" => ["append", "ask"]})
+      req = %{"t" => "tool_req", "req_id" => "hub-status-q", "tool" => "_hub_run_status"}
+
+      Hub.asked(
+        c.hub,
+        @topic,
+        self(),
+        Proto.ask("q3", "hub_run_status", Map.put(req, "args", %{"req_id" => "hub-run-none"}))
+      )
+
+      assert_receive {:topic_push,
+                      %{"t" => "answer", "id" => "q3", "result" => %{"t" => "tool_res", "ok" => false, "text" => text}}},
+                     1_000
+
+      assert text =~ "no record of \"hub-run-none\""
+    end
   end
 end

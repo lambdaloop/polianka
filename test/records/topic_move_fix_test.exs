@@ -213,7 +213,9 @@ defmodule Polianka.Records.TopicMoveFixTest do
       switch(s, "new", "t2")
       {:ok, _} = Store.want(s, "lili", "topic_home", "t2", merge: %{"home" => "c"})
       MoveRec.keys(%{store: s, core: "core"})
-      assert %{"home" => "b"} = Catalog.get(s, "t2")
+      # new mode: the catalog reads the record (one home for both lanes); the entity row is not rebuilt yet
+      assert %{"home" => "c"} = Catalog.get(s, "t2")
+      assert %{"home" => "b"} = Catalog.entities(s)["t2"]
 
       Config.put_test(:records_rollback, true)
       MoveRec.keys(%{store: s, core: "core"})
@@ -330,8 +332,9 @@ defmodule Polianka.Records.TopicMoveFixTest do
       home(s, "a")
       {:ok, _} = Store.want(s, "hub", "topic_home", @topic, merge: %{"home" => "b", "from" => "a"})
       assert :accept = HomeRec.hello_verdict(s, @topic, hello("a"), 0)
-      # the catalog moves with the move, not with the old home's hello
-      assert %{"home" => "a"} = Catalog.get(s, @topic)
+      # the catalog moves with the move (new mode: it reads the record's home), not with the old home's hello
+      assert %{"home" => "b"} = Catalog.get(s, @topic)
+      assert %{"home" => "b", "from" => "a"} = wanted(s).data
 
       {:ok, _} =
         Store.see(s, @node, "topic_home", @topic,

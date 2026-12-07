@@ -66,6 +66,26 @@ defmodule Polianka.EdgeLink.HubRunTest do
     assert opts.cwd == ctx.dir and opts.timeout_ms == 900_000
   end
 
+  test "a topic node's request over its topic link runs without a paired edge, and its status reads the file", ctx do
+    Polianka.Config.put_test(:remote_edges, false)
+    opts = [checkout: ctx.dir, exec: ctx.exec, edges: %{}]
+    req = frame(%{"action" => "hot-reload-polianka-elixir"}, "hub-run-topic")
+
+    assert %{"ok" => true, "details" => %{"state" => "done", "exit" => 0}} = HubRun.topic_res("t_a", req, opts)
+    assert_received {:exec, _, _}
+    assert File.exists?(Path.join(ctx.dir, "var/hub-run/hub-run-topic.json"))
+
+    st = %{
+      "t" => "tool_req",
+      "req_id" => "hub-status-t",
+      "tool" => "_hub_run_status",
+      "args" => %{"req_id" => "hub-run-topic"}
+    }
+
+    assert %{"ok" => true, "details" => %{"state" => "done"}} = HubRun.topic_res("t_a", st, opts)
+    assert %{"ok" => false, "text" => "_hub_run refused: bad request"} = HubRun.topic_res("", req, opts)
+  end
+
   test "the script gets the run's verdict file as POLIANKA_ACTION_RESULT", ctx do
     run(ctx, "ws1", %{"action" => "hot-reload-polianka-elixir"}, id: "hub-run-file")
     assert_received {:exec, _, opts}

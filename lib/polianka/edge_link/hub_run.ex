@@ -6,10 +6,11 @@ defmodule Polianka.EdgeLink.HubRun do
   same scripts with its own node name and cookie.
 
   Only these three names run, each with a fixed argv in the core checkout; the frame never carries a
-  command. `deploy` takes its commit from `args.sha` (7 to 40 lowercase hex). Refused unless `:remote_edges`
-  is literally `true` and the edge is paired and up. One run per name at a time (`Polianka.Registry` key
-  `{:hub_run, name}`). Each script runs in its own systemd user scope, so `restart.sh` can restart the unit
-  that started it and still run its health check and rollback.
+  command. `deploy` takes its commit from `args.sha` (7 to 40 lowercase hex). Over an edge link (`res/3`) it is
+  refused unless `:remote_edges` is literally `true` and the edge is paired and up; a topic node asks over its
+  topic link instead (`topic_res/3`), which admitted it as the topic's home already. One run per name at a
+  time (`Polianka.Registry` key `{:hub_run, name}`). Each script runs in its own systemd user scope, so
+  `restart.sh` can restart the unit that started it and still run its health check and rollback.
 
   The verdict is durable: `<checkout>/var/hub-run/<req_id>.json` holds `running`, then `done` with ok, exit,
   output tail and line. The script gets that path as POLIANKA_ACTION_RESULT, so a restart.sh or hot-reload.sh
@@ -50,6 +51,24 @@ defmodule Polianka.EdgeLink.HubRun do
       {:error, msg} ->
         Tools.to_res_frame(id, {:error, msg})
     end
+  end
+
+  @doc """
+  The ToolResFrame for a `_hub_run` or `_hub_run_status` ToolReqFrame that the topic node of `topic` asked over
+  its topic link (`hub_run` / `hub_run_status` ask, `Polianka.TopicLink.Hub`). The topic link already admitted
+  that node as the topic's home, so no paired edge is needed: topic nodes have no edge link to core.
+  """
+  def topic_res(topic, frame, opts \\ [])
+
+  def topic_res(topic, %{"req_id" => id} = frame, opts) when is_binary(topic) and topic != "" and is_binary(id) do
+    Logger.info("hub run #{id}: #{frame["tool"]} received from the topic link of #{topic}")
+    if frame["tool"] == "_hub_run_status", do: status(id, frame, opts), else: start(id, frame, opts)
+  end
+
+  def topic_res(topic, frame, _opts) do
+    id = if is_map(frame) and is_binary(frame["req_id"]), do: frame["req_id"], else: "hub-run-unknown"
+    Logger.warning("hub run #{id}: refused a bad request from the topic link of #{inspect(topic)}")
+    Tools.to_res_frame(id, {:error, "_hub_run refused: bad request"})
   end
 
   defp start(id, frame, opts) do

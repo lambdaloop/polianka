@@ -68,6 +68,40 @@ defmodule Polianka.TopicNode.Link do
     GenServer.call(server, {:ask, q, args, timeout}, timeout + @call_ms)
   end
 
+  @doc """
+  Send a `_hub_run` / `_hub_run_status` ToolReqFrame to core over this link (a `hub_run` / `hub_run_status` ask,
+  answered by `Polianka.EdgeLink.HubRun.topic_res/3`): `{:ok, tool_res_frame}`; `{:error, :not_sent}` when the
+  link is not synced (or not running), so core provably never got it; `{:error, :lost}` when the link dropped
+  after the send (core may run it: ask `_hub_run_status`); `{:error, :timeout}`. A hub that does not answer asks,
+  or does not know the question, gives a refusal frame (`"ok" => false`).
+  """
+  def tool_req(server \\ __MODULE__, %{"req_id" => id} = frame, timeout) do
+    q = if frame["tool"] == "_hub_run_status", do: "hub_run_status", else: "hub_run"
+
+    with %{phase: :synced} <- phase(server),
+         {:ok, %{} = res} <- ask(server, q, frame, timeout) do
+      {:ok, res}
+    else
+      :not_running -> {:error, :not_sent}
+      %{phase: _} -> {:error, :not_sent}
+      :no_cap -> {:ok, refusal(id, "this hub does not answer questions over the topic link")}
+      {:error, :down} -> {:error, :lost}
+      {:error, :timeout} -> {:error, :timeout}
+      {:error, text} when is_binary(text) -> {:ok, refusal(id, "core cannot run #{frame["tool"]} for a topic: #{text}")}
+      other -> {:error, other}
+    end
+  catch
+    :exit, r -> {:error, {:exit, r}}
+  end
+
+  defp phase(server) do
+    state(server)
+  catch
+    :exit, _ -> :not_running
+  end
+
+  defp refusal(id, text), do: %{"t" => "tool_res", "req_id" => id, "ok" => false, "is_error" => true, "text" => text}
+
   @doc "Leave `:parked` and connect again."
   def unpark(server \\ __MODULE__), do: GenServer.cast(server, :unpark)
 

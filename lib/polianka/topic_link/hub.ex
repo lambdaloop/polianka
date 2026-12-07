@@ -262,7 +262,7 @@ defmodule Polianka.TopicLink.Hub do
       store = st.store
 
       Task.Supervisor.start_child(Polianka.Tasks, fn ->
-        push(pid, Proto.answer(id, RecordsLink.serve(store, topic, q, f["args"] || %{})))
+        push(pid, Proto.answer(id, serve_ask(store, topic, q, f["args"] || %{})))
       end)
     end
 
@@ -321,6 +321,13 @@ defmodule Polianka.TopicLink.Hub do
   end
 
   def handle_info(_, st), do: {:noreply, st}
+
+  # `hub_run` / `hub_run_status`: a topic node forwards a declared hub action (`Polianka.EdgeLink.HubRun`); the
+  # args are the ToolReqFrame and the answer is the ToolResFrame. Everything else is a records question.
+  defp serve_ask(_store, topic, q, args) when q in ["hub_run", "hub_run_status"],
+    do: {:ok, Polianka.EdgeLink.HubRun.topic_res(topic, args)}
+
+  defp serve_ask(store, topic, q, args), do: RecordsLink.serve(store, topic, q, args)
 
   # --- hello
 
