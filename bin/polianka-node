@@ -12,7 +12,7 @@
 #   heartbeat <id> <slug> [pid]  renew a holder (never starts a node).   leave <id> <slug>  close the topic now.
 #   topic-op <id> rename <id> <name> | undo rename <id> <hash> | preview rename-undo <id>  rename on the node, then
 #           set the registry slug to the new name.
-#   call <id> '<json>'  one raw request.
+#   call <id> '<json>'  one raw request.   lease <id>  exit 0 while a TUI of the topic is attached (fresh presence).
 # Exit codes: 0 ok, 1 did not come up / down, 2 usage, 3 the topic lives on another machine (S5, C2).
 # Environment: POLIANKA_TOPICS_DIR (default /nvme1/$USER/polianka-data/topics, never NFS), POLIANKA_RELEASE (the
 # release's bin/polianka), POLIANKA_NODE_HOST (this machine's name, default `hostname`), POLIANKA_NODE_WAIT (seconds
@@ -274,6 +274,22 @@ case "$cmd" in
       exec 8>&-
     fi
     printf '%s' "$reply" | jq -r '"print", .print'
+    ;;
+  lease)
+    # lease <id>: exit 0 when a TUI of the topic holds a fresh presence file (bin/polianka presence_begin, kept
+    # fresh by bin/polianka-leave), 1 otherwise. The machine agent starts a topic's node only while this holds.
+    idx="$TOPICS/index.json"
+    [[ -s "$idx" ]] || exit 1
+    slug=$(jq -r --arg id "$id" '.[$id].slug // empty' "$idx") cwd=$(jq -r --arg id "$id" '.[$id].cwd // empty' "$idx")
+    [[ -n $slug && -n $cwd ]] || exit 1
+    key="$(printf '%s|%s' "$cwd" "$slug" | cksum | cut -d' ' -f1)"
+    pdir="${POLIANKA_PRESENCE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/polianka/attached}/$key"
+    now=$(date +%s)
+    for f in "$pdir"/*; do
+      m=$(stat -c %Y "$f" 2>/dev/null) || continue
+      ((now - m <= ${POLIANKA_PRESENCE_TTL:-20})) && { echo leased; exit 0; }
+    done
+    exit 1
     ;;
   call)
     [[ $# -ge 1 ]] || die "usage: polianka-node call <id> '<json>'" 2

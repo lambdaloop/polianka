@@ -150,7 +150,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
       {Polianka.Actions.Server, [repo: tmp("actions")]},
       {Polianka.Root.Server, [dir: tmp("root"), topic: "hl-state-#{System.unique_integer([:positive])}"]},
       {Polianka.Watches.Watch, [w: %{}, hub: self(), cfg: %{now: &Polianka.Watches.now_ms/0}, first_check: true]},
-      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
+      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]},
+      {Polianka.Machine.Daemon, [qmax: 2]}
     ]
 
     for {mod, arg} <- cases, do: assert_no_local_funs(mod, init_state(mod, arg))
@@ -190,7 +191,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
         Polianka.Root.Server,
         Polianka.Watches.Watch,
         Polianka.Watches.Hub,
-        Polianka.Config.Loader
+        Polianka.Config.Loader,
+        Polianka.Machine.Daemon
       ])
 
     found =
