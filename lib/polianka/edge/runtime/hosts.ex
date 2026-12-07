@@ -43,6 +43,7 @@ defmodule Polianka.Edge.Runtime.Hosts do
     root = Keyword.fetch!(opts, :root)
     dir = Path.join([root, "hosts", Base.url_encode64(topic, padding: false)])
     File.mkdir_p!(dir)
+    watch_cfg = Map.merge(HostDeps.watches(opts[:watch_cfg], topic), %{topic: topic, dir: Path.join(dir, "watches")})
 
     children = [
       {DynamicSupervisor, name: feeds_name(topic), strategy: :one_for_one, max_restarts: 20},
@@ -68,10 +69,7 @@ defmodule Polianka.Edge.Runtime.Hosts do
         start:
           {Polianka.Watches, :start_link,
            [
-             [
-               name: watches_name(topic),
-               cfg: Map.merge(HostDeps.watches(opts[:watch_cfg], topic), %{topic: topic, dir: Path.join(dir, "watches")})
-             ]
+             [name: watches_name(topic), cfg: watch_cfg]
            ]}
       }
     ]

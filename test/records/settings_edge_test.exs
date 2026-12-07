@@ -74,6 +74,7 @@ defmodule Polianka.Records.SettingsEdgeTest do
       spawn_link(fn ->
         Process.register(self(), Polianka.Edge.Runtime.Hosts.watches_name(topic))
         send(me, :registered)
+
         fwd = fn f ->
           receive do
             {:"$gen_cast", m} ->

@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   events fall back to `Polianka.Broker.Glue.publish/5` and deliveries are dropped.
   """
   alias Polianka.Actions.Defaults
+  alias Polianka.Topic.Store, as: TopicStore
 
   @call_ms 2_000
 
@@ -242,8 +243,8 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   # where the topic's watch switch is stored: its topic.db on a topic node (no Polianka.EventStore runs there),
   # else the hub's records store, nil when it is not running (always old)
   defp records_store(topic) do
-    if Polianka.Topic.Store.file?(topic),
-      do: Polianka.Topic.Store.name(topic),
+    if TopicStore.file?(topic),
+      do: TopicStore.name(topic),
       else: Process.whereis(Polianka.EventStore) && Polianka.EventStore
   end
 
