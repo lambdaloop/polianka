@@ -564,8 +564,13 @@ defmodule Polianka.ActionsRunnerTest do
   test "restart mid-run: the run whose child is gone is failed, child gone, once, and the queued run starts",
        %{tmp_dir: dir} do
     hub(dir, %{
-      "slow" => %{"run" => "sleep {n}", "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 99}}, "approve" => "auto"}
+      "slow" => %{
+        "run" => "sleep {n}",
+        "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 99}},
+        "approve" => "auto"
+      }
     })
+
     marker = Path.join(dir, "ran")
     me = self()
 
@@ -589,6 +594,7 @@ defmodule Polianka.ActionsRunnerTest do
     eventually(fn -> not File.exists?("/proc/#{os}") or File.read!("/proc/#{os}/stat") =~ ~r/\) Z / end, 100)
 
     t0 = System.monotonic_time(:millisecond)
+
     quick = fn _argv, _o ->
       send(me, :queued_ran)
       %{code: 0, signal: nil, stdout: "", stderr: "", timed_out: false, error: nil}
@@ -604,7 +610,10 @@ defmodule Polianka.ActionsRunnerTest do
     assert_receive :queued_ran, 5_000
     wait_note("s2", ~r/✓|done|ok/, 10_000)
     runs = Server.snapshot(s2).runs
-    assert [%{"state" => "done", "outcome" => "failed", "reason" => "child gone (" <> _}] = Enum.filter(runs, &(&1["id"] == id))
+
+    assert [%{"state" => "done", "outcome" => "failed", "reason" => "child gone (" <> _}] =
+             Enum.filter(runs, &(&1["id"] == id))
+
     assert File.read!(marker) == "x"
     assert File.read!(Path.join([dir, "dev/actions", id <> ".log"])) =~ "child gone"
 
@@ -791,7 +800,9 @@ defmodule Polianka.ActionsRunnerTest do
     wait_note("s1", ~r/✓ done/)
   end
 
-  test "restart: same idempotency key replays its reply, and the queued run starts after the dead head fails", %{tmp_dir: dir} do
+  test "restart: same idempotency key replays its reply, and the queued run starts after the dead head fails", %{
+    tmp_dir: dir
+  } do
     hub(dir, %{
       "slow" => %{
         "run" => "sleep {n}",

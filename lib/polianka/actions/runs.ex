@@ -255,7 +255,10 @@ defmodule Polianka.Actions.Runs do
         att = if File.exists?(r["log"] || ""), do: [%{"path" => r["log"], "caption" => "log #{r["id"]}"}], else: []
 
         post =
-          call(st, :post, [%{"takeaway" => trunc(line, 200), "level" => "milestone", "attachments" => att}, r["session"]])
+          call(st, :post, [
+            %{"takeaway" => trunc(line, 200), "level" => "milestone", "attachments" => att},
+            r["session"]
+          ])
 
         r =
           Map.merge(r, %{

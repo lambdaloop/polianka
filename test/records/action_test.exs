@@ -49,7 +49,10 @@ defmodule Polianka.Records.ActionTest do
     do: start_runner(s, [reconciler: Action, kinds: ["action"], state: %{store: s, fx: W}] ++ extra)
 
   defp mode!(s, m), do: {:ok, _} = Switch.set(s, "lili", "action", @t, m)
-  defp ask!(s, id, name \\ "deploy", opts \\ []), do: {:ok, _} = Action.submit(s, "manager", @t, id, %{"name" => name}, opts)
+
+  defp ask!(s, id, name \\ "deploy", opts \\ []),
+    do: {:ok, _} = Action.submit(s, "manager", @t, id, %{"name" => name}, opts)
+
   defp get(s, id), do: Requests.get(s, "action", id)
 
   for m <- ~w(old shadow) do
@@ -119,7 +122,9 @@ defmodule Polianka.Records.ActionTest do
     ask!(s, "a1")
     await_request_state(s, "action", "a1", "running")
     old = System.system_time(:millisecond) - Action.silent_ms() - 60_000
-    assert [%{prop: "NoSilentRun"}] = Monitors.check("NoSilentRun", [%{get(s, "a1") | data: Map.put(get(s, "a1").data, "last_output_ms", old)}])
+
+    assert [%{prop: "NoSilentRun"}] =
+             Monitors.check("NoSilentRun", [%{get(s, "a1") | data: Map.put(get(s, "a1").data, "last_output_ms", old)}])
 
     W.output("a1", old)
     Runner.sweep(run)
@@ -145,6 +150,62 @@ defmodule Polianka.Records.ActionTest do
     assert Action.World.status(id2) == :running
     System.cmd("kill", ["-9", to_string(id2["os_pid"])])
     assert eventually(fn -> match?({:gone, _}, Action.World.status(id2)) end)
+  end
+
+  describe "the actions server mirror" do
+    alias Polianka.Actions.Mirror
+    alias Polianka.Records.Shadow
+
+    setup %{store: s} do
+      Shadow.reset("action", @t)
+      on_exit(fn -> Shadow.reset("action", @t) end)
+      %{st: %{topic: @t, deps: %{records_store: s}}}
+    end
+
+    defp run(id, extra \\ %{}),
+      do:
+        Map.merge(
+          %{"id" => id, "name" => "deploy", "host" => %{"os_pid" => 7, "boot_id" => "b", "start_ticks" => 3}},
+          extra
+        )
+
+    test "old (and no store) writes nothing", %{store: s, st: st} do
+      mode!(s, "old")
+      Mirror.started(st, run("m1"))
+      Mirror.ended(st, run("m1", %{"outcome" => "ok"}))
+      Mirror.started(%{topic: @t, deps: %{}}, run("m2"))
+      assert get(s, "m1") == nil and get(s, "m2") == nil
+    end
+
+    test "shadow mirrors start and end, and the record tracked the run as open", %{store: s, st: st} do
+      mode!(s, "shadow")
+      Mirror.started(st, run("m1"))
+      r = get(s, "m1")
+      assert r.state == "running" and r.data["os_pid"] == 7 and r.data["host"] == "server"
+      Mirror.ended(st, run("m1", %{"outcome" => "ok", "line" => "deploy ok"}))
+      assert get(s, "m1").state == "done"
+      assert %{same: 1, differ: 0} = Shadow.report("action", @t)
+    end
+
+    test "shadow: an end with no open record is a diff", %{store: s, st: st} do
+      mode!(s, "shadow")
+      Mirror.ended(st, run("m9", %{"outcome" => "failed"}))
+      assert %{differ: 1} = Shadow.report("action", @t)
+    end
+
+    test "new: the first verdict wins, the server's later one is a no-op", %{store: s, st: st} do
+      mode!(s, "new")
+      Mirror.started(st, run("m1"))
+      {:ok, _} = Requests.result(s, Action.owner(@t, "deploy"), {"action", "m1"}, "failed", %{}, "child gone")
+      Mirror.ended(st, run("m1", %{"outcome" => "ok"}))
+      assert get(s, "m1").state == "failed"
+    end
+
+    test "verdict maps run outcomes to end states" do
+      assert Mirror.verdict(%{"outcome" => "ok"}) == "done"
+      assert Mirror.verdict(%{"outcome" => "cancelled"}) == "cancelled"
+      assert Mirror.verdict(%{"outcome" => "timeout"}) == "failed"
+    end
   end
 
   defp eventually(f, n \\ 100) do

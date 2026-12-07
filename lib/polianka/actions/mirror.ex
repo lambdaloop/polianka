@@ -20,14 +20,12 @@ defmodule Polianka.Actions.Mirror do
 
   @kind "action"
 
-  @doc "Switch mode for the server's topic (`\"old\"` without a store or on any error)."
+  @doc "Switch mode for the server's topic (`\"old\"` without a store)."
   def mode(st) do
     case store(st) do
       nil -> "old"
       s -> Switch.mode(s, @kind, st.topic)
     end
-  catch
-    _, _ -> "old"
   end
 
   @doc "Mirror a started run as a running `action` request."
@@ -56,17 +54,22 @@ defmodule Polianka.Actions.Mirror do
     end)
   end
 
-  @doc "Mirror the end of a run (its one verdict); in shadow, compare it with the record."
+  @doc "Mirror the end of a run (its one verdict); in shadow, first check the record tracked the run as open."
   def ended(st, run) do
     guard(st, run, fn s ->
       owner = Action.owner(st.topic, run["name"])
       state = verdict(run)
-      Requests.result(s, owner, {@kind, run["id"]}, state, %{"outcome" => run["outcome"]}, run["line"] || state)
 
+      # shadow: before the verdict lands, the record must have tracked this run as open (a missing or already
+      # closed record is a mirror gap: the records path would not have known the run, or would have ended it
+      # differently). Compared before the write, else the record would only echo the server's verdict.
       if mode(st) == "shadow" do
-        rec = Requests.get(s, @kind, run["id"])
-        Shadow.run(@kind, st.topic, %{"state" => state}, fn -> %{"state" => rec && rec.state} end)
+        before = Requests.get(s, @kind, run["id"])
+        open? = before != nil and before.state in ~w(new accepted running)
+        Shadow.run(@kind, st.topic, %{"tracked_open" => true}, fn -> %{"tracked_open" => open?} end)
       end
+
+      Requests.result(s, owner, {@kind, run["id"]}, state, %{"outcome" => run["outcome"]}, run["line"] || state)
     end)
   end
 

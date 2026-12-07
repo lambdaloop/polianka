@@ -201,6 +201,7 @@ defmodule Polianka.EdgeLink.HubRun do
     exec = opts[:exec] || (&Polianka.Actions.Runner.default_exec/2)
     file = path(opts, id)
     t0 = System.os_time(:millisecond)
+
     write(file, %{
       "state" => "running",
       "action" => name,

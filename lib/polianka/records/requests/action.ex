@@ -38,13 +38,7 @@ defmodule Polianka.Records.Requests.Action do
   end
 
   @doc "Silence threshold in ms (`action_silent_min`, default 10 minutes)."
-  def silent_ms do
-    Polianka.Config.get(:action_silent_min) * 60_000
-  rescue
-    _ -> 600_000
-  catch
-    _, _ -> 600_000
-  end
+  def silent_ms, do: Polianka.Config.get(:action_silent_min) * 60_000
 
   @impl true
   def fetch(_key, _state), do: {:ok, :deferred}

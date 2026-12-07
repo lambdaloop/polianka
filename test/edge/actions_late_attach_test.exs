@@ -134,7 +134,10 @@ defmodule Polianka.Edge.ActionsLateAttachTest do
         Runtime.handle(rt, %{"op" => "spawn", "session" => "m-#{topic}", "topic" => topic, "role" => "manager"})
         wait(fn -> Hosts.actions(topic) end)
         snap = Task.await(early, 15_000)
-        assert [%{"id" => ^id, "state" => "done", "outcome" => "failed", "reason" => "child gone (" <> _} = r] = snap.runs
+
+        assert [%{"id" => ^id, "state" => "done", "outcome" => "failed", "reason" => "child gone (" <> _} = r] =
+                 snap.runs
+
         send(self(), {:line, r["line"]})
       end)
 

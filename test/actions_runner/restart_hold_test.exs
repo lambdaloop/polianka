@@ -244,8 +244,7 @@ defmodule Polianka.ActionsRestartHoldTest do
 
   # the ghost run, forwarded: core lost the run (no record), or core settled it as child gone
   for {label, reply} <- [
-        no_record:
-          {:ok, %{"t" => "tool_res", "ok" => false, "text" => "_hub_run_status: no record of x on this core"}},
+        no_record: {:ok, %{"t" => "tool_res", "ok" => false, "text" => "_hub_run_status: no record of x on this core"}},
         core_gone:
           {:ok,
            %{
@@ -272,6 +271,7 @@ defmodule Polianka.ActionsRestartHoldTest do
       end)
 
       me = self()
+
       hub(dir, %{
         "deploy" => %{"run" => "sleep {n}", "args" => %{"n" => %{"pattern" => "[0-9]+"}}, "approve" => "auto"}
       })
