@@ -230,7 +230,13 @@ defmodule Polianka.Records.Settings do
 
   @doc "Write a wanted half (`merge:` the fields). Returns the store result; a session record queues the runner."
   def record(kind, id, topic, writer, fields, reason) do
-    res = Store.want(store(topic), writer, kind, id, topic: topic, owner: Switch.owner(topic), merge: fields, reason: reason)
+    res =
+      Store.want(store(topic), writer, kind, id,
+        topic: topic,
+        owner: Switch.owner(topic),
+        merge: fields,
+        reason: reason
+      )
 
     case res do
       {:ok, _} ->
