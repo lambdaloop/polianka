@@ -266,7 +266,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     io(
       {:node_cmd, idem_key},
       {:error, "this topic node did not answer the command"},
-      fn -> node_apply(cmd) end,
+      fn -> node_apply(Polianka.TopicNode.Link.with_cmd_id(cmd, idem_key)) end,
       timeout
     )
   end
@@ -274,7 +274,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   defp node_apply(cmd) do
     apply_fun = Polianka.Config.get(:test_node_apply) || (&Polianka.Edge.Runtime.handle/1)
 
-    case apply_fun.(cmd) do
+    case Polianka.Records.Requests.Gate.handle(cmd, apply_fun, topic: Polianka.TopicNode.Boot.config()[:id]) do
       %{"accepted" => false} = r -> {:error, r["error"] || "refused"}
       r -> {:ok, r}
     end

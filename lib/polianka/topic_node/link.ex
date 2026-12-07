@@ -535,13 +535,24 @@ defmodule Polianka.TopicNode.Link do
     apply_fun = st.o[:apply_fun] || fn _ -> {:error, "this node applies no commands"} end
 
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
-      {status, result} = run(apply_fun, c["cmd"])
+      {status, result} = run(apply_fun, with_cmd_id(c["cmd"], id))
       send(me, {:cmd_done, id, status, result})
     end)
 
     Process.send_after(self(), {:cmd_timeout, id}, st.o[:cmd_ms] || @cmd_ms)
     %{st | cmds: MapSet.put(st.cmds, id)}
   end
+
+  @doc """
+  The hub command id threaded into a command the records gate writes as a request (`spawn`, `handoff`), so a
+  resent command is the same request (one identity end to end). A `cmd_id` the command already has wins; other
+  ops are passed unchanged.
+  """
+  def with_cmd_id(cmd, id) when is_map(cmd) do
+    if Polianka.Records.Requests.Gate.gated?(cmd), do: Map.put_new(cmd, "cmd_id", id), else: cmd
+  end
+
+  def with_cmd_id(cmd, _id), do: cmd
 
   defp run(fun, cmd) do
     case fun.(cmd) do
