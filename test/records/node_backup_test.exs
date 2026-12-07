@@ -110,11 +110,22 @@ defmodule Polianka.Records.NodeBackupTest do
     :ok = EventStore.await_ready(hub, 30_000)
     {:ok, _} = EventStore.append(hub, "hubonly", [%{"type" => "a.x", "payload" => %{}}])
     bdir = Path.join(c.dir, "hub-backups")
-    opts = [topics_dir: c.dir, backup_dir: bdir, topic_store: hub, hub: :nbak_no_hub]
+    opts = [topics_dir: c.dir, backup_dir: bdir, topic_store: hub, catalog_store: hub, hub: :nbak_no_hub]
 
     assert {:ok, path} = Migrate.backup_topic("hubonly", opts)
     assert Path.dirname(path) == Path.join([bdir, "records", "hubonly"])
     assert File.exists?(path)
+
+    # a topic the hub holds no event of, and one the catalog homes on a node whose link is down, are refused:
+    # copying the hub store would "back up" nothing of them and let the flip go ahead
+    assert {:error, {:unknown_topic, "nosuch"}} = Migrate.backup_topic("nosuch", opts)
+    {:ok, _} = EventStore.append(hub, "away", [%{"type" => "a.x", "payload" => %{}}])
+
+    _ =
+      EventStore.entity_put(hub, "topic_owner", "away", "hub:owners", %{"owner" => "topic_node", "home" => "elsewhere"})
+
+    assert {:error, :node_not_local} = Migrate.backup_topic("away", opts)
+    assert File.ls!(Path.join(bdir, "records")) == ["hubonly"]
   end
 
   describe "a flip to new" do
