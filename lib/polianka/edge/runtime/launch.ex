@@ -710,7 +710,7 @@ defmodule Polianka.Edge.Runtime.Launch do
          end,
          {:ok, text, _} <-
            (try do
-              Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read))
+              Prompts.compose(view, s["id"], st.o |> List.wrap() |> Keyword.put(:read_task, read) |> records_store())
             rescue
               e -> {:error, e}
             end) do
@@ -726,6 +726,12 @@ defmodule Polianka.Edge.Runtime.Launch do
       _ ->
         Prompts.for_role(s["role"], st.o)
     end
+  end
+
+  # c12 (lane K): the records store whose switch records pick the prompt rule texts; `:records_store` in the
+  # runtime opts wins, else this node's EventStore when running. No store: every rule stays "old".
+  defp records_store(o) do
+    Keyword.put_new_lazy(o, :records_store, fn -> Process.whereis(Polianka.EventStore) && Polianka.EventStore end)
   end
 
   # The owner's watch scope: {:ok, %{sandbox: input | nil, roots: [path]}}, or {:error, why} naming the step that
