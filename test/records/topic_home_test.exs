@@ -175,6 +175,17 @@ defmodule Polianka.Records.TopicHomeTest do
     assert HomeRec.home(s, @topic) == "b"
   end
 
+  test "on a topic node the gate reads the topic's own store without a store: option", %{store: s} do
+    # a topic node runs no Polianka.EventStore; Topic.Store routes its topic to topic.db
+    t = "t_gate_#{System.unique_integer([:positive])}"
+    {:ok, _} = Switch.set(s, "lili", "topic_home", t, "new")
+    {:ok, _} = Store.want(s, "lili", "topic_home", t, topic: t, owner: "node:" <> t, data: %{"home" => "b"})
+    :ok = Polianka.Topic.Store.put_file(t, s)
+    on_exit(fn -> Polianka.Topic.Store.put_core(t) end)
+
+    refute HomeRec.may_start?(t, host: "a")
+  end
+
   test "the hub refuses moves it cannot make", %{store: s} do
     home(s, "a")
     hub_runner(s)

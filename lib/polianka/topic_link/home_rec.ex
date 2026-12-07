@@ -173,7 +173,9 @@ defmodule Polianka.TopicLink.HomeRec do
   at debug rather than as a failed read.
   """
   def may_start?(topic, opts \\ []) do
-    store = Keyword.get(opts, :store, Polianka.EventStore)
+    # where the topic's records live: the core store on the hub, topic.db on a topic node (the link pulls this
+    # owner-addressed kind there); a default of Polianka.EventStore left every node gate on the old path
+    store = Keyword.get_lazy(opts, :store, fn -> Polianka.Topic.Store.name(topic) end)
     me = Keyword.get(opts, :host) || Flip.host()
 
     if Switch.mode(store, @kind, topic) == "new" do
