@@ -21,6 +21,8 @@ defmodule Polianka.Machine.Daemon do
   use GenServer
 
   @qmax 2
+  # every handler is an in-memory map update (the start and stop funs run in the caller)
+  @call_ms 5_000
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -34,7 +36,7 @@ defmodule Polianka.Machine.Daemon do
   end
 
   defp reserve_and_start(server, sid, rel, opts) do
-    with :ok <- GenServer.call(server, {:reserve, sid, rel}) do
+    with :ok <- GenServer.call(server, {:reserve, sid, rel}, @call_ms) do
       result =
         try do
           Keyword.fetch!(opts, :start).()
@@ -43,7 +45,7 @@ defmodule Polianka.Machine.Daemon do
         end
 
       ok? = result == :ok or match?({:ok, _}, result)
-      GenServer.call(server, {:started, sid, ok?, why(result)})
+      GenServer.call(server, {:started, sid, ok?, why(result)}, @call_ms)
       if ok?, do: :ok, else: {:error, {:failed, why(result)}}
     end
   end
@@ -61,13 +63,13 @@ defmodule Polianka.Machine.Daemon do
   end
 
   @doc "Record that `sid`'s daemon went away on its own (not counted as a failed start)."
-  def exited(sid, reason \\ "exited", server \\ __MODULE__), do: GenServer.call(server, {:exited, sid, reason})
+  def exited(sid, reason \\ "exited", server \\ __MODULE__), do: GenServer.call(server, {:exited, sid, reason}, @call_ms)
 
   @doc "Forget `sid`'s failure count (a decider re-wanted it)."
-  def clear(sid, server \\ __MODULE__), do: GenServer.call(server, {:clear, sid})
+  def clear(sid, server \\ __MODULE__), do: GenServer.call(server, {:clear, sid}, @call_ms)
 
-  def running?(sid, server \\ __MODULE__), do: GenServer.call(server, {:state, sid}) in [:running, :starting]
-  def info(server \\ __MODULE__), do: GenServer.call(server, :info)
+  def running?(sid, server \\ __MODULE__), do: GenServer.call(server, {:state, sid}, @call_ms) in [:running, :starting]
+  def info(server \\ __MODULE__), do: GenServer.call(server, :info, @call_ms)
 
   @impl true
   def init(opts), do: {:ok, %{qmax: Keyword.get(opts, :qmax, @qmax), s: %{}}}

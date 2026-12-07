@@ -21,6 +21,8 @@ defmodule Polianka.Machine.Pages.Readers do
   @table :polianka_machine_pages
   @max_nids 10_000
   @miss_ms 5_000
+  # a rescan lists the topics dir and reads one pid file per topic
+  @rescan_ms 15_000
 
   def table, do: @table
 
@@ -38,7 +40,7 @@ defmodule Polianka.Machine.Pages.Readers do
   end
 
   @doc "Rescan the topics dir now (tests, and after a topic is started or released)."
-  def rescan(server \\ __MODULE__), do: GenServer.call(server, :rescan)
+  def rescan(server \\ __MODULE__), do: GenServer.call(server, :rescan, @rescan_ms)
 
   @impl true
   def init(opts) do

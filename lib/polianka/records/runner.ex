@@ -54,14 +54,17 @@ defmodule Polianka.Records.Runner do
   def child_spec(opts),
     do: %{id: opts[:name] || {__MODULE__, opts[:owner], opts[:kinds]}, start: {__MODULE__, :start_link, [opts]}}
 
+  # pull and sweep only queue and start passes (each pass runs in its own linked process), so the reply is quick
+  @call_ms 5_000
+
   @doc "Pull now (as on a hint)."
-  def pull(runner), do: GenServer.call(runner, :pull)
+  def pull(runner), do: GenServer.call(runner, :pull, @call_ms)
 
   @doc "Queue a full sweep now."
-  def sweep(runner), do: GenServer.call(runner, :sweep)
+  def sweep(runner), do: GenServer.call(runner, :sweep, @call_ms)
 
   @doc "Introspection for tests and monitors: queue sizes, running keys, crash counts, cursor."
-  def info(runner), do: GenServer.call(runner, :info)
+  def info(runner), do: GenServer.call(runner, :info, @call_ms)
 
   @impl true
   def init(opts) do
