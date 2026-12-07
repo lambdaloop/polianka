@@ -25,9 +25,13 @@ defmodule Polianka.Machine.Pages.Node do
   # a session's transcript rows (indexed by kind, topic), else any event of it (a session with no entry yet)
   @entry_sql "SELECT 1 FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 LIMIT 1"
   @event_sql "SELECT 1 FROM events WHERE node = ?1 LIMIT 1"
+  @op_modules [Home, PageCursor, Send, Views, PoliankaWeb.SessionLive.Transcript]
 
   @doc "Answer one `page` request (`call` the base64 ETF operation) for topic `id`, as the cli.sock reply map."
   def verb(call, id) when is_binary(call) and is_binary(id) do
+    # `:safe` refuses atoms not in the table yet; on an interactive (dev) node the modules naming the option
+    # atoms (`idem_key:`, `mode:`, the cursor struct) may not be loaded on the first call
+    Enum.each(@op_modules, &Code.ensure_loaded!/1)
     op = call |> Base.decode64!() |> :erlang.binary_to_term([:safe])
     %{"ok" => true, "term" => Base.encode64(:erlang.term_to_binary(run(op, id, Polianka.Topic.Stores.via(id))))}
   rescue
