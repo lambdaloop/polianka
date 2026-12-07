@@ -20,8 +20,20 @@ defmodule PoliankaWeb.MachineIndexLive do
 
   defp load(socket) do
     host = Pages.host()
-    homed = Pages.topics() |> Task.async_stream(&topic(&1, host), timeout: :infinity) |> Enum.map(fn {:ok, t} -> t end)
+    # each call is bounded by Pages.call_ms; the stream timeout is a backstop that marks the topic down
+    homed =
+      Pages.topics()
+      |> Task.async_stream(&topic(&1, host), timeout: Pages.call_ms() + 1_000, on_timeout: :kill_task, zip_input_on_exit: true)
+      |> Enum.map(fn
+        {:ok, t} -> t
+        {:exit, {tid, why}} -> topic_down(tid, {:exit, why})
+      end)
     assign(socket, host: host, homed: homed, index: index())
+  end
+
+  defp topic_down(tid, why) do
+    Pages.log(tid, why)
+    %{id: tid, serves: false, cards: [], down: true}
   end
 
   # one call to the topic's node for both
@@ -46,7 +58,7 @@ defmodule PoliankaWeb.MachineIndexLive do
         st |> Store.list(kind: "topic_home", half: "wanted") |> Enum.map(&%{id: &1.id, home: (&1.data || %{})["home"]})
     end
   catch
-    _, _ -> []
+    kind, reason -> Polianka.Safe.fallback(:machine_index_live_index, kind, reason, [])
   end
 
   defp hub(path), do: String.trim_trailing(Polianka.Config.get(:page_hub_url) || "", "/") <> path
