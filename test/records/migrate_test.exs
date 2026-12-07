@@ -40,7 +40,10 @@ defmodule Polianka.Records.MigrateTest do
 
   # `extra` first: the first occurrence of a key wins
   defp opts(c, extra),
-    do: extra ++ [store: c.hub, monitors: @clean, wait_ms: 2_000, poll_ms: 10, backfill: false, now_ms: 10 * 3_600_000]
+    do:
+      extra ++
+        [store: c.hub, monitors: @clean, wait_ms: 2_000, poll_ms: 10, backfill: false, now_ms: 10 * 3_600_000] ++
+        [backup: false]
 
   test "refuses unknown kinds and bad modes", c do
     assert {:error, {:unknown_kind, "nope"}} = Migrate.flip("nope", "t1", "shadow", opts(c, []))

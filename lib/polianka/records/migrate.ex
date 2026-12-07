@@ -35,12 +35,17 @@ defmodule Polianka.Records.Migrate do
   Backfill (c13): a flip off `"old"` runs the kind's backfill on the owner side when the owning lane does not
   already run it on the mode change (`backfills/0` lists every kind). A failed backfill sets the switch back to the
   mode it had and the flip returns `{:error, {:backfill, reason}}`.
+
+  Backup: a flip to `"new"` (from a mode other than new, not a machine kind) first takes a fresh verified copy of
+  the topic's store (`backup_topic/2`); if it fails the flip is refused with `{:error, {:backup_failed, why}}` and
+  nothing is written. `backup: false` skips it (`--no-backup` in the script).
   """
 
   require Logger
 
   alias Polianka.Records.{Kinds, Monitors, Record, Shadow, Store, Switch}
   alias Polianka.TopicLink.{Hub, RecordsLink}
+  alias Polianka.TopicNode.Paths
 
   @writer "hub"
   @min_shadow_ms 3 * 3_600_000
@@ -98,8 +103,9 @@ defmodule Polianka.Records.Migrate do
   Options: `store` (hub store), `machine_store`, `writer` (`"hub"`), `monitors` (a monitor result),
   `min_shadow_ms` (3 h), `shadow` (`fn kind, topic -> report end`), `wait_ms` (60 s), `poll_ms`, `backfill`
   (default true), `backfills` (`%{kind => {mod, fun}}`, replaces the built-in table), `hub`
-  (`Polianka.TopicLink.Hub` server). `monitors` may be a 0-arity fun; a monitor server that cannot be read refuses a
-  flip forward with `{:error, {:monitors, :down}}`.
+  (`Polianka.TopicLink.Hub` server), `backup` (default true; false; or `fn topic -> {:ok, path} | {:error, why} end`)
+  plus the options of `backup_topic/2`. `monitors` may be a 0-arity fun; a monitor server that cannot be read
+  refuses a flip forward with `{:error, {:monitors, :down}}`.
   """
   def flip(kind, topic, mode, opts \\ []) when is_binary(topic) do
     with {:ok, k} <- known(kind),
@@ -107,12 +113,15 @@ defmodule Polianka.Records.Migrate do
          {:ok, store} <- home_store(k, opts),
          before = Switch.stored_mode(store, kind, topic),
          :ok <- monitors_ok(kind, topic, mode, opts),
-         :ok <- shadow_ok(kind, topic, before, mode, opts),
-         at = %{k: k, kind: kind, topic: topic, store: store, writer: opts[:writer] || @writer},
+         :ok <- forward_ok(k, kind, topic, before, mode, opts),
+         at = target(k, kind, topic, store, opts),
          :ok <- write(at, before, mode, opts) do
       wait(store, kind, topic, mode, deadline(opts), opts[:poll_ms] || @poll_ms)
     end
   end
+
+  defp target(k, kind, topic, store, opts),
+    do: %{k: k, kind: kind, topic: topic, store: store, writer: opts[:writer] || @writer}
 
   defp write(%{k: k, kind: kind, topic: topic, store: store, writer: writer} = at, before, mode, opts) do
     with {:ok, _} <- Switch.set(store, writer, kind, topic, mode),
@@ -165,6 +174,11 @@ defmodule Polianka.Records.Migrate do
     :error, _ -> :down
   end
 
+  # a flip to new: a clean shadow run, then a fresh backup
+  defp forward_ok(k, kind, topic, before, mode, opts) do
+    with :ok <- shadow_ok(kind, topic, before, mode, opts), do: backup_first(k, kind, topic, before, mode, opts)
+  end
+
   defp shadow_ok(_kind, _topic, "new", "new", _opts), do: :ok
 
   defp shadow_ok(kind, topic, "shadow", "new", opts) do
@@ -180,6 +194,156 @@ defmodule Polianka.Records.Migrate do
   defp shadow_ok(_kind, _topic, _before, _mode, _opts), do: :ok
 
   defp shadow_fun(opts), do: opts[:shadow] || fn k, t -> shadow_report(k, t, opts) end
+
+  # ---- backup ----
+
+  # a flip to new is the one that starts writing the topic's records path for real: copy the store first
+  defp backup_first(k, kind, topic, before, "new", opts) when before != "new" do
+    run =
+      case Keyword.get(opts, :backup, true) do
+        false -> nil
+        f when is_function(f, 1) -> f
+        _ -> if machine_kind?(k), do: nil, else: &backup_topic(&1, opts)
+      end
+
+    case run && run.(topic) do
+      nil ->
+        :ok
+
+      {:ok, path} ->
+        Logger.info("records flip #{kind} #{topic} to new: backup #{path}")
+        :ok
+
+      {:error, why} ->
+        {:error, {:backup_failed, why}}
+    end
+  end
+
+  defp backup_first(_k, _kind, _topic, _before, _mode, _opts), do: :ok
+
+  @doc """
+  A fresh verified copy of `topic`'s store (`Polianka.EventStore.snapshot/3`). A topic homed on this machine (its
+  `cli.sock` under the topics dir) is copied by its node, which holds the file's lock (the `backup` verb of
+  `Polianka.TopicNode.CliSocket`, into `<topic dir>/backups/`). A topic no node homes here and the hub does not
+  link (hub-hosted) is copied from the hub-held store (`Polianka.Topic.Store.name/1`) into
+  `<backup_dir>/records/<topic>/`. Returns `{:ok, path}`, `{:error, :node_down}` (the node does not answer),
+  `{:error, :node_not_local}` (linked from another machine: run it there) or `{:error, reason}`.
+
+  Options: `topics_dir` (`Polianka.Machine.Pages.topics_dir/0`), `backup_dir` (`config :backup_dir`),
+  `topic_store`, `hub`, `backup_ms` (10 min).
+  """
+  def backup_topic(topic, opts \\ []) when is_binary(topic) do
+    timeout = opts[:backup_ms] || 600_000
+    dir = Paths.valid_id?(topic) && topic_dir(topic, opts)
+
+    cond do
+      not Paths.valid_id?(topic) ->
+        {:error, {:bad_topic, topic}}
+
+      dir && File.exists?(Path.join(dir, "cli.sock")) ->
+        ask_backup(Path.join(dir, "cli.sock"), timeout)
+
+      dir && File.exists?(Path.join(dir, "topic.db")) ->
+        {:error, :node_down}
+
+      topic in live_topics(opts) ->
+        {:error, :node_not_local}
+
+      true ->
+        hub_backup(topic, opts, timeout)
+    end
+  end
+
+  defp topic_dir(topic, opts) do
+    case opts[:topics_dir] || Polianka.Machine.Pages.topics_dir() do
+      d when is_binary(d) -> Path.join(d, topic)
+      _ -> nil
+    end
+  end
+
+  defp hub_backup(topic, opts, timeout) do
+    store = opts[:topic_store] || Polianka.Topic.Store.name(topic)
+
+    case opts[:backup_dir] || Polianka.Config.get(:backup_dir) do
+      root when is_binary(root) ->
+        dest = Path.join([root, "records", topic, "records-#{stamp()}.db"])
+
+        case Polianka.EventStore.snapshot(store, dest, timeout) do
+          {:ok, info} -> {:ok, info.path}
+          e -> e
+        end
+
+      _ ->
+        {:error, :no_backup_dir}
+    end
+  catch
+    :exit, why -> {:error, {:store, why}}
+  end
+
+  defp stamp, do: DateTime.utc_now() |> DateTime.truncate(:millisecond) |> Calendar.strftime("%Y%m%dT%H%M%S.%fZ")
+
+  # one request line to the node's cli.sock; it closes the connection after its one reply line
+  defp ask_backup(sock, timeout) do
+    until = System.monotonic_time(:millisecond) + timeout
+
+    case :gen_tcp.connect({:local, sock}, 0, [:binary, active: false, packet: :raw], 1_000) do
+      {:ok, s} ->
+        try do
+          with :ok <- :gen_tcp.send(s, JSON.encode!(%{"verb" => "backup"}) <> "\n"),
+               {:ok, bin} <- recv(s, [], until),
+               do: decode_backup(bin)
+        after
+          :gen_tcp.close(s)
+        end
+
+      {:error, _} ->
+        {:error, :node_down}
+    end
+  end
+
+  defp recv(s, acc, until) do
+    case :gen_tcp.recv(s, 0, max(until - System.monotonic_time(:millisecond), 0)) do
+      {:ok, b} -> recv(s, [acc | b], until)
+      {:error, :closed} -> {:ok, IO.iodata_to_binary(acc)}
+      {:error, :timeout} -> {:error, :node_down}
+      {:error, why} -> {:error, why}
+    end
+  end
+
+  defp decode_backup(""), do: {:error, :node_down}
+
+  defp decode_backup(bin) do
+    case JSON.decode(bin) do
+      {:ok, %{"ok" => true, "path" => p}} -> {:ok, p}
+      {:ok, %{"error" => e}} -> {:error, {:node, e}}
+      _ -> {:error, {:node, :bad_reply}}
+    end
+  end
+
+  @doc "`backup_topic/2` for `scripts/records-flip.sh --backup`: prints the path or a `records-flip: no backup:` line."
+  def cli_backup(topic, opts \\ []) do
+    case backup_topic(topic, opts) do
+      {:ok, path} -> IO.puts("records-flip: backup #{path}")
+      {:error, why} -> IO.puts("records-flip: no backup: #{inspect(why)}")
+    end
+  end
+
+  @doc "`flip/4` for `scripts/records-flip.sh`: prints the result, and a `records-flip: no flip:` line on an error."
+  def cli_flip(kind, topic, mode, opts \\ []) do
+    r = flip(kind, topic, mode, opts)
+    IO.puts(inspect(r, pretty: true))
+
+    case r do
+      {:error, {:backup_failed, why}} ->
+        IO.puts("records-flip: no flip: the backup before new failed (#{inspect(why)}); --no-backup to skip it")
+
+      {:error, why} ->
+        IO.puts("records-flip: no flip: #{inspect(why, limit: 5)}")
+
+      _ ->
+        :ok
+    end
+  end
 
   # `Shadow.clean_for?/4` on a report (which may come from the node)
   @doc false

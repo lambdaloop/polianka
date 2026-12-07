@@ -20,6 +20,9 @@ defmodule Polianka.TopicNode.CliSocket do
       a load that went through also pins `release` (`Polianka.TopicNode.Holders.pin_release/3`)
     * `page` `{"call": base64 ETF}`: one read or send of the machine's pages endpoint, run on this node's store
       (`Polianka.Machine.Pages.Node`), answered `{"ok": true, "term": base64 ETF}`
+    * `backup` `{"dest"?}`: a verified copy of this node's own store (`Polianka.EventStore.snapshot/3`), by default
+      `<topic dir>/backups/records-<UTC stamp>.db`; a `dest` outside the topic dir is refused. Answers
+      `{"ok": true, "path", "events", "bytes"}` (the records migration's backup step, `Polianka.Records.Migrate`)
 
   A stale socket (nothing accepts on it) is removed at start; a live one means another node owns the
   topic and this one does not start (`:ignore`).
@@ -195,8 +198,35 @@ defmodule Polianka.TopicNode.CliSocket do
   defp verb(%{"verb" => "page", "call" => c}, _srv, ctx, _snap) when is_binary(c),
     do: Polianka.Machine.Pages.Node.verb(c, ctx.id)
 
+  defp verb(%{"verb" => "backup"} = req, _srv, ctx, _snap), do: backup(req, ctx)
+
   defp verb(%{"verb" => v}, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "unknown verb #{inspect(v)}"}
   defp verb(_req, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "bad request"}
+
+  # the records migration's backup step: only this node can read topic.db (it holds the file's exclusive lock), so
+  # the copy is taken here, with VACUUM INTO on a read connection while the writer keeps committing
+  defp backup(req, ctx) do
+    dir = Path.expand(Boot.paths(ctx.cfg).dir)
+    dest = Path.expand(req["dest"] || Path.join([dir, "backups", "records-#{stamp()}.db"]))
+
+    with :ok <- inside(dest, dir),
+         :ok <- private_dir(Path.dirname(dest)),
+         {:ok, info} <- Polianka.EventStore.snapshot(ctx.records, dest) do
+      Logger.info("topic node #{ctx.id}: backup #{info.path}: #{info.events} events, #{info.bytes} bytes")
+      %{"ok" => true, "path" => info.path, "events" => info.events, "bytes" => info.bytes}
+    else
+      {:error, why} -> %{"ok" => false, "error" => "backup: #{inspect(why, limit: 5)}"}
+    end
+  end
+
+  defp inside(dest, dir),
+    do: if(String.starts_with?(dest, dir <> "/"), do: :ok, else: {:error, {:dest_outside_topic_dir, dest}})
+
+  defp private_dir(dir) do
+    with :ok <- File.mkdir_p(dir), do: File.chmod(dir, 0o700)
+  end
+
+  defp stamp, do: DateTime.utc_now() |> DateTime.truncate(:millisecond) |> Calendar.strftime("%Y%m%dT%H%M%S.%fZ")
 
   # The hub's hot load, run in this node: the same script and decision (scripts/hot_load.exs), no post-load watch.
   # `new_structs` comes as JSON `{"Elixir.Mod": ["key", ...]}` (null = unknown).

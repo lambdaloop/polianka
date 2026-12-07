@@ -125,7 +125,12 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     assert %{"t" => {:seen, "degraded", "holes", %{"seqs" => [3], "mode" => "shadow"}}} = pass(st)
     assert {:ok, evs} = EventStore.read(h, "t", 0, 10)
     assert Enum.map(evs, & &1["seq"]) == [1, 2, 4]
-    assert %{differ: 1, same: 0} = Shadow.report("copy_check", "t")
+    # the old path never checks, so a found hole is explained, not an unexplained diff
+    assert %{differ: 0, explained: 1, same: 0} = Shadow.report("copy_check", "t")
+
+    assert [%{explained: "the old path never checks the copy; the check found holes"}] =
+             Shadow.report("copy_check", "t").last_diffs
+
     refute_received {:heal, _, _}
   end
 
@@ -186,7 +191,8 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     # shadow: checks and logs the diff, repairs nothing
     {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "shadow")
     assert %{"t" => {:seen, "degraded", "holes", _}} = pass(st)
-    refute Shadow.clean_for?("copy_check", "t", 60_000)
+    # a found hole is explained: the window is clean once it has run its length
+    assert Shadow.clean_for?("copy_check", "t", 60_000, System.system_time(:millisecond) + 60_000)
     {:ok, rows} = EventStore.read(h, "t", 0, 10)
     assert Enum.map(rows, & &1["seq"]) == [1, 2, 4, 5, 6]
 
