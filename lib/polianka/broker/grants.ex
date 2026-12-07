@@ -332,7 +332,8 @@ defmodule Polianka.Broker.Grants do
 
       {"shadow", recs} ->
         Shadow.run(@kind, topic, file, fn -> Enum.reject(file, &(&1["topic"] == topic)) ++ open_rows(recs) end,
-          normalize: &shadow_norm/1
+          normalize: &shadow_norm/1,
+          explain: &shadow_explain/1
         )
 
       _ ->
@@ -373,6 +374,20 @@ defmodule Polianka.Broker.Grants do
 
   defp shadow_norm(rows) when is_list(rows), do: rows |> Enum.map(&row_key/1) |> Enum.sort_by(& &1["id"])
   defp shadow_norm(other), do: other
+
+  @doc """
+  Shadow explanation for grants: the old projection lacks a grant the hub's records hold, and has nothing the
+  records lack. The old projection is filled only by an edge welcome (`restore/2`), and a host with no edge runtime
+  is never welcomed, so it misses every grant made since (issue #11 class). A row present on both sides but different
+  is never explained.
+  """
+  def shadow_explain([%{path: [], old: nil, new: %{}}]), do: "old projection lacks the grant (no edge welcome)"
+
+  def shadow_explain([%{path: [], old: old, new: new}]) when is_list(old) and is_list(new) do
+    if old -- new == [] and length(new) > length(old), do: "old projection lacks grants (no edge welcome)"
+  end
+
+  def shadow_explain(_), do: nil
 
   defp local_mode(opts, topic) do
     store = Keyword.get_lazy(opts, :store, &records_store/0)
@@ -473,7 +488,13 @@ defmodule Polianka.Broker.Grants do
     end
 
     defp live(w, "shadow", actual, want, _st) do
-      same = Shadow.compare("grant", w.topic || "", Grants.row_key(actual), Grants.row_key(want)) == :same
+      # a closed grant and a missing row both grant nothing
+      want_key = if actual == nil and want["state"] in ["revoked", "expired"], do: nil, else: Grants.row_key(want)
+
+      same =
+        Shadow.compare("grant", w.topic || "", Grants.row_key(actual), want_key, explain: &Grants.shadow_explain/1) ==
+          :same
+
       {:ok, if(same, do: "shadow same", else: "shadow differs"), %{"same" => same}}
     end
 

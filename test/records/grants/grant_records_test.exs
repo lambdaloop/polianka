@@ -103,6 +103,9 @@ defmodule Polianka.Records.GrantRecordsTest do
         assert %{reason: "old mode"} = await_seen(s, @k, "g1", 1)
         want(s, "g2", "t1", "shadow")
         assert %{reason: "shadow differs", data: %{"same" => false}} = await_seen(s, @k, "g2", 1)
+        # a revoked grant the old projection never had: both grant nothing
+        want(s, "g4", "t1", "shadow", state: "revoked")
+        assert %{reason: "shadow same"} = await_seen(s, @k, "g4", 1)
         # old mode left the revoked row as the old path wrote it, shadow wrote nothing
         assert Map.keys(file(p)) == ["g1"]
         assert file(p)["g1"]["state"] == "revoked"
@@ -179,11 +182,17 @@ defmodule Polianka.Records.GrantRecordsTest do
       Shadow.reset(@k, topic)
       want(s, "g1", topic, "shadow")
       assert [] == Grants.applied(topic, path: p, store: s)
-      assert %{differ: 1} = Shadow.report(@k, topic)
+      # the old projection lacks the grant: explained (a host no edge welcome fills), not a diff
+      assert %{differ: 0, explained: 1} = Shadow.report(@k, topic)
 
       Grants.record(p, payload("g1", topic))
       assert ["g1"] == ids(Grants.applied(topic, path: p, store: s))
-      assert %{same: 1, differ: 1} = Shadow.report(@k, topic)
+      assert %{same: 1, differ: 0} = Shadow.report(@k, topic)
+
+      # a row on both sides that differs is never explained
+      Grants.record(p, payload("g1", topic, %{"class" => "publish"}))
+      Grants.applied(topic, path: p, store: s)
+      assert %{differ: 1} = Shadow.report(@k, topic)
     end
 
     test "shadow: the hub fold's sid and topic in fields are not a diff", %{store: s, path: p} do
