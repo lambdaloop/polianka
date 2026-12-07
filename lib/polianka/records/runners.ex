@@ -17,7 +17,10 @@ defmodule Polianka.Records.Runners do
   alias Polianka.Records.Runner
 
   # Lanes: add `{home, kinds, Module, opts}` here (one line each, keep sorted by lane).
-  @entries []
+  @entries [
+    {:topic, ["wake"], Polianka.Records.D2.WakeReconciler, [sweep_ms: 10_000]},
+    {:topic, ["ask_answer"], Polianka.Records.D2.AskAnswerReconciler, [sweep_ms: 15_000]}
+  ]
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
   def entries(home) do

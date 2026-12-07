@@ -33,8 +33,13 @@ defmodule Polianka.Topic.NativeAnswer do
       )
 
     case Write.do_append(st, [ev]) do
-      {:ok, _, st} -> gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
-      {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+      {:ok, _, st} ->
+        # records build lane D2: shadow/new mode also writes the ask_answer request (old mode: no-op)
+        _ = Polianka.Records.D2.record_answer(st.store_name, st.topic, aid, ans, cmd)
+        gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
+
+      {:error, e, st} ->
+        {:refused, {:store_unavailable, e}, st}
     end
   end
 
