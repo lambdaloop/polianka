@@ -1,0 +1,14 @@
+{
+  "kind": "page",
+  "id": "pg1",
+  "half": "wanted",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "hub",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "address": "http://127.0.0.1:0"
+  },
+  "schema_v": 1
+}

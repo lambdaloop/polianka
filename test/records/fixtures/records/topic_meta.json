@@ -1,0 +1,14 @@
+{
+  "kind": "topic_meta",
+  "id": "to1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "hub",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "title": "Records build"
+  },
+  "schema_v": 1
+}

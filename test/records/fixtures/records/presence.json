@@ -1,0 +1,15 @@
+{
+  "kind": "presence",
+  "id": "pr1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "hub",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "user": "lili",
+    "status": "online"
+  },
+  "schema_v": 1
+}

@@ -51,6 +51,8 @@ defmodule Polianka.Config.Schema.Misc do
      "allow `polianka migrate window|rollback` to run (off: both refuse, status and --dry-run still work)"},
     {:migration_fault, :string, "", :misc, [:global],
      "fault injection for the migration window rehearsal: point=action list, e.g. after:close=exit (blank: none)"},
+    {:records_rollback, :bool, false, :misc, [:global, :user],
+     "records migration (c13 rule 4): force every kind and topic back to the old path"},
     {:remote_edges, :bool, false, :misc, [:global, :user],
      "let a paired remote edge create topics over /ws/edge (POLIANKA_REMOTE_EDGES=1)"},
     {:sandbox_extra_rw, :list, Polianka.Sandbox.Standard.defaults(), :paths, [:global, :user],

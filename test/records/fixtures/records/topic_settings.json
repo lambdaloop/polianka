@@ -1,0 +1,14 @@
+{
+  "kind": "topic_settings",
+  "id": "to1",
+  "half": "wanted",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "auto_land": true
+  },
+  "schema_v": 1
+}

@@ -68,12 +68,25 @@ defmodule Polianka.Core.Supervisor do
       Polianka.Drill,
       Polianka.Growth,
       Polianka.Compaction,
+      records_runners(),
       # rebuilds the migration window freeze and the moved marks from the catalog after a restart
       Supervisor.child_spec({Task, fn -> Polianka.Migrate.Freeze.restore() end},
         id: :migrate_restore,
         restart: :temporary
       )
     ]
+  end
+
+  # reconcilers of the records design (Polianka.Records.Runners): the topic node owns its topic's kinds, the hub the
+  # hub-home kinds
+  defp records_runners do
+    case Polianka.TopicNode.Boot.config()[:id] do
+      id when is_binary(id) ->
+        {Polianka.Records.Runners, home: :topic, store: Polianka.EventStore, owner: "node:" <> id}
+
+      _ ->
+        {Polianka.Records.Runners, home: :hub, store: Polianka.EventStore, owner: "hub"}
+    end
   end
 
   defp web_supervisor do

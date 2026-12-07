@@ -1,0 +1,14 @@
+{
+  "kind": "topic_home",
+  "id": "to1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "machine": "m1"
+  },
+  "schema_v": 1
+}

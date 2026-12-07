@@ -1,0 +1,15 @@
+{
+  "kind": "monitor",
+  "id": "mon1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "hub",
+  "writer": "hub",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "name": "AtMostOnce",
+    "count": 0
+  },
+  "schema_v": 1
+}

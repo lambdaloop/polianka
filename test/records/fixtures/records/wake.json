@@ -1,0 +1,14 @@
+{
+  "kind": "wake",
+  "id": "wa1",
+  "half": "request",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "hub",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "why": "watch fired"
+  },
+  "schema_v": 1
+}

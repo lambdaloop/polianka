@@ -17,6 +17,9 @@ defmodule Polianka.Records.Kinds do
           lane: String.t()
         }
 
+  # Data shapes agreed between lanes (build/answers.md):
+  #   grant: class, pattern, args, sid, expires_ms, via, why, state ("active" | "revoked" | "expired")
+  #   once-only requests carry `effect_key` in data
   @deciders ~w(lili manager hub)
 
   @kinds %{
@@ -93,7 +96,12 @@ defmodule Polianka.Records.Kinds do
     "spawn" => %{home: :topic, shape: :request, deciders: ~w(lili manager hub), owners: ~w(node machine), lane: "E"},
     "task" => %{home: :machine, shape: :request, deciders: ~w(jcode session), owners: ~w(jcode), lane: "F"},
     "handoff" => %{home: :topic, shape: :request, deciders: ~w(lili manager session hub), owners: ~w(node), lane: "E"},
-    "topic_move" => %{home: :hub, shape: :request, deciders: ~w(lili hub), owners: ~w(hub node), lane: "H"}
+    "topic_move" => %{home: :hub, shape: :request, deciders: ~w(lili hub), owners: ~w(hub node), lane: "H"},
+    # added from the lane designs (build/answers.md)
+    "copy_check" => %{home: :hub, shape: :wanted, deciders: ~w(hub), owners: ~w(hub), lane: "G"},
+    "monitor" => %{home: :hub, shape: :wanted, deciders: ~w(hub), owners: ~w(hub machine node), lane: "I"},
+    "page" => %{home: :topic, shape: :wanted, deciders: ~w(lili hub), owners: ~w(node), lane: "L"},
+    "page_access" => %{home: :hub, shape: :wanted, deciders: ~w(lili hub), owners: ~w(node machine), lane: "L"}
   }
 
   @doc "Spec for `kind`, or nil."

@@ -1,0 +1,15 @@
+{
+  "kind": "session_settings",
+  "id": "se1",
+  "half": "wanted",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "model": "claude-opus",
+    "effort": "high"
+  },
+  "schema_v": 1
+}

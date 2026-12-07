@@ -1,0 +1,15 @@
+{
+  "kind": "topic_move",
+  "id": "to1",
+  "half": "request",
+  "topic": null,
+  "owner": "hub",
+  "writer": "lili",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "from": "m1",
+    "to": "m2"
+  },
+  "schema_v": 1
+}

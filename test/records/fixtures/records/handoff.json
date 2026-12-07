@@ -1,0 +1,14 @@
+{
+  "kind": "handoff",
+  "id": "ha1",
+  "half": "request",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "to": "session:b"
+  },
+  "schema_v": 1
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "release",
+  "id": "re1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "machine:m1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "version": "1.0.164"
+  },
+  "schema_v": 1
+}

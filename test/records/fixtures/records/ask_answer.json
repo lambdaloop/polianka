@@ -1,0 +1,15 @@
+{
+  "kind": "ask_answer",
+  "id": "as1",
+  "half": "request",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "question": "ok to land?",
+    "answer": null
+  },
+  "schema_v": 1
+}

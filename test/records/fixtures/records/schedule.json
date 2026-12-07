@@ -1,0 +1,15 @@
+{
+  "kind": "schedule",
+  "id": "sc1",
+  "half": "wanted",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "cron": "0 9 * * *",
+    "prompt": "daily check"
+  },
+  "schema_v": 1
+}

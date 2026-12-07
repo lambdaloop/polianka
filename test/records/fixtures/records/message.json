@@ -1,0 +1,14 @@
+{
+  "kind": "message",
+  "id": "me1",
+  "half": "request",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "text": "hi"
+  },
+  "schema_v": 1
+}

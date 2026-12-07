@@ -63,6 +63,13 @@ defmodule Polianka.Records.StoreTest do
                  Store.see(s, "node:t1", "session_settings", "s1", seen_version: 1, reason: "x")
       end
 
+      test "want merge: keeps other data keys", %{store: s} do
+        {:ok, _} = Store.want(s, "lili", "session_settings", "s1", owner: "node:t1", data: %{"model" => "a", "t" => 1})
+
+        assert {:ok, %{data: %{"model" => "b", "t" => 1}}} =
+                 Store.want(s, "lili", "session_settings", "s1", merge: %{"model" => "b"})
+      end
+
       test "compare-and-set on expect", %{store: s} do
         {:ok, _} = Store.want(s, "lili", "session_settings", "s1", owner: "node:t1", expect: 0)
         assert {:error, {0, {:conflict, 1}}} = Store.want(s, "lili", "session_settings", "s1", expect: 0)

@@ -1,0 +1,15 @@
+{
+  "kind": "page_access",
+  "id": "pa1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "key_id": "k1",
+    "revoked": []
+  },
+  "schema_v": 1
+}

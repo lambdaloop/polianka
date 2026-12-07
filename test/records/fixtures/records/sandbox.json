@@ -1,0 +1,15 @@
+{
+  "kind": "sandbox",
+  "id": "sa1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "machine:m1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "image": "default",
+    "cpus": 4
+  },
+  "schema_v": 1
+}

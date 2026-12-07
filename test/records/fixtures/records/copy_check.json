@@ -1,0 +1,17 @@
+{
+  "kind": "copy_check",
+  "id": "cc1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "hub",
+  "writer": "hub",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "topic": "t1",
+    "count": 0,
+    "hash": "",
+    "home_seq": 0
+  },
+  "schema_v": 1
+}

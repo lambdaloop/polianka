@@ -1,0 +1,14 @@
+{
+  "kind": "reload",
+  "id": "re1",
+  "half": "request",
+  "topic": null,
+  "owner": "machine:m1",
+  "writer": "lili",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "build": "v1.0.164"
+  },
+  "schema_v": 1
+}

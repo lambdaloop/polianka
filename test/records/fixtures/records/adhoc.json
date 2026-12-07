@@ -1,0 +1,14 @@
+{
+  "kind": "adhoc",
+  "id": "ad1",
+  "half": "request",
+  "topic": "t1",
+  "owner": "machine:m1",
+  "writer": "lili",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "cmd": "mix test"
+  },
+  "schema_v": 1
+}

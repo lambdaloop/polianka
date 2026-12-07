@@ -1,0 +1,14 @@
+{
+  "kind": "prune",
+  "id": "pr1",
+  "half": "request",
+  "topic": "t1",
+  "owner": "machine:m1",
+  "writer": "lili",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "older_than_days": 30
+  },
+  "schema_v": 1
+}

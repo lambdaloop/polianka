@@ -1,0 +1,374 @@
+{
+  "schema_v": 1,
+  "source": "Polianka.Records.Kinds.all/0 (test/records/kinds_json_test.exs keeps them equal)",
+  "kinds": {
+    "adhoc": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "manager",
+        "session",
+        "hub"
+      ],
+      "owners": [
+        "machine",
+        "node"
+      ],
+      "lane": "E"
+    },
+    "ask_answer": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "hub",
+        "manager"
+      ],
+      "owners": [
+        "node",
+        "session"
+      ],
+      "lane": "D2"
+    },
+    "copy_check": {
+      "home": "hub",
+      "shape": "wanted",
+      "deciders": [
+        "hub"
+      ],
+      "owners": [
+        "hub"
+      ],
+      "lane": "G"
+    },
+    "grant": {
+      "home": "hub",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "hub"
+      ],
+      "owners": [
+        "machine",
+        "node"
+      ],
+      "lane": "C"
+    },
+    "handoff": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "manager",
+        "session",
+        "hub"
+      ],
+      "owners": [
+        "node"
+      ],
+      "lane": "E"
+    },
+    "land": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "manager",
+        "session",
+        "hub"
+      ],
+      "owners": [
+        "machine",
+        "node"
+      ],
+      "lane": "E"
+    },
+    "message": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "manager",
+        "session",
+        "hub",
+        "node"
+      ],
+      "owners": [
+        "node",
+        "session"
+      ],
+      "lane": "D1"
+    },
+    "monitor": {
+      "home": "hub",
+      "shape": "wanted",
+      "deciders": [
+        "hub"
+      ],
+      "owners": [
+        "hub",
+        "machine",
+        "node"
+      ],
+      "lane": "I"
+    },
+    "page": {
+      "home": "topic",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "hub"
+      ],
+      "owners": [
+        "node"
+      ],
+      "lane": "L"
+    },
+    "page_access": {
+      "home": "hub",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "hub"
+      ],
+      "owners": [
+        "node",
+        "machine"
+      ],
+      "lane": "L"
+    },
+    "presence": {
+      "home": "hub",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "hub"
+      ],
+      "owners": [
+        "hub"
+      ],
+      "lane": "D1"
+    },
+    "prune": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "manager",
+        "session",
+        "hub"
+      ],
+      "owners": [
+        "machine",
+        "node"
+      ],
+      "lane": "E"
+    },
+    "release": {
+      "home": "hub",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "hub"
+      ],
+      "owners": [
+        "machine"
+      ],
+      "lane": "A"
+    },
+    "reload": {
+      "home": "hub",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "manager",
+        "hub"
+      ],
+      "owners": [
+        "machine",
+        "hub"
+      ],
+      "lane": "E"
+    },
+    "sandbox": {
+      "home": "machine",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "hub",
+        "machine"
+      ],
+      "owners": [
+        "machine"
+      ],
+      "lane": "A"
+    },
+    "schedule": {
+      "home": "topic",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "manager",
+        "hub",
+        "session",
+        "jcode"
+      ],
+      "owners": [
+        "node",
+        "jcode"
+      ],
+      "lane": "F"
+    },
+    "session_run": {
+      "home": "topic",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "manager",
+        "session",
+        "hub"
+      ],
+      "owners": [
+        "node",
+        "jcode"
+      ],
+      "lane": "E"
+    },
+    "session_settings": {
+      "home": "topic",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "manager",
+        "hub"
+      ],
+      "owners": [
+        "node"
+      ],
+      "lane": "B"
+    },
+    "spawn": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "manager",
+        "hub"
+      ],
+      "owners": [
+        "node",
+        "machine"
+      ],
+      "lane": "E"
+    },
+    "switch": {
+      "home": "topic",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "manager",
+        "hub"
+      ],
+      "owners": [
+        "node",
+        "hub"
+      ],
+      "lane": "0"
+    },
+    "task": {
+      "home": "machine",
+      "shape": "request",
+      "deciders": [
+        "jcode",
+        "session"
+      ],
+      "owners": [
+        "jcode"
+      ],
+      "lane": "F"
+    },
+    "topic_home": {
+      "home": "hub",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "hub"
+      ],
+      "owners": [
+        "node"
+      ],
+      "lane": "H"
+    },
+    "topic_meta": {
+      "home": "hub",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "manager",
+        "hub"
+      ],
+      "owners": [
+        "hub"
+      ],
+      "lane": "H"
+    },
+    "topic_move": {
+      "home": "hub",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "hub"
+      ],
+      "owners": [
+        "hub",
+        "node"
+      ],
+      "lane": "H"
+    },
+    "topic_settings": {
+      "home": "topic",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "manager",
+        "hub"
+      ],
+      "owners": [
+        "node"
+      ],
+      "lane": "B"
+    },
+    "wake": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "hub",
+        "node",
+        "session",
+        "manager",
+        "jcode"
+      ],
+      "owners": [
+        "node",
+        "session",
+        "jcode"
+      ],
+      "lane": "D2"
+    },
+    "watch": {
+      "home": "topic",
+      "shape": "wanted",
+      "deciders": [
+        "lili",
+        "manager",
+        "hub",
+        "session"
+      ],
+      "owners": [
+        "node"
+      ],
+      "lane": "J"
+    }
+  }
+}

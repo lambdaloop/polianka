@@ -1,0 +1,14 @@
+{
+  "kind": "land",
+  "id": "la1",
+  "half": "request",
+  "topic": "t1",
+  "owner": "machine:m1",
+  "writer": "lili",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "branch": "rec-contract"
+  },
+  "schema_v": 1
+}

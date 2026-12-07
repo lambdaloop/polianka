@@ -85,7 +85,9 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Topic.Writer =>
       "per-topic batching appender; state is topic, a set of session ids, queued write calls ({from, ...} data) and refs, no funs",
     Polianka.Capture =>
-      "subscribes to the event store; prod passes no :deps (test fakes only), state holds data and task refs"
+      "subscribes to the event store; prod passes no :deps (test fakes only), state holds data and task refs",
+    Polianka.Records.Runner =>
+      "records reconciler runner; needs a store and PubSub; state is the store ref, reconciler module, queues, maps of keys to seqs/pids/counts; :hint_filter is a test-only fun, nil in production; the reconciler :state is the lane's data (no funs by contract)"
   }
 
   defp local_funs(term, path \\ [])

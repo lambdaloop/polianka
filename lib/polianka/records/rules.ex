@@ -6,8 +6,8 @@ defmodule Polianka.Records.Rules do
 
   Ops (`writer` is passed alongside, never taken from the op):
 
-    * `{:want, kind, id, fields}` (fields: `topic`, `owner`, `data`, `deadline_ms`, `expect`): create or change the
-      wanted half. Only a decider of the kind (rule 1). Version goes up by one; `expect: v` makes it a compare-and-set.
+    * `{:want, kind, id, fields}` (fields: `topic`, `owner`, `data` (replaces), `merge` (merged into
+      the current data), `deadline_ms`, `expect`): create or change the wanted half. Only a decider of the kind (rule 1). Version goes up by one; `expect: v` makes it a compare-and-set.
       A record that is ending cannot be changed back.
     * `{:end, kind, id, reason}`: mark wanted `ending` (rule 8). Every open request whose `parent` is this record is
       closed `cancelled` with the reason, in the same write.
@@ -56,7 +56,7 @@ defmodule Polianka.Records.Rules do
           writer: writer,
           version: base.version + 1,
           state: "active",
-          data: Map.get(f, :data, base.data),
+          data: want_data(f, base.data),
           deadline_ms: Map.get(f, :deadline_ms, base.deadline_ms),
           reason: f[:reason],
           updated_ms: now
@@ -254,4 +254,6 @@ defmodule Polianka.Records.Rules do
 
   defp allow(true, _), do: :ok
   defp allow(_, reason), do: {:error, reason}
+  defp want_data(%{merge: m}, cur) when is_map(m), do: Map.merge(cur || %{}, m)
+  defp want_data(f, cur), do: Map.get(f, :data, cur)
 end

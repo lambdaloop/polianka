@@ -1,0 +1,15 @@
+{
+  "kind": "session_run",
+  "id": "se1",
+  "half": "wanted",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "session": "a",
+    "running": true
+  },
+  "schema_v": 1
+}

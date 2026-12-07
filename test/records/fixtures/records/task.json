@@ -1,0 +1,14 @@
+{
+  "kind": "task",
+  "id": "ta1",
+  "half": "request",
+  "topic": null,
+  "owner": "jcode:j1",
+  "writer": "jcode:j1",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "prompt": "fix test"
+  },
+  "schema_v": 1
+}

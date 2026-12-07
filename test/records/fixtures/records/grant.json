@@ -1,0 +1,15 @@
+{
+  "kind": "grant",
+  "id": "gr1",
+  "half": "wanted",
+  "topic": null,
+  "owner": "machine:m1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "machine": "m1",
+    "scope": "repo:polianka"
+  },
+  "schema_v": 1
+}

@@ -21,8 +21,12 @@ defmodule Polianka.Records.Store do
   def write(store, writer, ops) when is_list(ops) do
     res =
       case store do
-        {:conn, db} -> Sql.transact(db, fn -> Sql.apply_ops(db, writer, ops, now_ms()) end)
-        server -> EventStore.records(server, writer, ops)
+        # one SQLite connection takes one transaction at a time: serialize writers of the same connection
+        {:conn, db} ->
+          :global.trans({__MODULE__, db}, fn -> Sql.transact(db, fn -> Sql.apply_ops(db, writer, ops, now_ms()) end) end)
+
+        server ->
+          EventStore.records(server, writer, ops)
       end
 
     with {:ok, [_ | _] = recs} <- res, do: hint(store, List.last(recs).seq)
@@ -79,7 +83,13 @@ defmodule Polianka.Records.Store do
   def store_id(other), do: inspect(other)
 
   defp hint(store, seq) do
-    _ = Polianka.PubSubSafe.broadcast("records:" <> store_id(store), {:records_hint, store_id(store), seq})
+    # a hint is only a nudge (readers also pull on a timer): never fail a write over PubSub starting or stopping
+    try do
+      _ = Polianka.PubSubSafe.broadcast("records:" <> store_id(store), {:records_hint, store_id(store), seq})
+    rescue
+      ArgumentError -> :ok
+    end
+
     :ok
   end
 

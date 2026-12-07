@@ -1,0 +1,15 @@
+{
+  "kind": "watch",
+  "id": "wa1",
+  "half": "wanted",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "lili",
+  "version": 1,
+  "state": "active",
+  "data": {
+    "path": "lib/",
+    "on": "change"
+  },
+  "schema_v": 1
+}
