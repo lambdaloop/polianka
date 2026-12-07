@@ -28,8 +28,11 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     })
   end
 
-  @doc "Callbacks for `Polianka.Watches` (`cfg:` option); `extra` overrides (plain values only)."
-  def watches(extra \\ %{}) do
+  @doc """
+  Callbacks for `Polianka.Watches` (`cfg:` option) of `topic`'s hub; `extra` overrides (plain values only).
+  The records store is the topic's own topic.db when it has one (a topic node), else the hub's store.
+  """
+  def watches(extra \\ %{}, topic \\ nil) do
     Map.merge(
       %{
         emit: &__MODULE__.emit/4,
@@ -43,7 +46,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
         # c11 wait_session reads the other session here; the records store lets the watch switch (lane J) apply
         # (no switch record keeps every watch old)
         session_status: &__MODULE__.session_status/2,
-        records_store: records_store()
+        records_store: records_store(topic)
       },
       Map.new(extra || %{})
     )
@@ -236,8 +239,13 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     :exit, _ -> default
   end
 
-  # the hub's records store (where the watch switch is stored), nil when it is not running
-  defp records_store, do: Process.whereis(Polianka.EventStore) && Polianka.EventStore
+  # where the topic's watch switch is stored: its topic.db on a topic node (no Polianka.EventStore runs there),
+  # else the hub's records store, nil when it is not running (always old)
+  defp records_store(topic) do
+    if Polianka.Topic.Store.file?(topic),
+      do: Polianka.Topic.Store.name(topic),
+      else: Process.whereis(Polianka.EventStore) && Polianka.EventStore
+  end
 
   defp sandboxed? do
     Polianka.Sandbox.Session.enabled?()
