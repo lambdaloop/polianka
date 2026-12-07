@@ -171,4 +171,19 @@ defmodule Polianka.SkeletonTest do
     {:ok, {_flags, lib}} = Polianka.Edge.Supervisor.init(edge: false)
     refute Enum.any?(lib, &(&1.id == Polianka.Edge.Runtime))
   end
+
+  test "a core node without role edge starts the machine agent on its store only when machine_agent is on" do
+    on_exit(fn -> Application.delete_env(:polianka, :machine_agent) end)
+    agent = fn specs -> Enum.find(specs, &(&1.id == Polianka.Machine.Agent)) end
+
+    {:ok, {_flags, off}} = Polianka.Edge.Supervisor.init(edge: false, records_store: Polianka.EventStore)
+    refute agent.(off)
+
+    Application.put_env(:polianka, :machine_agent, true)
+    {:ok, {_flags, lib}} = Polianka.Edge.Supervisor.init(edge: false)
+    refute agent.(lib)
+
+    {:ok, {_flags, core}} = Polianka.Edge.Supervisor.init(edge: false, records_store: Polianka.EventStore)
+    assert %{start: {Polianka.Machine.Agent, :start_link, [[store: Polianka.EventStore]]}} = agent.(core)
+  end
 end

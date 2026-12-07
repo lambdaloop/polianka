@@ -1,7 +1,8 @@
 defmodule Polianka.Edge.Supervisor do
   @moduledoc """
   Edge (§3.2): Sessions always (library mode too); with role edge, the per-machine services
-  (link, worktrees, build slots, watches) join in phase 2. The link client starts when
+  (link, worktrees, build slots, watches) join in phase 2. A core node without
+  role edge starts the machine agent on its own store when `:machine_agent` is on. The link client starts when
   role edge is on and `config :polianka, :edge_link` (db, url, token, edge) is set; it starts
   before Sessions so a session can publish from its first event. Sessions has a generous budget
   because each session parks itself as errored after 5 crashes in 60 s (Polianka.Session.Budget,
@@ -29,6 +30,7 @@ defmodule Polianka.Edge.Supervisor do
     link = link(edge?, runtime)
 
     {egress, machine} = machine_services(edge?)
+    machine = machine ++ core_agent(edge?, opts[:records_store])
 
     children =
       egress ++
@@ -54,6 +56,14 @@ defmodule Polianka.Edge.Supervisor do
     machine = machine ++ if(Polianka.Machine.Agent.enabled?(), do: [Polianka.Machine.Agent], else: [])
     {[Polianka.Egress.Supervisor], machine}
   end
+
+  # The hub machine runs no edge role, so the core node starts the machine agent itself, on the hub's store: the
+  # hub's wanted records owned by `machine:<host>` (release, grants) are then already in the agent's store.
+  defp core_agent(false, store) when store != nil do
+    if Polianka.Machine.Agent.enabled?(), do: [{Polianka.Machine.Agent, store: store}], else: []
+  end
+
+  defp core_agent(_edge?, _store), do: []
 
   defp link(true, runtime) do
     case Polianka.Config.get(:edge_link) do
