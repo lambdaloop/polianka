@@ -39,7 +39,11 @@ defmodule Polianka.Edge.Runtime.HostDeps do
         default_cwd: &__MODULE__.cwd_of/1,
         scope_of: &__MODULE__.scope_of/1,
         guard_config: &__MODULE__.guard_config/1,
-        sandboxed: sandboxed?()
+        sandboxed: sandboxed?(),
+        # c11 wait_session reads the other session here; the records store lets the watch switch (lane J) apply
+        # (no switch record keeps every watch old)
+        session_status: &__MODULE__.session_status/2,
+        records_store: records_store()
       },
       Map.new(extra || %{})
     )
@@ -184,6 +188,31 @@ defmodule Polianka.Edge.Runtime.HostDeps do
 
   def guard_config(g), do: get_in(Polianka.Config.get(:watch_guards) || %{}, [g])
 
+  @ended ~w(killed stopped failed errored released archived)
+
+  @doc """
+  c11 wait_session: the state of session `sid` from its runtime's row, `{:ok, %{"state", "report"}}`. `"done"`
+  when it completed or paused having settled its work, `"ended"` when it stopped otherwise, else the row's status
+  (`live`, `starting`, `paused`, ...). `{:error, why}` when no runtime holds the session.
+  """
+  def session_status(sid, _owner) when is_binary(sid) do
+    with pid when is_pid(pid) <- rt(sid),
+         %{} = row <- Polianka.Edge.Runtime.session_row(pid, sid) do
+      {:ok, %{"state" => status_state(row), "report" => to_string(row["outcome"] || row["status_reason"] || "")}}
+    else
+      _ -> {:error, "the hub holds no runtime for session #{sid}"}
+    end
+  end
+
+  def session_status(_sid, _owner), do: {:error, "no session named"}
+
+  @doc false
+  def status_state(%{"status" => "completed"}), do: "done"
+  def status_state(%{"status" => "paused", "status_reason" => "settled"}), do: "done"
+  def status_state(%{"status" => s}) when s in @ended, do: "ended"
+  def status_state(%{"status" => s}) when is_binary(s), do: s
+  def status_state(_), do: "unknown"
+
   # ------------------------------------------------------------ helpers
 
   @doc "The runtime owning session `sid`, or nil."
@@ -206,6 +235,9 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   catch
     :exit, _ -> default
   end
+
+  # the hub's records store (where the watch switch is stored), nil when it is not running
+  defp records_store, do: Process.whereis(Polianka.EventStore) && Polianka.EventStore
 
   defp sandboxed? do
     Polianka.Sandbox.Session.enabled?()

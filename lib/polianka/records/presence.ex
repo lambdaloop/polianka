@@ -32,10 +32,14 @@ defmodule Polianka.Records.Presence do
     Store.want(store, writer, @kind, topic, topic: topic, owner: "hub", data: data, reason: "presence #{state}")
   end
 
-  @doc "The command the old path ran for a wanted record."
+  @doc """
+  The command the old path ran for a wanted record. `"from_record"` tells the `presence` op to apply it (in mode new
+  a plain `presence` command only stores this record, `Polianka.Edge.Commands.Docs`).
+  """
   def command_of(%Record{id: topic, data: d}) do
     %{
       "op" => "presence",
+      "from_record" => true,
       "topic" => topic,
       "via" => d["via"] || "records",
       "args" => %{"topic" => topic, "state" => d["forced"], "until" => d["until_ms"]}

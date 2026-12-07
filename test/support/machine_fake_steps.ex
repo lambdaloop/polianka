@@ -6,7 +6,8 @@ defmodule Polianka.Machine.FakeSteps do
     * releases: `current`, `running`, `installed` (a set), `trial` / `install` results by version
       (`:ok` or `{:error, why}`), `follow` (`:restart` restarts onto the version at once, `:busy`, `{:error, w}`);
     * nodes: `nodes[topic] = %{up, busy, lease}`, `start[topic]` a list of results consumed per start
-      (`:ok` brings the node up, `{:error, code, why}`; empty list means `:ok`);
+      (`:ok` brings the node up, `{:error, code, why}`, `{:crash, result}` acts as `result` then raises before
+      returning it; empty list means `:ok`);
     * `calls`: every action, oldest first, as `{action, arg}`; `max_up`: most nodes up at once per topic;
     * `faults`: a list of `{action, :before | :after}` (action also `:read`); the first match raises once, so a test
       can crash a pass at each point between the stored step and the action and after it.
@@ -138,12 +139,19 @@ defmodule Polianka.Machine.FakeSteps do
         [r | rest] -> {r, rest}
       end
 
+    {res, crash} =
+      case res do
+        {:crash, r} -> {r, true}
+        r -> {r, false}
+      end
+
     Agent.update(st.fake, fn w ->
       w = track(%{w | start: Map.put(w.start, topic, rest)}, topic, -1)
       if res == :ok, do: put_in(w.nodes[topic], %{node0(w, topic) | up: true}), else: w
     end)
 
     after_(st, :start)
+    if crash, do: raise("injected crash after start result #{inspect(res)}")
     res
   end
 

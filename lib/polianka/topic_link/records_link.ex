@@ -144,7 +144,8 @@ defmodule Polianka.TopicLink.RecordsLink do
     with {:ok, %Record{} = r} <- Record.from_map(m) do
       cond do
         r.owner not in identities(topic) -> {:error, :not_yours}
-        r.writer not in identities(topic) -> {:error, :not_your_write}
+        # a request keeps its sender as writer (the node only advances it): checked against the stored one
+        r.half != "request" and r.writer not in identities(topic) -> {:error, :not_your_write}
         r.half not in ~w(seen request) -> {:error, :bad_half}
         true -> with :ok <- fits_stored(store, r), do: Store.write(store, "copy:node:" <> topic, [{:copy, r}])
       end
@@ -152,7 +153,8 @@ defmodule Polianka.TopicLink.RecordsLink do
   end
 
   # the copy op takes a record as it is, so the hub checks it against what it holds: a seen half answers a wanted
-  # half the node owns, at most at its version; a request the node owns is never moved off a final state
+  # half the node owns, at most at its version; a request the node owns is never moved off a final state, and one
+  # the hub does not hold is taken only as the node's own (its sender is the node)
   defp fits_stored(store, %Record{half: "seen"} = r) do
     w = Store.get(store, r.kind, r.id, "wanted")
 
@@ -168,9 +170,11 @@ defmodule Polianka.TopicLink.RecordsLink do
     cur = Store.get(store, r.kind, r.id, "request")
 
     cond do
-      cur == nil -> :ok
+      cur == nil and r.writer == r.owner -> :ok
+      cur == nil -> {:error, :no_request}
       cur.owner != r.owner -> {:error, :not_owner}
       Record.final?(cur) and cur.state != r.state -> {:error, {:final, cur.state}}
+      cur.writer != r.writer -> {:error, :not_your_write}
       true -> :ok
     end
   end

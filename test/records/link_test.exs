@@ -101,6 +101,34 @@ defmodule Polianka.Records.LinkTest do
     assert %{pulled: 1} = Link.sync(c.rl)
   end
 
+  test "every kind old: the hub's switch record still reaches the node, then the full pull starts", c do
+    # a fresh node: no switch record of its own, the topic's switches are stored at the hub
+    node = ReconcilerKit.start_store(:event_store)
+    rl = start_supervised!({Link, store: node, topic: "t1", link: c.link, every_ms: 3_600_000, name: nil}, id: :rl3)
+    {:ok, _} = Store.want(c.hub, "hub", "grant", "g1", topic: "t1", owner: "node:t1", data: %{})
+    {:ok, _} = Switch.set(c.hub, "lili", "message", "t1", "old")
+    assert {:error, :old} = Link.sync(rl)
+    assert Switch.old?(node, "message", "t1")
+    assert Store.get(node, "grant", "g1", "wanted") == nil
+
+    {:ok, _} = Switch.set(c.hub, "lili", "message", "t1", "shadow")
+    assert %{pulled: _} = Link.sync(rl)
+    assert Switch.shadow?(node, "message", "t1")
+    assert %{data: %{}} = Store.get(node, "grant", "g1", "wanted")
+  end
+
+  test "a request the node finished is not undone by the sender's later cancel at the hub", c do
+    {:ok, _} =
+      Store.write(c.hub, "lili", [{:request, "message", "m1", %{topic: "t1", owner: "node:t1", data: %{}}}])
+
+    assert %{pulled: 1} = Link.sync(c.rl)
+    {:ok, _} = Store.advance(c.node, "node:t1", "message", "m1", "done", %{reason: "delivered"})
+    {:ok, _} = Store.write(c.hub, "lili", [{:advance, "message", "m1", "cancelled", %{}}])
+
+    Link.sync(c.rl)
+    assert %{state: "done"} = Store.get(c.node, "message", "m1", "request")
+  end
+
   test "a hub without the ask cap: nothing moves, no crash", c do
     no_cap = start_supervised!({FakeLink, hub: c.hub, topic: "t1", no_cap: true}, id: :no_cap)
     rl = start_supervised!({Link, store: c.node, topic: "t1", link: no_cap, every_ms: 3_600_000, name: nil}, id: :rl2)
@@ -154,6 +182,11 @@ defmodule Polianka.Records.LinkTest do
 
     assert push.([running])["message:m1:request"] =~ "final"
     assert %{state: "cancelled"} = Store.get(c.hub, "message", "m1", "request")
+
+    # a request keeps its sender as writer: the node may move one the hub holds, never make one up for a sender
+    forged = Map.merge(req, %{"id" => "m9", "state" => "done"})
+    assert push.([forged])["message:m9:request"] =~ "no_request"
+    assert Store.get(c.hub, "message", "m9", "request") == nil
   end
 
   test "the hub refuses a pushed record the node does not own", c do

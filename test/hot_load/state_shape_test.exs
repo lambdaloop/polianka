@@ -58,8 +58,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
     Polianka.EdgeLink.Core => "opens the blob mirror on the event store",
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",
-    Polianka.Records.MessagePull =>
-      "topic node: copies hub message records by cursor; state is topic, store name, pull_ms and since = &MessagePull.link_since/3 (external capture; tests pass a closure)",
     Polianka.TopicNode.CliSocket =>
       "topic node cli.sock listener; state is ids, paths, holder map, listen socket and acceptor pid, plus a :stop fun (&System.stop/1 or a test closure); only in a topic node tree, whose release is pinned for its life",
     Polianka.TopicNode.Holders =>
