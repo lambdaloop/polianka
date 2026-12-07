@@ -113,7 +113,8 @@ defmodule Polianka.TopicNode do
       token: cfg[:hub_token],
       transport_opts: [url: url],
       records_store: records_store(cfg),
-      apply_fun: &Runtime.handle(rt, &1),
+      # spawn and handoff from the hub are written as requests first when their switch is "new"
+      apply_fun: &Polianka.Records.Requests.Gate.handle(&1, fn c -> Runtime.handle(rt, c) end, topic: cfg[:id]),
       status_fun: fn -> %{"sessions" => live_sessions(rt)} end
     ]
   end

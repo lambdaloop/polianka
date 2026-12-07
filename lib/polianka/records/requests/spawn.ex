@@ -63,10 +63,11 @@ defmodule Polianka.Records.Requests.Spawn.World do
   def attached?(d), do: Edge.start_allowed?(d["topic"])
 
   def start(d) do
-    cmd =
-      d
-      |> Map.take(~w(topic model thinking effort prompt parent role explicit))
-      |> Map.merge(%{"op" => "spawn", "session" => d["session"], "records_request" => d["effect_key"]})
+    # a request written by `Requests.Gate` carries the whole old command (name, spawn, cwd, slug, ...)
+    base =
+      if is_map(d["cmd"]), do: d["cmd"], else: Map.take(d, ~w(topic model thinking effort prompt parent role explicit))
+
+    cmd = Map.merge(base, %{"op" => "spawn", "session" => d["session"], "records_request" => d["effect_key"]})
 
     Edge.start(d["session"], fn -> Edge.apply_cmd(cmd) end, fn -> attached?(d) end)
   end
@@ -88,9 +89,12 @@ defmodule Polianka.Records.Requests.Handoff do
   def kind, do: @kind
   def id(sid), do: sid <> ":handoff"
 
+  @doc "Opt `id:` (default `id/1`): one request per handoff command (`Requests.Gate`)."
   def submit(store, writer, topic, sid, data, opts \\ []) do
-    data = Map.merge(%{"session" => sid, "when" => "now"}, Map.new(data, fn {k, v} -> {to_string(k), v} end))
-    Requests.submit(store, writer, @kind, id(sid), Keyword.merge([topic: topic, data: data], opts))
+    {id, opts} = Keyword.pop(opts, :id, id(sid))
+    data = Map.new(data, fn {k, v} -> {to_string(k), v} end)
+    data = Map.merge(%{"session" => sid, "topic" => topic, "when" => "now"}, data)
+    Requests.submit(store, writer, @kind, id, Keyword.merge([topic: topic, data: data], opts))
   end
 
   @impl true

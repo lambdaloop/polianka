@@ -186,7 +186,7 @@ defmodule Polianka.TopicNode.CliSocket do
     if Polianka.Records.Message.recordable?(cmd) and
          Polianka.TopicLink.Forward.message_route(ctx.records, ctx.id) == :records,
        do: record_op(cmd, ctx),
-       else: Map.put(Runtime.handle(ctx.runtime, cmd), "ok", true)
+       else: Map.put(Polianka.Records.Requests.Gate.handle(cmd, &Runtime.handle(ctx.runtime, &1)), "ok", true)
   end
 
   defp verb(%{"verb" => "topic_op", "args" => args} = req, _srv, ctx, _snap) when is_list(args),
