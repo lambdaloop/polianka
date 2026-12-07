@@ -52,8 +52,12 @@ defmodule Polianka.Records.Settings do
   @doc "The runner's registered name (one per topic node)."
   def runner, do: Polianka.Records.Settings.Runner
 
-  @doc "The store (`config :polianka, Polianka.Records.Settings, store: ...` in tests)."
-  def store, do: conf(:store, Polianka.EventStore)
+  @doc """
+  The records store for `topic`: `config :polianka, Polianka.Records.Settings, store: ...` in tests, else where the
+  topic's events live (`Polianka.Topic.Store.name/1`: the core store on the hub, `topic.db` on a topic node, which
+  runs no `Polianka.EventStore`).
+  """
+  def store(topic), do: conf(:store, nil) || Polianka.Topic.Store.name(topic)
 
   @doc "The edge server the reconciler reaches the topic through (`edge:` in tests)."
   def edge, do: conf(:edge, Polianka.Edge.Runtime)
@@ -82,13 +86,13 @@ defmodule Polianka.Records.Settings do
         m
 
       _ ->
-        m = Switch.mode(store(), kind, topic)
+        m = Switch.mode(store(topic), kind, topic)
         :ets.insert(table(), {key, m, t})
         m
     end
   end
 
-  defp cached_mode(kind, topic, _ttl), do: Switch.mode(store(), kind, topic)
+  defp cached_mode(kind, topic, _ttl), do: Switch.mode(store(topic), kind, topic)
 
   # ---- the command hook ---------------------------------------------------------------------------------------
 
@@ -226,7 +230,7 @@ defmodule Polianka.Records.Settings do
 
   @doc "Write a wanted half (`merge:` the fields). Returns the store result; a session record queues the runner."
   def record(kind, id, topic, writer, fields, reason) do
-    res = Store.want(store(), writer, kind, id, topic: topic, owner: Switch.owner(topic), merge: fields, reason: reason)
+    res = Store.want(store(topic), writer, kind, id, topic: topic, owner: Switch.owner(topic), merge: fields, reason: reason)
 
     case res do
       {:ok, _} ->
@@ -245,7 +249,7 @@ defmodule Polianka.Records.Settings do
   """
   def record_topic(topic, writer, patch, current \\ %{}, reason \\ "topic_settings") do
     fields =
-      case safe_get(@topic_kind, topic) do
+      case safe_get(@topic_kind, topic, topic) do
         nil -> Map.merge(current, patch)
         _ -> patch
       end
@@ -270,7 +274,7 @@ defmodule Polianka.Records.Settings do
 
       case record(@session_kind, sid, topic, w, fields, c["op"] || "pick") do
         {:ok, rec} ->
-          if row["status"] in ~w(starting live), do: gate(sid, Map.get(rec, :version))
+          if row["status"] in ~w(starting live), do: gate(sid, Map.get(rec, :version), @session_kind, topic)
 
           {:handled,
            Util.ok(
@@ -366,7 +370,7 @@ defmodule Polianka.Records.Settings do
   end
 
   defp backfilled?(sid, topic, row) do
-    case safe_get(@session_kind, sid) do
+    case safe_get(@session_kind, sid, topic) do
       %{} ->
         true
 
@@ -375,8 +379,8 @@ defmodule Polianka.Records.Settings do
     end
   end
 
-  defp safe_get(kind, id) do
-    Store.get(store(), kind, id, "wanted")
+  defp safe_get(kind, id, topic) do
+    Store.get(store(topic), kind, id, "wanted")
   catch
     k, r -> Polianka.Safe.fallback(:settings_safe_get, k, r, nil)
   end
@@ -461,14 +465,14 @@ defmodule Polianka.Records.Settings do
   pick replies, so a prompt sent right after it waits (`Polianka.Session.Server.Delivery.model_hold?/1`). A gate the
   runner already answered is lifted at once.
   """
-  def gate(sid, version, kind \\ @session_kind) when is_integer(version) do
+  def gate(sid, version, kind \\ @session_kind, topic \\ nil) when is_integer(version) do
     old = gate_version(sid)
     v = max(version, old || 0)
     :ets.insert(table(), {{:gate, sid}, v})
     # the hold clock (`gate_age/1`) starts with the first gate and again with each newer pick
     if old == nil or v > old, do: :ets.insert(table(), {{:gate_at, sid}, now()})
 
-    case Store.get(store(), kind, sid, "seen") do
+    case Store.get(store(topic), kind, sid, "seen") do
       %{state: "ok", seen_version: s} when is_integer(s) and s >= v -> ungate(sid, s)
       _ -> :ok
     end

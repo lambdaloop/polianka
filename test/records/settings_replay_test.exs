@@ -155,7 +155,7 @@ defmodule Polianka.Records.SettingsReplayTest do
     if st.ref do
       runs = Harness.state().model
       open? = st.released and not Settings.gated?(@sid)
-      pair = Store.pair(Polianka.Records.Settings.store(), @kind, @sid)
+      pair = Store.pair(Polianka.Records.Settings.store(nil), @kind, @sid)
       lie? = Store.caught_up?(pair) and pair.seen.state == "ok" and runs != model(i)
       m = Map.get(st, :monitor, %{wrong_open: 0, seen_lies: 0})
       if open? and runs != model(i), do: Monitors.breach("NoWrongModelTurn", @topic, %{session: @sid, at: "probe"})
