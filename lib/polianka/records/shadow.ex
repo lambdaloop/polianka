@@ -214,26 +214,15 @@ defmodule Polianka.Records.Shadow do
     end
   end
 
-  # The table must outlive the caller, so a bare process owns it; a race between two first callers is fine
-  # because only one `:ets.new` can win the name.
+  # The table outlives the edge, the runner and the caller: it is owned by a supervised Agent under Polianka.Aux,
+  # started on first use with a fixed child id (two racing first callers cannot create two owners).
   defp start_table do
-    parent = self()
+    spec = %{
+      id: __MODULE__.TableOwner,
+      start: {Agent, :start_link, [fn -> :ets.new(@table, [:named_table, :public, :set, write_concurrency: true, read_concurrency: true]) end]}
+    }
 
-    pid =
-      spawn(fn ->
-        won =
-          try do
-            :ets.new(@table, [:named_table, :public, :set, write_concurrency: true, read_concurrency: true])
-          rescue
-            ArgumentError -> false
-          end
-
-        send(parent, {:shadow_table, self()})
-        if won, do: Process.sleep(:infinity)
-      end)
-
-    receive do
-      {:shadow_table, ^pid} -> @table
-    end
+    _ = Supervisor.start_child(Polianka.Aux, spec)
+    @table
   end
 end

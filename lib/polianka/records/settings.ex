@@ -549,25 +549,15 @@ defmodule Polianka.Records.Settings do
     end
   end
 
-  # the table outlives the edge and the runner: a bare process owns it (as Polianka.Records.Shadow does)
+  # The table outlives the edge, the runner and the caller: it is owned by a supervised Agent under Polianka.Aux,
+  # started on first use with a fixed child id (two racing first callers cannot create two owners).
   defp start_table do
-    parent = self()
+    spec = %{
+      id: __MODULE__.TableOwner,
+      start: {Agent, :start_link, [fn -> :ets.new(@table, [:named_table, :public, :set, read_concurrency: true]) end]}
+    }
 
-    pid =
-      spawn(fn ->
-        won =
-          try do
-            :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
-          rescue
-            ArgumentError -> false
-          end
-
-        send(parent, {:settings_table, self()})
-        if won, do: Process.sleep(:infinity)
-      end)
-
-    receive do
-      {:settings_table, ^pid} -> @table
-    end
+    _ = Supervisor.start_child(Polianka.Aux, spec)
+    @table
   end
 end
