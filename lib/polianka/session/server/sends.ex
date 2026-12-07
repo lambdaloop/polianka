@@ -90,6 +90,7 @@ defmodule Polianka.Session.Server.Sends do
   defp queue_send(from, text, st, d) do
     d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
     Persist.write_state(d, st)
+    d = if st == :idle, do: Polianka.Records.PickHold.arm(d), else: d
     {:keep_state, d |> Delivery.queue_update() |> Delivery.mark_queued(st), [{:reply, from, :ok}]}
   end
 

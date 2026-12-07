@@ -40,6 +40,39 @@ defmodule Polianka.TopicLink.MetaRec do
     })
   end
 
+  @doc """
+  How a rename from Lili or a manager (`PoliankaWeb.Actions.rename_topic/3`) goes: `{:record, store}` when the
+  `topic_meta` switch is `new` for `topic` (it becomes a wanted version, the hub applies it), else `:direct` (today's
+  `topic.renamed` append). `direct: true` (the hub's own apply) is always `:direct`; a switch that cannot be read is
+  `:direct`. Opts: `:records_store` (default `Polianka.EventStore`).
+  """
+  def route(topic, opts \\ []) do
+    store = Keyword.get(opts, :records_store, Polianka.EventStore)
+    if !opts[:direct] and Switch.mode(store, @kind, topic) == "new", do: {:record, store}, else: :direct
+  rescue
+    _ -> :direct
+  catch
+    :exit, _ -> :direct
+  end
+
+  @doc """
+  The checked rename (`row` = the topic's projection row, `name` its new slug) as a wanted version by
+  `opts[:writer]` (default `"lili"`): `{:ok, %{"topic", "name", "title", "from", "pending" => true, "version"}}`.
+  """
+  def want_reply(store, topic, row, name, opts \\ []) do
+    with {:ok, w} <- rename(store, Keyword.get(opts, :writer, "lili"), topic, name) do
+      {:ok,
+       %{
+         "topic" => topic,
+         "name" => name,
+         "title" => row["title"] || "",
+         "from" => row["name"],
+         "pending" => true,
+         "version" => w.version
+       }}
+    end
+  end
+
   @impl true
   def fetch({@kind, topic}, state) do
     case world(state, :name, [topic]) do
@@ -150,8 +183,9 @@ defmodule Polianka.TopicLink.MetaRec do
          do: {:ok, row["name"]}
   end
 
+  # the hub's apply: `direct: true`, so it does not write a wanted version again
   @doc false
-  def rename(topic, name), do: PoliankaWeb.Actions.rename_topic(topic, name)
+  def rename(topic, name), do: PoliankaWeb.Actions.rename_topic(topic, name, direct: true)
 
   @doc false
   def topics do

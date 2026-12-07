@@ -2,9 +2,9 @@ defmodule Polianka.Prompts.RecordsRulesTest do
   @moduledoc "c12 (lane K): prompt rules follow the records switch per kind and topic; old text is today's wording."
   use ExUnit.Case, async: false
 
-  alias Polianka.Edge.Runtime.Prompts
-  alias Polianka.Records.{Kinds, Switch}
-  alias Polianka.Root.{PromptCompose, PromptRules}
+  alias Polianka.Edge.Runtime.{Launch, Prompts}
+  alias Polianka.Records.{Kinds, Sql, Switch}
+  alias Polianka.Root.{PromptCompose, PromptRules, PromptsRt}
 
   @root Path.join(__DIR__, "..") |> Path.expand()
   @shipped Path.join([@root, "..", "priv", "prompts"]) |> Path.expand()
@@ -119,7 +119,7 @@ defmodule Polianka.Prompts.RecordsRulesTest do
 
   test "modes come from a records store per topic, and rollback wins there too", %{lib: lib} do
     {:ok, db} = Exqlite.Sqlite3.open(":memory:")
-    Polianka.Records.Sql.create!(db)
+    Sql.create!(db)
     store = {:conn, db}
     topic = get_in(state(), ["topic", "name"])
     {old, _} = compose(records_store: store)
@@ -136,6 +136,29 @@ defmodule Polianka.Prompts.RecordsRulesTest do
     {:ok, _} = Switch.set(store, "lili", "watch", topic, "new")
     Polianka.Config.put_test(:records_rollback, true)
     assert {^old, _} = compose(records_store: store)
+  end
+
+  test "the manager's per-turn view carries record_modes from the switch, so presence follows a flip" do
+    {:ok, db} = Exqlite.Sqlite3.open(":memory:")
+    Sql.create!(db)
+    st = %{o: [records_store: {:conn, db}]}
+    s = %{"id" => "r", "topic" => "t9"}
+    base = %{"now" => 1_000_000, "root_sid" => "r", "children" => [], "topic" => %{"name" => "t9"}}
+    turn = fn -> PromptsRt.dynamic_for(Launch.with_record_modes(base, st, s), "r") end
+
+    view = Launch.with_record_modes(base, st, s)
+    assert view["record_modes"] == Map.new(Kinds.names(), &{&1, "old"})
+    assert turn.() =~ "Every ask waits up to 10 min"
+
+    {:ok, _} = Switch.set({:conn, db}, "lili", "ask_answer", "t9", "new")
+    assert Launch.with_record_modes(base, st, s)["record_modes"]["ask_answer"] == "new"
+    assert turn.() =~ "Every ask waits until its deadline"
+
+    Polianka.Config.put_test(:records_rollback, true)
+    assert turn.() =~ "Every ask waits up to 10 min"
+    # no readable store: every kind stays old
+    assert Launch.with_record_modes(base, %{o: [records_store: {:conn, :gone}]}, s)["record_modes"]["ask_answer"] ==
+             "old"
   end
 
   test "a running session is told which rules changed since its prompt", %{lib: lib} do

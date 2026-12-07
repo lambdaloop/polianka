@@ -152,6 +152,41 @@ defmodule Polianka.Records.SettingsEdgeTest do
       File.rm_rf(base)
     end
 
+    test "a pick the harness keeps refusing: the held prompt fails as not sent after pick_hold_ms, with the reason",
+         %{rt: rt} do
+      prev = Application.fetch_env(:polianka, :pick_hold_ms)
+      # the session server runs under the app supervisor: a process-local Config.put_test would not reach it
+      Application.put_env(:polianka, :pick_hold_ms, 400)
+
+      on_exit(fn ->
+        case prev do
+          {:ok, v} -> Application.put_env(:polianka, :pick_hold_ms, v)
+          :error -> Application.delete_env(:polianka, :pick_hold_ms)
+        end
+      end)
+
+      {h, base} = session_server("s1")
+      Harness.put(refuse: true)
+      %{"record_version" => _} = pick(rt, "claude-opus-4-7")
+      :ok = Server.send_message("s1", "held on a refused pick")
+      Process.sleep(150)
+      assert Server.info("s1").follow_ups == 1
+
+      # the hold ran out: the prompt is dropped, never sent on the old model, and the row says why
+      assert wait_until(fn -> Server.info("s1").follow_ups == 0 end)
+      assert sends(h) == []
+      {_st, d} = :sys.get_state(Server.via("s1"))
+      assert {_, "not sent: model or effort pick not confirmed in 400 ms"} = d.last_status
+      # the gate stays (the reconciler still retries the pick): delivery opens when the harness takes it
+      assert Settings.gated?("s1")
+      Harness.put(refuse: false)
+      assert wait_until(fn -> not Settings.gated?("s1") end)
+      :ok = Server.send_message("s1", "after the pick took")
+      assert wait_until(fn -> sends(h) != [] end)
+      assert [%{"content" => "after the pick took"}] = sends(h)
+      File.rm_rf(base)
+    end
+
     test "a session that is not running: the row takes the pick for the next start", %{rt: rt, store: store} do
       status!("stopped")
       %{"record_version" => v, "applies" => "next_start"} = pick(rt, "claude-opus-4-7")

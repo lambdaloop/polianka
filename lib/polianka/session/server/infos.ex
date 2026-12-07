@@ -27,6 +27,7 @@ defmodule Polianka.Session.Server.Infos do
   def info(:records_gate_done, :idle, d),
     do: if(Delivery.model_hold?(d), do: :keep_state_and_data, else: Delivery.kick_follow_up(d))
 
+  def info(:pick_hold_check, :idle, d), do: Polianka.Records.PickHold.expired(d)
   def info({:EXIT, _, reason}, _st, _d) when reason in [:normal], do: :keep_state_and_data
   def info({:EXIT, _, reason}, _st, _d), do: {:stop, reason}
   def info(_msg, _st, _d), do: :keep_state_and_data

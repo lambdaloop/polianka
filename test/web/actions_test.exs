@@ -457,6 +457,47 @@ defmodule PoliankaWeb.ActionsTest do
       assert {:error, :nothing_to_undo} = Actions.undo_rename_preview(c.topic)
     end
 
+    test "rename_topic goes through MetaRec when topic_meta is new, and appends directly otherwise", c do
+      alias Polianka.Records.{Store, Switch}
+      alias Polianka.TopicLink.MetaRec
+      {:ok, db} = Exqlite.Sqlite3.open(":memory:")
+      Polianka.Records.Sql.create!(db)
+      store = {:conn, db}
+      o = [records_store: store]
+      {:ok, orig} = MetaRec.name(c.topic)
+
+      # old: today's append, no record
+      assert {:ok, %{"name" => "meta-old"} = r} = Actions.rename_topic(c.topic, "Meta Old", o)
+      refute r["pending"]
+      assert {:ok, "meta-old"} = MetaRec.name(c.topic)
+      assert Store.get(store, "topic_meta", c.topic, "wanted") == nil
+
+      # new: a wanted version as lili, the projection waits for the hub
+      {:ok, _} = Switch.set(store, "lili", "topic_meta", c.topic, "new")
+      assert {:error, :empty_name} = Actions.rename_topic(c.topic, "  !! ", o)
+
+      assert {:ok, %{"name" => "meta-new", "from" => "meta-old", "pending" => true}} =
+               Actions.rename_topic(c.topic, "Meta New", o)
+
+      assert %{data: %{"name" => "meta-new"}, writer: "lili"} = Store.get(store, "topic_meta", c.topic, "wanted")
+      assert {:ok, "meta-old"} = MetaRec.name(c.topic)
+
+      # the hub applies it with the direct path (no second wanted version)
+      pair = Store.pair(store, "topic_meta", c.topic)
+
+      assert {:ok, "renamed to meta-new"} =
+               MetaRec.reconcile(pair, MetaRec.fetch({"topic_meta", c.topic}, %{store: store}), %{store: store})
+
+      assert {:ok, "meta-new"} = MetaRec.name(c.topic)
+      assert Store.get(store, "topic_meta", c.topic, "wanted").version == pair.wanted.version
+
+      # rollback: the old path again
+      Polianka.Config.put_test(:records_rollback, true)
+      on_exit(fn -> Polianka.Config.put_test(:records_rollback, false) end)
+      assert {:ok, %{"name" => ^orig} = r} = Actions.rename_topic(c.topic, orig, o)
+      refute r["pending"]
+    end
+
     test "topic_merge_preview and topic_move_preview only read", c do
       assert {:ok, %{"plan" => %{"blockers" => blockers, "sessions" => 2, "watches" => 1}}} =
                Actions.topic_merge_preview(c.topic, c.topic)

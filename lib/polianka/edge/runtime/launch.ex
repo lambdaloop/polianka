@@ -17,6 +17,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   require Logger
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Fs
+  alias Polianka.Records.{Kinds, Switch}
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
@@ -592,7 +593,7 @@ defmodule Polianka.Edge.Runtime.Launch do
     case mget(st.mirror, {:view, topic}) do
       {view, at} when is_map(view) ->
         if now() - at > @view_ttl, do: request_view(st, topic)
-        with_autonomy(view, st, s)
+        view |> with_autonomy(st, s) |> with_record_modes(st, s)
 
       _ ->
         request_view(st, topic)
@@ -611,7 +612,7 @@ defmodule Polianka.Edge.Runtime.Launch do
               :exit, _ -> nil
             end) do
       mput(st.mirror, {:view, s["topic"]}, {view, now()})
-      with_autonomy(view, st, s)
+      view |> with_autonomy(st, s) |> with_record_modes(st, s)
     end
   end
 
@@ -726,6 +727,29 @@ defmodule Polianka.Edge.Runtime.Launch do
       _ ->
         Prompts.for_role(s["role"], st.o)
     end
+  end
+
+  # c12 K6 (lane K): the topic's switch modes ride in the view as "record_modes" (every kind, "old" unless its switch
+  # record says otherwise; all "old" under rollback), read at each use, so the per-turn sections
+  # (`PromptsRt.dynamic_for/2`, presence) follow a flip from the next turn. A store that cannot be read gives "old".
+  @doc false
+  def with_record_modes(view, st, s) when is_map(view) do
+    old = Map.new(Kinds.names(), &{&1, "old"})
+    Map.put(view, "record_modes", Map.merge(old, switch_modes(st, s["topic"])))
+  end
+
+  def with_record_modes(view, _st, _s), do: view
+
+  defp switch_modes(st, topic) do
+    store = st.o |> List.wrap() |> records_store() |> Keyword.get(:records_store)
+
+    if store && is_binary(topic) && not Switch.rollback?(),
+      do: Map.get(Switch.table(store, topic), topic, %{}),
+      else: %{}
+  rescue
+    _ -> %{}
+  catch
+    :exit, _ -> %{}
   end
 
   # c12 (lane K): the records store whose switch records pick the prompt rule texts; `:records_store` in the
