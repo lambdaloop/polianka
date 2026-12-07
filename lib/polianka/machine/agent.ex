@@ -58,17 +58,7 @@ defmodule Polianka.Machine.Agent do
       host = Keyword.get_lazy(opts, :host, &host/0)
       root = Keyword.get_lazy(opts, :root, fn -> System.get_env("POLIANKA_ROOT") || File.cwd!() end)
       path = Keyword.get(opts, :store_path, store_path(root, host))
-
-      {store, store_children} =
-        case Keyword.fetch(opts, :store) do
-          {:ok, store} ->
-            {store, []}
-
-          :error ->
-            name = Keyword.get(opts, :store_name, Polianka.Machine.Store)
-            {name, [store_child(path, name)]}
-        end
-
+      {store, store_children} = store_spec(opts, path)
       owner = owner(host)
       :persistent_term.put({__MODULE__, :store}, store)
       # topic access reads this machine's grant records at call time (issue #11)
@@ -80,22 +70,29 @@ defmodule Polianka.Machine.Agent do
           Map.new(Keyword.get(opts, :state, []))
         )
 
-      daemon = Keyword.get(opts, :daemon, Polianka.Machine.Daemon)
-
-      children =
-        store_children ++
-          [
-            {Polianka.Machine.Daemon, name: daemon}
-          ] ++
-          backfill(opts, state) ++
-          [
-            {Polianka.Records.Runners, home: :machine, store: store, owner: owner, state: state, name: opts[:runners]}
-          ] ++
-          for(m <- Keyword.get(opts, :monitors, []), do: {m, store: store, owner: owner, host: host}) ++
-          pages(opts, host)
-
-      Supervisor.init(children, strategy: :rest_for_one)
+      Supervisor.init(store_children ++ children(opts, state, {store, owner, host}), strategy: :rest_for_one)
     end
+  end
+
+  defp store_spec(opts, path) do
+    case Keyword.fetch(opts, :store) do
+      {:ok, store} ->
+        {store, []}
+
+      :error ->
+        name = Keyword.get(opts, :store_name, Polianka.Machine.Store)
+        {name, [store_child(path, name)]}
+    end
+  end
+
+  defp children(opts, state, {store, owner, host}) do
+    daemon = Keyword.get(opts, :daemon, Polianka.Machine.Daemon)
+
+    [{Polianka.Machine.Daemon, name: daemon}] ++
+      backfill(opts, state) ++
+      [{Polianka.Records.Runners, home: :machine, store: store, owner: owner, state: state, name: opts[:runners]}] ++
+      for(m <- Keyword.get(opts, :monitors, []), do: {m, store: store, owner: owner, host: host}) ++
+      pages(opts, host)
   end
 
   # c15 (lane L2): the web endpoint for the topics this machine homes, only with `config :machine_pages`
