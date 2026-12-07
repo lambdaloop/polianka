@@ -55,6 +55,13 @@ defmodule Polianka.Session.Server.Timers do
   defp foreign_stale(_st, _d), do: :keep_state_and_data
 
   defp model_hold_expired(ref, st, d) do
+    # records lane B (switch "new"): no turn before seen names the wanted settings for this connect
+    if Map.get(d, :model_hold) == ref and Polianka.Records.Settings.keep_hold?(d.id, ref),
+      do: {:keep_state_and_data, [{{:timeout, :model_hold}, Polianka.Config.get(:model_hold_ms), ref}]},
+      else: old_model_hold_expired(ref, st, d)
+  end
+
+  defp old_model_hold_expired(ref, st, d) do
     if Map.get(d, :model_hold) == ref,
       do:
         Logger.warning(

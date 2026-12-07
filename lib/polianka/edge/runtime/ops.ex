@@ -185,6 +185,8 @@ defmodule Polianka.Edge.Runtime.Ops do
     case SessionTable.merge(st.stab_pid, sid, attrs) do
       {:ok, _row} ->
         Roots.reg_sid(sid)
+        # records lane B, switch "new": access / settings / autonomy written here are a wanted record
+        Polianka.Records.Settings.row_written(st, sid, attrs)
         mirror_base(st)
 
       :missing ->
