@@ -166,6 +166,30 @@ defmodule Polianka.Watches.RecordsTest do
     assert Watches.get(h, id) == nil
   end
 
+  test "new mode: a watch record that cannot be written falls back to the hub path, adopted later" do
+    {:conn, db} = store = ReconcilerKit.start_store(:conn)
+    {:ok, _} = Switch.set(store, "lili", "watch", @topic, "new")
+    # the session's want fails (a full disk, a store error); the hub's own backfill write still works
+    :ok =
+      Exqlite.Sqlite3.execute(db, """
+      CREATE TRIGGER no_session_watch BEFORE INSERT ON records WHEN NEW.kind = 'watch' AND NEW.writer LIKE 'session:%'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END
+      """)
+
+    h = hub(store, [r("RUNNING")], %{tick_ms: 100})
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, _text, %{"id" => id}} = Watches.register(h, @spec_, @caller)
+        send(self(), {:id, id})
+      end)
+
+    assert_received {:id, id}
+    assert log =~ "watch record not written"
+    assert Watches.get(h, id)["state"] == "armed"
+    assert eventually(fn -> match?(%{reason: "backfill"}, Store.get(store, "watch", id, "wanted")) end)
+  end
+
   test "new mode: a bad spec is refused before anything is written", %{store: store} do
     {:ok, _} = Switch.set(store, "lili", "watch", @topic, "new")
     h = hub(store, [r("RUNNING")])
