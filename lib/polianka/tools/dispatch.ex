@@ -72,8 +72,10 @@ defmodule Polianka.Tools.Dispatch do
     end
   end
 
+  # answered without retry, so the edge deletes the queued call: log it, or the write is lost with no trace
   defp unknown_topic(frame) do
     {req, tool} = if is_map(frame), do: {frame["req_id"], frame["tool"]}, else: {nil, nil}
+    Logger.warning("tools: #{inspect(tool)} (req #{inspect(req)}) has no running topic, not recorded")
     Polianka.Tools.to_res_frame(req, {:error, "#{tool}: unknown topic"})
   end
 end
