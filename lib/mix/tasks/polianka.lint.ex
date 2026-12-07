@@ -4,8 +4,10 @@ defmodule Mix.Tasks.Polianka.Lint do
   Four checks over `lib/**/*.ex` that Credo does not ship (Credo is not a dependency):
 
     * `ledger_to_string`: `to_string/1`, `inspect`-less interpolation (`"\#{x}"`) or `String.Chars` on an
-      expression that names a ledger value (`why`, `done_when`, `takeaway`, `notdone`). Ledger values arrive
-      as strings, maps or lists, so they must go through `Polianka.Boundary.Ledger` first.
+      expression that names a ledger value (`done_when`, `takeaway`, `notdone`, and the `why` field or key:
+      `e.why`, `e["why"]`). Ledger values arrive as strings, maps or lists, so they must go through
+      `Polianka.Boundary.Ledger` first. A bare `why` variable is the error reason of `{:error, why}` and
+      `kind, why ->` across the code, not a ledger value, and anything under `inspect`/`Exception.*` is safe.
     * `bare_rescue`: a rescue clause that matches only the underscore (swallows every crash; use `Polianka.Safe.run/3`).
 
     * `config_env`: `Application.get_env(:polianka, ...)` (or fetch/put/delete) anywhere but `lib/polianka/config.ex`.
@@ -24,6 +26,8 @@ defmodule Mix.Tasks.Polianka.Lint do
   @baseline "scripts/lint_baseline.txt"
   @ledger_names ~w(why done_when takeaway notdone)a
   @ledger_strings Enum.map(@ledger_names, &Atom.to_string/1)
+  # `why` names a ledger value only as a field or key, a bare `why` is an error reason
+  @ledger_vars @ledger_names -- [:why]
 
   @impl Mix.Task
   def run(args) do
@@ -264,7 +268,17 @@ defmodule Mix.Tasks.Polianka.Lint do
   defp ledger_name(arg) do
     {_, found} =
       Macro.prewalk(arg, nil, fn
-        {name, _, ctx} = n, nil when is_atom(name) and is_atom(ctx) and name in @ledger_names ->
+        # inspect and Exception.format/message render any term, so nothing under them can crash
+        {:inspect, _, args}, acc when is_list(args) ->
+          {:ok, acc}
+
+        {{:., _, [{:__aliases__, _, [:Exception]}, _]}, _, _}, acc ->
+          {:ok, acc}
+
+        {{:., _, [{:__aliases__, _, [:Kernel]}, :inspect]}, _, _}, acc ->
+          {:ok, acc}
+
+        {name, _, ctx} = n, nil when is_atom(name) and is_atom(ctx) and name in @ledger_vars ->
           {n, Atom.to_string(name)}
 
         {{:., _, [_, name]}, _, []} = n, nil when name in @ledger_names ->

@@ -6,7 +6,7 @@ defmodule Polianka.LintTest do
   test "flags to_string and interpolation on ledger values" do
     src = """
     defmodule Fx do
-      def a(why), do: to_string(why)
+      def a(e), do: to_string(e["why"])
       def b(e), do: Kernel.to_string(e["done_when"])
       def c(item), do: "item: \#{item.takeaway}"
       def d(notdone), do: "left: \#{notdone}"
@@ -21,6 +21,21 @@ defmodule Polianka.LintTest do
              {:ledger_to_string, _, 5, _}
            ] =
              Lint.scan_source(src, "fx.ex")
+  end
+
+  # a bare `why` is the error reason of {:error, why} or `kind, why ->`, and inspect renders any term
+  test "does not flag an error reason named why or anything under inspect" do
+    src = """
+    defmodule Fx do
+      def a({:error, why}), do: "failed: \#{why}" <> to_string(why)
+      def b(e), do: "bad: \#{inspect(e.why)} \#{Kernel.inspect(e["takeaway"], limit: 5)}"
+      def c(k, why), do: "crash: \#{Exception.format(k, why)}"
+      def d(r), do: "reuse: \#{r.why}"
+    end
+    """
+
+    assert [{:ledger_to_string, _, 5, msg}] = Lint.scan_source(src, "fx.ex")
+    assert msg =~ "`why`"
   end
 
   test "flags a bare rescue but not a named one" do
