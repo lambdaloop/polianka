@@ -498,6 +498,40 @@ defmodule PoliankaWeb.ActionsTest do
       refute r["pending"]
     end
 
+    test "topic_meta new: an undo keeps its undo_of through the hub's apply, a manager's rename is the manager's", c do
+      alias Polianka.Records.{Store, Switch}
+      alias Polianka.TopicLink.MetaRec
+      {:ok, db} = Exqlite.Sqlite3.open(":memory:")
+      Polianka.Records.Sql.create!(db)
+      store = {:conn, db}
+      o = [records_store: store]
+      {:ok, orig} = MetaRec.name(c.topic)
+      {:ok, _} = Switch.set(store, "lili", "topic_meta", c.topic, "new")
+
+      apply! = fn ->
+        pair = Store.pair(store, "topic_meta", c.topic)
+        MetaRec.reconcile(pair, MetaRec.fetch({"topic_meta", c.topic}, %{store: store}), %{store: store})
+      end
+
+      assert {:ok, %{"pending" => true}} = Actions.rename_topic(c.topic, "undo-n1", o)
+      assert {:ok, "renamed to undo-n1"} = apply!.()
+      # a manager's rename (the CLI passes its writer): the wanted half names the manager
+      assert {:ok, %{"pending" => true}} = Actions.rename_topic(c.topic, "undo-n2", o ++ [writer: "manager:s9"])
+      assert %{writer: "manager:s9"} = Store.get(store, "topic_meta", c.topic, "wanted")
+      assert {:ok, "renamed to undo-n2"} = apply!.()
+
+      assert {:ok, %{"plan" => %{"to" => "undo-n1", "undo_of" => seq}, "hash" => h}} =
+               Actions.undo_rename_preview(c.topic, o)
+
+      assert {:ok, %{"name" => "undo-n1", "pending" => true}} = Actions.undo_rename(c.topic, h, o)
+      assert %{data: %{"name" => "undo-n1", "undo_of" => ^seq}} = Store.get(store, "topic_meta", c.topic, "wanted")
+      assert {:ok, "renamed to undo-n1"} = apply!.()
+      assert {:ok, "undo-n1"} = MetaRec.name(c.topic)
+
+      # the applied event reads as an undo: the next undo reaches the earlier rename, it does not flip back to undo-n2
+      assert {:ok, %{"plan" => %{"to" => ^orig}}} = Actions.undo_rename_preview(c.topic, o)
+    end
+
     test "topic_merge_preview and topic_move_preview only read", c do
       assert {:ok, %{"plan" => %{"blockers" => blockers, "sessions" => 2, "watches" => 1}}} =
                Actions.topic_merge_preview(c.topic, c.topic)

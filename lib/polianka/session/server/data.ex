@@ -98,6 +98,8 @@ defmodule Polianka.Session.Server.Data do
             next_attempt_at: nil,
             on_hold: nil,
             own_sent: [],
+            # prompt => monotonic ms deadline of a prompt held on an unconfirmed pick (`Polianka.Records.PickHold`)
+            pick_held: %{},
             quiet: nil,
             relaunch: nil,
             resume_waiters: [],

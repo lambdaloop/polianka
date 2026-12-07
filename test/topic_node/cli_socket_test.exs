@@ -130,7 +130,8 @@ defmodule Polianka.TopicNode.CliSocketTest do
   end
 
   defmodule Actions do
-    def rename_topic(tid, name), do: {:ok, %{"topic" => tid, "name" => name}}
+    def rename_topic(tid, name, opts),
+      do: {:ok, %{"topic" => tid, "name" => name, "writer" => opts[:writer]}}
   end
 
   test "topic_op runs the rename ops of the node's own topic only", %{sock: sock} do
@@ -144,7 +145,12 @@ defmodule Polianka.TopicNode.CliSocketTest do
     end)
 
     assert %{"ok" => true, "print" => p} = call(sock, %{"verb" => "topic_op", "args" => ["rename", "t1", "pi"]})
-    assert %{"name" => "pi", "topic" => "t1"} = JSON.decode!(p)
+    assert %{"name" => "pi", "topic" => "t1", "writer" => "lili"} = JSON.decode!(p)
+
+    # a manager's rename is credited to that manager in its topic_meta record, not to Lili
+    m = %{"verb" => "topic_op", "args" => ["rename", "t1", "pi"], "actor" => "manager", "by" => "s9"}
+    assert %{"ok" => true, "print" => p} = call(sock, m)
+    assert %{"writer" => "manager:s9"} = JSON.decode!(p)
 
     assert %{"ok" => false, "error" => "topic_op: only rename ops of topic t1"} =
              call(sock, %{"verb" => "topic_op", "args" => ["rename", "t2", "pi"]})
