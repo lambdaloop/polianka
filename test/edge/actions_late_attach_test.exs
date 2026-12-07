@@ -75,11 +75,11 @@ defmodule Polianka.Edge.ActionsLateAttachTest do
     id
   end
 
-  defp runtime(%{root: root, repo: repo}) do
+  defp runtime(%{root: root, repo: repo, test: test}) do
     me = self()
 
     opts = [
-      name: :"rt#{System.unique_integer([:positive])}",
+      name: test,
       root: root,
       edge: "e1",
       repo: repo,

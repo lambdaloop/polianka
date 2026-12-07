@@ -162,7 +162,7 @@ defmodule Polianka.Records.Monitors do
     Enum.flat_map(recs, fn r ->
       case Record.validate(r) do
         {:ok, _} -> []
-        {:error, why} -> [v("ValidShape", ctx, r, "invalid: #{inspect(why)}")]
+        {:error, cause} -> [v("ValidShape", ctx, r, "invalid: #{inspect(cause)}")]
       end
     end)
   end
@@ -235,31 +235,9 @@ defmodule Polianka.Records.Monitors do
   def check("OneMergeEach", recs, ctx), do: dup_effects("OneMergeEach", recs, ctx, ~w(land))
   def check("OneRunEach", recs, ctx), do: dup_effects("OneRunEach", recs, ctx, ~w(prune))
   def check("OnceEach", recs, ctx), do: dup_effects("OnceEach", recs, ctx, ~w(ask_answer wake message))
+  def check("NoSilentRun", recs, ctx), do: no_silent_run(recs, ctx)
 
-  # a silent run is allowed, a silent run nobody named is not: past `action_silent_min` the reconciler writes
-  # "no output since ..." (or the run ends)
-  def check("NoSilentRun", recs, ctx) do
-    now = Map.get(ctx, :now) || System.system_time(:millisecond)
-    limit = Polianka.Records.Requests.Action.silent_ms()
-
-    for r <- requests(recs, "action"),
-        r.state == "running",
-        last = r.data["last_output_ms"] || r.data["started_ms"],
-        is_integer(last) and now - last > limit,
-        not String.starts_with?(r.reason || "", "no output since") do
-      v("NoSilentRun", ctx, r, "no output for #{div(now - last, 60_000)} min and no reason")
-    end
-  end
-
-  def check("OneLive", recs, ctx) do
-    requests(recs, "land")
-    |> Enum.filter(&(&1.state == "running"))
-    |> Enum.group_by(&(&1.data["repo"] || &1.topic))
-    |> Enum.flat_map(fn
-      {repo, [_, _ | _] = rs} -> Enum.map(rs, &v("OneLive", ctx, &1, "#{length(rs)} lands running on #{repo}"))
-      _ -> []
-    end)
-  end
+  def check("OneLive", recs, ctx), do: one_live(recs, ctx)
 
   def check("GrantWithinWanted", recs, ctx) do
     {wanted, _} = halves(recs)
@@ -327,11 +305,11 @@ defmodule Polianka.Records.Monitors do
   rescue
     e -> [crashed(prop, ctx, Exception.message(e))]
   catch
-    kind, why -> [crashed(prop, ctx, "#{kind}: #{inspect(why, limit: 5)}")]
+    kind, cause -> [crashed(prop, ctx, "#{kind}: #{inspect(cause, limit: 5)}")]
   end
 
-  defp crashed(prop, ctx, why),
-    do: %{prop: prop, store: Map.get(ctx, :store), topic: nil, kind: nil, id: nil, detail: "check crashed: " <> why}
+  defp crashed(prop, ctx, cause),
+    do: %{prop: prop, store: Map.get(ctx, :store), topic: nil, kind: nil, id: nil, detail: "check crashed: " <> cause}
 
   @doc "Raises (an ExUnit-friendly error) when any record check is nonzero for `store` (gate 2, 3 and 5 helper)."
   def assert_zero(store_or_recs, ctx \\ %{}) do
@@ -467,11 +445,15 @@ defmodule Polianka.Records.Monitors do
   and never blocks on the file.
   """
   def breach(prop, topic, meta \\ %{}) when is_binary(prop) do
-    watch([prop])
-    :telemetry.execute([:polianka, :records, :breach], %{count: 1}, %{prop: prop, topic: topic, meta: meta})
-    Log.add(prop, topic, meta)
-  rescue
-    _ -> :ok
+    Polianka.Safe.run(
+      :records_breach,
+      fn ->
+        watch([prop])
+        :telemetry.execute([:polianka, :records, :breach], %{count: 1}, %{prop: prop, topic: topic, meta: meta})
+        Log.add(prop, topic, meta)
+      end,
+      :ok
+    )
   end
 
   @doc """
@@ -548,12 +530,12 @@ defmodule Polianka.Records.Monitors do
     rescue
       e -> {:error, sid, Exception.message(e)}
     catch
-      :exit, why -> {:error, sid, inspect(why, limit: 5)}
+      :exit, cause -> {:error, sid, inspect(cause, limit: 5)}
     end
   end
 
   defp store_row({:ok, sid, recs}), do: %{id: sid, status: :ok, records: length(recs)}
-  defp store_row({:error, sid, why}), do: %{id: sid, status: :unreadable, error: String.slice(why, 0, 200)}
+  defp store_row({:error, sid, cause}), do: %{id: sid, status: :unreadable, error: String.slice(cause, 0, 200)}
 
   defp machine_reports(sid, recs) do
     for s <- seen(recs, "monitor") do
@@ -642,4 +624,29 @@ defmodule Polianka.Records.Monitors do
 
   defp v(prop, ctx, r, detail),
     do: %{prop: prop, store: Map.get(ctx, :store), topic: r.topic, kind: r.kind, id: r.id, detail: detail}
+
+  # a silent run is allowed, a silent run nobody named is not: past `action_silent_min` the reconciler writes
+  # "no output since ..." (or the run ends)
+  defp no_silent_run(recs, ctx) do
+    now = Map.get(ctx, :now) || System.system_time(:millisecond)
+    limit = Polianka.Records.Requests.Action.silent_ms()
+
+    for r <- requests(recs, "action"),
+        r.state == "running",
+        last = r.data["last_output_ms"] || r.data["started_ms"],
+        is_integer(last) and now - last > limit,
+        not String.starts_with?(r.reason || "", "no output since") do
+      v("NoSilentRun", ctx, r, "no output for #{div(now - last, 60_000)} min and no reason")
+    end
+  end
+
+  defp one_live(recs, ctx) do
+    requests(recs, "land")
+    |> Enum.filter(&(&1.state == "running"))
+    |> Enum.group_by(&(&1.data["repo"] || &1.topic))
+    |> Enum.flat_map(fn
+      {repo, [_, _ | _] = rs} -> Enum.map(rs, &v("OneLive", ctx, &1, "#{length(rs)} lands running on #{repo}"))
+      _ -> []
+    end)
+  end
 end

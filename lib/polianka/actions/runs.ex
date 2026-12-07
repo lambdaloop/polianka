@@ -2,7 +2,7 @@ defmodule Polianka.Actions.Runs do
   @moduledoc false
   # Run lifecycle of the actions runtime: queue, start, finish, abort and the restart handoff.
   import Polianka.Actions.Ctx
-  alias Polianka.Actions.{Decl, Runner}
+  alias Polianka.Actions.{Decl, HubRelease, Liveness, Mirror, Runner}
 
   # QueuedRec.behind of a run held for the root's restart (TS HOLD_ID)
   @hold_id "root-restart"
@@ -44,14 +44,14 @@ defmodule Polianka.Actions.Runs do
     {q, st}
   end
 
-  def not_run(st, reqs, summary, why, session) do
-    text = "[polianka action] Approved, but #{summary} was NOT run: #{why}. Request it again if it is still needed."
+  def not_run(st, reqs, summary, cause, session) do
+    text = "[polianka action] Approved, but #{summary} was NOT run: #{cause}. Request it again if it is still needed."
     names = Enum.map_join(reqs, ", ", & &1["name"])
 
     post =
       call(st, :post, [
         %{
-          "takeaway" => trunc("#{summary} ✗ approved but not run: #{why}", 200),
+          "takeaway" => trunc("#{summary} ✗ approved but not run: #{cause}", 200),
           "level" => "milestone",
           "text" => "requested by #{names}"
         },
@@ -59,7 +59,7 @@ defmodule Polianka.Actions.Runs do
       ])
 
     for r <- reqs, do: note(st, r["sid"], if(post, do: "#{text} (post #{post})", else: text))
-    manager_line(st, session, "[polianka action] #{summary} for #{names} was approved but not run: #{why}.")
+    manager_line(st, session, "[polianka action] #{summary} for #{names} was approved but not run: #{cause}.")
     st
   end
 
@@ -77,7 +77,7 @@ defmodule Polianka.Actions.Runs do
   end
 
   defp run_queued(st, q) do
-    fail = fn why -> not_run(st, q["requesters"], q["summary"], why, q["session"]) end
+    fail = fn cause -> not_run(st, q["requesters"], q["summary"], cause, q["session"]) end
     decl = read(st).actions[q["name"]]
     w = who(st, q["session"])
 
@@ -131,7 +131,7 @@ defmodule Polianka.Actions.Runs do
 
     run = Map.put(run, "intent", intent)
     st = %{st | runs: st.runs ++ [run], live: Map.put(st.live, decl.name, id)} |> trim_runs() |> save_sync()
-    Polianka.Actions.Mirror.started(st, run)
+    Mirror.started(st, run)
 
     pid = spawn_job(st, run, decl, values)
     mref = Process.monitor(pid)
@@ -159,7 +159,7 @@ defmodule Polianka.Actions.Runs do
       "intent" => nil,
       "post" => nil,
       # the VM that owns the child (its runner is linked here): a restart that finds it gone fails the run
-      "host" => Polianka.Actions.Liveness.ident(),
+      "host" => Liveness.ident(),
       "requesters" => reqs || [%{"sid" => sid, "name" => w.name, "ask" => ask}]
     }
   end
@@ -236,7 +236,7 @@ defmodule Polianka.Actions.Runs do
             "[polianka action] #{line}. Check the state by hand (log: #{rel(st, r["log"])}) before re-running."
           )
 
-    Polianka.Actions.Mirror.ended(st, r)
+    Mirror.ended(st, r)
     put_run(st, r)
   end
 
@@ -245,10 +245,10 @@ defmodule Polianka.Actions.Runs do
   `failed`, `reason` `"child gone (...)"`, reported once, and the next queued run of the same name starts. A run
   that already has a verdict is left alone (one verdict per run, whoever calls this twice).
   """
-  def fail_gone(st, r, why, drain? \\ true) do
+  def fail_gone(st, r, cause, drain? \\ true) do
     case r && run_by_id(st, r["id"]) do
       %{"state" => "running"} = r ->
-        reason = "child gone (#{why})"
+        reason = "child gone (#{cause})"
         line = "#{r["summary"]} ✗ failed: #{reason}"
         append_log(r["log"], "# #{line}")
         if r["intent"], do: emit(st, "intent.completed", r["session"], intent_end(r["intent"], "failed"), line)
@@ -270,22 +270,22 @@ defmodule Polianka.Actions.Runs do
             "post" => post
           })
 
-        for q <- requesters(r),
-            do:
-              note(
-                st,
-                q["sid"],
-                "[polianka action] #{line}#{if post, do: " (post #{post})"}. It did not finish; read the log (#{rel(st, r["log"])}) before re-running it."
-              )
-
+        note_gone(st, r, line, post)
         live = if st.live[r["name"]] == r["id"], do: Map.delete(st.live, r["name"]), else: st.live
         st = %{put_run(st, r) | live: live} |> save()
-        Polianka.Actions.Mirror.ended(st, r)
+        Mirror.ended(st, r)
         if drain?, do: drain(st, r["name"]), else: st
 
       _ ->
         st
     end
+  end
+
+  defp note_gone(st, r, line, post) do
+    msg =
+      "[polianka action] #{line}#{if post, do: " (post #{post})"}. It did not finish; read the log (#{rel(st, r["log"])}) before re-running it."
+
+    for q <- requesters(r), do: note(st, q["sid"], msg)
   end
 
   @orphan_window_ms 7 * 86_400_000
@@ -327,7 +327,7 @@ defmodule Polianka.Actions.Runs do
 
   @doc "Why a run found open at a restart has no child any more (its runner was linked to the old server or VM)."
   def gone_why(%{"host" => %{} = host}) do
-    me = Polianka.Actions.Liveness.ident()
+    me = Liveness.ident()
 
     cond do
       host["boot_id"] && host["boot_id"] != me["boot_id"] -> "the machine rebooted under it"
@@ -376,7 +376,7 @@ defmodule Polianka.Actions.Runs do
       })
 
     st = %{put_run(st, run) | live: Map.delete(st.live, decl.name)} |> save()
-    Polianka.Actions.Mirror.ended(st, run)
+    Mirror.ended(st, run)
     report(st, run, line, post, res)
 
     st = drain(st, decl.name)
@@ -495,24 +495,16 @@ defmodule Polianka.Actions.Runs do
     if r == nil or r["state"] != "running" do
       st
     else
-      case Polianka.Actions.HubRelease.status(Polianka.Actions.HubRelease.request_id(id), st.deps[:hub_req]) do
-        {:done, %{"gone" => true} = d} ->
-          append_out(r)
-          fail_gone(st, r, d["why"] || d["line"] || "core found its child gone")
-
+      case HubRelease.status(HubRelease.request_id(id), st.deps[:hub_req]) do
         {:done, d} ->
           append_out(r)
-
-          decl =
-            read(st).actions[r["name"]] || %{name: r["name"], health: nil, restart_root: false, restart_hosts: "none"}
-
-          finish(st, id, %{decl | restart_root: false}, Polianka.Actions.HubRelease.verdict(d))
+          forwarded_done(st, r, d)
 
         # a start sent just before this node stopped may still be on its way to core: ask again for a moment
-        {:gone, why} ->
+        {:gone, cause} ->
           if age_ms(st, r) < Map.get(st, :gone_grace_ms, 30_000),
             do: repoll_forwarded(st, id, deadline),
-            else: fail_gone(st, r, why)
+            else: fail_gone(st, r, cause)
 
         :pending ->
           if System.monotonic_time(:millisecond) < deadline do
@@ -529,6 +521,14 @@ defmodule Polianka.Actions.Runs do
           end
       end
     end
+  end
+
+  defp forwarded_done(st, r, %{"gone" => true} = d),
+    do: fail_gone(st, r, d["why"] || d["line"] || "core found its child gone")
+
+  defp forwarded_done(st, r, d) do
+    decl = read(st).actions[r["name"]] || %{name: r["name"], health: nil, restart_root: false, restart_hosts: "none"}
+    finish(st, r["id"], %{decl | restart_root: false}, HubRelease.verdict(d))
   end
 
   defp repoll_forwarded(st, id, deadline) do

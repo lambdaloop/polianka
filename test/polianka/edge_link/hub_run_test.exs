@@ -1,5 +1,6 @@
 defmodule Polianka.EdgeLink.HubRunTest do
   use ExUnit.Case, async: false
+  alias Polianka.Actions.Liveness
   alias Polianka.EdgeLink.{Core, HubRun}
 
   @moduletag :tmp_dir
@@ -272,7 +273,7 @@ defmodule Polianka.EdgeLink.HubRunTest do
   end
 
   test "core restart: a running record whose scope is not active is settled failed, child gone, once", ctx do
-    owner = %{"core_pid" => "1", "boot_id" => Polianka.Actions.Liveness.boot_id(), "unit" => "polianka-hub-run-g.scope"}
+    owner = %{"core_pid" => "1", "boot_id" => Liveness.boot_id(), "unit" => "polianka-hub-run-g.scope"}
     file = ghost(ctx, "hub-run-g", owner)
 
     res = status(ctx, "hub-run-g", unit_active?: fn "polianka-hub-run-g.scope" -> false end)
@@ -318,6 +319,6 @@ defmodule Polianka.EdgeLink.HubRunTest do
     run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: peek, id: "hub-run-own")
     assert_received {:file, m}
     assert m["state"] == "running" and m["core_pid"] == System.pid() and m["unit"] == "polianka-hub-run-own.scope"
-    assert m["boot_id"] == Polianka.Actions.Liveness.boot_id()
+    assert m["boot_id"] == Liveness.boot_id()
   end
 end

@@ -1,6 +1,7 @@
 defmodule Polianka.ActionsRunnerTest do
   use ExUnit.Case, async: true
   alias Polianka.Actions.{Ctx, Decl, Runner, Server}
+  alias Polianka.Edge.Runtime.Hosts
 
   @moduletag :tmp_dir
 
@@ -590,7 +591,7 @@ defmodule Polianka.ActionsRunnerTest do
 
     Process.unlink(s)
     Process.exit(s, :kill)
-    System.cmd("kill", ["-9", "#{os}"])
+    System.cmd("kill", ["-9", "#{os}"], env: [])
     eventually(fn -> not File.exists?("/proc/#{os}") or File.read!("/proc/#{os}/stat") =~ ~r/\) Z / end, 100)
 
     t0 = System.monotonic_time(:millisecond)
@@ -653,7 +654,7 @@ defmodule Polianka.ActionsRunnerTest do
 
   test "a call that races the server's start waits for its name; one that never comes gets a clear error" do
     topic = "t_race_#{System.unique_integer([:positive])}"
-    name = Polianka.Edge.Runtime.Hosts.actions_name(topic)
+    name = Hosts.actions_name(topic)
     me = self()
 
     late =
@@ -671,7 +672,7 @@ defmodule Polianka.ActionsRunnerTest do
 
     Polianka.Config.put_test(:actions_boot_wait_ms, 100)
     on_exit(fn -> Polianka.Config.put_test(:actions_boot_wait_ms, 5_000) end)
-    gone = Polianka.Edge.Runtime.Hosts.actions_name("t_never_#{System.unique_integer([:positive])}")
+    gone = Hosts.actions_name("t_never_#{System.unique_integer([:positive])}")
     assert {:error, "unavailable", msg} = Server.snapshot(gone)
     assert msg =~ "not running yet"
   end

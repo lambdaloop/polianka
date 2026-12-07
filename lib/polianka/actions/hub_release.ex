@@ -164,7 +164,7 @@ defmodule Polianka.Actions.HubRelease do
     end
   end
 
-  defp first_note(%{first: {:error, why}}), do: "; the start call returned {:error, #{inspect(why)}}"
+  defp first_note(%{first: {:error, cause}}), do: "; the start call returned {:error, #{inspect(cause)}}"
   defp first_note(_run), do: ""
 
   defp pause(ms) do

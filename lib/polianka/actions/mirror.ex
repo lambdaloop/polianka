@@ -89,7 +89,7 @@ defmodule Polianka.Actions.Mirror do
   rescue
     e -> Logger.warning("actions mirror #{run["id"]}: #{Exception.message(e)}")
   catch
-    k, why -> Logger.warning("actions mirror #{run["id"]}: #{k} #{inspect(why)}")
+    k, cause -> Logger.warning("actions mirror #{run["id"]}: #{k} #{inspect(cause)}")
   end
 
   defp store(%{deps: deps}) when is_map(deps), do: deps[:records_store]

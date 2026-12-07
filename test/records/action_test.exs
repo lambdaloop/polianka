@@ -148,7 +148,7 @@ defmodule Polianka.Records.ActionTest do
 
     {:ok, id2} = Action.World.start("b", %{"argv" => ["sleep", "30"], "log" => log <> "2"})
     assert Action.World.status(id2) == :running
-    System.cmd("kill", ["-9", to_string(id2["os_pid"])])
+    System.cmd("kill", ["-9", to_string(id2["os_pid"])], env: [])
     assert eventually(fn -> match?({:gone, _}, Action.World.status(id2)) end)
   end
 

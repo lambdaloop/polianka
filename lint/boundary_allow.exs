@@ -1,5 +1,6 @@
 # Allowed core -> edge file dependencies (mix lint.boundary). Each step that removes a call deletes its entry.
 [
+  %{from: "lib/polianka/topic_link/hub.ex", to: "lib/polianka/edge_link/hub_run.ex", reason: "core answers a topic node's hub_run over the topic link (11d40d06); HubRun owns the run table"},
   %{from: "lib/polianka/core/supervisor.ex", to: "lib/polianka/edge_link/core.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka/core/tool_handler.ex", to: "lib/polianka/edge_link/core.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka/topic/idle.ex", to: "lib/polianka/edge/runtime/hosts.ex", reason: "idle stop must see armed edge watches before stopping a cell"},

@@ -68,7 +68,7 @@ defmodule Polianka.Records.Requests.Action do
       true ->
         case fx.start(r.id, r.data) do
           {:ok, ident} -> {:advance, "running", "started", Map.put(ident, "started_ms", now)}
-          {:error, why} -> {:error, "start failed: #{why}"}
+          {:error, cause} -> {:error, "start failed: #{cause}"}
         end
     end
   end
@@ -81,8 +81,8 @@ defmodule Polianka.Records.Requests.Action do
       {:done, false, line} ->
         {:advance, "failed", line, %{"result" => %{"ok" => false}}}
 
-      {:gone, why} ->
-        {:error, "child gone (#{why})"}
+      {:gone, cause} ->
+        {:error, "child gone (#{cause})"}
 
       :running ->
         silent(d, fx)
@@ -135,7 +135,9 @@ defmodule Polianka.Records.Requests.Action.World do
       cmd = Enum.map_join(argv, " ", &sq/1)
       script = "(#{cmd}) >>#{sq(log)} 2>&1 </dev/null; echo $? >#{sq(log <> ".exit")}"
       # setsid: the child outlives the reconciler's process; its pid comes back on stdout
-      {out, 0} = System.cmd("sh", ["-c", "setsid sh -c #{sq(script)} >/dev/null 2>&1 & echo $!"], cd: d["cwd"] || ".")
+      {out, 0} =
+        System.cmd("sh", ["-c", "setsid sh -c #{sq(script)} >/dev/null 2>&1 & echo $!"], cd: d["cwd"] || ".", env: [])
+
       pid = out |> String.trim() |> String.to_integer()
       {:ok, Map.merge(Liveness.ident(pid), %{"log" => log})}
     end
@@ -152,7 +154,7 @@ defmodule Polianka.Records.Requests.Action.World do
       _ ->
         case Liveness.check(d) do
           {:alive, _} -> :running
-          {:gone, why} -> {:gone, why}
+          {:gone, cause} -> {:gone, cause}
         end
     end
   end

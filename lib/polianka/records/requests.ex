@@ -132,11 +132,8 @@ defmodule Polianka.Records.Requests do
   Returns the record (final or not) or nil when absent.
   """
   def wait(store, kind, id, timeout \\ 30_000) do
-    try do
-      Store.subscribe(Store.store_id(store))
-    rescue
-      _ -> :ok
-    end
+    # hints only speed the wait up; the poll covers a store that cannot be subscribed to
+    Polianka.Safe.run(:records_wait_subscribe, fn -> Store.subscribe(Store.store_id(store)) end, :ok)
 
     deadline = System.monotonic_time(:millisecond) + timeout
     wait_loop(store, kind, id, deadline)

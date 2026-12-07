@@ -28,7 +28,7 @@ defmodule Polianka.Actions.Server do
   `log`.
   """
   use GenServer
-  alias Polianka.Actions.{Cards, Ctx, Decl, Landed, Request, Runs}
+  alias Polianka.Actions.{Cards, Ctx, Decl, HubRelease, Landed, Request, Runs}
   alias Polianka.Persist.Latest
   import Polianka.Actions.Ctx, only: [save: 1]
   require Logger
@@ -106,10 +106,10 @@ defmodule Polianka.Actions.Server do
   defp call(s, msg) do
     GenServer.call(s, msg, call_timeout())
   catch
-    :exit, {:noproc, _} = why ->
+    :exit, {:noproc, _} = cause ->
       case await_name(s) do
         :ok -> GenServer.call(s, msg, call_timeout())
-        :none -> exit(why)
+        :none -> exit(cause)
         :timeout -> {:error, "unavailable", unavailable(s)}
       end
   end
@@ -140,9 +140,12 @@ defmodule Polianka.Actions.Server do
       System.monotonic_time(:millisecond) >= deadline ->
         :timeout
 
+      # runs in the caller, bounded by the deadline; the server is not blocked
       true ->
-        Process.sleep(50)
-        await_key(reg, key, deadline)
+        receive do
+        after
+          50 -> await_key(reg, key, deadline)
+        end
     end
   end
 
@@ -221,52 +224,52 @@ defmodule Polianka.Actions.Server do
     # to its end instead of being reported as gone.
     {handoff, open} = Enum.split_with(open, &(Runs.read_result(&1) != nil))
 
-    st =
-      Enum.reduce(handoff, st, fn r, st ->
-        Process.send_after(
-          self(),
-          {:poll_result, r["id"], System.monotonic_time(:millisecond) + st.handoff_wait_ms},
-          st.handoff_poll_ms
-        )
-
-        %{st | live: Map.put(st.live, r["name"], r["id"])}
-      end)
+    st = Enum.reduce(handoff, st, &follow(&2, &1, :poll_result))
 
     # a forwarded hub release run (this node is a topic sandbox): its verdict is on core, asked for until its
     # deadline; core answering that it has no record of it (or that its child is gone) fails it
-    {forwarded, open} = Enum.split_with(open, &Polianka.Actions.HubRelease.forwarded?(&1["name"]))
-
-    st =
-      Enum.reduce(forwarded, st, fn r, st ->
-        deadline = System.monotonic_time(:millisecond) + Polianka.Actions.HubRelease.wait_ms(r["name"])
-        Process.send_after(self(), {:poll_forwarded, r["id"], deadline}, 0)
-        %{st | live: Map.put(st.live, r["name"], r["id"])}
-      end)
+    {forwarded, open} = Enum.split_with(open, &HubRelease.forwarded?(&1["name"]))
+    st = Enum.reduce(forwarded, st, &follow(&2, &1, :poll_forwarded))
 
     # a run whose child is gone is failed now; its queue is drained after init (`:drain`), not inside it
     st = Enum.reduce(open, st, &Runs.fail_gone(&2, &1, Runs.gone_why(&1), false))
 
     # a run log without a run record (the record was lost with its host) is closed with a verdict line
     orphans = Runs.close_orphan_logs(st)
+    {held, starting} = schedule_queue(st)
 
-    # B68: held for a root restart: they survive it and start after it. The rest start as soon as nothing of
-    # their name is live (a waited run keeps them queued behind it; a failed one does not).
+    Logger.info(
+      "actions #{st.topic || "?"}: recover open=#{length(open) + length(handoff) + length(forwarded)} " <>
+        "failed=#{length(open)} waited=#{length(handoff) + length(forwarded)} " <>
+        "(handoff #{length(handoff)}, forwarded #{length(forwarded)}) queued=#{length(st.queued)} " <>
+        "(held #{held}, starting #{starting}) orphan_logs=#{length(orphans)}"
+    )
+
+    if open != [], do: save(st), else: st
+  end
+
+  defp follow(st, r, :poll_result) do
+    deadline = System.monotonic_time(:millisecond) + st.handoff_wait_ms
+    Process.send_after(self(), {:poll_result, r["id"], deadline}, st.handoff_poll_ms)
+    %{st | live: Map.put(st.live, r["name"], r["id"])}
+  end
+
+  defp follow(st, r, :poll_forwarded) do
+    deadline = System.monotonic_time(:millisecond) + HubRelease.wait_ms(r["name"])
+    Process.send_after(self(), {:poll_forwarded, r["id"], deadline}, 0)
+    %{st | live: Map.put(st.live, r["name"], r["id"])}
+  end
+
+  # B68: held for a root restart: they survive it and start after it. The rest start as soon as nothing of
+  # their name is live (a waited run keeps them queued behind it; a failed one does not).
+  defp schedule_queue(st) do
     {held, rest} = Enum.split_with(st.queued, &(&1["behind"] == Runs.hold_id()))
     names = rest |> Enum.map(& &1["name"]) |> Enum.uniq()
     starting = Enum.reject(names, &Map.has_key?(st.live, &1))
 
     if held != [], do: Process.send_after(self(), :release_held, st.hold_release_ms)
     if starting != [], do: send(self(), {:drain, starting})
-
-    Logger.info(
-      "actions #{st.topic || "?"}: recover open=#{length(open) + length(handoff) + length(forwarded)} " <>
-        "failed=#{length(open)} waited=#{length(handoff) + length(forwarded)} " <>
-        "(handoff #{length(handoff)}, forwarded #{length(forwarded)}) queued=#{length(st.queued)} " <>
-        "(held #{length(held)}, starting #{Enum.count(rest, &(&1["name"] in starting))}) " <>
-        "orphan_logs=#{length(orphans)}"
-    )
-
-    if open != [], do: save(st), else: st
+    {length(held), Enum.count(rest, &(&1["name"] in starting))}
   end
 
   # ------------------------------------------------------------------ calls

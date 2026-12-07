@@ -24,6 +24,7 @@ defmodule Polianka.EdgeLink.HubRun do
   working directory: the unit's WorkingDirectory is the checkout), `:edges` and `:core` (as TopicCreate).
   """
 
+  alias Polianka.Actions.{Liveness, Runner}
   alias Polianka.Tools
   require Logger
 
@@ -121,8 +122,8 @@ defmodule Polianka.EdgeLink.HubRun do
       :alive ->
         m
 
-      {:gone, why} ->
-        Logger.warning("hub run #{m["req_id"]}: #{m["action"]} is recorded running but its child is gone: #{why}")
+      {:gone, cause} ->
+        Logger.warning("hub run #{m["req_id"]}: #{m["action"]} is recorded running but its child is gone: #{cause}")
         now = System.os_time(:millisecond)
 
         write(
@@ -131,8 +132,8 @@ defmodule Polianka.EdgeLink.HubRun do
             "state" => "done",
             "ok" => false,
             "gone" => true,
-            "why" => why,
-            "line" => "#{m["action"]} failed: child gone (#{why})",
+            "why" => cause,
+            "line" => "#{m["action"]} failed: child gone (#{cause})",
             "ms" => now - (m["started_ms"] || now)
           })
         )
@@ -154,7 +155,7 @@ defmodule Polianka.EdgeLink.HubRun do
       not is_binary(m["unit"]) ->
         {:gone, "core restarted under it, and its record names no owner to check"}
 
-      is_binary(m["boot_id"]) and m["boot_id"] != Polianka.Actions.Liveness.boot_id() ->
+      is_binary(m["boot_id"]) and m["boot_id"] != Liveness.boot_id() ->
         {:gone, "the machine rebooted under it"}
 
       true ->
@@ -181,12 +182,14 @@ defmodule Polianka.EdgeLink.HubRun do
 
   # true / false from `systemctl --user is-active`, :unknown when systemctl cannot answer
   defp unit_active?(unit) do
-    case System.cmd("systemctl", ["--user", "is-active", unit], stderr_to_stdout: true) do
+    case System.cmd("systemctl", ["--user", "is-active", unit], stderr_to_stdout: true, env: []) do
       {_, 0} -> true
       {out, _} -> if out =~ ~r/inactive|failed|unknown|not.found|could not be found/, do: false, else: :unknown
     end
   rescue
-    _ -> :unknown
+    e in ErlangError ->
+      Logger.warning("hub_run: systemctl is-active #{unit} failed: #{Exception.message(e)}")
+      :unknown
   end
 
   defp registered?(name, id) do
@@ -198,7 +201,7 @@ defmodule Polianka.EdgeLink.HubRun do
   def unit(id), do: "polianka-#{id}.scope"
 
   defp run(id, name, argv, checkout, timeout, opts) do
-    exec = opts[:exec] || (&Polianka.Actions.Runner.default_exec/2)
+    exec = opts[:exec] || (&Runner.default_exec/2)
     file = path(opts, id)
     t0 = System.os_time(:millisecond)
 
@@ -209,13 +212,13 @@ defmodule Polianka.EdgeLink.HubRun do
       "started_ms" => t0,
       # who owns the run: a core that restarts finds out whether it is still there (`live_or_gone/3`)
       "core_pid" => System.pid(),
-      "boot_id" => Polianka.Actions.Liveness.boot_id(),
+      "boot_id" => Liveness.boot_id(),
       "unit" => unit(id)
     })
 
     # systemd-run puts the script in its own named scope, outside the unit that started it
     scoped = ["systemd-run", "--user", "--scope", "--quiet", "--unit=" <> unit(id), "--" | argv]
-    env = Polianka.Actions.Runner.runner_env() |> Enum.to_list() |> Kernel.++([{"POLIANKA_ACTION_RESULT", file}])
+    env = Runner.runner_env() |> Enum.to_list() |> Kernel.++([{"POLIANKA_ACTION_RESULT", file}])
     r = exec.(scoped, %{cwd: checkout, timeout_ms: timeout, env: env, on_output: nil})
     code = r[:code]
     ok = code == 0 and r[:timed_out] != true and is_nil(r[:error])
