@@ -85,7 +85,8 @@ defmodule Polianka.Records.Requests.Land do
 
   defp step(%Record{state: "running", data: %{"step" => "merged"} = d}, fx, _state) do
     rm = if fx.removed?(d), do: %{"removed" => true}, else: remove(fx, d)
-    result = Map.merge(%{"sha" => d["sha"], "main" => d["main"], "name" => d["name"]}, rm)
+    base = Map.take(d, ~w(commits files lines checked))
+    result = Map.merge(base, Map.merge(%{"sha" => d["sha"], "main" => d["main"], "name" => d["name"]}, rm))
     {:advance, "done", "landed", %{"step" => "removed", "result" => result}}
   end
 
@@ -173,7 +174,11 @@ defmodule Polianka.Records.Requests.Land.World do
     "session_id" => :session_id,
     "manager" => :manager,
     "node" => :node,
-    "cwd" => :cwd
+    "cwd" => :cwd,
+    "role" => :role,
+    "wt_root" => :wt_root,
+    "project_roots" => :project_roots,
+    "root_sid" => :root_sid
   }
 
   def check(d) do
@@ -210,8 +215,21 @@ defmodule Polianka.Records.Requests.Land.World do
     ctx = Map.merge(%{topic: d["topic"], session_id: d["session"]}, ctx_of(d["ctx"] || %{}))
 
     try do
-      r = Polianka.Tools.Worktree.Land.merge_core(ctx, d["name"], d["tests"], d["check"], d["node"], remove: false)
-      {:ok, %{"sha" => r.sha, "main" => r.main, "commits" => r.commits, "files" => r.files}}
+      r =
+        Polianka.Tools.Worktree.Land.merge_core(ctx, d["name"], d["tests"], d["check"], d["node"],
+          remove: false,
+          only: d["only"]
+        )
+
+      {:ok,
+       %{
+         "sha" => r.sha,
+         "main" => r.main,
+         "commits" => r.commits,
+         "files" => r.files,
+         "lines" => r.lines,
+         "checked" => r.checked
+       }}
     rescue
       e -> {:error, Exception.message(e)}
     catch
@@ -226,9 +244,9 @@ defmodule Polianka.Records.Requests.Land.World do
   def removed?(_d), do: false
 
   def remove(d) do
-    ctx = %{topic: d["topic"], session_id: d["session"]}
+    ctx = Map.merge(%{topic: d["topic"], session_id: d["session"]}, ctx_of(d["ctx"] || %{}))
 
-    case Polianka.Tools.Worktree.Lifecycle.remove(ctx, d["name"], false, d["node"], "landed", nil) do
+    case Polianka.Tools.Worktree.Lifecycle.remove(ctx, d["name"], false, d["node"], "landed", d["only"]) do
       %{removed: true} -> :ok
       %{delete_error: why} -> {:error, to_string(why)}
       %{dirty: true} -> {:error, "worktree has uncommitted files"}
