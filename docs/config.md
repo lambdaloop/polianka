@@ -113,6 +113,8 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
+| `action_silent_min` | int | `10` | global, user | minutes without output after which a running action record is seen as silent (NoSilentRun) |
+| `actions_boot_wait_ms` | int | `5000` | global, user | how long a call to a topic's actions server that is not registered yet (still booting) waits for it |
 | `actions_call_timeout` | int | `2500` | global, user | call timeout of the actions server (tests raise it under full-suite load) |
 | `broker_jobs_max_running` | int | `50` | global, user | most cluster jobs a topic may have pending or running at once through the broker (0 = no cap) |
 | `broker_jobs_max_total` | int | `500` | global, user | most cluster jobs a topic may submit through the broker while the broker keeps its records (0 = no cap) |
