@@ -1,0 +1,101 @@
+defmodule Polianka.Records.Kinds do
+  @moduledoc """
+  Kind registry: for each record kind, its home (`:topic`, `:machine` or `:hub`), the writer roles allowed to
+  write its wanted half (`deciders`), the roles that may own it (write seen / move requests), and whether it has a
+  wanted or a request shape. Rule 1 (one writer per half) is enforced against this table by `Polianka.Records.Rules`.
+
+  Writer identities are strings `"<role>"` or `"<role>:<id>"`: `lili`, `manager:<sid>`, `session:<sid>`,
+  `node:<topic>`, `machine:<host>`, `hub`, `jcode:<sid>`. Lanes add their kinds here through the shared-edits queue
+  (`dev/sessions/records-build/build/shared-edits.md`); tests may add kinds with `put_test_kinds/1`.
+  """
+
+  @type spec :: %{
+          home: :topic | :machine | :hub,
+          shape: :wanted | :request,
+          deciders: [String.t()],
+          owners: [String.t()],
+          lane: String.t()
+        }
+
+  @deciders ~w(lili manager hub)
+
+  @kinds %{
+    # c10 table 1: wanted records
+    "session_settings" => %{home: :topic, shape: :wanted, deciders: @deciders, owners: ~w(node), lane: "B"},
+    "grant" => %{home: :hub, shape: :wanted, deciders: ~w(lili hub), owners: ~w(machine node), lane: "C"},
+    "release" => %{home: :hub, shape: :wanted, deciders: ~w(lili hub), owners: ~w(machine), lane: "A"},
+    "sandbox" => %{home: :machine, shape: :wanted, deciders: ~w(lili hub machine), owners: ~w(machine), lane: "A"},
+    "watch" => %{home: :topic, shape: :wanted, deciders: @deciders ++ ~w(session), owners: ~w(node), lane: "J"},
+    "schedule" => %{
+      home: :topic,
+      shape: :wanted,
+      deciders: @deciders ++ ~w(session jcode),
+      owners: ~w(node jcode),
+      lane: "F"
+    },
+    "topic_home" => %{home: :hub, shape: :wanted, deciders: ~w(lili hub), owners: ~w(node), lane: "H"},
+    "switch" => %{home: :topic, shape: :wanted, deciders: ~w(lili manager hub), owners: ~w(node hub), lane: "0"},
+    # c10 table 1: request records
+    "message" => %{
+      home: :topic,
+      shape: :request,
+      deciders: ~w(lili manager session hub node),
+      owners: ~w(node session),
+      lane: "D1"
+    },
+    "wake" => %{
+      home: :topic,
+      shape: :request,
+      deciders: ~w(hub node session manager),
+      owners: ~w(node session),
+      lane: "D2"
+    },
+    "ask_answer" => %{home: :topic, shape: :request, deciders: ~w(lili hub), owners: ~w(node session), lane: "D2"},
+    "land" => %{
+      home: :topic,
+      shape: :request,
+      deciders: ~w(lili manager session hub),
+      owners: ~w(machine node),
+      lane: "E"
+    },
+    "prune" => %{
+      home: :topic,
+      shape: :request,
+      deciders: ~w(lili manager session hub),
+      owners: ~w(machine node),
+      lane: "E"
+    },
+    "reload" => %{home: :hub, shape: :request, deciders: ~w(lili manager hub), owners: ~w(machine hub), lane: "E"},
+    "adhoc" => %{
+      home: :topic,
+      shape: :request,
+      deciders: ~w(lili manager session hub),
+      owners: ~w(machine node),
+      lane: "E"
+    },
+    "spawn" => %{home: :topic, shape: :request, deciders: ~w(lili manager hub), owners: ~w(node machine), lane: "E"},
+    "task" => %{home: :machine, shape: :request, deciders: ~w(jcode session), owners: ~w(jcode), lane: "F"},
+    "topic_move" => %{home: :hub, shape: :request, deciders: ~w(lili hub), owners: ~w(hub node), lane: "H"}
+  }
+
+  @doc "Spec for `kind`, or nil."
+  @spec get(String.t()) :: spec() | nil
+  def get(kind), do: Map.get(all(), kind)
+
+  def all, do: Map.merge(@kinds, :persistent_term.get({__MODULE__, :test}, %{}))
+
+  def names, do: all() |> Map.keys() |> Enum.sort()
+
+  @doc "Test hook: add or replace kinds for this VM (cleared with `put_test_kinds(%{})`)."
+  def put_test_kinds(map) when is_map(map), do: :persistent_term.put({__MODULE__, :test}, map)
+
+  def decider?(kind, writer), do: role_in?(kind, :deciders, writer)
+  def owner_role?(kind, writer), do: role_in?(kind, :owners, writer)
+
+  defp role_in?(kind, key, writer) do
+    case get(kind) do
+      nil -> false
+      spec -> Polianka.Records.Record.role(writer) in Map.fetch!(spec, key)
+    end
+  end
+end

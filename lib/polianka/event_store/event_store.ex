@@ -303,6 +303,14 @@ defmodule Polianka.EventStore do
     _ in [Protocol.UndefinedError, ArgumentError] -> {:error, :bad_entity}
   end
 
+  @doc """
+  Check and write record ops (`Polianka.Records.Rules`) as `writer` in the writer's group commit, all or nothing.
+  Returns `{:ok, written_records}` or `{:error, {op_index, reason}}`; a rejection writes nothing and does not fail the
+  other requests in the same commit.
+  """
+  def records(store, writer, ops, timeout \\ Polianka.Config.get(:store_call_ms)),
+    do: call(store, {:records, writer, ops}, timeout)
+
   @doc "Index row for a blob file (`Polianka.Blobs`)."
   def blob_index(store, row, timeout \\ Polianka.Config.get(:store_call_ms)), do: call(store, {:blob, row}, timeout)
 
@@ -506,6 +514,7 @@ defmodule Polianka.EventStore do
   def handle_call({:raw, evs, _, _} = req, from, st), do: enqueue(req, from, length(evs), st)
   def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
   def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
+  def handle_call({:records, _writer, ops} = req, from, st), do: enqueue(req, from, max(length(ops), 1), st)
 
   def handle_call(req, from, st) when elem(req, 0) in [:checkpoint, :blob, :rows, :quarantine],
     do: enqueue(req, from, request_weight(req), st)

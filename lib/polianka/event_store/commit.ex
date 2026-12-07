@@ -198,6 +198,11 @@ defmodule Polianka.EventStore.Commit do
     with {:ok, n} <- rows_op(st.db, op, rowids), do: {:ok, {:ok, n}, seqs, ids}
   end
 
+  # A rejected record write is a reply, not a failed commit: Records.Sql checks every op before it writes any.
+  defp apply_req(st, {:records, writer, ops}, seqs, ids) do
+    {:ok, Polianka.Records.Sql.apply_ops(st.db, writer, ops, EventStore.now_ms()), seqs, ids}
+  end
+
   defp apply_req(st, {:blob, r}, seqs, ids) do
     with :ok <- Sql.run(st.db, st.stmts.blob, blob_params(r)), do: {:ok, :ok, seqs, ids}
   end

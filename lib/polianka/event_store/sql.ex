@@ -35,7 +35,7 @@ defmodule Polianka.EventStore.Sql do
         one INTEGER PRIMARY KEY CHECK (one = 1), host TEXT NOT NULL, os_pid TEXT NOT NULL, boot TEXT NOT NULL,
         since TEXT NOT NULL, heartbeat_ms INTEGER NOT NULL)
       """
-    ]
+    ] ++ Polianka.Records.Sql.schema(db)
   end
 
   @doc "Schema upgrades for files created by older builds (run after `schema/1`)."

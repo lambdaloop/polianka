@@ -131,7 +131,10 @@ defmodule Polianka.EventStore.Backup do
       {"INSERT INTO bk.checkpoints SELECT * FROM main.checkpoints", []},
       {"INSERT INTO bk.blobs SELECT * FROM main.blobs", []},
       {"INSERT INTO bk.meta SELECT * FROM main.meta", []},
-      {"INSERT INTO bk.lease SELECT * FROM main.lease", []}
+      {"INSERT INTO bk.lease SELECT * FROM main.lease", []},
+      {"INSERT INTO bk.records SELECT * FROM main.records", []},
+      {"INSERT INTO bk.records_seq SELECT * FROM main.records_seq", []},
+      {"INSERT INTO bk.record_cursors SELECT * FROM main.record_cursors", []}
     ]
 
     # The event count the snapshot must hold, read inside the same transaction.
