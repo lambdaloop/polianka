@@ -515,6 +515,10 @@ defmodule JcodeSupervisor.Records do
   every mode with a store (after a rollback the old path rebuilds its live state from here): tasks that were
   `running` have no port in a fresh VM and become `failed` (`lost`) with their wake; schedules wanted and not
   fired are re-armed; wakes not acked are queued again. Requests still `new` are left to the task reconciler.
+
+  A lost task is never re-run under its id, by design (review F.r2 "a task is lost on supervisor restart"): the
+  wrapper's process group died with the port, its side effects may have half-happened, and a final row is
+  idempotent. The session gets the `lost` wake and decides; a retry is a new request with a new id.
   """
   def recover(rec) do
     # Open wakes first: the ones written for lost tasks below are already in `lost`.
