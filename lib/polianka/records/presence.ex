@@ -13,6 +13,13 @@ defmodule Polianka.Records.Presence do
 
   State (Runner `:state`): `%{store: store}` plus optional `:apply` (`fn cmd -> {:ok, reply} | {:error, why}`); the
   default is `Polianka.Edge.Runtime.handle/1`.
+
+  Callers: `want/6` has exactly one production caller, and needs no other. Every way to force presence (the topic
+  settings page `:set_presence`, the hub CLI `presence`, a jcode or Lili command) goes through the `presence`
+  command (`Polianka.Edge.Commands.Docs`), which in mode `new` writes the wanted half here (writer `lili` for a
+  human or Lili, else `hub`) instead of applying it. The reconciler (hub runner, `Polianka.Records.Runners`) is the
+  only reader; the wake path reads the applied root prompt view, never this record. `presence_ping` is not a
+  record (spec sort.md row 43), so nothing else should call `want/6`.
   """
 
   use Polianka.Records.Reconciler
