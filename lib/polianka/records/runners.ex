@@ -25,7 +25,8 @@ defmodule Polianka.Records.Runners do
     {:topic, ["page"], Polianka.Pages.Reconciler, []},
     # lane A: machine agent (lib/polianka/machine), releases and sandboxes of this machine
     {:machine, ~w(release), Polianka.Machine.Release, []},
-    {:machine, ~w(sandbox), Polianka.Machine.Sandbox, []}
+    {:machine, ~w(sandbox), Polianka.Machine.Sandbox, []},
+    {:machine, ["grant"], Polianka.Broker.Grants.Reconciler, []}
   ]
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
