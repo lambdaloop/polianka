@@ -50,8 +50,8 @@ All behind the config key `topic_link_enabled` (default off: `/ws/topic` passes 
   (`EventStore.announce_stored/2`), so the hub's `Topic.Server` and the pages follow the node without the hub
   writing. A node event whose id the hub already holds in another topic (the node's `cmd-topic:c_...` echo of a
   web command, already in `_cmd:t:<topic>`) is not stored twice: ids are unique per store, so the copy has a hole
-  at that seq, as before the migration. `Replica.first_divergence` skips holes. The hub's `copy_check` (shadow and
-  new) pulls other missing seqs from the node (`copy_ids` per block, `copy_rows`) and fills them through the hub
+  at that seq, as before the migration. `Replica.first_divergence` skips holes. The hub's `copy_check` (in
+  `new`; `shadow` only reports them) pulls other missing seqs from the node (`copy_ids` per block, `copy_rows`) and fills them through the hub
   (`Hub.fill/4` -> `Replica.fill/3`, idempotent by seq); a block whose only holes are such held ids is recorded as
   explained (its hub and node block hashes) and not compared again while both stay the same. `Catalog` keeps one owner row per topic (`live` by default,
   `topic_node` with `home` and `window_epoch` once migrated); `decide/3` is the rule for a hello (S3).
@@ -87,7 +87,7 @@ on the event id, so nothing doubles). A copy that differs *below* the node's hea
 past the difference) is repaired by hand with `Hub.heal_from(topic, seq)` (rpc on the hub), seq = first differing
 row, found by comparing ids of hub and node. A seq the hub has no row at is expected where the node's event id
 already exists in another hub topic (the node's `cmd-<id>` `command.created` equals the original in `_cmd:<edge>`, a store
-keeps one event per id): compare ignoring those seqs. Other missing seqs are filled by `copy_check`; to run it now
+keeps one event per id): compare ignoring those seqs. Other missing seqs are filled by `copy_check` in `new`; to run it now
 `CopyChecker.run_now(topic)` (rpc on the hub).
 
 Un-park steps for a link parked by a node older than this fix: (1) deploy the hub (`scripts/restart.sh` when

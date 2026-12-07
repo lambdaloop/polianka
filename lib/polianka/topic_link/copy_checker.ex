@@ -11,14 +11,15 @@ defmodule Polianka.TopicLink.CopyChecker do
   Switch (`Polianka.Records.Switch`, kind `copy_check`, per topic):
 
     * `"old"`: nothing runs, no record is written (the hub keeps only its seq-based gap check);
-    * `"shadow"`: a diverged copy is only reported (`repair: false`) and `Polianka.Records.Shadow` logs any topic
-      whose copy is not a prefix (old view: the copy is assumed fine);
-    * `"new"`: a diverged copy is healed (`Polianka.TopicLink.Hub.heal_from/3`).
+    * `"shadow"`: the old path acts, the check only compares: a diverged copy and holes are reported
+      (`"diverged"`, `"holes"`, nothing written) and `Polianka.Records.Shadow` logs any topic whose copy is not a
+      prefix (old view: the copy is assumed fine); blocks whose only holes are held elsewhere are still recorded as
+      explained;
+    * `"new"`: a diverged copy is healed (`Polianka.TopicLink.Hub.heal_from/3`) and holes are filled: the hub pulls
+      the node's rows by seq and its copy owner writes them (`Polianka.TopicLink.Hub.fill/4`, idempotent by seq).
+      A copy with holes is checked again on the next pass, not after `every_ms`.
 
-  Holes are filled in both modes: the hub pulls the node's rows by seq and its copy owner writes them
-  (`Polianka.TopicLink.Hub.fill/4`). A fill only adds the node's own events at seqs the copy lacks (idempotent by
-  seq), so it is safe before the switch; a heal moves hub rows and waits for `"new"`. `run_now/2` runs a topic's check
-  now (operator, rpc).
+  `run_now/2` runs a topic's check now (operator, rpc).
 
   The sweep (`keys/1`) plants the wanted record for every linked topic not in `"old"` and checks again after
   `every_ms` (default 10 minutes); a repair is confirmed by the next pass (`pending`).
@@ -75,12 +76,13 @@ defmodule Polianka.TopicLink.CopyChecker do
 
   def reconcile(%{wanted: w, seen: s}, mode, st) do
     st = conf(st)
-    if recent?(w, s, st.every_ms), do: :unchanged, else: check(w.id, mode, st, explained(s))
+    if recent?(w, s, mode, st.every_ms), do: :unchanged, else: check(w.id, mode, st, explained(s))
   end
 
-  # unfilled holes are never left to wait (a check before fills were built reported them)
-  defp recent?(w, s, every) do
-    s != nil and s.seen_version == w.version and s.state in ["ok", "degraded"] and s.data["state"] != "holes" and
+  # in new, unfilled holes (a check before fills were built, or a shadow pass) are filled now, not after `every`
+  defp recent?(w, s, mode, every) do
+    s != nil and s.seen_version == w.version and s.state in ["ok", "degraded"] and
+      not (mode == "new" and s.data["state"] == "holes") and
       is_integer(s.data["checked_ms"]) and now() - s.data["checked_ms"] < every
   end
 
@@ -119,7 +121,7 @@ defmodule Polianka.TopicLink.CopyChecker do
       heal: &Hub.heal_from(st.hub, topic, &1),
       put: &Hub.fill(st.hub, topic, &1, 30_000),
       repair: mode == "new",
-      fill: true,
+      fill: mode == "new",
       explained: explained
     }
 

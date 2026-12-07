@@ -123,28 +123,46 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     assert_received {:heal, "t", 7}
   end
 
-  test "switch shadow: fills holes through the hub, heals nothing, and logs a shadow diff", %{hub: h, node: n, st: st} do
+  test "switch shadow: reports holes and divergence, writes nothing, and logs a shadow diff", %{
+    hub: h,
+    node: n,
+    st: st
+  } do
     {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "shadow")
     put(n, Enum.map(1..4, &ev/1))
     put(h, Enum.map([1, 2, 4], &ev/1))
 
-    assert %{"t" => {:pending, "filled [3]", %{"seqs" => [3], "mode" => "shadow"}}} = pass(st)
-    assert_received {:fill, "t", [3]}
+    assert %{"t" => {:seen, "degraded", "holes", %{"seqs" => [3], "mode" => "shadow"}}} = pass(st)
+    refute_received {:fill, _, _}
     assert {:ok, evs} = EventStore.read(h, "t", 0, 10)
-    assert Enum.map(evs, & &1["seq"]) == [1, 2, 3, 4]
+    assert Enum.map(evs, & &1["seq"]) == [1, 2, 4]
     # the old path never checks, so a found hole is explained, not an unexplained diff
     assert %{differ: 0, explained: 1, same: 0} = Shadow.report("copy_check", "t")
 
-    assert [%{explained: "the old path never checks the copy; the check found filled"}] =
+    assert [%{explained: "the old path never checks the copy; the check found holes"}] =
              Shadow.report("copy_check", "t").last_diffs
 
-    assert %{"t" => {:ok, "prefix", %{"count" => 4}}} = pass(st)
-
-    # a diverged row is reported in shadow, never healed
+    {:ok, [3], []} = Polianka.TopicLink.Replica.fill(h, "t", [ev(3)])
     put(h, [ev(5, "wrong")])
     put(n, [ev(5)])
     assert %{"t" => {:seen, "degraded", "diverged", _}} = pass(st)
     refute_received {:heal, _, _}
+  end
+
+  test "holes seen in shadow wait every_ms there, and are filled on the next pass in new", %{hub: h, node: n, st: st} do
+    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "shadow")
+    put(n, Enum.map(1..4, &ev/1))
+    put(h, Enum.map([1, 2, 4], &ev/1))
+    pair = fn -> Store.pair(h, "copy_check", "t") end
+    CopyChecker.keys(st)
+
+    {:seen, "degraded", "holes", data} = CopyChecker.reconcile(pair.(), "shadow", st)
+    {:ok, _} = Store.see(h, "hub", "copy_check", "t", seen_version: 1, state: "degraded", reason: "holes", data: data)
+    # shadow: a recent holes result is not checked again (no copy_sum every runner pass)
+    assert :unchanged = CopyChecker.reconcile(pair.(), "shadow", st)
+    # new: the holes are filled now
+    assert {:pending, "filled [3]", _} = CopyChecker.reconcile(pair.(), "new", st)
+    assert_received {:fill, "t", [3]}
   end
 
   test "a hole whose id the hub holds in another topic is explained and kept across passes", %{
@@ -221,22 +239,22 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     end
   end
 
-  test "shadow, flip to new, roll back to old, roll back off: only new heals", %{hub: h, node: n, st: st} do
+  test "shadow, flip to new, roll back to old, roll back off: only new repairs", %{hub: h, node: n, st: st} do
     on_exit(fn -> Polianka.Config.put_test(:records_rollback, false) end)
     put(n, Enum.map(1..6, &ev/1))
     put(h, Enum.map([1, 2, 4, 5, 6], &ev/1))
 
-    # shadow: checks, logs the diff and fills the hole (additive, by seq), heals nothing
+    # shadow: checks and logs the diff, repairs nothing
     {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "shadow")
-    assert %{"t" => {:pending, "filled [3]", _}} = pass(st)
+    assert %{"t" => {:seen, "degraded", "holes", _}} = pass(st)
     # a found hole is explained: the window is clean once it has run its length
     assert Shadow.clean_for?("copy_check", "t", 60_000, System.system_time(:millisecond) + 60_000)
     {:ok, rows} = EventStore.read(h, "t", 0, 10)
-    assert Enum.map(rows, & &1["seq"]) == [1, 2, 3, 4, 5, 6]
+    assert Enum.map(rows, & &1["seq"]) == [1, 2, 4, 5, 6]
 
-    # new: the copy is a prefix
+    # new: repairs the hole
     {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "new")
-    assert %{"t" => {:ok, "prefix", _}} = pass(st)
+    assert %{"t" => {:pending, "filled [3]", _}} = pass(st)
 
     # rollback: every kind reads old; the checker plants nothing and leaves the copy alone
     Polianka.Config.put_test(:records_rollback, true)
