@@ -63,6 +63,8 @@ defmodule Polianka.Records.Requests.Adhoc do
 
   use Polianka.Records.Reconciler
 
+  require Logger
+
   alias Polianka.Records.{Reconciler, Record, Requests, Store}
   alias Polianka.Records.Requests.Auth
 
@@ -132,6 +134,9 @@ defmodule Polianka.Records.Requests.Adhoc do
   # step run was written by this owner (data.by): run the effect once, keyed by effect_key
   defp pass(%Record{state: "running", data: %{"step" => "run", "by" => by}} = ask, fx, _store), do: run(ask, fx, by)
 
+  # the effect started and ends later (`{:started, info}`): ask again; the same effect_key finds the same run
+  defp pass(%Record{state: "running", data: %{"step" => "started", "by" => by}} = ask, fx, _store), do: run(ask, fx, by)
+
   defp pass(%Record{} = ask, fx, store) do
     policy = fx.policy(ask)
 
@@ -149,19 +154,30 @@ defmodule Polianka.Records.Requests.Adhoc do
     case fx.run(ask, ask.data["effect_key"]) do
       {:ok, result} -> {:advance, "done", by, %{"result" => result}}
       {:error, e} -> {:error, "run failed: " <> to_string(e)}
+      # running elsewhere: noted once; the effect's end writes the result, the next pass is the backstop
+      {:started, info} -> started(ask, by, info)
+      # the effect's host is not there now (restart, detach): nothing ran, the next pass asks again
+      {:retry, why} -> tap(:unchanged, fn _ -> Logger.info("records adhoc #{ask.id}: run later: #{why}") end)
     end
   end
+
+  defp started(%Record{data: %{"step" => "started"}}, _by, _info), do: :unchanged
+  defp started(_ask, by, info), do: {:advance, "running", "started: " <> by, %{"step" => "started", "started" => info}}
 
   defp wait(%Record{state: s}, _policy, _fx) when s in ~w(accepted running), do: :unchanged
 
   defp wait(ask, policy, fx) do
-    if Auth.needs_card?(policy) do
-      :ok = fx.open_card(ask)
-      {:advance, "accepted", "waiting for lili", %{"card" => ask.id}}
-    else
-      :ok = fx.ask_manager(ask)
-      {:advance, "accepted", "waiting for manager", %{"asked" => "manager"}}
-    end
+    if Auth.needs_card?(policy),
+      do: waiting(ask, fx.open_card(ask), {"waiting for lili", %{"card" => ask.id}}),
+      else: waiting(ask, fx.ask_manager(ask), {"waiting for manager", %{"asked" => "manager", "card" => ask.id}})
+  end
+
+  defp waiting(_ask, :ok, {why, data}), do: {:advance, "accepted", why, data}
+  defp waiting(_ask, {:error, e}, _), do: {:error, "card not opened: " <> to_string(e)}
+
+  defp waiting(ask, {:retry, why}, _) do
+    Logger.info("records adhoc #{ask.id}: card later: #{why}")
+    :unchanged
   end
 
   @doc "The verdict on `ask` from an authorized decider under `policy`: `{:accept | :reject, writer}` or `:none`."
@@ -273,18 +289,21 @@ defmodule Polianka.Records.Requests.Adhoc.World do
     e -> {:error, Exception.message(e)}
   end
 
-  def open_card(r) do
-    Logger.info("records adhoc #{r.id}: waiting for lili (card)")
+  # one card machinery for both deciders: the actions server routes the card to the manager when the topic's
+  # approval mode leaves actions to it (the same rule as policy :manager), else to Lili
+  def open_card(%Record{data: %{"action" => "hub_action"}} = r), do: Polianka.Actions.Server.request_card(r)
+  def open_card(r), do: {:error, "no card for action #{inspect(r.data["action"])}"}
+
+  def ask_manager(r), do: open_card(r)
+
+  def close_card(%Record{data: %{"action" => "hub_action"}} = r) do
+    case Polianka.Actions.Server.close_request_card(r.topic, r.id) do
+      :ok -> :ok
+      other -> Logger.info("records adhoc #{r.id}: card not closed now: #{inspect(other)}")
+    end
+
     :ok
   end
 
-  def ask_manager(r) do
-    Logger.info("records adhoc #{r.id}: waiting for manager")
-    :ok
-  end
-
-  def close_card(r) do
-    Logger.info("records adhoc #{r.id}: card closed (#{r.state})")
-    :ok
-  end
+  def close_card(_r), do: :ok
 end

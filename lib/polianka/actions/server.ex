@@ -28,7 +28,7 @@ defmodule Polianka.Actions.Server do
   `log`.
   """
   use GenServer
-  alias Polianka.Actions.{Cards, Ctx, Decl, HubRelease, Landed, Request, Runs}
+  alias Polianka.Actions.{Adhoc, Cards, Ctx, Decl, HubRelease, Landed, Request, Runs}
   alias Polianka.Persist.Latest
   import Polianka.Actions.Ctx, only: [save: 1]
   require Logger
@@ -80,8 +80,66 @@ defmodule Polianka.Actions.Server do
   @doc "hub_action_cancel{id, reason}."
   def cancel(s, sid, params), do: call(s, {:cancel, sid, params})
 
-  @doc "Lili's answer to an action card (`ans`: `%{\"option\", \"text\"}`)."
-  def answer(s, ask_id, ans), do: call(s, {:answer, ask_id, ans})
+  @doc """
+  Lili's answer to an action card (`ans`: `%{\"option\", \"text\"}`). On the card of an `adhoc` request record the
+  answer is a decision written on the record here, in the caller (never in the server): `:ok`, or
+  `{:error, :decision_not_written}` with the card left open.
+  """
+  def answer(s, ask_id, ans) do
+    case call(s, {:answer, ask_id, ans}) do
+      {:decide, store, topic, rid, writer, verdict} -> decide(s, {ask_id, ans}, store, {topic, rid, writer, verdict})
+      other -> other
+    end
+  end
+
+  defp decide(s, {ask_id, ans}, store, {topic, rid, writer, verdict}) do
+    res =
+      if store,
+        do: Polianka.Records.Requests.Adhoc.decide(store, writer, topic, rid, verdict),
+        else: {:error, :no_store}
+
+    case res do
+      {:ok, _} ->
+        Logger.info("actions adhoc #{rid}: #{verdict} by #{writer} (card #{ask_id})")
+        cast(s, {:request_answered, ask_id, ans})
+
+      e ->
+        Logger.warning("actions adhoc #{rid}: decision of card #{ask_id} not written: #{inspect(e)}")
+        {:error, :decision_not_written}
+    end
+  catch
+    :exit, why ->
+      Logger.warning("actions adhoc #{rid}: decision of card #{ask_id} not written: #{inspect(why, limit: 5)}")
+      {:error, :decision_not_written}
+  end
+
+  @doc """
+  The `adhoc` record owner's effects (`Polianka.Records.Requests.Adhoc.World`), on the actions server of the
+  record's topic. `{:retry, why}` when that server is not there (the owner's next pass asks again).
+  """
+  def run_approved(%Polianka.Records.Record{} = ask, effect_key),
+    do: owner_call(ask.topic, {:run_approved, ask, effect_key})
+
+  @doc "Open (once) the card of request record `ask`: `:ok`, `{:error, why}` or `{:retry, why}`."
+  def request_card(%Polianka.Records.Record{} = ask), do: owner_call(ask.topic, {:request_card, ask})
+
+  @doc "Close the open card of request `rid` of `topic`, if any."
+  def close_request_card(topic, rid), do: owner_call(topic, {:close_request_card, rid})
+
+  defp owner_call(topic, msg) do
+    case Polianka.Edge.Runtime.Hosts.actions(topic) do
+      pid when is_pid(pid) ->
+        case GenServer.call(pid, msg, call_timeout()) do
+          {:error, "unavailable", why} -> {:retry, why}
+          reply -> reply
+        end
+
+      _ ->
+        {:retry, "no actions server for #{topic}"}
+    end
+  catch
+    :exit, why -> {:retry, "actions server: #{inspect(why, limit: 5)}"}
+  end
 
   @doc "The ask store closed card `ask_id` outside `answer/3` (a timed-out answer): it stops counting as waiting."
   def card_closed(s, ask_id), do: GenServer.cast(s, {:card_closed, ask_id})
@@ -278,6 +336,9 @@ defmodule Polianka.Actions.Server do
   def handle_call({:request, sid, p, key}, from, st), do: Request.request(st, from, sid, p, key)
   def handle_call({:cancel, sid, p}, _from, st), do: Request.cancel(st, sid, p) |> replied()
   def handle_call({:answer, id, ans}, _from, st), do: Cards.answer(st, id, ans) |> replied()
+  def handle_call({:run_approved, ask, key}, _from, st), do: Adhoc.run_approved(st, ask, key) |> replied()
+  def handle_call({:request_card, ask}, _from, st), do: Adhoc.open_card(st, ask) |> replied()
+  def handle_call({:close_request_card, rid}, _from, st), do: {:reply, :ok, Adhoc.close_card(st, rid)}
   def handle_call(:snapshot, _from, st), do: {:reply, snapshot_of(st), st}
   def handle_call(:persist, _from, st), do: {:reply, flush(st), st}
   def handle_call({:prompt_lines, mode}, _from, st), do: {:reply, Decl.prompt_lines(Ctx.read(st).actions, mode), st}
@@ -296,6 +357,7 @@ defmodule Polianka.Actions.Server do
   def handle_info({:run_done, id, res}, st), do: {:noreply, Runs.run_done(st, id, res)}
   def handle_info({:DOWN, mref, :process, _, reason}, st), do: {:noreply, Runs.down(st, mref, reason)}
   def handle_info({:landed, from, sid, p, key, res}, st), do: {:noreply, Request.landed(st, from, sid, p, key, res)}
+  def handle_info({:recorded, from, sid, p, key, res}, st), do: {:noreply, Request.recorded(st, from, sid, p, key, res)}
   def handle_info(:release_held, st), do: {:noreply, Runs.release_held(st)}
   def handle_info({:drain, names}, st), do: {:noreply, Enum.reduce(names, st, &Runs.drain(&2, &1))}
   def handle_info({:poll_result, id, deadline}, st), do: {:noreply, Runs.poll_result(st, id, deadline)}
@@ -307,6 +369,7 @@ defmodule Polianka.Actions.Server do
   def handle_cast({:hold, true}, st), do: {:noreply, %{st | held: true}}
   def handle_cast({:hold, false}, st), do: {:noreply, Runs.release_held(%{st | held: false})}
   def handle_cast({:card_closed, id}, st), do: {:noreply, Cards.closed(st, id)}
+  def handle_cast({:request_answered, id, ans}, st), do: {:noreply, Cards.request_answered(st, id, ans)}
 
   @doc "grants.ts describeGrant for topic_action."
   defdelegate describe_grant(scope), to: Polianka.Actions.Grants

@@ -85,7 +85,7 @@ defmodule Polianka.Edge.Runtime.Answers do
           :ok ->
             :ok
 
-          {:error, e} when e in [:not_human, :unknown_option] ->
+          {:error, e} when e in [:not_human, :unknown_option, :decision_not_written] ->
             Logger.warning("edge runtime: action answer #{a["ask"]} rejected: #{e}")
 
           _ ->
