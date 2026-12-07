@@ -100,10 +100,10 @@ defmodule Polianka.Tools.Worktree do
 
   defp git_op_land(ctx, args) do
     w = Trees.git_must(ctx, Util.s(args["worktree"]))
-    r = Land.land(ctx, w["name"], args["tests"], args["check"], nil)
-
-    {"Landed #{w["name"]} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines). The worktree is removed. Deploy it: hub_action deploy #{Util.short(r.sha)}.",
-     %{"sha" => r.sha, "main" => r.main}}
+    land_or_queued(ctx, w["name"], args, nil, nil, fn r ->
+      {"Landed #{w["name"]} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines). The worktree is removed. Deploy it: hub_action deploy #{Util.short(r.sha)}.",
+       Map.reject(%{"sha" => r.sha, "main" => r.main, "request" => r[:request]}, fn {_k, v} -> is_nil(v) end)}
+    end)
   end
 
   defp git_op_merge(ctx, args) do
@@ -271,11 +271,30 @@ defmodule Polianka.Tools.Worktree do
     mine(ctx, name, repo)
     LandCheck.commit_gate!(ctx, name)
     LandCheck.caller_check!(ctx, args["check"])
-    r = Land.land(ctx, name, args["tests"], args["check"], sid, repo)
-    if f = ctx[:on_landed], do: Util.safe(fn -> f.(Map.merge(r, %{name: name, tests: args["tests"], node: sid})) end)
+    land_or_queued(ctx, name, args, sid, repo, fn r ->
+      if f = ctx[:on_landed], do: Util.safe(fn -> f.(Map.merge(r, %{name: name, tests: args["tests"], node: sid})) end)
 
-    {"Landed #{name} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines)#{if r.checked, do: "; your check passed after the rebase", else: ""}. The worktree is removed. The manager deploys main (hub_action deploy #{Util.short(r.sha)}); say it is landed in your report.",
-     Util.smap(r)}
+      {"Landed #{name} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines)#{if r.checked, do: "; your check passed after the rebase", else: ""}. The worktree is removed. The manager deploys main (hub_action deploy #{Util.short(r.sha)}); say it is landed in your report.",
+       Util.smap(r)}
+    end)
+  end
+
+  # entry E: with the topic's land switch "new" on its topic node the land is a `land` request the runner merges
+  # (Worktree.LandRequest); otherwise, or when the records write fails, it lands here as before
+  defp land_or_queued(ctx, name, args, node, only, landed) do
+    {tests, check} = {args["tests"], args["check"]}
+
+    case Polianka.Tools.Worktree.LandRequest.land(ctx, name, tests, check, node, only) do
+      :old ->
+        landed.(Land.land(ctx, name, tests, check, node, only))
+
+      {:ok, r} ->
+        landed.(r)
+
+      {:pending, rep} ->
+        {"Land of #{name} is queued as request land:#{rep.id} (#{rep.state}#{if rep[:reason], do: ", " <> to_string(rep.reason), else: ""}); it has not finished yet. Check it with hub_worktree{op:\"land_status\", name:\"#{name}\"}.",
+         %{"request" => rep.id, "state" => rep.state}}
+    end
   end
 
   defp wt_land_status(ctx, args) do
