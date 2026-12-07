@@ -19,7 +19,12 @@ defmodule Polianka.Edge.Supervisor do
     rt_cfg = Polianka.Config.get(:edge_runtime)
 
     # the runtime starts before the link so the link's command handler finds it
-    runtime = if edge? and is_list(rt_cfg), do: [{Runtime, rt_cfg}], else: []
+    # the records store (Polianka.EventStore when the core role runs on this node, else nil) reaches the commands
+    # through the runtime's opts
+    runtime =
+      if edge? and is_list(rt_cfg),
+        do: [{Runtime, Keyword.put_new(rt_cfg, :records_store, opts[:records_store])}],
+        else: []
 
     link = link(edge?, runtime)
 

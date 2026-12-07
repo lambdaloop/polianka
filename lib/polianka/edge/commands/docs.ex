@@ -252,7 +252,8 @@ defmodule Polianka.Edge.Commands.Docs do
   # records (lane D1 `presence`): in mode new the command only stores the wanted record; the hub's reconciler
   # (`Polianka.Records.Presence`) applies it through this op again, marked "from_record". Other modes: unchanged.
   defp presence_record(c, a, tid, st) do
-    store = st.o[:records_store] || (Process.whereis(Polianka.EventStore) && Polianka.EventStore)
+    # the runtime's opts carry the store (Edge.Supervisor: the hub's EventStore when core runs here; nil: old)
+    store = st.o[:records_store]
     state = a["state"] || "auto"
 
     with false <- c["from_record"] == true,

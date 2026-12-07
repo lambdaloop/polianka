@@ -37,8 +37,11 @@ defmodule Polianka.Application do
         # a topic node: one topic's store, runtime and cli.sock; no core tree, no hub endpoint
         [Polianka.TopicNode]
       else
+        # the edge commands read records from the core's EventStore when it runs on this node
+        store = if "core" in roles, do: Polianka.EventStore
+
         if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++
-          [{Polianka.Edge.Supervisor, edge: "edge" in roles}]
+          [{Polianka.Edge.Supervisor, edge: "edge" in roles, records_store: store}]
       end
 
     %{
