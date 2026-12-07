@@ -7,13 +7,23 @@ defmodule Polianka.Records.Link do
       `copy:hub`. Addressed means owner `node:<topic>` (any kind, any half), or `topic == <topic>` for a kind
       registered with `pull_kinds/1` (default `message`, `session_settings`). The cursor is stored in the node store
       (`Store.cursor(store, "records_link", "hub")`) in the same write as the copies.
-    * push: node-store records owned by `node:<topic>` in the halves the node writes (`seen`, and `request` for its
-      advances) are sent to the hub, which stores them with the same copy op (writer `copy:node:<topic>`). A
-      record the hub already has at the same version writes nothing, so copies going back and forth settle.
+    * push: node-store records owned by `node:<topic>` in the halves the node writes are sent to the hub, which
+      stores them with the same copy op (writer `copy:node:<topic>`): `seen` halves the node wrote, and requests
+      past `new` (a request keeps its sender as writer; the node, its owner, only moves it on, and a sender's
+      cancel copied from the hub goes back unchanged). A record the hub already has at the same version writes
+      nothing, so copies going back and forth settle.
 
-  Both run every `every_ms` (default 2 s) and on `poke/1`. Under the records rollback flag, while every kind of the topic is
-  switched `old`, or when the hub lacks the `ask` cap (`:no_cap`), the process idles.
+  Both run every `every_ms` (default 2 s) and on `poke/1`. Every tick first pulls the topic's switch records and
+  applies them (`Polianka.Records.Migrate.sync_switches/3`, lane M): one extra `records_since` ask per tick, also
+  while every kind is `old`, so the first flip arrives. While every kind of the topic is switched `old`, or when the
+  hub lacks the `ask` cap (`:no_cap`), nothing else is carried. Under the records rollback flag the process idles
+  completely: switches do not sync either, so a topic flip made during a rollback is not caught up until it is off.
   Deleted records (forget) are not carried: each side forgets its own.
+  A pulled request never replaces a local copy that is already final in another state (a sender's cancel at the
+  hub does not undo a delivery the node finished).
+
+  This is the only hub-to-node transport of records; the `message` kind rides it (it replaced lane D1's
+  `MessagePull`).
 
   Other lanes register the topic-scoped kinds their node reconcilers need:
 
@@ -29,7 +39,6 @@ defmodule Polianka.Records.Link do
   @default_kinds ~w(message session_settings)
   @pages 10
   @limit 500
-  @push_halves ~w(seen request)
 
   @doc "Register topic-scoped kinds pulled from the hub by every topic node (owner-addressed records always are)."
   @spec pull_kinds([String.t()]) :: :ok
@@ -84,9 +93,18 @@ defmodule Polianka.Records.Link do
   defp run(st) do
     cond do
       Switch.rollback?() -> {:error, :rollback}
-      not active?(st) -> {:error, :old}
+      # lane M: switch records come over first, even while every kind is old, and their seen goes back
+      not switched?(st) -> {:error, :old}
       true -> sync_now(st)
     end
+  end
+
+  # pulls and applies the topic's switches, then: is any kind of this topic off old?
+  defp switched?(st) do
+    with {:error, why} when why != :no_cap <- Polianka.Records.Migrate.sync_switches(st.store, st.topic, st.link),
+         do: Logger.debug("records link #{st.topic}: switches: #{inspect(why, limit: 5)}")
+
+    active?(st)
   end
 
   # old mode stays as it was: nothing is carried until a kind of this topic is switched off old
@@ -117,7 +135,7 @@ defmodule Polianka.Records.Link do
 
     with {:ok, %{"records" => maps, "cursor" => next}} when is_integer(next) <-
            TopicLink.ask(st.link, "records_pull", args),
-         {:ok, written} <- store_copies(st, decode(maps), next) do
+         {:ok, written} <- store_copies(st, decode(maps), next, "hub") do
       if next > cursor and length(maps) >= @limit,
         do: pull(st, next, n + written, pages - 1),
         else: {:ok, n + written}
@@ -130,8 +148,9 @@ defmodule Polianka.Records.Link do
   defp decode(maps), do: for(m <- maps, {:ok, r} <- [Record.from_map(m)], do: r)
 
   # one write with the cursor; a batch with a refused copy is redone one by one (the refused ones logged)
-  defp store_copies(st, recs, next) do
-    ops = Enum.map(recs, &{:copy, &1}) ++ [{:cursor, @reader, "hub", next}]
+  defp store_copies(st, recs, next, source) do
+    recs = Enum.reject(recs, &final_here?(st, &1))
+    ops = Enum.map(recs, &{:copy, &1}) ++ [{:cursor, @reader, source, next}]
 
     case Store.write(st.store, "copy:hub", ops) do
       {:ok, written} ->
@@ -150,9 +169,19 @@ defmodule Polianka.Records.Link do
             end
           end)
 
-        with :ok <- Store.put_cursor(st.store, @reader, "hub", next), do: {:ok, written}
+        with :ok <- Store.put_cursor(st.store, @reader, source, next), do: {:ok, written}
     end
   end
+
+  # a request final here (the node delivered it) keeps its state against a hub copy in another state
+  defp final_here?(st, %Record{half: "request"} = r) do
+    case Store.get(st.store, r.kind, r.id, "request") do
+      %Record{} = mine -> Record.final?(mine) and mine.state != r.state
+      nil -> false
+    end
+  end
+
+  defp final_here?(_st, _r), do: false
 
   # ---- push ----
 
@@ -162,7 +191,7 @@ defmodule Polianka.Records.Link do
 
     me = Switch.owner(st.topic)
     # only what this node wrote: copies pulled from the hub (its requests, its wanted halves) stay put
-    out = Enum.filter(recs, &(&1.half in @push_halves and &1.writer == me))
+    out = Enum.filter(recs, &pushed?(&1, me))
 
     cond do
       next == cursor ->
@@ -188,4 +217,8 @@ defmodule Polianka.Records.Link do
         end
     end
   end
+
+  defp pushed?(%Record{half: "seen", writer: w}, me), do: w == me
+  defp pushed?(%Record{half: "request", state: s}, _me), do: s != "new"
+  defp pushed?(_r, _me), do: false
 end

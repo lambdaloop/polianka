@@ -28,6 +28,8 @@ pub const DISCONNECT_FORCE_EXIT_AFTER: Duration = Duration::from_secs(4);
 pub const ENV_SOCK: &str = "JCODE_SUPERVISOR_SOCK";
 pub const ENV_GENERATION: &str = "JCODE_GENERATION";
 pub const ENV_RELOAD_TOKEN: &str = "JCODE_RELOAD_TOKEN";
+#[cfg(unix)]
+const ENV_SUPERVISOR_PID: &str = "JCODE_SUPERVISOR_PID";
 
 pub use jcode_supervisor_protocol::{
     CancelSignal, DeliverReq, DeliverResult, ScheduleCreateReq, ScheduleCreateRes,
@@ -299,6 +301,7 @@ mod link {
         ResponseBody, ScheduleCancelReq, ScheduleFiredPayload, ServerShutdownReq, SessionCloseReq,
         SessionOpenReq, SessionStopRes, StartKind, TaskCancelReq, encode_line,
     };
+    use serde_json::Value;
     use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -464,6 +467,10 @@ mod link {
     pub struct SupervisorLink {
         inner: Arc<Inner>,
         hello: Arc<HelloRustRes>,
+        /// The local records store and this link's modes, read once after
+        /// the hello (`new` needs the supervisor's `records` cap).
+        records: Option<Arc<super::records::Store>>,
+        modes: super::records::Modes,
     }
 
     impl SupervisorLink {
@@ -539,7 +546,10 @@ mod link {
                 start,
                 reload_token: config.reload_token.clone(),
                 sessions: info.sessions,
-                caps: Vec::new(),
+                caps: vec![
+                    jcode_supervisor_protocol::RECORDS_TASK_CAP.to_string(),
+                    jcode_supervisor_protocol::RECORDS_SCHEDULE_CAP.to_string(),
+                ],
             }));
             let result = request(&inner, &hello, timeout).await;
             let hello = match result.and_then(|r| expect_ok(r, "hello")) {
@@ -562,10 +572,91 @@ mod link {
             {
                 hook();
             }
+            // Unit tests never touch the user's store: they pass their own
+            // through `with_records`.
+            let store = if cfg!(test) {
+                None
+            } else {
+                tokio::task::spawn_blocking(super::records::shared)
+                    .await
+                    .ok()
+                    .flatten()
+            };
             Ok(Self {
                 inner,
                 hello: Arc::new(hello),
-            })
+                records: None,
+                modes: super::records::Modes::default(),
+            }
+            .with_records(store)
+            .await)
+        }
+
+        /// Uses `store` for this link's records and reads its modes now
+        /// (production passes the process store at connect; tests a temp
+        /// one). `None`: every kind runs `old`.
+        pub async fn with_records(mut self, store: Option<Arc<super::records::Store>>) -> Self {
+            let granted = self.hello.granted.clone();
+            self.modes = match &store {
+                Some(s) => super::records::blocking(s, "modes", move |s| s.modes(&granted))
+                    .await
+                    .unwrap_or_default(),
+                None => super::records::Modes::default(),
+            };
+            if self.modes.any_writes() {
+                crate::logging::info(&format!(
+                    "Supervisor records: task {:?}, schedule {:?}",
+                    self.modes.task, self.modes.schedule
+                ));
+            }
+            self.records = store;
+            self
+        }
+
+        /// This link's records modes.
+        pub fn records_modes(&self) -> super::records::Modes {
+            self.modes
+        }
+
+        fn store_for(&self, mode: super::records::Mode) -> Option<&Arc<super::records::Store>> {
+            self.records.as_ref().filter(|_| mode.writes())
+        }
+
+        /// Tells the supervisor a record changed (it also pulls on a timer).
+        fn hint(&self, kind: &str, id: &str) {
+            let body = RequestBody::RecordsHint(jcode_supervisor_protocol::RecordsHintReq {
+                kind: kind.to_string(),
+                id: id.to_string(),
+            });
+            let _ = self.inner.send(&body, Waiter::Log("records.hint"));
+        }
+
+        /// Polls `kind:id`'s `half` until `done` maps it to an answer, or
+        /// the timeout passes.
+        async fn await_row<T>(
+            &self,
+            store: &Arc<super::records::Store>,
+            (kind, id, half): (&'static str, String, &'static str),
+            timeout: Duration,
+            done: impl Fn(&super::records::Row) -> Option<T>,
+        ) -> Result<T, LinkError> {
+            let until = tokio::time::Instant::now() + timeout;
+            loop {
+                let key = id.clone();
+                let row = super::records::blocking(store, "poll", move |s| s.get(kind, &key, half))
+                    .await
+                    .flatten();
+                if let Some(out) = row.as_ref().and_then(&done) {
+                    return Ok(out);
+                }
+                if self.inner.is_closed() {
+                    return Err(LinkError::Closed);
+                }
+                if tokio::time::Instant::now() >= until {
+                    return Err(LinkError::Timeout);
+                }
+                tokio::time::sleep(RECORDS_POLL).await;
+            }
         }
 
         /// The supervisor's hello answer.
@@ -582,26 +673,111 @@ mod link {
             &self.hello.server_id
         }
 
-        /// Asks the supervisor to run a command as a task.
+        /// Asks the supervisor to run a command as a task. In records `new`
+        /// the `task` request row is the message: the answer is the row
+        /// moving to `running` (or `failed`/`cancelled`).
         pub async fn start_task(&self, req: TaskStartReq) -> Result<TaskStartRes, LinkError> {
+            let task_id = req.task_id.clone();
+            let store = self.store_for(self.modes.task).cloned();
+            if self.modes.task == super::records::Mode::New
+                && let Some(store) = store
+            {
+                let wanted = req.clone();
+                match super::records::blocking(&store, "task.start", move |s| {
+                    s.task_requested(&wanted)
+                })
+                .await
+                {
+                    Some(Ok(_)) => {}
+                    Some(Err(why)) => return Err(records_rejected(&why)),
+                    None => return Err(LinkError::Io("records write failed".into())),
+                }
+                self.hint("task", &task_id);
+                let id = task_id.clone();
+                return self
+                    .await_row(
+                        &store,
+                        ("task", task_id, "request"),
+                        TASK_REQUEST_TIMEOUT,
+                        move |r| match r.state.as_deref() {
+                            Some("running" | "done") => Some(Ok(TaskStartRes {
+                                task_id: id.clone(),
+                                os_pid: r.data.get("os_pid").and_then(Value::as_u64).unwrap_or(0),
+                                started_at: r
+                                    .data
+                                    .get("started_at")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                            })),
+                            Some(state @ ("failed" | "cancelled")) => {
+                                Some(Err(LinkError::Rejected {
+                                    code: state.to_string(),
+                                    message: r.reason.clone().unwrap_or_default(),
+                                }))
+                            }
+                            _ => None,
+                        },
+                    )
+                    .await?;
+            }
+            if let Some(store) = &store {
+                let wanted = req.clone();
+                super::records::shadow(store, "task.start", move |s| s.task_requested(&wanted))
+                    .await;
+            }
             let body = RequestBody::TaskStart(req);
-            match expect_ok(
-                request(&self.inner, &body, TASK_REQUEST_TIMEOUT).await?,
-                "task.start",
-            )? {
-                Some(ResponseBody::TaskStart(res)) => Ok(res),
-                other => Err(LinkError::Protocol(format!(
+            let result = match request(&self.inner, &body, TASK_REQUEST_TIMEOUT)
+                .await
+                .and_then(|res| expect_ok(res, "task.start"))
+            {
+                Ok(Some(ResponseBody::TaskStart(res))) => Ok(res),
+                Ok(other) => Err(LinkError::Protocol(format!(
                     "unexpected task.start response: {other:?}"
                 ))),
+                Err(error) => Err(error),
+            };
+            // Only a refusal is certain: after a timeout the task may run.
+            if let (Some(store), Err(error @ LinkError::Rejected { .. })) = (&store, &result) {
+                let reason = format!("task.start refused: {error}");
+                super::records::shadow(store, "task.start refused", move |s| {
+                    s.task_cancelled(&task_id, None, &reason)
+                })
+                .await;
             }
+            result
         }
 
-        /// Asks the supervisor to stop a task; its `task_done` follows.
+        /// Asks the supervisor to stop a task; its `task_done` follows. In
+        /// records `new` the sender cancels its request row (the supervisor
+        /// kills the task when it sees it); a task without a Rust request
+        /// (started before the flip) is cancelled over the socket.
         pub async fn cancel_task(
             &self,
             task_id: &str,
             signal: Option<CancelSignal>,
         ) -> Result<TaskStatus, LinkError> {
+            let store = self.store_for(self.modes.task).cloned();
+            if let Some(store) = &store {
+                let id = task_id.to_string();
+                let out = super::records::blocking(store, "task.cancel", move |s| {
+                    let out = s.task_cancelled(&id, None, "task.cancel");
+                    (out, s.get("task", &id, "request"))
+                })
+                .await;
+                if self.modes.task == super::records::Mode::New
+                    && let Some((Ok(_), Some(row))) = out
+                {
+                    self.hint("task", task_id);
+                    return Ok(status_of(&row));
+                }
+                if let Some((Err(why), _)) = &out
+                    && self.modes.task == super::records::Mode::Shadow
+                    && !why.starts_with("not_found")
+                {
+                    crate::logging::warn(&format!("records: task.cancel not written: {why}"));
+                }
+            }
             let body = RequestBody::TaskCancel(TaskCancelReq {
                 task_id: task_id.to_string(),
                 signal,
@@ -725,11 +901,67 @@ mod link {
         }
 
         /// Asks the supervisor to fire `req` once at `req.at`. Idempotent by
-        /// schedule id on the supervisor side.
+        /// schedule id on the supervisor side. In records `new` the
+        /// `schedule` wanted row is the message: the answer is the
+        /// supervisor's seen row at its version (`armed`, or `error`).
         pub async fn create_schedule(
             &self,
             req: ScheduleCreateReq,
         ) -> Result<ScheduleCreateRes, LinkError> {
+            let store = self.store_for(self.modes.schedule).cloned();
+            if self.modes.schedule == super::records::Mode::New
+                && let Some(store) = store
+            {
+                let wanted = req.clone();
+                let id = req.schedule_id.clone();
+                let version = match super::records::blocking(&store, "schedule.create", move |s| {
+                    s.schedule_wanted(&wanted)?;
+                    s.get("schedule", &wanted.schedule_id, "wanted")
+                        .filter(|w| w.state.as_deref() == Some("active"))
+                        .map(|w| w.version)
+                        .ok_or_else(|| "ending: schedule is cancelled".to_string())
+                })
+                .await
+                {
+                    Some(Ok(version)) => version,
+                    Some(Err(why)) => return Err(records_rejected(&why)),
+                    None => return Err(LinkError::Io("records write failed".into())),
+                };
+                self.hint("schedule", &id);
+                let at = req.at.clone().unwrap_or_default();
+                return self
+                    .await_row(
+                        &store,
+                        ("schedule", id, "seen"),
+                        SCHEDULE_REQUEST_TIMEOUT,
+                        move |seen| {
+                            if seen.seen_version.unwrap_or(0) < version {
+                                return None;
+                            }
+                            match seen.state.as_deref() {
+                                Some("error") => Some(Err(LinkError::Rejected {
+                                    code: "bad_request".into(),
+                                    message: seen.reason.clone().unwrap_or_default(),
+                                })),
+                                _ => Some(Ok(ScheduleCreateRes {
+                                    next_fire_at: seen
+                                        .data
+                                        .get("next_fire_at")
+                                        .and_then(Value::as_str)
+                                        .map_or_else(|| at.clone(), str::to_string),
+                                })),
+                            }
+                        },
+                    )
+                    .await?;
+            }
+            if let Some(store) = &store {
+                let wanted = req.clone();
+                super::records::shadow(store, "schedule.create", move |s| {
+                    s.schedule_wanted(&wanted)
+                })
+                .await;
+            }
             let body = RequestBody::ScheduleCreate(req);
             match expect_ok(
                 request(&self.inner, &body, SCHEDULE_REQUEST_TIMEOUT).await?,
@@ -742,8 +974,28 @@ mod link {
             }
         }
 
-        /// Drops a schedule on the supervisor side.
+        /// Drops a schedule on the supervisor side (records `new`: ends its
+        /// wanted row; the supervisor disarms it when it sees `ending`).
         pub async fn cancel_schedule(&self, schedule_id: &str) -> Result<(), LinkError> {
+            if let Some(store) = self.store_for(self.modes.schedule) {
+                let id = schedule_id.to_string();
+                if self.modes.schedule == super::records::Mode::New {
+                    match super::records::blocking(store, "schedule.cancel", move |s| {
+                        s.schedule_ended(&id)
+                    })
+                    .await
+                    {
+                        Some(Ok(_)) => {
+                            self.hint("schedule", schedule_id);
+                            return Ok(());
+                        }
+                        Some(Err(why)) => return Err(records_rejected(&why)),
+                        None => return Err(LinkError::Io("records write failed".into())),
+                    }
+                }
+                super::records::shadow(store, "schedule.cancel", move |s| s.schedule_ended(&id))
+                    .await;
+            }
             let body = RequestBody::ScheduleCancel(ScheduleCancelReq {
                 schedule_id: schedule_id.to_string(),
             });
@@ -772,6 +1024,47 @@ mod link {
                 "Supervisor schedule resync: {accepted}/{total} schedules registered"
             ));
             accepted
+        }
+
+        /// Records `new` at connect: every queued direct-delivery item with
+        /// no `schedule` wanted row gets one (an item queued while the link
+        /// was down or before the flip), then a hint, so the supervisor arms
+        /// it without a resync. Returns how many rows were written.
+        pub async fn adopt_queued_schedules(&self, reqs: Vec<ScheduleCreateReq>) -> usize {
+            if self.modes.schedule != super::records::Mode::New {
+                return 0;
+            }
+            let Some(store) = self.records.clone() else {
+                return 0;
+            };
+            let written = super::records::blocking(&store, "schedule.adopt", move |s| {
+                let mut written = Vec::new();
+                for req in &reqs {
+                    if s.get("schedule", &req.schedule_id, "wanted").is_some() {
+                        continue;
+                    }
+                    match s.schedule_wanted(req) {
+                        Ok(_) => written.push(req.schedule_id.clone()),
+                        Err(why) => crate::logging::warn(&format!(
+                            "Supervisor records: queued schedule {} not recorded: {why}",
+                            req.schedule_id
+                        )),
+                    }
+                }
+                written
+            })
+            .await
+            .unwrap_or_default();
+            for id in &written {
+                self.hint("schedule", id);
+            }
+            if !written.is_empty() {
+                crate::logging::info(&format!(
+                    "Supervisor records: {} queued schedule(s) recorded at connect",
+                    written.len()
+                ));
+            }
+            written.len()
         }
 
         /// Installs this link's `schedule_fired` handler (overrides the
@@ -811,6 +1104,32 @@ mod link {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(session_id);
+            // The session's open task requests are cancelled by their sender
+            // (the supervisor, their owner, stops the running ones).
+            if let Some(store) = self.store_for(self.modes.task).cloned()
+                && let Ok(rt) = tokio::runtime::Handle::try_current()
+            {
+                let link = self.clone();
+                let sid = session_id.to_string();
+                rt.spawn(async move {
+                    let id = sid.clone();
+                    match super::records::blocking(&store, "session.close", move |s| {
+                        s.session_closed(&id, "session closed")
+                    })
+                    .await
+                    {
+                        Some(Ok(ids)) if link.modes.task == super::records::Mode::New => {
+                            for id in ids {
+                                link.hint("task", &id);
+                            }
+                        }
+                        Some(Err(why)) => crate::logging::warn(&format!(
+                            "records: session.close of {sid} not written: {why}"
+                        )),
+                        _ => {}
+                    }
+                });
+            }
             let body = RequestBody::SessionClose(SessionCloseReq {
                 session_id: session_id.to_string(),
                 reason,
@@ -955,6 +1274,44 @@ mod link {
     impl Drop for ForegroundWatch {
         fn drop(&mut self) {
             self.unregister();
+        }
+    }
+
+    /// How often a records `new` caller looks at its row while it waits.
+    const RECORDS_POLL: Duration = Duration::from_millis(25);
+
+    /// A refused records write (`<code>: <message>`) as a [`LinkError`].
+    fn records_rejected(why: &str) -> LinkError {
+        let (code, message) = why.split_once(": ").unwrap_or(("records", why));
+        LinkError::Rejected {
+            code: code.to_string(),
+            message: message.to_string(),
+        }
+    }
+
+    /// A task request row as the `task.cancel` answer.
+    fn status_of(row: &super::records::Row) -> TaskStatus {
+        let data = |k: &str| row.data.get(k);
+        let state = match row.state.as_deref() {
+            Some("done") => TaskState::Completed,
+            Some("failed") => TaskState::Failed,
+            Some("cancelled") => TaskState::Cancelled,
+            _ => TaskState::Running,
+        };
+        TaskStatus {
+            task_id: row.id.clone(),
+            session_id: data("session_id")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            state,
+            exit_code: data("exit_code").and_then(Value::as_i64),
+            os_pid: data("os_pid").and_then(Value::as_u64),
+            started_at: data("started_at")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            finished_at: None,
+            progress: None,
         }
     }
 
@@ -1327,6 +1684,17 @@ mod link {
 #[cfg(unix)]
 static LINK: std::sync::OnceLock<SupervisorLink> = std::sync::OnceLock::new();
 
+/// True when this process is a direct child of the supervisor named in
+/// `JCODE_SUPERVISOR_PID`. Without that variable (older supervisors) there is
+/// nothing to check.
+#[cfg(unix)]
+fn parent_is_supervisor(supervisor_pid: Option<&str>, ppid: libc::pid_t) -> bool {
+    match supervisor_pid {
+        None => true,
+        Some(value) => value.trim().parse::<libc::pid_t>().is_ok_and(|pid| pid == ppid),
+    }
+}
+
 /// Connects to the supervisor named in the environment, if any. Returns
 /// `Ok(false)` when unsupervised. On a lost supervisor the server gets
 /// SIGTERM (its normal graceful shutdown) and a forced exit after
@@ -1336,6 +1704,18 @@ pub async fn connect_from_env(info: HelloInfo) -> Result<bool, LinkError> {
     let Some(config) = SupervisorConfig::from_env() else {
         return Ok(false);
     };
+    // A process that only inherited the supervisor's environment (a test run, a
+    // tool child) must not hello the live supervisor: its hello would take over
+    // the link. SAFETY: getppid(2) takes no arguments and cannot fail.
+    let ppid = unsafe { libc::getppid() };
+    let supervisor_pid = std::env::var(ENV_SUPERVISOR_PID).ok();
+    if !parent_is_supervisor(supervisor_pid.as_deref(), ppid) {
+        crate::logging::warn(&format!(
+            "Not connecting to the supervisor socket: parent pid {ppid} is not {ENV_SUPERVISOR_PID}={}",
+            supervisor_pid.as_deref().unwrap_or("")
+        ));
+        return Ok(false);
+    }
     let hook: DisconnectHook = Box::new(|| {
         std::thread::spawn(|| {
             std::thread::sleep(DISCONNECT_FORCE_EXIT_AFTER);
@@ -1354,11 +1734,18 @@ pub async fn connect_from_env(info: HelloInfo) -> Result<bool, LinkError> {
         config.socket.display()
     ));
     crate::background::global().set_supervisor_id(Some(link.server_id().to_string()));
+    let records_only = link.records_modes().schedule == records::Mode::New;
     let _ = LINK.set(link);
     // Every accepted hello (fresh start and reload) re-registers the queued
     // direct-delivery schedules: the supervisor's timers are the only ones
-    // that fire them while the link is up.
-    tokio::spawn(resync_schedules());
+    // that fire them while the link is up. In records `new` the wanted rows
+    // are the registrations and the supervisor pulls them: no resync, but
+    // queued items with no wanted row yet get one.
+    if records_only {
+        tokio::spawn(adopt_queued_schedules());
+    } else {
+        tokio::spawn(resync_schedules());
+    }
     Ok(true)
 }
 
@@ -1393,6 +1780,24 @@ async fn resync_schedules() {
         }
     };
     link.resync_schedules(reqs).await;
+}
+
+#[cfg(unix)]
+async fn adopt_queued_schedules() {
+    let Some(link) = link() else {
+        return;
+    };
+    match tokio::task::spawn_blocking(queued_schedule_reqs).await {
+        Ok(Ok(reqs)) => {
+            link.adopt_queued_schedules(reqs).await;
+        }
+        Ok(Err(error)) => crate::logging::warn(&format!(
+            "Supervisor records: reading the queue failed: {error}"
+        )),
+        Err(error) => crate::logging::warn(&format!(
+            "Supervisor records: queue adopt task failed: {error}"
+        )),
+    }
 }
 
 #[cfg(not(unix))]
@@ -1615,6 +2020,19 @@ pub fn schedules_fired_by_supervisor() -> bool {
     supervisor_server_id().is_some()
 }
 
+/// Whether schedules run records-only (`new`): the supervisor fires every
+/// direct item from its wanted row, so the runner keeps no local fallback.
+pub fn schedules_records_only() -> bool {
+    #[cfg(unix)]
+    {
+        link().is_some_and(|l| l.records_modes().schedule == records::Mode::New)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 pub async fn start_task(req: TaskStartReq) -> Result<TaskStartRes, LinkError> {
     #[cfg(unix)]
     if let Some(link) = link() {
@@ -1650,6 +2068,9 @@ pub async fn list_tasks(req: TaskListReq) -> Result<Vec<TaskStatus>, LinkError> 
 pub fn watch_foreground(task_id: &str) -> Option<ForegroundWatch> {
     link().map(|link| link.watch_foreground(task_id))
 }
+
+#[path = "supervisor_link_records.rs"]
+pub mod records;
 
 #[cfg(test)]
 #[path = "supervisor_link_tests.rs"]

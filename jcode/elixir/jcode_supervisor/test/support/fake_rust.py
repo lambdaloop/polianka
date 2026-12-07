@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 """Fake jcode Rust for the jcode_supervisor tests.
 
-fake_rust.py [--mode M] [--mode2 M] [--delay2 MS] [--code N] [--log FILE] [--sessions a,b] [--reload-bin PATH] [other args...]
+fake_rust.py [--mode M] [--mode2 M] [--delay2 MS] [--code N] [--log FILE] [--sessions a,b] [--reload-bin PATH]
+             [--caps a,b] (hello caps, e.g. records) [other args...]
 
 Generation 1 runs --mode, later generations --mode2 (default normal) after
 waiting --delay2 ms before they connect (default 0). It reads JCODE_SUPERVISOR_SOCK,
@@ -15,6 +16,8 @@ JCODE_GENERATION and JCODE_RELOAD_TOKEN, and appends one JSON line per event to 
   badtoken          hello start=reload with a wrong token, then wait
   close             hello, close the socket, keep running
   reconnect         hello, close the socket, connect again, hello fresh, then normal
+  intruder          hello, then a second process on the same socket sends hello fresh; the
+                    first connection then serves until it is closed (logs eof if evicted)
   nohello           never connect
   exit              exit --code at once
   script            hello, then the steps of --script FILE (JSON {"1": [...], "2": [...], "*": [...]} by generation):
@@ -39,7 +42,7 @@ import threading
 import time
 
 args = sys.argv[1:]
-opts = {"--script": None, "--mode": "normal", "--mode2": "normal", "--code": "0", "--log": None, "--sessions": "", "--reload-bin": None, "--delay2": "0"}
+opts = {"--script": None, "--mode": "normal", "--mode2": "normal", "--code": "0", "--log": None, "--sessions": "", "--reload-bin": None, "--delay2": "0", "--caps": ""}
 i = 0
 while i < len(args):
     if args[i] in opts and i + 1 < len(args):
@@ -199,7 +202,7 @@ def hello(conn, start=None, tok=None):
         "generation": gen,
         "start": start or ("reload" if token else "fresh"),
         "sessions": [s for s in opts["--sessions"].split(",") if s],
-        "caps": [],
+        "caps": [c for c in opts["--caps"].split(",") if c],
     }
     tok = tok if tok is not None else token
     if tok:
@@ -233,6 +236,10 @@ def main():
         forever()
     if mode == "exit_after_hello":
         os._exit(code)
+    if mode == "intruder":
+        threading.Thread(target=hello, args=(Conn(),), kwargs={"start": "fresh"}, daemon=True).start()
+        conn.serve()
+        os._exit(0)
     if mode == "shutdown":
         conn.call("session.open", {"session_id": "ses_a", "cwd": "/tmp"})
         conn.call("session.open", {"session_id": "ses_b", "cwd": "/tmp", "parent_session_id": "ses_a"})

@@ -1523,6 +1523,26 @@ defmodule Polianka.Edge.RuntimeTest do
     send(busy, :stop)
   end
 
+  test "c11 wait_session: the host's watch cfg reads a session's state from its runtime row", c do
+    {_, rt} = start(c)
+    cfg = HostDeps.watches(%{topic: "t1"})
+    assert is_function(cfg.session_status, 2)
+    assert Map.has_key?(cfg, :records_store)
+
+    Runtime.handle(rt, spawn_cmd("ws1"))
+    assert_receive {:fake, {:send_message, "ws1", _}}
+    # the spawned session reports its runtime status as is (starting until its first turn settles)
+    assert {:ok, %{"state" => state}} = cfg.session_status.("ws1", "other")
+    assert state in ["starting", "live"]
+
+    assert %{"status" => "killed"} = Runtime.handle(rt, %{"op" => "kill", "node" => "ws1"})
+    # the wait_session template's done_when matches what the watch prints for it
+    assert {:ok, %{"state" => "ended"}} = cfg.session_status.("ws1", "other")
+    assert {:error, _} = cfg.session_status.("no-such-session", "other")
+    assert HostDeps.status_state(%{"status" => "paused", "status_reason" => "settled"}) == "done"
+    assert HostDeps.status_state(%{"status" => "completed"}) == "done"
+  end
+
   test "reopen_session restarts a completed session and delivers the text (R40)", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))

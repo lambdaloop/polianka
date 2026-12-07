@@ -29,6 +29,10 @@ defmodule Polianka.Edge.TopicEdge do
   def run_in(server, topic, fun, timeout \\ @call_ms) when is_function(fun, 0),
     do: call(server, topic, {:run, fun}, timeout)
 
+  @doc "Run `fun.(st)` in the topic's order; it returns `{result, st}`, the edge keeps the new st. `{:ok, result}` or `{:error, reason}`."
+  def run_st_in(server, topic, fun, timeout \\ @call_ms) when is_function(fun, 1),
+    do: call(server, topic, {:run_st, fun}, timeout)
+
   @doc "Start `fun` as the io job `key`; `:busy` while the same key still runs. Returns at once."
   def io(topic, key, fun, deadline_ms \\ 30_000), do: io_in(@default, topic, key, fun, deadline_ms)
 
@@ -157,6 +161,15 @@ defmodule Polianka.Edge.TopicEdge do
     })
 
     {:reply, r, st}
+  end
+
+  # records lane B: a reconciler reads and writes the topic's state in its order
+  defp do_call({:run_st, fun}, _from, st) do
+    case attempt(fn -> fun.(st) end) do
+      {:ok, {r, %{} = st2}} -> {:reply, {:ok, r}, st2}
+      {:ok, other} -> {:reply, {:error, {:bad_return, other}}, st}
+      e -> {:reply, e, st}
+    end
   end
 
   defp do_call({:io, key, fun, deadline}, _from, st) do

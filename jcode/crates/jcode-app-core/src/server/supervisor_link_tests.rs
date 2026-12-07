@@ -1,7 +1,7 @@
 use super::*;
 use jcode_supervisor_protocol::{
-    Empty, ErrorCode, Frame, HelloReq, HelloRes, HelloRustRes, LineBuffer, ReloadBeginRes, Request,
-    RequestBody, Response, ResponseBody, StartKind, encode_line,
+    encode_line, Empty, ErrorCode, Frame, HelloReq, HelloRes, HelloRustRes, LineBuffer,
+    ReloadBeginRes, Request, RequestBody, Response, ResponseBody, StartKind,
 };
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -204,7 +204,10 @@ async fn supervisor_link_hello_fresh_fields() {
     assert_eq!(body["start"], "fresh");
     assert!(body.get("reload_token").is_none());
     assert_eq!(body["sessions"], serde_json::json!(["s-a", "s-b"]));
-    assert_eq!(body["caps"], serde_json::json!([]));
+    assert_eq!(
+        body["caps"],
+        serde_json::json!(["records:task", "records:schedule"])
+    );
     assert_eq!(link.hello().server_id, "srv-1");
 }
 
@@ -1303,4 +1306,371 @@ async fn supervisor_link_resync_sends_every_direct_item() {
     seen.sort_by(|a, b| a.0.cmp(&b.0));
     expected.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(seen, expected, "every direct item, and no ambient item");
+}
+
+// ---- records modes (lane F): new is records-only, shadow writes next to the socket
+
+const BOTH: &[&str] = &["task", "schedule"];
+
+async fn connected_records(
+    fake: &FakeSupervisor,
+    granted: &[&str],
+    store: Option<Arc<records::Store>>,
+) -> (SupervisorLink, Peer) {
+    let granted: Vec<String> = granted
+        .iter()
+        .map(|k| jcode_supervisor_protocol::records_cap(k))
+        .collect();
+    let config = fake.config(3, None);
+    let (link, peer) = tokio::join!(
+        SupervisorLink::connect_with_manager(&config, info(), no_hook(), WAIT, leaked_manager()),
+        async {
+            let mut peer = fake.accept().await;
+            let request = peer.next_request().await;
+            match request.typed_body().unwrap() {
+                RequestBody::Hello(HelloReq::Rust(hello)) => {
+                    assert_eq!(
+                        hello.caps,
+                        vec![
+                            jcode_supervisor_protocol::RECORDS_TASK_CAP,
+                            jcode_supervisor_protocol::RECORDS_SCHEDULE_CAP
+                        ]
+                    );
+                }
+                other => panic!("expected a rust hello, got {other:?}"),
+            }
+            let body = ResponseBody::Hello(HelloRes::Rust(HelloRustRes {
+                server_id: "srv-1".to_string(),
+                generation: 3,
+                granted,
+                held_events: 0,
+                heartbeat_ms: 10_000,
+            }));
+            peer.send(&Frame::response_ok(request.id.clone(), &body).unwrap())
+                .await;
+            peer
+        }
+    );
+    (link.expect("connect").with_records(store).await, peer)
+}
+
+fn records_store(dir: &tempfile::TempDir, mode: &str) -> Arc<records::Store> {
+    records::Store::for_test(&dir.path().join("records.db"), "h1", mode)
+}
+
+fn records_task(id: &str) -> TaskStartReq {
+    TaskStartReq {
+        session_id: "s-a".to_string(),
+        task_id: id.to_string(),
+        command: TaskCommand {
+            shell: "sleep 5".to_string(),
+            cwd: "/tmp".to_string(),
+            env: None,
+        },
+        timeout_ms: None,
+        notify: true,
+        wake: false,
+        progress: None,
+        files: TaskFiles {
+            status: format!("/tmp/{id}.status.json"),
+            output: format!("/tmp/{id}.output"),
+        },
+    }
+}
+
+fn records_schedule(id: &str) -> ScheduleCreateReq {
+    ScheduleCreateReq {
+        session_id: "s-a".to_string(),
+        schedule_id: id.to_string(),
+        at: Some("2030-01-01T00:00:00Z".to_string()),
+        every: None,
+        task: "check".to_string(),
+        target: jcode_supervisor_protocol::ScheduleTarget::Resume,
+        priority: jcode_supervisor_protocol::Priority::Normal,
+    }
+}
+
+/// The next request must be a `records.hint` for `kind:id`.
+async fn expect_hint(peer: &mut Peer, kind: &str, id: &str) {
+    let request = peer.next_request().await;
+    assert_eq!(request.message_type, "records.hint", "only hints in new");
+    match request.typed_body().unwrap() {
+        RequestBody::RecordsHint(hint) => {
+            assert_eq!((hint.kind.as_str(), hint.id.as_str()), (kind, id))
+        }
+        other => panic!("expected records.hint, got {other:?}"),
+    }
+}
+
+/// Stands in for the supervisor: `f` moves `kind:id`'s row once it exists.
+async fn supervisor_moves(
+    store: &Arc<records::Store>,
+    (kind, id, half): (&str, &str, &str),
+    f: impl FnOnce(&mut records::Row),
+) {
+    let row = store.get(kind, id, half).expect("rust wrote the row first");
+    let mut row = row;
+    f(&mut row);
+    store.put_row(&row);
+}
+
+#[tokio::test]
+async fn records_old_without_store_uses_the_socket() {
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_records(&fake, BOTH, None).await;
+    assert_eq!(link.records_modes(), records::Modes::default());
+    let (result, ()) = tokio::join!(link.start_task(records_task("t-1")), async {
+        let request = peer.next_request().await;
+        assert_eq!(request.message_type, "task.start");
+        let res = ResponseBody::TaskStart(TaskStartRes {
+            task_id: "t-1".to_string(),
+            os_pid: 1,
+            started_at: "x".to_string(),
+        });
+        peer.send(&Frame::response_ok(request.id, &res).unwrap())
+            .await;
+    });
+    assert_eq!(result.expect("start").os_pid, 1);
+}
+
+#[tokio::test]
+async fn records_new_task_start_is_records_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = records_store(&dir, "new");
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_records(&fake, BOTH, Some(Arc::clone(&store))).await;
+    assert_eq!(link.records_modes().task, records::Mode::New);
+    let (result, ()) = tokio::join!(link.start_task(records_task("t-1")), async {
+        expect_hint(&mut peer, "task", "t-1").await;
+        supervisor_moves(&store, ("task", "t-1", "request"), |r| {
+            assert_eq!(r.writer.as_deref(), Some("jcode:s-a"));
+            r.state = Some("running".into());
+            r.version += 1;
+            r.data["os_pid"] = 4242.into();
+            r.data["started_at"] = "2026-12-01T00:00:00Z".into();
+        })
+        .await;
+    });
+    let res = result.expect("start_task");
+    assert_eq!((res.task_id.as_str(), res.os_pid), ("t-1", 4242));
+    assert_eq!(res.started_at, "2026-12-01T00:00:00Z");
+
+    // the sender cancels its row: no socket task.cancel
+    let (status, ()) = tokio::join!(
+        link.cancel_task("t-1", None),
+        expect_hint(&mut peer, "task", "t-1")
+    );
+    let status = status.expect("cancel");
+    assert_eq!(
+        (status.state, status.os_pid),
+        (TaskState::Cancelled, Some(4242))
+    );
+    let row = store.get("task", "t-1", "request").unwrap();
+    assert_eq!(
+        (row.state.as_deref(), row.writer.as_deref()),
+        (Some("cancelled"), Some("jcode:s-a"))
+    );
+}
+
+#[tokio::test]
+async fn records_new_task_refused_by_the_supervisor_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = records_store(&dir, "new");
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_records(&fake, BOTH, Some(Arc::clone(&store))).await;
+    let (result, ()) = tokio::join!(link.start_task(records_task("t-1")), async {
+        expect_hint(&mut peer, "task", "t-1").await;
+        supervisor_moves(&store, ("task", "t-1", "request"), |r| {
+            r.state = Some("failed".into());
+            r.reason = Some("invalid: no_command".into());
+        })
+        .await;
+    });
+    match result {
+        Err(LinkError::Rejected { code, message }) => {
+            assert_eq!(
+                (code.as_str(), message.as_str()),
+                ("failed", "invalid: no_command")
+            );
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn records_new_cancel_of_a_task_without_request_uses_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = records_store(&dir, "new");
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_records(&fake, BOTH, Some(store)).await;
+    let (result, ()) = tokio::join!(link.cancel_task("t-old", None), async {
+        let request = peer.next_request().await;
+        assert_eq!(request.message_type, "task.cancel");
+        let res = ResponseBody::TaskCancel(TaskStatus {
+            task_id: "t-old".to_string(),
+            session_id: None,
+            state: TaskState::Cancelled,
+            exit_code: None,
+            os_pid: None,
+            started_at: String::new(),
+            finished_at: None,
+            progress: None,
+        });
+        peer.send(&Frame::response_ok(request.id, &res).unwrap())
+            .await;
+    });
+    assert_eq!(result.expect("cancel").state, TaskState::Cancelled);
+}
+
+#[tokio::test]
+async fn records_new_follows_the_grant_per_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = records_store(&dir, "new");
+    let fake = FakeSupervisor::new();
+    let (link, _peer) = connected_records(&fake, &["task"], Some(store)).await;
+    let modes = link.records_modes();
+    assert_eq!(
+        (modes.task, modes.schedule),
+        (records::Mode::New, records::Mode::Shadow),
+        "schedule is new on this host but the supervisor did not grant it"
+    );
+}
+
+#[tokio::test]
+async fn records_new_adopts_queued_schedules_without_a_wanted_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = records_store(&dir, "new");
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_records(&fake, BOTH, Some(Arc::clone(&store))).await;
+    // q-1 is already recorded; q-2 was queued in old mode and has no row
+    store.schedule_wanted(&records_schedule("q-1")).unwrap();
+    let before = store.get("schedule", "q-1", "wanted").unwrap().version;
+    let n = link
+        .adopt_queued_schedules(vec![records_schedule("q-1"), records_schedule("q-2")])
+        .await;
+    assert_eq!(n, 1, "only the item lacking a wanted row");
+    expect_hint(&mut peer, "schedule", "q-2").await;
+    let w = store.get("schedule", "q-2", "wanted").expect("wanted row");
+    assert_eq!(w.state.as_deref(), Some("active"));
+    assert_eq!(
+        w.writer.as_deref(),
+        Some("jcode:s-a"),
+        "written by its decider"
+    );
+    assert_eq!(
+        store.get("schedule", "q-1", "wanted").unwrap().version,
+        before
+    );
+    // shadow does not adopt: the resync registers them over the socket
+    let dir2 = tempfile::tempdir().unwrap();
+    let fake2 = FakeSupervisor::new();
+    let (link2, _peer2) = connected_records(&fake2, &[], Some(records_store(&dir2, "new"))).await;
+    assert_eq!(
+        link2
+            .adopt_queued_schedules(vec![records_schedule("q-3")])
+            .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn records_new_without_the_cap_runs_shadow() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = records_store(&dir, "new");
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_records(&fake, &[], Some(Arc::clone(&store))).await;
+    assert_eq!(link.records_modes().task, records::Mode::Shadow);
+    let (result, ()) = tokio::join!(link.start_task(records_task("t-1")), async {
+        let request = peer.next_request().await;
+        assert_eq!(
+            request.message_type, "task.start",
+            "shadow keeps the socket"
+        );
+        let res = ResponseBody::TaskStart(TaskStartRes {
+            task_id: "t-1".to_string(),
+            os_pid: 9,
+            started_at: "x".to_string(),
+        });
+        peer.send(&Frame::response_ok(request.id, &res).unwrap())
+            .await;
+    });
+    assert_eq!(result.expect("start").os_pid, 9);
+    let row = store.get("task", "t-1", "request").expect("shadow row");
+    assert_eq!(
+        row.state.as_deref(),
+        Some("new"),
+        "the supervisor moves it, not rust"
+    );
+}
+
+#[tokio::test]
+async fn records_new_schedule_waits_for_the_seen_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = records_store(&dir, "new");
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_records(&fake, BOTH, Some(Arc::clone(&store))).await;
+    let (result, ()) = tokio::join!(link.create_schedule(records_schedule("c-1")), async {
+        expect_hint(&mut peer, "schedule", "c-1").await;
+        let mut seen = store.get("schedule", "c-1", "wanted").unwrap();
+        seen.half = "seen".into();
+        seen.writer = Some(records::SUPERVISOR.into());
+        seen.seen_version = Some(seen.version);
+        seen.state = Some("armed".into());
+        seen.data = serde_json::json!({"next_fire_at": "2030-01-01T00:00:00.000Z"});
+        store.put_row(&seen);
+    });
+    assert_eq!(
+        result.expect("create").next_fire_at,
+        "2030-01-01T00:00:00.000Z"
+    );
+
+    // a changed schedule is the next version: its error answers the call
+    let mut changed = records_schedule("c-1");
+    changed.task = "other".into();
+    let (result, ()) = tokio::join!(link.create_schedule(changed), async {
+        expect_hint(&mut peer, "schedule", "c-1").await;
+        supervisor_moves(&store, ("schedule", "c-1", "seen"), |s| {
+            s.seen_version = Some(2);
+            s.state = Some("error".into());
+            s.reason = Some("bad at".into());
+        })
+        .await;
+    });
+    assert!(matches!(result, Err(LinkError::Rejected { code, .. }) if code == "bad_request"));
+
+    let (result, ()) = tokio::join!(
+        link.cancel_schedule("c-1"),
+        expect_hint(&mut peer, "schedule", "c-1")
+    );
+    result.expect("cancel");
+    let w = store.get("schedule", "c-1", "wanted").unwrap();
+    assert_eq!((w.state.as_deref(), w.version), (Some("ending"), 3));
+}
+
+#[tokio::test]
+async fn records_new_session_close_cancels_its_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = records_store(&dir, "new");
+    store.task_requested(&records_task("t-1")).unwrap();
+    let fake = FakeSupervisor::new();
+    let (link, mut peer) = connected_records(&fake, BOTH, Some(Arc::clone(&store))).await;
+    link.session_closed("s-a", SessionCloseReason::Closed);
+    let mut types = Vec::new();
+    for _ in 0..2 {
+        types.push(peer.next_request().await.message_type);
+    }
+    types.sort();
+    assert_eq!(types, vec!["records.hint", "session.close"]);
+    let row = store.get("task", "t-1", "request").unwrap();
+    assert_eq!(row.state.as_deref(), Some("cancelled"));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_supervisor_child_connects() {
+    assert!(parent_is_supervisor(None, 42));
+    assert!(parent_is_supervisor(Some("42"), 42));
+    assert!(parent_is_supervisor(Some(" 42\n"), 42));
+    assert!(!parent_is_supervisor(Some("136"), 42));
+    assert!(!parent_is_supervisor(Some("junk"), 42));
 }

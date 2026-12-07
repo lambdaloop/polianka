@@ -42,6 +42,7 @@ similar = "2"            # diffing for edits
 dirs = "5"               # home directory
 anyhow = "1"
 libc = "0.2"             # Unix system calls (flock)
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] } # local records store (lane F)
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
 urlencoding = "2"        # URL encoding for web search

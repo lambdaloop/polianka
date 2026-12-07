@@ -1,7 +1,7 @@
 defmodule Polianka.Records.MessageFlowTest do
   @moduledoc """
   Lane D1 end-to-end flows across stores and modes: a hub-stored message reaches the node's store and is delivered
-  once (MessagePull), c13 rule 5 (mode new needs the node's caps), and the switch moving open messages between the
+  once (lane G's `Records.Link`, the one hub-to-node transport), c13 rule 5 (mode new needs the node's caps), and the switch moving open messages between the
   inbox and records (flip: backfill with the same ids, the old push leaves them out; rollback through the real
   Switch or the rollback flag: the open records go back to the inbox, carrying their id as `cmd_id`).
   """
@@ -13,11 +13,30 @@ defmodule Polianka.Records.MessageFlowTest do
   import Polianka.Records.ReconcilerKit
 
   alias Polianka.EventStore
-  alias Polianka.Records.{Message, MessagePull, Store, Switch}
+  alias Polianka.Records.{Link, Message, Store, Switch}
   alias Polianka.Test.D1Monitors
   alias Polianka.TopicLink.Inbox
 
   @k "message"
+
+  defmodule HubLink do
+    # stands in for Polianka.TopicNode.Link: answers the node's asks from the hub store, through JSON like the wire
+    use GenServer
+    def start_link(opts), do: GenServer.start_link(__MODULE__, Map.new(opts))
+    def init(st), do: {:ok, st}
+
+    def handle_call({:ask, q, args, _t}, _from, st) do
+      args = args |> JSON.encode!() |> JSON.decode!()
+
+      reply =
+        case Polianka.TopicLink.RecordsLink.serve(st.hub, st.topic, q, args) do
+          {:ok, m} -> {:ok, m |> JSON.encode!() |> JSON.decode!()}
+          e -> e
+        end
+
+      {:reply, reply, st}
+    end
+  end
 
   defp frame(text), do: %{"op" => "send", "topic" => "t1", "args" => %{"message" => text, "session" => "a"}}
 
@@ -39,13 +58,15 @@ defmodule Polianka.Records.MessageFlowTest do
     {:ok, _} = Switch.set(hub, "lili", @k, "t1", "new")
     {:ok, _} = Message.store_command(hub, "t1", "topic:c1", frame("hi"), 30_000)
 
-    # lane G's transport, as a function: the hub's records owned by this node, after the cursor
-    since = fn _topic, cursor, opts -> {:ok, Store.since(hub, cursor, kinds: opts[:kinds], owner: "node:t1")} end
-    pull = start_supervised!({MessagePull, topic: "t1", store: node, since: since, pull_ms: :infinity})
-    assert {:ok, 2} = MessagePull.pull(pull)
-    assert {:ok, 0} = MessagePull.pull(pull)
+    # the node starts all old: the link follows the hub's switch record, then carries the message
+    assert Switch.old?(node, @k, "t1")
+    link = start_supervised!({HubLink, hub: hub, topic: "t1"})
+    rl = start_supervised!({Link, store: node, topic: "t1", link: link, every_ms: 3_600_000, name: nil})
+    assert %{pulled: pulled} = Link.sync(rl)
+    assert pulled >= 1
+    assert %{pulled: 0} = Link.sync(rl)
     assert Switch.new?(node, @k, "t1")
-
+    assert %{state: "new"} = Store.get(node, @k, "topic:c1", "request")
     {:ok, got} = Agent.start_link(fn -> [] end)
     hand = fn r -> Agent.update(got, &[r.id | &1]) && {:ok, %{"accepted" => true}} end
     delivered? = fn r -> Agent.get(got, &Enum.count(&1, fn id -> id == r.id end)) end
@@ -54,6 +75,11 @@ defmodule Polianka.Records.MessageFlowTest do
     assert %{data: %{"model_got" => 1}} = await_request_state(node, @k, "topic:c1", "done")
     assert Agent.get(got, & &1) == ["topic:c1"]
     assert D1Monitors.violations(node) == []
+
+    # the node's advance goes back to the hub, so the sender sees it delivered
+    assert %{pushed: pushed} = Link.sync(rl)
+    assert pushed >= 1
+    assert %{state: "done"} = Store.get(hub, @k, "topic:c1", "request")
   end
 
   test "c13 rule 5: mode new routes to records only when the node's hello lists the message cap" do

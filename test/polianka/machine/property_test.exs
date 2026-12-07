@@ -92,18 +92,20 @@ defmodule Polianka.Machine.PropertyTest do
     end
   end
 
-  # Needs the contract runner to keep seen data on a crash write (runner.ex crash_seen: data: seen.data); requested.
-  @tag :known_gap
+  # The runner's crash write keeps seen data (runner.ex crash_seen): one counted failure, then a start that fails and
+  # crashes the pass before its result is written. The count survives the crash, so the next failure quarantines.
+  # A crash write that dropped seen data would reset the count, and the fourth start (`:ok`) would bring a node up.
   test "sandbox: a crash right after a failed start does not lose the failure count", c do
     {:ok, _} = Switch.set(c.store, "lili", "sandbox", @t, "new")
     FakeSteps.node(c.fake, @t, lease: true)
-    FakeSteps.put(c.fake, :start, %{@t => [{:error, 7, "node did not come up"}, {:error, 7, "node did not come up"}]})
-    FakeSteps.put(c.fake, :faults, [{:start, :after}])
+    err = {:error, 7, "node did not come up"}
+    FakeSteps.put(c.fake, :start, %{@t => [err, {:crash, err}, err]})
     runner(c, Sandbox, "sandbox")
     {:ok, _} = Store.want(c.store, "hub", "sandbox", @t, owner: @owner, topic: @t, data: %{"state" => "running"})
 
-    wait_until(fn -> match?(%{reason: "quarantined after" <> _}, seen(c, "sandbox", @t)) end)
-    assert FakeSteps.calls(c.fake, :start) == [@t, @t]
+    wait_until(fn -> match?(%{reason: "quarantined after 2" <> _}, seen(c, "sandbox", @t)) end)
+    assert FakeSteps.calls(c.fake, :start) == [@t, @t, @t]
+    refute FakeSteps.get(c.fake, :nodes)[@t].up
   end
 
   test "sandbox: wanted ends mid-start, the node is stopped and seen gone", c do

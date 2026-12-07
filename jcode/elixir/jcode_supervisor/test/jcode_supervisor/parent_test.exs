@@ -249,6 +249,19 @@ defmodule JcodeSupervisor.ParentTest do
     _ = server
   end
 
+  test "a second fresh hello while Rust is connected is refused, the live connection stays", ctx do
+    {pid, _} = start(ctx, ["--mode", "intruder"])
+    assert_receive {:jcode_supervisor, {:hello, 1, "fresh"}}, 2_000
+    assert_receive {:jcode_supervisor, {:hello_refused, _}}, 2_000
+    Process.sleep(300)
+    refute Enum.any?(read_log(ctx.log), &(&1["event"] == "eof"))
+    info = Parent.info(pid)
+    assert info.connected and info.phase == :up and info.generation == 1
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, _, :process, ^pid, :killed}
+    System.cmd("kill", ["-KILL", Integer.to_string(info.os_pid)])
+  end
+
   test "bad requests get protocol errors", ctx do
     {pid, _} = start(ctx, ["--mode", "normal"])
     assert_receive {:jcode_supervisor, {:hello, 1, "fresh"}}, 2_000

@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-7",
+  "type": "records.hint",
+  "body": {
+    "kind": "task",
+    "id": "tsk_a"
+  }
+}

@@ -40,11 +40,17 @@ const SUPERVISOR_FALLBACK_GRACE_SECS: i64 = 90;
 /// Due direct items to deliver locally and the next local due time. When the
 /// supervisor fires schedules, only items more than
 /// [`SUPERVISOR_FALLBACK_GRACE_SECS`] overdue are taken (claimed by id), and the
-/// next due time is shifted by the same grace.
+/// next due time is shifted by the same grace. With schedules records-only
+/// (`new`) the supervisor's wanted rows are the only firing path: nothing is
+/// taken locally.
 fn take_local_direct_items(
     mgr: &mut AmbientManager,
     fired_by_supervisor: bool,
+    records_only: bool,
 ) -> (Vec<ScheduledItem>, Option<chrono::DateTime<Utc>>) {
+    if fired_by_supervisor && records_only {
+        return (Vec::new(), None);
+    }
     if fired_by_supervisor {
         let grace = chrono::Duration::seconds(SUPERVISOR_FALLBACK_GRACE_SECS);
         let cutoff = Utc::now() - grace;
@@ -765,6 +771,7 @@ impl AmbientRunnerHandle {
                     let (ready_direct_items, next_direct_due) = take_local_direct_items(
                         &mut mgr,
                         crate::server::supervisor_link::schedules_fired_by_supervisor(),
+                        crate::server::supervisor_link::schedules_records_only(),
                     );
                     // Update queue info for widget
                     {

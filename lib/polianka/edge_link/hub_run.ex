@@ -22,6 +22,7 @@ defmodule Polianka.EdgeLink.HubRun do
   """
 
   alias Polianka.Tools
+  require Logger
 
   # name => {script in the checkout, timeout ms}; deploy also takes the jcode checkout and the commit
   @runs %{
@@ -38,6 +39,8 @@ defmodule Polianka.EdgeLink.HubRun do
 
   @doc "The ToolResFrame for a `_hub_run` or `_hub_run_status` ToolReqFrame from `edge`."
   def res(edge, %{"req_id" => id} = frame, opts \\ []) do
+    Logger.info("hub run #{id}: #{frame["tool"]} received from #{inspect(edge)}")
+
     case allowed(edge, opts) do
       :ok ->
         if frame["tool"] == "_hub_run_status", do: status(id, frame, opts), else: start(id, frame, opts)

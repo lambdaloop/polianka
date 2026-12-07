@@ -3,4 +3,5 @@
 System.put_env("JCODE_HOME", Path.join(System.tmp_dir!(), "jsv-test-home-#{System.os_time()}"))
 System.put_env("JCODE_RUNTIME_DIR", Path.join(System.tmp_dir!(), "jsv-test-run-#{System.os_time()}"))
 
-ExUnit.start(capture_log: true)
+# `:interop` needs the db jcode Rust's interop_fixture test writes (see records_test.exs): run with --only interop.
+ExUnit.start(capture_log: true, exclude: [:interop])

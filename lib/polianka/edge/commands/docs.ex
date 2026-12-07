@@ -242,6 +242,33 @@ defmodule Polianka.Edge.Commands.Docs do
   defp do_presence("presence", c, st) do
     a = c["args"] || %{}
     tid = c["topic"] || a["topic"]
+
+    case presence_record(c, a, tid, st) do
+      {:ok, reply} -> {ok(reply), st}
+      :old -> old_presence(c, a, tid, st)
+    end
+  end
+
+  # records (lane D1 `presence`): in mode new the command only stores the wanted record; the hub's reconciler
+  # (`Polianka.Records.Presence`) applies it through this op again, marked "from_record". Other modes: unchanged.
+  defp presence_record(c, a, tid, st) do
+    store = st.o[:records_store] || (Process.whereis(Polianka.EventStore) && Polianka.EventStore)
+    state = a["state"] || "auto"
+
+    with false <- c["from_record"] == true,
+         true <- is_binary(tid) and store != nil and state in ~w(present away auto),
+         true <- Polianka.Records.Switch.new?(store, "presence", tid),
+         writer = if(c["actor"] in [nil, "human", "lili"], do: "lili", else: "hub"),
+         {:ok, _} <- Polianka.Records.Presence.want(store, writer, tid, state, a["until"], c["via"] || "web") do
+      {:ok, %{"state" => state, "until" => a["until"], "stored" => true}}
+    else
+      _ -> :old
+    end
+  rescue
+    _ -> :old
+  end
+
+  defp old_presence(c, a, tid, st) do
     forced = if a["state"] in ~w(present away), do: %{"state" => a["state"], "until" => a["until"]}, else: nil
 
     with root when is_pid(root) <- st.roots[tid] do

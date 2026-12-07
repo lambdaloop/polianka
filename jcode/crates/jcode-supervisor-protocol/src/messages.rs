@@ -132,6 +132,27 @@ pub struct SessionCloseReq {
     pub reason: SessionCloseReason,
 }
 
+/// The hello caps, one per kind, for running that kind on the local records
+/// store (`$JCODE_HOME/supervisor/records.db`). Rust sends every kind it can
+/// write; the supervisor grants exactly the kinds it runs `new` after the
+/// hello's reload. A kind is `new` on both sides iff its cap is granted.
+pub const RECORDS_TASK_CAP: &str = "records:task";
+pub const RECORDS_SCHEDULE_CAP: &str = "records:schedule";
+
+/// The records cap of `kind` (`"task"` or `"schedule"`).
+pub fn records_cap(kind: &str) -> String {
+    format!("records:{kind}")
+}
+
+/// `$defs/RecordsHintReq`: Rust wrote record `kind`/`id` in the local store.
+/// Only a nudge: the supervisor also pulls by cursor on a timer, so a lost
+/// hint costs one tick, never a record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordsHintReq {
+    pub kind: String,
+    pub id: String,
+}
+
 /// `$defs/SessionUpdateReq`: swarm facts about a session, sent after a swarm
 /// spawn registers the worker. `spawned_by` is the coordinator session.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -644,6 +665,7 @@ body_union! {
         ReloadBegin(ReloadBeginReq) = "reload.begin",
         ReloadCancel(ReloadCancelReq) = "reload.cancel",
         Ping(Empty) = "ping",
+        RecordsHint(RecordsHintReq) = "records.hint",
         JcodeStop(JcodeStopReq) = "jcode.stop",
         WorkList(WorkListReq) = "work.list",
     }
@@ -671,6 +693,7 @@ body_union! {
         ReloadBegin(ReloadBeginRes) = "reload.begin",
         ReloadCancel(Empty) = "reload.cancel",
         Ping(Empty) = "ping",
+        RecordsHint(Empty) = "records.hint",
         JcodeStop(Empty) = "jcode.stop",
         WorkList(WorkListRes) = "work.list",
     }

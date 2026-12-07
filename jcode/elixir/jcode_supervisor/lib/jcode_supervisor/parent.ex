@@ -37,8 +37,10 @@ defmodule JcodeSupervisor.Parent do
   `label` in the session table (creating the entry when the session is unknown); a later `session.open` and a
   reload `hello` keep them. When Rust closes X, every live session spawned by X (transitively) gets a
   `session.stop {reason: parent_closed}` request, deepest first, and leaves the table; the running tasks of X and of
-  those sessions are cancelled (`Tasks.cancel_sessions/2`). The stop requests are not awaited: an error or no
-  answer within 5 s is logged. The host gets `session.closed` (reason `parent_closed`) for each of them at once;
+  those sessions are cancelled (`Tasks.cancel_sessions/2`). Neither is awaited: the close is answered at once,
+  so a cancelled task may outlive its session by up to the kill grace (TERM, KILL after 2 s); its `task_done`
+  still follows. An error or no answer to a stop request within 5 s is logged. The host
+  gets `session.closed` (reason `parent_closed`) for each of them at once;
   the later Rust `session.close` of a stopped worker sends no second event.
 
   Host link (channel B, `JcodeSupervisor.HostLink`): only when `POLIANKA_HOST_SOCK` is set (or the `:host_sock`
@@ -51,13 +53,19 @@ defmodule JcodeSupervisor.Parent do
   only, not on disk: Rust sends `schedule.create` for its whole queue after every `hello`) and survive reloads. A
   due schedule becomes a `deliver` (kind `schedule_fired`) on the same outbox path as `task_done`. Closing a session
   keeps its schedules.
+
+  Records (lane F, `JcodeSupervisor.Records`, option `:records` = `Records.open/1` options, default `records.db`
+  next to the outbox): in `shadow` or `new` mode a started task, a created/cancelled/fired schedule, a task end and
+  an acked deliver are also written as `task`/`schedule`/`wake` records (a fire or task end together with its wake,
+  in one transaction, before the outbox). `shadow` compares the live tables with the records on every heartbeat and
+  logs differences that persist; `new` also recovers at start (lost tasks, unfired schedules, unacked wakes).
   """
 
   use GenServer
   require Logger
 
   alias JcodeProtocol.{Frame, Lines, Schema}
-  alias JcodeSupervisor.{Config, HostLink, Listener, Outbox, Paths, ReloadMarker, RustPort, Schedules, Tasks}
+  alias JcodeSupervisor.{Config, HostLink, Listener, Outbox, Paths, Records, ReloadMarker, RustPort, Schedules, Tasks}
 
   @swarm_fields ~w(spawned_by model effort spawn_mode label)
   @session_stop_timeout_ms 5_000
@@ -85,6 +93,7 @@ defmodule JcodeSupervisor.Parent do
     :tasks,
     :schedules,
     :outbox,
+    :records,
     :host,
     :host_link,
     :build_id,
@@ -101,6 +110,11 @@ defmodule JcodeSupervisor.Parent do
     missed: 0,
     next_id: 1,
     shutdown: false,
+    shadow_diffs: [],
+    records_cursor: nil,
+    records_pull_ref: nil,
+    records_monitor: %{},
+    records_pruned_at: nil,
     killed: nil,
     sessions: %{},
     buffers: %{},
@@ -126,6 +140,9 @@ defmodule JcodeSupervisor.Parent do
 
     with {:ok, {dir, socket_path}} <- Paths.create_server_dir_in(roots, server_id),
          {:ok, listen} <- listen_or_cleanup(socket_path, dir) do
+      outbox_path = Keyword.get_lazy(opts, :outbox, &Outbox.default_path/0)
+      records = Records.open(Keyword.put_new(opts[:records] || [], :path, Records.default_path(outbox_path)))
+
       state = %__MODULE__{
         binary: Keyword.fetch!(opts, :binary),
         args: Keyword.get(opts, :args, []),
@@ -137,7 +154,8 @@ defmodule JcodeSupervisor.Parent do
         halt: Keyword.get(opts, :halt, &System.halt/1),
         tasks: start_tasks(),
         schedules: start_schedules(),
-        outbox: Outbox.load(Keyword.get_lazy(opts, :outbox, &Outbox.default_path/0)),
+        outbox: Outbox.load(outbox_path),
+        records: records,
         notify: Keyword.get(opts, :notify),
         env: Keyword.get(opts, :env, []),
         host: Config.host(opts, Keyword.get(opts, :args, [])),
@@ -145,7 +163,8 @@ defmodule JcodeSupervisor.Parent do
       }
 
       Logger.info("jcode-supervisor #{server_id}: listening on #{socket_path}")
-      {:ok, state, {:continue, {:launch, 1, nil}}}
+      # No pull yet: `new` needs jcode Rust's records cap, so the first pull runs on its hello.
+      {:ok, recover(state), {:continue, {:launch, 1, nil}}}
     else
       {:error, reason} -> {:stop, {:setup_failed, reason}}
     end
@@ -159,6 +178,30 @@ defmodule JcodeSupervisor.Parent do
   defp start_schedules do
     {:ok, pid} = Schedules.start_link(owner: self())
     pid
+  end
+
+  # Redo from records what a dead VM left half done (every mode with a store, so a rollback rebuilds the old
+  # path's timers too). Queued events go out after the first `hello`.
+  defp recover(state) do
+    %{lost: lost, schedules: schedules, wakes: wakes} = Records.recover(state.records)
+
+    for body <- schedules do
+      case Schedules.create(state.schedules, body) do
+        {:ok, _} ->
+          :ok
+
+        {:error, _, message} ->
+          Logger.warning("jcode-supervisor: schedule #{body["schedule_id"]} not re-armed: #{message}")
+      end
+    end
+
+    if lost != [] or schedules != [] or wakes != [],
+      do:
+        Logger.info(
+          "jcode-supervisor: records recovery: #{length(lost)} lost task(s), #{length(schedules)} schedule(s), #{length(wakes)} wake(s)"
+        )
+
+    %{state | outbox: Enum.reduce(lost ++ wakes, state.outbox, &Outbox.push(&2, &1))}
   end
 
   defp listen_or_cleanup(socket_path, dir) do
@@ -236,9 +279,23 @@ defmodule JcodeSupervisor.Parent do
 
   def handle_info({source, {kind, event}}, state)
       when {source, kind} in [{:tasks, :done}, {:schedules, :fired}] do
-    state = %{state | outbox: Outbox.push(state.outbox, event)}
-    {:noreply, if(state.conn, do: send_deliver(state, event), else: state)}
+    if source == :schedules and not Records.fire_wanted?(state.records, event) do
+      Logger.info("jcode-supervisor: dropping fire #{event["event_id"]}, its schedule is no longer active")
+      {:noreply, state}
+    else
+      state = record_event(state, source, event)
+      state = %{state | outbox: Outbox.push(state.outbox, event)}
+      {:noreply, if(state.conn, do: send_deliver(state, event), else: state)}
+    end
   end
+
+  # A kill the task reconciler asked for (a cancelled request): the task ends through `task_done`.
+  def handle_info({:tasks, {:reply, :records, _result}}, state), do: {:noreply, state}
+
+  def handle_info({:records_pull, ref}, %{records_pull_ref: ref} = state),
+    do: {:noreply, records_pull(%{state | records_pull_ref: nil})}
+
+  def handle_info({:records_pull, _ref}, state), do: {:noreply, state}
 
   def handle_info({:tasks, {:reply, {socket, id}, result}}, state) do
     case result do
@@ -290,6 +347,7 @@ defmodule JcodeSupervisor.Parent do
     stop_host_link(state)
     RustPort.close(state.port)
     if state.dir, do: Paths.remove_server_dir(state.dir)
+    Records.close(state.records)
     :ok
   end
 
@@ -367,7 +425,9 @@ defmodule JcodeSupervisor.Parent do
   defp stop_tasks(%{tasks: pid} = state) do
     {:ok, events} = Tasks.kill_all(pid)
     GenServer.stop(pid)
-    outbox = Enum.reduce(drain_done() ++ events, state.outbox, &Outbox.push(&2, &1))
+    events = drain_done() ++ events
+    state = Enum.reduce(events, state, &record_event(&2, :tasks, &1))
+    outbox = Enum.reduce(events, state.outbox, &Outbox.push(&2, &1))
     %{state | tasks: nil, outbox: outbox}
   catch
     :exit, _ -> %{state | tasks: nil}
@@ -378,10 +438,16 @@ defmodule JcodeSupervisor.Parent do
 
   defp stop_schedules(%{schedules: pid} = state) do
     GenServer.stop(pid)
-    %{state | schedules: nil, outbox: Enum.reduce(drain_fired(), state.outbox, &Outbox.push(&2, &1))}
+    events = Enum.filter(drain_fired(), &Records.fire_wanted?(state.records, &1))
+    state = Enum.reduce(events, state, &record_event(&2, :schedules, &1))
+    %{state | schedules: nil, outbox: Enum.reduce(events, state.outbox, &Outbox.push(&2, &1))}
   catch
     :exit, _ -> %{state | schedules: nil}
   end
+
+  # The task end or fire and its wake, in one records transaction, before the outbox (REQ_FIRST).
+  defp record_event(state, :tasks, event), do: %{state | records: Records.task_done(state.records, event)}
+  defp record_event(state, :schedules, event), do: %{state | records: Records.schedule_fired(state.records, event)}
 
   defp drain_fired do
     receive do
@@ -557,22 +623,26 @@ defmodule JcodeSupervisor.Parent do
 
   defp handle_frame(state, _socket, _frame), do: {:noreply, state}
 
+  defp hello_reply(state) do
+    %{
+      "role" => "rust",
+      "server_id" => state.server_id,
+      "generation" => state.generation,
+      "granted" => Records.granted(state.records),
+      "held_events" => length(Outbox.events(state.outbox)),
+      "heartbeat_ms" => state.config.heartbeat_ms
+    }
+  end
+
   defp hello(state, socket, %Frame{id: id, body: body}) do
-    case check_hello(state, body) do
+    case check_hello(state, socket, body) do
       :ok ->
         state = if state.conn != socket, do: drop_conn(state), else: state
         if state.hello_timer, do: Process.cancel_timer(state.hello_timer)
 
-        reply = %{
-          "role" => "rust",
-          "server_id" => state.server_id,
-          "generation" => state.generation,
-          "granted" => [],
-          "held_events" => length(Outbox.events(state.outbox)),
-          "heartbeat_ms" => state.config.heartbeat_ms
-        }
-
-        send_frame(socket, Frame.ok(id, reply))
+        # The modes are reloaded with the hello's caps before the reply: `granted` is what this supervisor runs.
+        state = records_reload(state, body["caps"])
+        send_frame(socket, Frame.ok(id, hello_reply(state)))
         reconnect? = state.phase == :up
         sessions = hello_sessions(state.sessions, body["sessions"])
         ref = make_ref()
@@ -598,7 +668,10 @@ defmodule JcodeSupervisor.Parent do
         }
 
         notify(state, {:hello, state.generation, body["start"]})
-        state = state |> host_update(host_info(state)) |> start_host_link() |> expire_held()
+
+        state =
+          state |> host_update(host_info(state)) |> start_host_link() |> expire_held() |> records_pull()
+
         {:noreply, replay(%{state | inflight: %{}, reopened: MapSet.new()}, body["sessions"])}
 
       {:error, message} ->
@@ -609,17 +682,23 @@ defmodule JcodeSupervisor.Parent do
     end
   end
 
-  defp check_hello(state, body) do
+  defp check_hello(state, socket, body) do
     with :ok <- valid(Schema.validate(%{"$ref" => "#/$defs/HelloRustReq"}, body)),
          :ok <- same_generation(state, body["generation"]) do
       case {body["start"], state.phase} do
-        {"fresh", phase} when phase in [:starting, :up] -> :ok
+        {"fresh", phase} when phase in [:starting, :up] -> fresh_slot(state, socket)
         {"fresh", _} -> {:error, "a reload start needs start: reload and the reload token"}
         {"reload", :reloading} -> check_token(state.expect_token, body["reload_token"])
         {"reload", _} -> {:error, "no reload is in progress"}
       end
     end
   end
+
+  # A fresh hello must not take over a live connection: a second process that inherited the socket
+  # path would otherwise evict the Rust server, which then shuts itself down.
+  defp fresh_slot(%{conn: nil}, _socket), do: :ok
+  defp fresh_slot(%{conn: socket}, socket), do: :ok
+  defp fresh_slot(_state, _socket), do: {:error, "another jcode server is already connected to this supervisor"}
 
   defp same_generation(%{generation: n}, n), do: :ok
   defp same_generation(%{generation: n}, got), do: {:error, "generation #{inspect(got)} does not match #{n}"}
@@ -655,7 +734,7 @@ defmodule JcodeSupervisor.Parent do
   end
 
   @requests ~w(session.open session.close session.update server.shutdown reload.begin reload.cancel ping task.start
-               task.cancel task.list schedule.create schedule.cancel schedule.list)
+               task.cancel task.list schedule.create schedule.cancel schedule.list records.hint)
 
   # Held events go again only once Rust has the session.open answer, so its session is open by then.
   defp after_reply(state, "session.open", body), do: redeliver(state, [body["session_id"]])
@@ -684,6 +763,8 @@ defmodule JcodeSupervisor.Parent do
     id = body["session_id"]
     descendants = descendants(state.sessions, id)
     state = %{state | sessions: Map.drop(state.sessions, [id | descendants])}
+    # Their task requests not yet started are cancelled in the records, running ones killed (ChildStopsFirst).
+    Records.sessions_closed(state.records, [id | descendants])
     if state.tasks, do: Tasks.cancel_sessions(state.tasks, [id | descendants])
     state = drop_held(state, [id | descendants])
     state = Enum.reduce(descendants, state, &stop_session(&2, &1)) |> host_sessions()
@@ -726,9 +807,17 @@ defmodule JcodeSupervisor.Parent do
 
   defp request_ok(state, "ping", _body), do: {&Frame.ok(&1, %{}), state}
 
+  # jcode Rust wrote a row (`new` mode): pull now rather than at the next timer.
+  defp request_ok(state, "records.hint", _body), do: {&Frame.ok(&1, %{}), records_pull(state)}
+
   defp request_ok(state, "task.start", body) do
-    case Tasks.start(state.tasks, body) do
-      {:ok, reply} -> {&Frame.ok(&1, reply), state}
+    # jcode Rust writes its request row before it sends `task.start`; one it cancelled meanwhile does not start.
+    with :ok <- Records.task_admit(state.records, body["task_id"]),
+         {:ok, reply} <- Tasks.start(state.tasks, body) do
+      # The socket path is authoritative here (old or shadow): a failed shadow write is only logged.
+      _ = Records.task_started(state.records, body["task_id"], reply)
+      {&Frame.ok(&1, reply), state}
+    else
       {:error, code, message} -> {&Frame.error(&1, code, message), state}
     end
   end
@@ -739,14 +828,17 @@ defmodule JcodeSupervisor.Parent do
 
   defp request_ok(state, "schedule.create", body) do
     case Schedules.create(state.schedules, body) do
-      {:ok, reply} -> {&Frame.ok(&1, reply), state}
-      {:error, code, message} -> {&Frame.error(&1, code, message), state}
+      {:ok, reply} ->
+        {&Frame.ok(&1, reply), %{state | records: Records.schedule_created(state.records, body["schedule_id"])}}
+
+      {:error, code, message} ->
+        {&Frame.error(&1, code, message), state}
     end
   end
 
   defp request_ok(state, "schedule.cancel", body) do
     :ok = Schedules.cancel(state.schedules, body["schedule_id"])
-    {&Frame.ok(&1, %{}), state}
+    {&Frame.ok(&1, %{}), %{state | records: Records.schedule_cancelled(state.records, body["schedule_id"])}}
   end
 
   defp request_ok(state, "schedule.list", body) do
@@ -888,7 +980,16 @@ defmodule JcodeSupervisor.Parent do
   defp drop_event(state, event_id, why) do
     notify(state, {:held_dropped, event_id, why})
     forget_task(state, event_id)
-    %{state | outbox: Outbox.ack(state.outbox, event_id)}
+    settle(state, event_id, why)
+  end
+
+  # The event left the outbox: acked there, and its wake request (if the records hold one) settled.
+  defp settle(state, event_id, result) do
+    %{
+      state
+      | outbox: Outbox.ack(state.outbox, event_id),
+        records: Records.wake_settled(state.records, event_id, result)
+    }
   end
 
   defp send_deliver(state, event) do
@@ -906,7 +1007,7 @@ defmodule JcodeSupervisor.Parent do
       %Frame{kind: :res, body: %{"result" => result}} when result in ["accepted", "duplicate", "session_gone"] ->
         notify(state, {:delivered, event_id, result})
         forget_task(state, event_id)
-        %{state | outbox: Outbox.ack(state.outbox, event_id)}
+        settle(state, event_id, result)
 
       %Frame{kind: :res, body: %{"result" => "held"}} ->
         notify(state, {:delivered, event_id, "held"})
@@ -941,7 +1042,7 @@ defmodule JcodeSupervisor.Parent do
   defp heartbeat(%{conn: nil} = state), do: {:noreply, %{state | heartbeat_ref: nil}}
 
   defp heartbeat(state) do
-    state = expire_held(state)
+    state = state |> expire_held() |> shadow_check() |> records_monitor()
     missed = if state.pending_ping, do: state.missed + 1, else: 0
 
     if missed >= state.config.missed_pings do
@@ -955,6 +1056,84 @@ defmodule JcodeSupervisor.Parent do
       {:noreply, %{state | pending_ping: id, missed: missed, next_id: state.next_id + 1, heartbeat_ref: ref}}
     end
   end
+
+  ## Records (lane F)
+
+  # A hello is a (re)start or reload of jcode Rust: the modes are read again here and nowhere else (before the
+  # hello reply, which grants the `new` kinds). A kind that flips to `new` has its live old-path state backfilled,
+  # and the next pull rescans from the oldest unfinished row.
+  defp records_reload(state, caps) do
+    caps = caps || []
+    before = state.records
+    rec = Records.reload(before, caps)
+    flipped = for k <- ~w(task schedule), Records.new?(rec, k) and not Records.new?(before, k), do: k
+
+    if rec.modes != before.modes,
+      do: Logger.info("jcode-supervisor: records modes #{inspect(before.modes)} -> #{inspect(rec.modes)}")
+
+    if flipped != [] and state.tasks != nil and state.schedules != nil,
+      do: Records.backfill(rec, Tasks.list(state.tasks, %{}), Schedules.list(state.schedules, %{}))
+
+    %{state | records: rec, records_cursor: if(flipped != [], do: nil, else: state.records_cursor)}
+  end
+
+  # Pulls changed rows into the reconcilers (`new` kinds only) and re-arms the 5 s timer.
+  defp records_pull(%{records: rec} = state) do
+    if state.records_pull_ref, do: Process.cancel_timer(state.records_pull_ref)
+
+    if Records.any_new?(rec) and state.tasks != nil and state.schedules != nil do
+      {cursor, results} =
+        Records.Pull.run(rec, state.records_cursor, %{tasks: state.tasks, schedules: state.schedules})
+
+      case Enum.reject(results, &match?({_, _, :unchanged}, &1)) do
+        [] -> :ok
+        moved -> notify(state, {:records_pulled, moved})
+      end
+
+      ref = make_ref()
+      Process.send_after(self(), {:records_pull, ref}, Records.Pull.every_ms())
+      %{state | records_cursor: cursor, records_pull_ref: ref}
+    else
+      %{state | records_pull_ref: nil}
+    end
+  end
+
+  # The spec's monitors must stay at zero: a violation is logged and reported.
+  # Incremental (a cursor and a batch cap); retention runs at most once an hour from here too.
+  defp records_monitor(state) do
+    state = records_prune(state)
+    {violations, m} = Records.monitor(state.records, state.records_monitor)
+    for v <- violations, do: Logger.error("jcode-supervisor: records monitor #{inspect(v)}")
+    if violations != [], do: notify(state, {:records_monitor, violations})
+    %{state | records_monitor: m}
+  end
+
+  @prune_every_ms 3_600_000
+
+  defp records_prune(state) do
+    now = System.monotonic_time(:millisecond)
+
+    if state.records_pruned_at == nil or now - state.records_pruned_at >= @prune_every_ms do
+      {_, m} = Records.prune(state.records, state.records_monitor)
+      %{state | records_monitor: m, records_pruned_at: now}
+    else
+      state
+    end
+  end
+
+  # Shadow mode: live tables vs records; a difference seen on two heartbeats in a row is logged.
+  defp shadow_check(%{records: rec, tasks: t, schedules: s} = state) when t != nil and s != nil do
+    if "shadow" in [Records.mode(rec, "task"), Records.mode(rec, "schedule")] do
+      diffs = Records.shadow_diff(rec, Tasks.list(t, %{}), Schedules.list(s, %{}))
+      for d <- diffs, d in state.shadow_diffs, do: Logger.warning("jcode-supervisor: records shadow diff #{inspect(d)}")
+      notify(state, {:shadow_diffs, diffs})
+      %{state | shadow_diffs: diffs}
+    else
+      state
+    end
+  end
+
+  defp shadow_check(state), do: state
 
   defp notify(%{notify: nil}, _event), do: :ok
   defp notify(%{notify: pid}, event), do: send(pid, {:jcode_supervisor, event})
