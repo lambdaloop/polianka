@@ -168,7 +168,9 @@ defmodule Polianka.TopicLink.HomeRec do
   @doc """
   The start gate for `topic` on `host` (default this machine) in mode `new`: true only while the seen half says the
   topic runs here at the current wanted version. Modes `old` and `shadow`, or no wanted record: true (today's
-  rules decide). A store that cannot be read: true (today's behaviour; the marks still gate).
+  rules decide). A store that cannot be read: true (today's behaviour; the marks still gate). A store that is not up
+  yet (`:noproc`, a node starting before its event store registers) is not ready: true, the old path, logged once
+  at debug rather than as a failed read.
   """
   def may_start?(topic, opts \\ []) do
     store = Keyword.get(opts, :store, Polianka.EventStore)
@@ -184,10 +186,29 @@ defmodule Polianka.TopicLink.HomeRec do
     end
   rescue
     e ->
-      Logger.warning("topic_home gate for #{topic} could not read the store: #{Exception.message(e)}")
+      msg = Exception.message(e)
+
+      if no_store?(msg),
+        do: store_not_ready(topic, msg),
+        else: Logger.warning("topic_home gate for #{topic} could not read the store: #{msg}")
+
       true
   catch
-    :exit, _ -> true
+    :exit, why ->
+      if no_store?(inspect(why)), do: store_not_ready(topic, inspect(why))
+      true
+  end
+
+  # the store is not up yet: the gate falls back to the old path; said once per node (debug), not per call
+  defp store_not_ready(topic, why) do
+    key = {__MODULE__, :store_not_ready_logged}
+
+    unless :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+      Logger.debug("topic_home gate for #{topic}: store not ready (#{why}), old path")
+    end
+
+    :ok
   end
 
   # runs here at this version, or was just reopened here: the seen still says "closed" or "running" by this

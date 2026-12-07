@@ -385,6 +385,33 @@ defmodule Polianka.TopicNode.LinkTest do
     assert {:error, :down} = Task.await(task, 1_000)
   end
 
+  test "a hub run goes to core as an ask; not synced or no link process means not sent", c do
+    frame = %{"t" => "tool_req", "req_id" => "hub-run-x1", "tool" => "_hub_run", "args" => %{"name" => "deploy"}}
+    assert {:error, :not_sent} = Link.tool_req(:no_such_link, frame, 500)
+    link = start_link!(c)
+    {conn, _} = hello!(link)
+    assert {:error, :not_sent} = Link.tool_req(link, frame, 500)
+    refute_receive {:sent, ^conn, %{"t" => "ask"}}, 100
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0, "ask" => true}))
+    task = Task.async(fn -> Link.tool_req(link, frame, 2_000) end)
+    assert_receive {:sent, ^conn, %{"t" => "ask", "id" => id, "q" => "hub_run", "args" => ^frame}}, 1_000
+    res = %{"t" => "tool_res", "req_id" => "hub-run-x1", "ok" => true, "details" => %{"state" => "done"}}
+    hub(link, conn, Proto.answer(id, {:ok, res}))
+    assert {:ok, ^res} = Task.await(task)
+
+    status = %{frame | "tool" => "_hub_run_status"}
+    task = Task.async(fn -> Link.tool_req(link, status, 2_000) end)
+    assert_receive {:sent, ^conn, %{"t" => "ask", "id" => id2, "q" => "hub_run_status"}}, 1_000
+    hub(link, conn, Proto.answer(id2, {:error, "unknown question"}))
+    assert {:ok, %{"ok" => false, "text" => text}} = Task.await(task)
+    assert text =~ "unknown question"
+
+    task = Task.async(fn -> Link.tool_req(link, frame, 30_000) end)
+    assert_receive {:sent, ^conn, %{"t" => "ask"}}, 1_000
+    send(link, {:link_closed, conn, :tcp_closed})
+    assert {:error, :lost} = Task.await(task, 1_000)
+  end
+
   test "a lost connection is retried with a backoff", c do
     link = start_link!(c)
     {conn, _} = hello!(link)

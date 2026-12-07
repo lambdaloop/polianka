@@ -164,7 +164,8 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   defp link_down?(client) do
-    match?(%{up: false}, status(client))
+    # no client process at all (a topic node has none) answers {:error, {:down, :noproc}}: not up either
+    not match?(%{up: true}, status(client))
   catch
     :exit, _ -> true
   end

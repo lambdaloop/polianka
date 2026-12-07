@@ -21,6 +21,30 @@ defmodule Polianka.TopicLink.Catalog do
   in new mode are not lost. An old-mode write moves the marker to the record's seq, and a new-mode read of a
   record not newer than the marker whose entity row differs takes the entity row (old-mode picks win going back
   to new). Topics that never had a record read and write exactly as before.
+
+  ## The `topic_home` wanted data (one shape for lane G, this adapter, and lane H)
+
+  Every writer (this adapter, `Polianka.TopicLink.HomeBackfill`, `Polianka.TopicLink.MoveRec`, Lili) writes, and
+  every reader reads, one map (`home_data/2` builds it from a row, `home_row/2` reads the row back):
+
+    * `"home"`: the host the topic lives on, always set. A live row's home is the core host (`core_host/0`), so a
+      record of a live topic never reads as an empty home on the lane H side.
+    * `"slug"`, `"cwd"`: the topic's folder (nil when unknown).
+    * `"from"`, `"open"`: lane H's move/close state (`Polianka.TopicLink.HomeRec`), never touched by catalog
+      writes: `"from"` stays through a catalog write during a move, even one naming another home (a hello/take
+      verdict), and only lane H drops it once the home passed its handoff.
+    * `"row"`: the owner catalog row this record was last written from, with `"home"` set (for a live row: the core
+      host). It is the catalog row only while its `"home"` still equals the record's `"home"`: a lane H write that
+      moves the home (a move, Lili) leaves it stale, and the row is then derived from `"home"`: the core host is
+      `live`, any other host a `topic_node` row (window epoch kept from the stale row). So a move to the core host
+      reads back as a live row, and a move back to the stamped home reads that home's last catalog row.
+
+  Older records are read too: data with an `"owner"` and no `"row"` (this adapter's first shape) is the row itself;
+  data with neither (lane H's first shape) is derived from `"home"`. `backfill/1` rewrites both into this shape
+  (in shadow mode only topics with an entity row: an older record without one is left as is and reads through
+  `home_row/2`).
+  Every record write here is a compare-and-set on the version it was computed from (`expect:`), retried on a
+  conflict.
   """
   require Logger
 
@@ -36,6 +60,9 @@ defmodule Polianka.TopicLink.Catalog do
   @live %{"owner" => "live", "window_epoch" => 0}
   @rec "topic_home"
   @handback "topic_owner_handback"
+  # the row keys of this adapter's first record shape (data = the row)
+  @row_keys ~w(owner home window_epoch node_epoch head_seq moved_at slug cwd)
+  @cas_tries 3
 
   @doc "The owner row of `topic` (the default live row when none was written)."
   @spec get(term, String.t()) :: map
@@ -86,6 +113,12 @@ defmodule Polianka.TopicLink.Catalog do
   @spec put(term, String.t(), map) :: :ok | {:error, term}
   def put(store, topic, %{} = row), do: write_rows(store, %{topic => row}, nil, Polianka.Config.get(:store_call_ms))
 
+  @doc false
+  # `put/3` computed from the records snapshot `recs` (`%{topic => record}`, possibly stale): the seam the
+  # compare-and-set retry is tested through
+  def put_from(store, topic, %{} = row, recs),
+    do: write_rows(store, %{topic => row}, nil, Polianka.Config.get(:store_call_ms), recs)
+
   @doc "The migration window states."
   def window_states, do: @states
 
@@ -112,15 +145,14 @@ defmodule Polianka.TopicLink.Catalog do
   @spec put_many(term, %{String.t() => map}, map | nil) :: :ok | {:error, term}
   def put_many(store, rows, window \\ nil), do: write_rows(store, rows, window, 120_000)
 
-  defp write_rows(store, rows, window, timeout) do
+  defp write_rows(store, rows, window, timeout, recs \\ nil) do
     modes = safe_modes(store)
 
-    recs = if modes == %{}, do: %{}, else: records(store)
+    recs = if modes == %{}, do: %{}, else: recs || records(store)
 
     with :ok <- put_records(store, rows, modes, recs) do
-      # new-mode topics live in their record only; the others (and topics whose record is a lane H home decision,
-      # whose catalog stays an entity mirror) keep their entity row (and its hand-back marker)
-      old = Map.reject(rows, fn {t, _} -> Map.get(modes, t) == "new" and not home_decision?(recs[t]) end)
+      # new-mode topics live in their record only; the others keep their entity row (and its hand-back marker)
+      old = Map.reject(rows, fn {t, _} -> Map.get(modes, t) == "new" end)
       seqs = if old == %{}, do: %{}, else: record_seqs(store)
       ents = for {t, r} <- old, do: {@kind, t, @bucket, r}
       marks = for {t, _} <- old, s = seqs[t], do: {@handback, t, @bucket, %{"seq" => s}}
@@ -161,37 +193,128 @@ defmodule Polianka.TopicLink.Catalog do
   @spec since(term, non_neg_integer, pos_integer) :: {%{String.t() => map}, non_neg_integer}
   def since(store, cursor, limit \\ 500) do
     {recs, next} = Store.since(store, cursor, [kinds: [@rec], half: "wanted"], limit)
-    {for(r <- recs, not home_decision?(r), into: %{}, do: {r.id, record_row(r) || @live}), next}
+    {for(r <- recs, into: %{}, do: {r.id, record_row(r) || @live}), next}
   end
 
   @doc """
-  Write the `topic_home` record of every entity row whose topic is in shadow or new mode and whose record is
-  missing or differs (before a flip, for rows written while the topic was old). Returns the topics written.
+  The core host: where a live topic lives (`Polianka.Migrate.Flip.host/0`, the live node's machine). The `"home"` of
+  a live row's record.
+  """
+  @spec core_host() :: String.t()
+  def core_host, do: Polianka.Migrate.Flip.host()
+
+  @doc """
+  The `topic_home` wanted data for owner row `row` (see the moduledoc), keeping what `prev` (the record's current
+  data, or nil) holds besides the row: lane H's `"open"` and `"from"`, `"slug"`/`"cwd"` the
+  row does not name, and any other key.
+  """
+  @spec home_data(map, map | nil, String.t()) :: map
+  def home_data(row, prev, core \\ core_host()) do
+    home = row_home(row, core)
+    prev = keep(prev)
+
+    Map.merge(prev, %{
+      "home" => home,
+      "slug" => row["slug"] || prev["slug"],
+      "cwd" => row["cwd"] || prev["cwd"],
+      "row" => Map.put(row, "home", home)
+    })
+  end
+
+  # what a catalog write keeps of the current data: all but the first shape's row keys (that data was the row)
+  defp keep(%{"owner" => _} = d) when not is_map_key(d, "row"), do: Map.drop(d, @row_keys)
+  defp keep(%{} = d), do: d
+  defp keep(_), do: %{}
+
+  @doc "The owner row a `topic_home` wanted data reads as (see the moduledoc): any shape, written by any lane."
+  @spec home_row(map, String.t()) :: map
+  def home_row(data, core \\ core_host())
+
+  def home_row(%{"row" => %{"home" => h} = row, "home" => h}, _core), do: from_stamp(row)
+  # the first shape: the data is the row (a live row names no home; one lane H gave a home reads as that home)
+  def home_row(%{"owner" => "topic_node"} = d, _core) when not is_map_key(d, "row"), do: Map.drop(d, ["from", "open"])
+
+  def home_row(%{"owner" => _} = d, _core) when not is_map_key(d, "row") and not is_map_key(d, "home"),
+    do: Map.drop(d, ["from", "open"])
+
+  def home_row(%{} = d, core) do
+    we = (is_map(d["row"]) && d["row"]["window_epoch"]) || d["window_epoch"] || 0
+
+    case d["home"] do
+      h when h in [nil, core] -> %{"owner" => "live", "window_epoch" => we}
+      h -> %{"owner" => "topic_node", "home" => h, "window_epoch" => we, "slug" => d["slug"], "cwd" => d["cwd"]}
+    end
+  end
+
+  defp from_stamp(%{"owner" => "topic_node"} = row), do: row
+  defp from_stamp(row), do: Map.delete(row, "home")
+
+  defp row_home(%{"owner" => "topic_node"} = row, _core), do: row["home"]
+  defp row_home(_row, core), do: core
+
+  @doc "Every stored owner entity row as `%{topic => row}` (the old path's rows, whatever the mode)."
+  @spec entities(term) :: %{String.t() => map}
+  def entities(store) do
+    case Reader.entities(store, @kind, @bucket) do
+      rows when is_list(rows) -> Map.new(rows)
+      _ -> %{}
+    end
+  end
+
+  @doc """
+  Write owner entity rows (`%{topic => row}`) whatever the topics' mode: the old path's rows only, no record and no
+  hand-back marker (the records stay the newer pick). For a rebuild of the old path from the records.
+  """
+  @spec put_entities(term, %{String.t() => map}) :: :ok | {:error, term}
+  def put_entities(store, rows) do
+    res = EventStore.entity_put_many(store, for({t, r} <- rows, do: {@kind, t, @bucket, r}), 120_000)
+    Forward.invalidate()
+
+    case res do
+      :ok -> :ok
+      {:ok, _} -> :ok
+      e -> {:error, e}
+    end
+  end
+
+  @doc """
+  Bring the `topic_home` record of every topic in shadow or new mode to the one data shape (moduledoc) of the row the
+  topic reads as: in shadow the entity row (rows written while the topic was old), in new the record's own row
+  (any older shape, lane G's or lane H's), or the entity row where a new-mode read would take it back. Only records
+  missing or not already that data are written, so a second run writes nothing. Returns the topics written.
   """
   @spec backfill(term) :: {:ok, [String.t()]} | {:error, term}
   def backfill(store) do
-    rows =
-      case Reader.entities(store, @kind, @bucket) do
-        rows when is_list(rows) -> Map.new(rows)
-        _ -> %{}
-      end
-
+    rows = entities(store)
     modes = modes(store)
     recs = records(store)
+    marks = if recs == %{}, do: %{}, else: markers(store)
+    core = core_host()
 
     todo =
-      for {t, r} <- rows,
-          Map.get(modes, t, "old") != "old",
-          not home_decision?(recs[t]),
-          record_row(recs[t]) != r,
+      for {t, m} <- modes,
+          m != "old",
+          row = backfill_row(m, rows[t], recs[t], Map.get(marks, t, 0), core),
+          recs[t] == nil or recs[t].data != home_data(row, recs[t].data, core),
           into: %{},
-          do: {t, r}
+          do: {t, row}
 
     case put_records(store, todo, modes, recs) do
       :ok -> {:ok, todo |> Map.keys() |> Enum.sort()}
       e -> e
     end
   end
+
+  defp backfill_row("shadow", row, _rec, _mark, _core), do: row
+
+  defp backfill_row("new", row, %Record{} = rec, mark, core) do
+    case record_row(rec, core) do
+      nil -> nil
+      rrow -> if(is_map(row) and rec.seq <= mark and row != rrow, do: row, else: rrow)
+    end
+  end
+
+  defp backfill_row("new", row, nil, _mark, _core), do: row
 
   @doc "The `topic_home` mode of `topic` (`\"old\"` under rollback or with no switch record)."
   @spec mode(term, String.t()) :: String.t()
@@ -214,11 +337,11 @@ defmodule Polianka.TopicLink.Catalog do
   defp read(store, topic, row, "old"), do: hand_back(store, topic, row) || @live
 
   defp read(store, topic, row, "shadow"),
-    do: Shadow.run(@rec, topic, row || @live, fn -> record_row(store, topic) || row || @live end)
+    do: Shadow.run(@rec, topic, row || @live, fn -> stored_row(store, topic) || row || @live end)
 
   defp read(store, topic, row, "new") do
     case Store.get(store, @rec, topic, "wanted") do
-      %Record{} = r -> if(home_decision?(r), do: row || @live, else: read_record(store, topic, r, row))
+      %Record{} = r -> read_record(store, topic, r, row)
       nil -> row || @live
     end
   end
@@ -244,25 +367,25 @@ defmodule Polianka.TopicLink.Catalog do
     |> Map.reject(fn {_, r} -> r == nil end)
   end
 
-  defp take_back_row(store, %Record{} = rec, old, mark) do
-    if home_decision?(rec), do: old, else: take_back(store, rec, old, mark) || old
-  end
+  defp take_back_row(store, %Record{} = rec, old, mark), do: take_back(store, rec, old, mark) || old
 
   defp take_back_row(_store, nil, old, _mark), do: old
 
-  defp record_row(%Record{state: "active", data: %{"owner" => _} = d}), do: d
-  defp record_row(_), do: nil
-
-  # A `topic_home` wanted whose data is not an owner row (no `"owner"`: lane H's `%{"home", "slug", "cwd", "from"}`,
-  # written by the backfill, a move or Lili) is a home decision, not a catalog row: this adapter neither reads it as
-  # the row, hands it back, takes it back nor overwrites it, and the topic's catalog stays its entity row, which
-  # `Polianka.TopicLink.HomeBackfill` keeps current (mirror on a finished move, rebuild under rollback).
-  defp home_decision?(%Record{data: %{} = d}), do: not Map.has_key?(d, "owner")
-  defp home_decision?(_), do: false
+  defp record_row(r, core \\ core_host())
+  defp record_row(%Record{state: "active", data: %{} = d}, core), do: home_row(d, core)
+  defp record_row(_, _core), do: nil
 
   defp read_record(store, topic, r, row), do: take_back(store, r, row, marker(store, topic)) || row || @live
 
-  defp record_row(store, topic) do
+  defp catalog_record_row(%Record{state: "active", data: %{"row" => %{"home" => h}, "home" => h}} = r),
+    do: record_row(r)
+
+  defp catalog_record_row(%Record{state: "active", data: %{"owner" => _} = d} = r) when not is_map_key(d, "row"),
+    do: record_row(r)
+
+  defp catalog_record_row(_), do: nil
+
+  defp stored_row(store, topic) do
     record_row(Store.get(store, @rec, topic, "wanted"))
   rescue
     _ -> nil
@@ -305,8 +428,11 @@ defmodule Polianka.TopicLink.Catalog do
       row
   end
 
+  # Only a record that is a catalog row (its row stamp current, or this adapter's first shape) is handed back: a lane H
+  # home decision the catalog was not written from (a move, Lili) decides nothing in old mode, where the catalog is
+  # the truth (`Polianka.TopicLink.HomeBackfill` brings such a record back in step, rule 4 rebuilds the catalog).
   defp give_back(store, %Record{seq: s} = r, row, mark) do
-    case record_row(r) do
+    case catalog_record_row(r) do
       %{} = rrow when s > mark ->
         ents = [{@kind, r.id, @bucket, rrow}, {@handback, r.id, @bucket, %{"seq" => s}}]
 
@@ -333,7 +459,9 @@ defmodule Polianka.TopicLink.Catalog do
     rrow = record_row(r)
 
     if is_map(row) and s <= mark and row != rrow do
-      case Store.want(store, "hub", @rec, r.id, owner: Switch.owner(r.id), topic: r.id, data: row) do
+      fields = [owner: Switch.owner(r.id), topic: r.id, data: home_data(row, r.data), expect: r.version]
+
+      case Store.want(store, "hub", @rec, r.id, fields) do
         {:ok, _} -> :ok
         e -> Logger.warning("owner catalog: take-back of #{r.id} not written: #{inspect(e, limit: 5)}")
       end
@@ -363,21 +491,33 @@ defmodule Polianka.TopicLink.Catalog do
       %{}
   end
 
-  # records first, then the entity: a failed record write in new mode fails the put, in shadow it is logged
-  defp put_records(store, rows, modes, recs) do
-    ops =
-      for {t, r} <- rows,
-          Map.get(modes, t, "old") != "old",
-          not home_decision?(recs[t]),
-          record_row(recs[t]) != r do
-        {:want, @rec, t, %{owner: Switch.owner(t), topic: t, data: r}}
-      end
+  # the want of topic `t`'s record for row `r`: none in old mode or when the record already is that data
+  defp record_op(_t, _r, "old", _rec, _core), do: []
+
+  defp record_op(t, r, _mode, nil, core),
+    do: [{:want, @rec, t, %{owner: Switch.owner(t), topic: t, data: home_data(r, nil, core), expect: 0}}]
+
+  defp record_op(t, r, _mode, %Record{} = rec, core) do
+    case home_data(r, rec.data, core) do
+      same when same == rec.data -> []
+      data -> [{:want, @rec, t, %{owner: Switch.owner(t), topic: t, data: data, expect: rec.version}}]
+    end
+  end
+
+  # records first, then the entity: a failed record write in new mode fails the put, in shadow it is logged. Each
+  # want is a compare-and-set on the version its data was computed from; a conflict (a lane H write in between)
+  # recomputes from the records as they are now and tries again.
+  defp put_records(store, rows, modes, recs, tries \\ @cas_tries) do
+    core = core_host()
+
+    ops = Enum.flat_map(rows, fn {t, r} -> record_op(t, r, Map.get(modes, t, "old"), recs[t], core) end)
 
     new? = Enum.any?(rows, fn {t, _} -> Map.get(modes, t) == "new" end)
 
     case ops == [] or Store.write(store, "hub", ops) do
       true -> :ok
       {:ok, _} -> :ok
+      {:error, {_i, {:conflict, _}}} when tries > 1 -> put_records(store, rows, modes, records(store), tries - 1)
       e when new? -> {:error, {:records, e}}
       e -> shadow_failed(e)
     end
@@ -443,7 +583,7 @@ defmodule Polianka.TopicLink.Catalog do
   defp verdict(store, topic, hello, last_seq) do
     unseen? =
       last_seq == 0 and hello["mode"] != "smoke" and Reader.entity_get(store, @kind, topic) == nil and
-        record_row(store, topic) == nil
+        stored_row(store, topic) == nil
 
     if unseen?,
       do: {:take, moved_row(hello["home"], hello["window_epoch"] || 0, nil, nil)},
