@@ -309,8 +309,9 @@ defmodule Polianka.Broker.Grants do
   def row_key(g) when is_map(g) do
     g
     |> Map.take(~w(id class cls pattern topic session state fields))
-    # the hub's fold adds the event's topic to the attrs, the edge's own write does not
-    |> Map.update("fields", %{}, &Map.drop(&1 || %{}, ["topic"]))
+    # the hub's fold adds the event's topic and sid to the attrs, the edge's own write does not
+    # (sid repeats the top-level "session", which is compared)
+    |> Map.update("fields", %{}, &Map.drop(&1 || %{}, ["topic", "sid"]))
   end
 
   @doc """

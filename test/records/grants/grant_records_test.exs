@@ -186,6 +186,17 @@ defmodule Polianka.Records.GrantRecordsTest do
       assert %{same: 1, differ: 1} = Shadow.report(@k, topic)
     end
 
+    test "shadow: the hub fold's sid and topic in fields are not a diff", %{store: s, path: p} do
+      topic = "t-shadow-#{System.unique_integer([:positive])}"
+      Shadow.reset(@k, topic)
+      row = hub_row("g1", topic, %{"session" => "s1"})
+      row = put_in(row, ["fields", "sid"], "s1")
+      want(s, "g1", topic, "shadow", row: row)
+      Grants.record(p, payload("g1", topic, %{"session" => "s1"}))
+      assert ["g1"] == ids(Grants.applied(topic, path: p, store: s))
+      assert %{same: 1, differ: 0} = Shadow.report(@k, topic)
+    end
+
     test "rollback reads the file whatever the records say", %{store: s, path: p} do
       want(s, "g1", "t1", "new")
       Polianka.Config.put_test(:records_rollback, true)
