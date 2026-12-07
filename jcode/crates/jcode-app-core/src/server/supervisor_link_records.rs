@@ -976,10 +976,11 @@ pub(crate) mod tests {
         assert_eq!(n, 200);
     }
 
-    /// Interop fixture for the supervisor's `records_test.exs` interop test
-    /// (`mix test --only interop`): writes, at `JCODE_RECORDS_INTEROP_DB`, a
-    /// task request, a cancelled task and a wanted+ended schedule. Run on
-    /// purpose (`--ignored`); it fails without the variable.
+    /// Interop fixture for the supervisor's `records_test.exs` interop test:
+    /// writes, at `JCODE_RECORDS_INTEROP_DB`, a task request, a cancelled task
+    /// and a wanted+ended schedule. Run on purpose (`--ignored`); it fails
+    /// without the variable. Its dump is committed as the supervisor's
+    /// `test/fixtures/rust_interop.sql`: regenerate that after a change here.
     #[test]
     #[ignore = "writes the interop fixture: JCODE_RECORDS_INTEROP_DB=<path>"]
     fn interop_fixture() {

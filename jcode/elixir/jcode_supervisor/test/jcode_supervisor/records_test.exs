@@ -824,14 +824,21 @@ defmodule JcodeSupervisor.RecordsTest do
   end
 
   describe "interop with jcode Rust" do
-    # `JCODE_RECORDS_INTEROP_DB=<db> cargo test -p jcode-app-core supervisor_link::records::tests::interop_fixture`
-    # writes the halves jcode Rust owns; this reads them back through the Elixir side. Excluded by default
-    # (test_helper.exs); `mix test --only interop` fails without the db, it never passes silently.
-    @tag :interop
+    # The halves jcode Rust owns, as its `interop_fixture` test (supervisor_link_records.rs) writes them, read back
+    # through the Elixir side. By default from the committed dump `test/fixtures/rust_interop.sql` (no cargo, no
+    # network; regenerate it as its header says); `JCODE_RECORDS_INTEROP_DB=<db>` reads a fresh Rust write instead.
     test "Rust-written halves parse, pass the checks and are run by the reconcilers", ctx do
-      src = System.get_env("JCODE_RECORDS_INTEROP_DB")
-      assert src && File.exists?(src), "set JCODE_RECORDS_INTEROP_DB to the db the Rust interop_fixture test wrote"
-      File.cp!(src, ctx.db)
+      case System.get_env("JCODE_RECORDS_INTEROP_DB") do
+        nil ->
+          {:ok, db} = Exqlite.Sqlite3.open(ctx.db)
+          :ok = Exqlite.Sqlite3.execute(db, File.read!(Path.expand("../fixtures/rust_interop.sql", __DIR__)))
+          :ok = Exqlite.Sqlite3.close(db)
+
+        src ->
+          assert File.exists?(src), "JCODE_RECORDS_INTEROP_DB names no file: #{src}"
+          File.cp!(src, ctx.db)
+      end
+
       rec = open(ctx, nil)
       assert Records.mode(rec, "task") == "new" and Records.mode(rec, "schedule") == "new"
 
