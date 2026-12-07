@@ -17,7 +17,10 @@ defmodule Polianka.Records.Runners do
   alias Polianka.Records.Runner
 
   # Lanes: add `{home, kinds, Module, opts}` here (one line each, keep sorted by lane).
-  @entries []
+  @entries [
+    # J: watch records (c11); the reconciler is idle while the topic's watch mode is "old"
+    {:topic, ["watch"], Polianka.Watches.Reconciler, [sweep_ms: 30_000, state: &Polianka.Watches.Reconciler.state/1]}
+  ]
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
   def entries(home) do
@@ -54,11 +57,14 @@ defmodule Polianka.Records.Runners do
           reader: reader(owner, mod)
         ]
 
-        Supervisor.child_spec({Runner, Keyword.merge(base, extra)}, id: {Runner, mod})
+        Supervisor.child_spec({Runner, base |> Keyword.merge(extra) |> state_for(store)}, id: {Runner, mod})
       end
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 60)
   end
+
+  # an entry's `state` may be a 1-arity function of the runner's store (state built from the store it runs on)
+  defp state_for(o, store), do: if(is_function(o[:state], 1), do: Keyword.put(o, :state, o[:state].(store)), else: o)
 
   defp reader(owner, mod), do: owner <> "/" <> (mod |> Module.split() |> Enum.join("."))
 end
