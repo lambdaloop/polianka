@@ -45,6 +45,8 @@ defmodule Polianka.Edge.Supervisor do
   defp machine_services(true) do
     cache = Polianka.Config.get(:cache_dir)
     machine = [Polianka.Worktrees, {Polianka.BuildSlots, if(cache, do: [cache_dir: cache], else: [])}] ++ broker()
+    # records lane A: the machine agent (releases, sandboxes), off unless `config :polianka, :machine_agent, true`
+    machine = machine ++ if(Polianka.Machine.Agent.enabled?(), do: [Polianka.Machine.Agent], else: [])
     {[Polianka.Egress.Supervisor], machine}
   end
 
