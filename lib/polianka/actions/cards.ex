@@ -2,7 +2,7 @@ defmodule Polianka.Actions.Cards do
   @moduledoc false
   # Action cards: opening one, and what Lili's answer does.
   import Polianka.Actions.Ctx
-  alias Polianka.Actions.{Decl, Grants, Runs}
+  alias Polianka.Actions.{Adhoc, Decl, Grants, Runs}
 
   @answer_options ~w(approve grant_session grant_24h grant_topic grant_all_24h grant_all_7d grant_all_topic approve_grant reject)
   @action_options [
@@ -48,10 +48,10 @@ defmodule Polianka.Actions.Cards do
       %{"status" => "open", "request" => rid} ->
         case ans["option"] do
           "approve" ->
-            {{:decide, Polianka.Actions.Adhoc.store(st), st.topic, rid, decider_writer(st, ans), :accept}, st}
+            {{:decide, Adhoc.store(st), st.topic, rid, decider_writer(st, ans), :accept}, st}
 
           "reject" ->
-            {{:decide, Polianka.Actions.Adhoc.store(st), st.topic, rid, decider_writer(st, ans), :reject}, st}
+            {{:decide, Adhoc.store(st), st.topic, rid, decider_writer(st, ans), :reject}, st}
 
           _ ->
             {{:error, :unknown_option}, st}
@@ -93,6 +93,7 @@ defmodule Polianka.Actions.Cards do
   Open a card. `extra` (a request card: `"request" => id`) is merged into the ask; a request card offers only
   approve and reject, since a standing grant would let the action run outside its request.
   """
+  # credo:disable-for-next-line Credo.Check.Refactor.FunctionArity
   def open_card(st, sid, w, decl, values, summary, why, extra \\ %{}) do
     scope = Grants.grant_scope_of(decl, values)
     allows = Grants.describe_grant(scope)

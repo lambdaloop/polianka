@@ -295,6 +295,7 @@ defmodule Polianka.Actions.Request do
   end
 
   # what happens to a valid request: join, queue, run now, or ask Lili
+  # credo:disable-for-next-line Credo.Check.Refactor.ABCSize
   defp dispatch(st, %{sid: sid, w: w, decl: decl, values: values, name: name, summary: summary} = c) do
     live = live_run(st, name)
     dup_q = Enum.find(st.queued, &(&1["name"] == name and &1["args"] == values))

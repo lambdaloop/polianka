@@ -123,7 +123,7 @@ defmodule Polianka.Records.Requests.Gate do
 
   @doc "The topic's records store when this node is the topic's node (its runners act), else nil."
   def store_for(topic) do
-    case Application.get_env(:polianka, :test_records_gate_store) do
+    case Polianka.Config.get(:test_records_gate_store) do
       f when is_function(f, 1) -> f.(topic)
       _ -> node_store(topic)
     end

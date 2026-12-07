@@ -124,6 +124,7 @@ defmodule Polianka.Actions.Runs do
   end
 
   # `tag`: extra keys of the run (`"request"`: the id of the request record it runs, `Polianka.Actions.Adhoc`)
+  # credo:disable-for-next-line Credo.Check.Refactor.FunctionArity
   def start(st, sid, decl, values, how, ask, reqs, tag \\ %{}) do
     w = who(st, sid) || %{name: sid, mode: nil}
     id = new_id("act")

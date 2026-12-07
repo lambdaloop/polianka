@@ -234,11 +234,12 @@ defmodule Polianka.Records.Requests.Adhoc.World do
 
   require Logger
 
+  alias Polianka.Actions.Server
   alias Polianka.Records.Record
 
   # action -> {module, fun}; called as fun.(ask, effect_key). Old paths are reached below their records gate.
   @ops %{
-    "hub_action" => {Polianka.Actions.Server, :run_approved}
+    "hub_action" => {Server, :run_approved}
   }
 
   def ops, do: Map.keys(@ops)
@@ -291,13 +292,13 @@ defmodule Polianka.Records.Requests.Adhoc.World do
 
   # one card machinery for both deciders: the actions server routes the card to the manager when the topic's
   # approval mode leaves actions to it (the same rule as policy :manager), else to Lili
-  def open_card(%Record{data: %{"action" => "hub_action"}} = r), do: Polianka.Actions.Server.request_card(r)
+  def open_card(%Record{data: %{"action" => "hub_action"}} = r), do: Server.request_card(r)
   def open_card(r), do: {:error, "no card for action #{inspect(r.data["action"])}"}
 
   def ask_manager(r), do: open_card(r)
 
   def close_card(%Record{data: %{"action" => "hub_action"}} = r) do
-    case Polianka.Actions.Server.close_request_card(r.topic, r.id) do
+    case Server.close_request_card(r.topic, r.id) do
       :ok -> :ok
       other -> Logger.info("records adhoc #{r.id}: card not closed now: #{inspect(other)}")
     end

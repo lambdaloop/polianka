@@ -37,6 +37,8 @@ defmodule Polianka.Config.Schema.Seams do
      "test seam: function creating a grant for a pre-approved action"},
     {:test_presence, :module, PoliankaWeb.Presence, :seams, [:test],
      "test seam: presence module (default PoliankaWeb.Presence)"},
+    {:test_records_gate_store, :fun, nil, :seams, [:test],
+     "test seam: function giving the records store of a topic for spawn/handoff gates (default the node's topic store)"},
     {:test_report_seen, :module, nil, :seams, [:test],
      "test seam: backend recording seen reports (in memory in tests)"},
     {:test_sandbox_build_caches, :module, nil, :seams, [:test], "test seam: build cache names bound into the sandbox"},

@@ -229,6 +229,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_pagesb_src` | module | `PoliankaWeb.Read` | test | test seam: data source module of the B pages (default PoliankaWeb.Read) |
 | `test_pre_approval_grant` | fun | `&Polianka.Broker.Glue.create_grant/1` | test | test seam: function creating a grant for a pre-approved action |
 | `test_presence` | module | `PoliankaWeb.Presence` | test | test seam: presence module (default PoliankaWeb.Presence) |
+| `test_records_gate_store` | fun | `nil` | test | test seam: function giving the records store of a topic for spawn/handoff gates (default the node's topic store) |
 | `test_report_seen` | module | `nil` | test | test seam: backend recording seen reports (in memory in tests) |
 | `test_sandbox_build_caches` | module | `nil` | test | test seam: build cache names bound into the sandbox |
 | `test_selftest_notify` | any | `{Polianka.Edge.Runtime.HostDeps, :manager_line, []}` | test | mfa that reports sandbox self-test results |
