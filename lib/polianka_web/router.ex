@@ -138,6 +138,7 @@ defmodule PoliankaWeb.Router do
       live "/search", SearchLive
       live "/inbox", InboxLive
       live "/needs", NeedsLive
+      live "/monitors", MonitorsLive
       live "/findings", FindingsLive
       live "/findings/:tid", FindingsLive
       live "/findings/:tid/:nid", FindingsLive
