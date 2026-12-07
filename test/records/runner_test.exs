@@ -43,6 +43,8 @@ defmodule Polianka.Records.RunnerTest do
 
   test "without hints or timer nothing happens until a pull", %{store: s} do
     %{runner: r} = start_runner(s, hint_filter: drop_hints(:all), pull_ms: :infinity)
+    # the startup pull is queued in init: let it run before the want, else under load it picks the record up
+    _ = Runner.info(r)
     want(s, "s1", %{"model" => "a"})
     Process.sleep(50)
     assert Store.get(s, @k, "s1", "seen") == nil
