@@ -21,6 +21,9 @@ defmodule Polianka.Records.Rules do
       changes; writing the same final state again is a no-op.
     * `{:forget, kind, id, half}`: delete a final request, or the wanted+seen of an ending record whose owner has
       written seen state `"gone"`.
+    * `{:copy, %Record{}}` (lane G, records over the topic link): store a record read from another store as it is
+      (writer, version, state kept; seq is local). Only a writer `copy:<source>`. A copy that is not newer than the
+      local record (by version, then seen version, then update time) writes nothing.
   """
 
   alias Polianka.Records.{Kinds, Record}
@@ -206,7 +209,22 @@ defmodule Polianka.Records.Rules do
     end
   end
 
+  def check({:copy, %Record{} = r}, "copy:" <> _, _now, lookup, _children) do
+    cur = lookup.(r.kind, r.id, r.half)
+
+    cond do
+      Kinds.get(r.kind) == nil -> {:error, {:unknown_kind, r.kind}}
+      cur != nil and not newer?(r, cur) -> {:ok, []}
+      true -> with {:ok, r} <- Record.validate(r), do: {:ok, [r]}
+    end
+  end
+
+  def check({:copy, _}, _writer, _now, _lookup, _children), do: {:error, :not_copier}
+
   def check(op, _writer, _now, _lookup, _children), do: {:error, {:bad_op, op}}
+
+  defp newer?(a, b),
+    do: {a.version, a.seen_version || 0, a.updated_ms || 0} > {b.version, b.seen_version || 0, b.updated_ms || 0}
 
   defp new_request(kind, id, f, writer, now, parent_ending?) do
     r = %Record{

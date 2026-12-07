@@ -104,6 +104,17 @@ defmodule PoliankaWeb.TopicSocket.Conn do
     {:ok, st}
   end
 
+  # lane G: a node's answer to a hub question (copy check), and a node's question to the hub (records over the link)
+  defp live("answer", %{"id" => id} = f, st) when is_binary(id) do
+    Hub.answered(st.hub, st.topic, self(), f)
+    {:ok, st}
+  end
+
+  defp live("ask", %{"id" => id, "q" => q} = f, st) when is_binary(id) and is_binary(q) do
+    Hub.asked(st.hub, st.topic, self(), f)
+    {:ok, st}
+  end
+
   # in-flight text and tool events of a session the node runs: straight to the pages, the hub process is not involved
   defp live("live", %{"sid" => sid, "ev" => %{} = ev}, st) when is_binary(sid) do
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> sid, {:stream, sid, ev})
