@@ -92,7 +92,20 @@ defmodule Polianka.TopicNode.CliSocket do
   end
 
   @impl true
-  def handle_call(:holders, _from, st), do: {:reply, st.holders, st}
+  # while an open is in flight (the manager can take tens of seconds to start) its TUI has no presence file yet:
+  # its holders count as just attached, so the holder check does not close the topic under the open
+  def handle_call(:holders, _from, st) do
+    if Map.get(st, :opening, 0) > 0,
+      do: {:reply, restamp(st.holders), st},
+      else: {:reply, st.holders, st}
+  end
+
+  # an open ended: the presence grace of the TUI holders starts now (the launcher writes its file after the reply)
+  def handle_call({:opening, d}, _from, st) do
+    n = max(Map.get(st, :opening, 0) + d, 0)
+    holders = if d < 0, do: restamp(st.holders), else: st.holders
+    {:reply, n, Map.put(%{st | holders: holders}, :opening, n)}
+  end
 
   def handle_call(:snapshot, _from, st) do
     {:reply, %{ctx: ctx(st), holders: st.holders, closing: st.closing}, st}
@@ -154,7 +167,15 @@ defmodule Polianka.TopicNode.CliSocket do
     %{"ok" => true, "stopping" => true}
   end
 
-  defp verb(%{"verb" => "open", "cwd" => _} = req, _srv, ctx, _snap), do: open(req, ctx)
+  defp verb(%{"verb" => "open", "cwd" => _} = req, srv, ctx, _snap) do
+    GenServer.call(srv, {:opening, 1}, @call_timeout)
+
+    try do
+      open(req, ctx)
+    after
+      GenServer.call(srv, {:opening, -1}, @call_timeout)
+    end
+  end
 
   defp verb(%{"verb" => "op", "cmd" => cmd}, _srv, ctx, _snap) when is_map(cmd) do
     cmd = cmd |> Map.put("topic", ctx.id) |> Map.put_new("actor", "cli") |> Map.put_new("via", "cli")
@@ -271,6 +292,11 @@ defmodule Polianka.TopicNode.CliSocket do
   end
 
   defp now, do: DateTime.utc_now() |> DateTime.to_iso8601()
+
+  defp restamp(holders) do
+    t = now()
+    Map.new(holders, fn {p, i} -> {p, if(i["kind"] == "tui", do: Map.put(i, "since", t), else: i)} end)
+  end
 
   defp live_count(ctx) do
     ctx.runtime |> SessionTable.table_for() |> SessionTable.all() |> Enum.count(fn {_, r} -> r["status"] in @live end)

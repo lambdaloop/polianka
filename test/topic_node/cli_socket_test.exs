@@ -67,6 +67,33 @@ defmodule Polianka.TopicNode.CliSocketTest do
     assert is_list(vm["ets_top"])
   end
 
+  test "a tui holder is not dropped while an open is in flight", %{cfg: cfg, rt: rt, srv: srv} do
+    stop_supervised!(srv)
+    start_supervised!({CliSocket, [name: :open_cli, cfg: cfg, runtime: rt]}, id: :open_cli)
+    me = System.pid()
+    assert 1 = GenServer.call(:open_cli, {:holder, :add, me, "tui"})
+    assert 1 = GenServer.call(:open_cli, {:opening, 1})
+
+    holders = [
+      name: :open_holders,
+      cfg: [id: "t1"],
+      cli: :open_cli,
+      holders_ms: 20,
+      presence_dir: nil,
+      presence_ttl_ms: 100
+    ]
+
+    start_supervised!({Polianka.TopicNode.Holders, holders})
+
+    # many checks past the 100 ms grace: the holder stays while the open runs
+    refute_receive {:stopped, _}, 600
+    assert %{^me => _} = CliSocket.holders(:open_cli)
+
+    # the open ended: the grace runs out, the holder check closes the topic
+    assert 0 = GenServer.call(:open_cli, {:opening, -1})
+    assert_receive {:stopped, _}, 5_000
+  end
+
   test "attach registers a holder and the topic lease", %{sock: sock, srv: srv, rt: rt} do
     assert %{"ok" => true, "holders" => 1} = call(sock, %{"verb" => "attach", "pid" => 4242, "kind" => "tui"})
     assert %{"4242" => %{"kind" => "tui"}} = CliSocket.holders(srv)
