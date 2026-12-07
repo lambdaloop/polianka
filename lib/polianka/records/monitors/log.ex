@@ -37,10 +37,8 @@ defmodule Polianka.Records.Monitors.Log do
     end
 
     :ok
-  rescue
-    _ -> :ok
   catch
-    _, _ -> :ok
+    kind, reason -> Polianka.Safe.fallback(:log_add, kind, reason, :ok)
   end
 
   @doc "Append one breach line to the file (run by the table owner, off the reporting process)."
@@ -84,12 +82,12 @@ defmodule Polianka.Records.Monitors.Log do
   end
 
   defp file do
-    case :ets.lookup(@table, :file) do
-      [{:file, f}] -> f
-      _ -> nil
+    if :ets.whereis(@table) != :undefined do
+      case :ets.lookup(@table, :file) do
+        [{:file, f}] -> f
+        _ -> nil
+      end
     end
-  rescue
-    _ -> nil
   end
 
   defp write(nil, _line), do: :ok
@@ -99,7 +97,7 @@ defmodule Polianka.Records.Monitors.Log do
     _ = Raw.append(:log, file, JSON.encode!(line) <> "\n")
     :ok
   rescue
-    _ -> :ok
+    e -> Polianka.Safe.fallback(:log_write, :error, e, :ok)
   end
 
   defp load(file, since) do

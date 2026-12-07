@@ -131,10 +131,8 @@ defmodule Polianka.Records.Monitors.Server do
     else
       []
     end
-  rescue
-    _ -> []
   catch
-    :exit, _ -> []
+    kind, reason -> Polianka.Safe.fallback(:server_switches, kind, reason, [])
   end
 
   defp stores_opt(opts) do
@@ -155,15 +153,7 @@ defmodule Polianka.Records.Monitors.Server do
 
   defp interval(opts), do: Keyword.get_lazy(opts, :interval_ms, fn -> config(:records_monitor_ms, 60_000) end)
 
-  defp rollback? do
-    Switch.rollback?()
-  rescue
-    _ -> false
-  end
+  defp rollback?, do: Switch.rollback?()
 
-  defp config(key, default) do
-    Polianka.Config.get(key) || default
-  rescue
-    _ -> default
-  end
+  defp config(key, default), do: Polianka.Config.get(key) || default
 end
