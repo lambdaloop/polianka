@@ -30,7 +30,7 @@ defmodule PoliankaWeb.Read.Select do
   defp mode_of(tid) do
     Switch.mode(Home.store(), @kind, tid)
   catch
-    _, _ -> "old"
+    kind, reason -> Polianka.Safe.fallback(:select_mode_of, kind, reason, "old")
   end
 
   def node(nid, opts \\ []), do: dispatch(:node, [nid, opts])

@@ -51,7 +51,7 @@ defmodule Polianka.Watches.Records do
     if ack? and not Switch.applied?(store, @kind, topic), do: Switch.applied(store, @kind, topic)
     m
   catch
-    _, _ -> "old"
+    kind, reason -> Polianka.Safe.fallback(:records_safe_mode, kind, reason, "old")
   end
 
   @doc "Decider identity for a hub API caller: a session registering, Lili for a human, the hub otherwise."

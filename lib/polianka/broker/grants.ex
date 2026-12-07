@@ -388,10 +388,8 @@ defmodule Polianka.Broker.Grants do
         true -> {"old", []}
       end
     end
-  rescue
-    _ -> {"old", []}
   catch
-    :exit, _ -> {"old", []}
+    kind, reason -> Polianka.Safe.fallback(:grants_local_mode, kind, reason, {"old", []})
   end
 
   @doc """

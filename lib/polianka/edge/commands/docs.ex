@@ -266,7 +266,7 @@ defmodule Polianka.Edge.Commands.Docs do
       _ -> :old
     end
   rescue
-    _ -> :old
+    e -> Polianka.Safe.fallback(:docs_presence_record, :error, e, :old)
   end
 
   defp old_presence(c, a, tid, st) do

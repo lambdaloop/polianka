@@ -50,10 +50,8 @@ defmodule Polianka.TopicLink.MetaRec do
   def route(topic, opts \\ []) do
     store = Keyword.get(opts, :records_store, Polianka.EventStore)
     if !opts[:direct] and Switch.mode(store, @kind, topic) == "new", do: {:record, store}, else: :direct
-  rescue
-    _ -> :direct
   catch
-    :exit, _ -> :direct
+    kind, reason -> Polianka.Safe.fallback(:meta_rec_route, kind, reason, :direct)
   end
 
   @doc """

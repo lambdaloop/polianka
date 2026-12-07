@@ -203,10 +203,8 @@ defmodule Polianka.EdgeLink.GrantFold do
   # true when some topic has a grant switch record (any mode: a rollback to "old" still hands records back)
   defp switched?(store) do
     store |> Switch.table() |> Enum.any?(fn {_topic, kinds} -> Map.has_key?(kinds, Grants.kind()) end)
-  rescue
-    _ -> false
   catch
-    :exit, _ -> false
+    kind, reason -> Polianka.Safe.fallback(:grant_fold_switched, kind, reason, false)
   end
 
   defp want_one(store, cur, gid, g, %{topic: topic, owner: owner, mode: mode}) do
@@ -246,9 +244,7 @@ defmodule Polianka.EdgeLink.GrantFold do
 
   defp safe_mode(mode, topic) do
     mode.(topic)
-  rescue
-    _ -> "old"
   catch
-    :exit, _ -> "old"
+    kind, reason -> Polianka.Safe.fallback(:grant_fold_safe_mode, kind, reason, "old")
   end
 end

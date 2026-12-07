@@ -103,28 +103,22 @@ defmodule Polianka.Records.D2 do
     safe_mode(store, "wake", topic) == "new" and
       match?({:ok, _}, request_card_wake(store, topic, ask, after_seq, attempts: n, born: "handover")) and
       match?(%{state: s} when s in @open, Store.get(store, "wake", card_wake_id(ask["id"]), "request"))
-  rescue
-    _ -> false
   catch
-    :exit, _ -> false
+    kind, reason -> Polianka.Safe.fallback(:d2_handover, kind, reason, false)
   end
 
   # the receipt is looked for after this seq; an unreadable head means "from the start" (a later receipt still counts)
   @doc false
   def head(topic) do
     CardWake.head_seq(topic)
-  rescue
-    _ -> 0
   catch
-    :exit, _ -> 0
+    kind, reason -> Polianka.Safe.fallback(:d2_head, kind, reason, 0)
   end
 
   defp safe_mode(store, kind, topic) do
     Switch.mode(store, kind, topic)
-  rescue
-    _ -> "old"
   catch
-    :exit, _ -> "old"
+    k, r -> Polianka.Safe.fallback(:d2_safe_mode, k, r, "old")
   end
 
   @doc """

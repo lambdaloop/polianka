@@ -45,7 +45,7 @@ defmodule Polianka.Pages.Send do
       _ -> false
     end
   catch
-    _, _ -> false
+    kind, reason -> Polianka.Safe.fallback(:send_on_home, kind, reason, false)
   end
 
   @doc """

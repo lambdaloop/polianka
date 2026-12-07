@@ -85,7 +85,7 @@ defmodule Polianka.Machine.Pages.Node do
       _ -> nil
     end
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:node_seq, kind, reason, nil)
   end
 
   # the topic's open asks, from the node's tables

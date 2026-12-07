@@ -67,12 +67,12 @@ defmodule Polianka.Pages.Reconciler do
     with dir when is_binary(dir) <- Polianka.TopicNode.Boot.config()[:topics_dir],
          do: Polianka.Machine.Pages.published(dir)
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:reconciler_machine_url, kind, reason, nil)
   end
 
   defp endpoint_url do
     if Process.whereis(PoliankaWeb.Endpoint), do: PoliankaWeb.Endpoint.url()
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:reconciler_endpoint_url, kind, reason, nil)
   end
 end

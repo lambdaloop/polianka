@@ -153,10 +153,8 @@ defmodule Polianka.Records.Message do
       %Record{state: "running", data: %{"handed_ms" => ms}} when is_integer(ms) -> "handed to the session (records)"
       _ -> nil
     end
-  rescue
-    _ -> nil
   catch
-    :exit, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:message_taken, kind, reason, nil)
   end
 
   @doc """

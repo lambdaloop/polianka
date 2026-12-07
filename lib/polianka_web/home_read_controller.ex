@@ -80,7 +80,7 @@ defmodule PoliankaWeb.HomeReadController do
       _ -> nil
     end
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:home_read_controller_seq, kind, reason, nil)
   end
 
   defp int(v) do

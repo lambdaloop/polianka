@@ -233,7 +233,7 @@ defmodule Polianka.Machine.Pages do
   def address do
     if Process.whereis(PoliankaWeb.HomeEndpoint), do: PoliankaWeb.HomeEndpoint.url()
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:pages_address, kind, reason, nil)
   end
 
   @doc "The page address file the topic nodes of `dir` read (`Polianka.Pages.Reconciler`)."

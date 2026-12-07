@@ -131,6 +131,6 @@ defmodule PoliankaWeb.Read.Home do
   defp safe(f) do
     f.()
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:home_safe, kind, reason, nil)
   end
 end

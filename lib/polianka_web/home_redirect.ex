@@ -65,7 +65,7 @@ defmodule PoliankaWeb.HomeRedirect do
       _ -> nil
     end
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:home_redirect_target, kind, reason, nil)
   end
 
   @serving_ttl_ms 5_000
@@ -93,7 +93,7 @@ defmodule PoliankaWeb.HomeRedirect do
     |> Store.list(kind: @kind, half: "seen", states: ["ok"])
     |> Map.new(&{&1.id, true})
   catch
-    _, _ -> %{}
+    kind, reason -> Polianka.Safe.fallback(:home_redirect_serving_now, kind, reason, %{})
   end
 
   @doc "The topic a page route names: its `tid`, or the topic of its `nid`; nil for any other route."
@@ -106,7 +106,7 @@ defmodule PoliankaWeb.HomeRedirect do
       _ -> nil
     end
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:home_redirect_topic, kind, reason, nil)
   end
 
   def topic(_), do: nil

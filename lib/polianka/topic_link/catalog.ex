@@ -388,7 +388,7 @@ defmodule Polianka.TopicLink.Catalog do
   defp stored_row(store, topic) do
     record_row(Store.get(store, @rec, topic, "wanted"))
   rescue
-    _ -> nil
+    e -> Polianka.Safe.fallback(:catalog_stored_row, :error, e, nil)
   end
 
   # every topic_home wanted record, `%{topic => record}` (none when the records side cannot be read)

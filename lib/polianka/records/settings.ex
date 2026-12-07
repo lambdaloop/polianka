@@ -67,10 +67,8 @@ defmodule Polianka.Records.Settings do
   """
   def mode(kind, topic) when is_binary(topic) do
     if Switch.rollback?(), do: "old", else: cached_mode(kind, topic, conf(:mode_ttl_ms, 1_000))
-  rescue
-    _ -> "old"
   catch
-    _, _ -> "old"
+    k, r -> Polianka.Safe.fallback(:settings_mode, k, r, "old")
   end
 
   def mode(_kind, _topic), do: "old"
@@ -379,10 +377,8 @@ defmodule Polianka.Records.Settings do
 
   defp safe_get(kind, id) do
     Store.get(store(), kind, id, "wanted")
-  rescue
-    _ -> nil
   catch
-    _, _ -> nil
+    k, r -> Polianka.Safe.fallback(:settings_safe_get, k, r, nil)
   end
 
   defp epoch({_pid, ref}), do: inspect(ref)
@@ -414,7 +410,7 @@ defmodule Polianka.Records.Settings do
       _ -> false
     end
   rescue
-    _ -> false
+    e -> Polianka.Safe.fallback(:settings_keep_hold, :error, e, false)
   end
 
   @doc "The connect the runner still has to answer for `sid`, or nil."
@@ -477,7 +473,7 @@ defmodule Polianka.Records.Settings do
       _ -> :ok
     end
   rescue
-    _ -> :ok
+    e -> Polianka.Safe.fallback(:settings_gate, :error, e, :ok)
   end
 
   @doc "Is delivery of `sid` held on a pick? False once the runner is gone (the old path's behaviour)."
@@ -496,7 +492,7 @@ defmodule Polianka.Records.Settings do
         false
     end
   rescue
-    _ -> false
+    e -> Polianka.Safe.fallback(:settings_gated, :error, e, false)
   end
 
   @doc "Seen names `seen_version` ok (or `:all`: the switch left new, the record ended): lift the gate it covers."
@@ -512,7 +508,7 @@ defmodule Polianka.Records.Settings do
         :ok
     end
   rescue
-    _ -> :ok
+    e -> Polianka.Safe.fallback(:settings_ungate, :error, e, :ok)
   end
 
   @doc "Milliseconds since delivery of `sid` was gated on its newest pick, or nil when it is not gated."
@@ -524,7 +520,7 @@ defmodule Polianka.Records.Settings do
       _ -> nil
     end
   rescue
-    _ -> nil
+    e -> Polianka.Safe.fallback(:settings_gate_age, :error, e, nil)
   end
 
   defp gate_version(sid) do

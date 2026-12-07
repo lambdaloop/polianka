@@ -78,7 +78,7 @@ defmodule PoliankaWeb.HomeAuth do
       _ -> false
     end
   catch
-    _, _ -> false
+    kind, reason -> Polianka.Safe.fallback(:home_auth_revoked, kind, reason, false)
   end
 
   defp refuse(conn, why), do: conn |> send_resp(403, why) |> halt()

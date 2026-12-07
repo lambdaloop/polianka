@@ -18,6 +18,12 @@ defmodule Polianka.Safe do
     kind, reason -> failed(site, kind, reason, default)
   end
 
+  @doc """
+  Log and count a failure caught at `site`, then return `default`: the body of a `catch kind, reason ->` clause
+  where wrapping the code in `run/3` does not fit (a function-level `catch`, a `rescue e ->` with `:error`).
+  """
+  def fallback(site, kind, reason, default) when is_atom(site), do: failed(site, kind, reason, default)
+
   defp failed(site, kind, reason, default) do
     Polianka.Counters.crash(site, {kind, reason})
     Logger.warning("#{site}: #{kind} #{inspect(reason, limit: 8, printable_limit: 200)}; using fallback")

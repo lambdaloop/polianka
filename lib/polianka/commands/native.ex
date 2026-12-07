@@ -55,7 +55,7 @@ defmodule Polianka.Commands.Native do
       do: record(topic, "topic:" <> id, frame, timeout, false),
       else: {:error, text}
   rescue
-    _ -> {:error, text}
+    e -> Polianka.Safe.fallback(:native_down, :error, e, {:error, text})
   end
 
   defp old_node(hub, topic, key, frame, timeout, route) do

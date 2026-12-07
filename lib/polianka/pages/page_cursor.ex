@@ -45,14 +45,14 @@ defmodule Polianka.Pages.PageCursor do
       _ -> nil
     end
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:page_cursor_start, kind, reason, nil)
   end
 
   @doc "True when `topic`'s page switch is shadow or new."
   def on?(store, topic) do
     Switch.mode(store, @kind, topic) != "old"
   catch
-    _, _ -> false
+    kind, reason -> Polianka.Safe.fallback(:page_cursor_on, kind, reason, false)
   end
 
   @doc """

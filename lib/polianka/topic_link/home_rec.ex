@@ -273,10 +273,8 @@ defmodule Polianka.TopicLink.HomeRec do
     else
       _ -> nil
     end
-  rescue
-    _ -> nil
   catch
-    :exit, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:home_rec_home, kind, reason, nil)
   end
 
   @doc """

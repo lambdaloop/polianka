@@ -546,7 +546,7 @@ defmodule Polianka.Edge.Runtime.Launch do
         try do
           if is_binary(topic), do: Polianka.ProjectRoots.for_topic(topic), else: []
         rescue
-          _ -> []
+          e -> Polianka.Safe.fallback(:launch_worktree_dirs, :error, e, [])
         end
 
       ([troot, repo] ++ roots)
@@ -746,10 +746,8 @@ defmodule Polianka.Edge.Runtime.Launch do
     if store && is_binary(topic) && not Switch.rollback?(),
       do: Map.get(Switch.table(store, topic), topic, %{}),
       else: %{}
-  rescue
-    _ -> %{}
   catch
-    :exit, _ -> %{}
+    kind, reason -> Polianka.Safe.fallback(:launch_switch_modes, kind, reason, %{})
   end
 
   # c12 (lane K): the records store whose switch records pick the prompt rule texts; `:records_store` in the

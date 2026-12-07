@@ -25,7 +25,7 @@ defmodule Polianka.Records.Requests.Edge do
       _ -> nil
     end
   catch
-    _, _ -> nil
+    kind, reason -> Polianka.Safe.fallback(:edge_status, kind, reason, nil)
   end
 
   def status(_sid), do: nil
@@ -33,7 +33,7 @@ defmodule Polianka.Records.Requests.Edge do
   def start_allowed?(topic) do
     Owner.start_allowed?(topic)
   catch
-    _, _ -> false
+    kind, reason -> Polianka.Safe.fallback(:edge_start_allowed, kind, reason, false)
   end
 
   @doc "Apply one old edge command: `{:ok, reply}` when accepted, else `{:error, why}`."
@@ -101,7 +101,7 @@ defmodule Polianka.Records.Requests.Edge do
   def busy?(sid) do
     Polianka.Edge.Runtime.Sessions.busy_in?(Polianka.Session.Server, sid)
   catch
-    _, _ -> true
+    kind, reason -> Polianka.Safe.fallback(:edge_busy, kind, reason, true)
   end
 
   # credo:disable-for-next-line Credo.Check.Refactor.Apply

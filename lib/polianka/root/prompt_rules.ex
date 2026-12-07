@@ -82,10 +82,8 @@ defmodule Polianka.Root.PromptRules do
 
   defp safe_mode(store, kind, topic) do
     Switch.mode(store, kind, topic)
-  rescue
-    _ -> "old"
   catch
-    :exit, _ -> "old"
+    k, r -> Polianka.Safe.fallback(:prompt_rules_safe_mode, k, r, "old")
   end
 
   @doc """
