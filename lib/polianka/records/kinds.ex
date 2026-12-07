@@ -18,7 +18,8 @@ defmodule Polianka.Records.Kinds do
         }
 
   # Data shapes agreed between lanes (build/answers.md):
-  #   grant: class, pattern, args, sid, expires_ms, via, why, state ("active" | "revoked" | "expired")
+  #   grant: class, pattern, args, sid, expires_ms, via, why, state ("active" | "revoked" | "expired"),
+  #     fields (projection fields map), mode ("old" | "shadow" | "new", the topic's switch mode copied by the hub)
   #   once-only requests carry `effect_key` in data
   @deciders ~w(lili manager hub)
 
