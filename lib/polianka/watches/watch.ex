@@ -5,7 +5,7 @@ defmodule Polianka.Watches.Watch do
   `Polianka.Watches.Hub` for guard accounting, the parallel budget and wake batching.
   """
   use GenServer, restart: :temporary
-  alias Polianka.Watches.{Core, Step}
+  alias Polianka.Watches.{Core, Records, Scan, Step}
 
   @vsn 3
 
@@ -88,10 +88,10 @@ defmodule Polianka.Watches.Watch do
     w = Map.update(w, "alerts", %{"scope" => scope_note}, &Map.put(&1, "scope", scope_note))
     st = %{st | w: w}
     s = w["spec"]
-    r = run_cmd(st, s["check"], round(s["timeout"] * 1000))
+    {r, w} = st |> run_cmd(s["check"], round(s["timeout"] * 1000)) |> scan_outputs(w, roots)
     t = now(st)
     obs = Enum.reduce(Step.wants(w, r, t), %{result: r}, fn x, o -> Map.put(o, x, observe(st, x)) end)
-    {Map.take(w, ["log", "alerts"]), obs, %{good: good, reuse: reuse}}
+    {Map.take(w, ["log", "alerts", "scan"]), obs, %{good: good, reuse: reuse}}
   end
 
   # the probe's result: apply the pure transition here, answer check_now callers, then reschedule or stop
@@ -281,6 +281,25 @@ defmodule Polianka.Watches.Watch do
 
   # bug review HIGH: a check of a sandboxed session runs inside that session's sandbox; fail closed when the
   # hub sandboxes sessions and the owner's sandbox can't be resolved or built
+  defp run_cmd(%{w: %{"spec" => %{"template" => "wait_session", "check" => cmd} = s}} = st, cmd, _timeout_ms) do
+    # c11 wait_session: the hub's session_status callback reads the other session (no shell command runs)
+    case Map.get(st.cfg, :session_status) do
+      f when is_function(f, 2) ->
+        case f.(s["session"], st.w["owner"]) do
+          {:ok, %{} = info} ->
+            report = Core.truncate(to_string(info["report"] || ""), 2_000)
+            out = String.trim_trailing("session #{s["session"]}: #{info["state"]}\n#{report}")
+            %{exit: 0, stdout: out <> "\n", stderr: "", ms: 0, error: false}
+
+          {:error, why} ->
+            refused("session #{s["session"]} unreadable: #{inspect(why)}")
+        end
+
+      _ ->
+        refused("this hub cannot read sessions")
+    end
+  end
+
   defp run_cmd(st, cmd, timeout_ms) do
     cwd = st.w["spec"]["cwd"]
 
@@ -320,6 +339,24 @@ defmodule Polianka.Watches.Watch do
           else: st.cfg.run.(cmd, cwd, timeout_ms, env(st.w))
     end
   end
+
+  # c11: once every job of a typed job watch has finished, its outputs are scanned BEAM-side for failure markers
+  # (inside the owner's folders only) and one `output ...: markers=...` line per output joins the check result,
+  # plus the `files ...: n/count` line of an outputs count
+  # (the incremental scan state rides on the row as `scan`)
+  defp scan_outputs(%{stdout: out} = r, %{"spec" => %{"verdict" => "job"} = s} = w, roots) do
+    paths = s["outputs"] || []
+
+    if not r.error and Regex.match?(~r/ active=0 /, out) and (paths != [] or is_map(s["files"])) do
+      {lines, scan} = Scan.lines(paths, roots, s["cwd"], s["markers"], w["scan"])
+      lines = lines ++ List.wrap(Scan.files_line(s["files"], roots, s["cwd"]))
+      {%{r | stdout: Enum.join([String.trim_trailing(out) | lines], "\n")}, Map.put(w, "scan", scan)}
+    else
+      {r, w}
+    end
+  end
+
+  defp scan_outputs(r, w, _roots), do: {r, w}
 
   # the extra observations a check may need (Step.wants): the log size for stalled_when, the idle metric
   defp observe(st, :size) do
@@ -376,28 +413,55 @@ defmodule Polianka.Watches.Watch do
   defp end_watch(st, state, r, trigger, t) do
     trigger = hub_call(st, {:end_guard, st.w, state, r, trigger}, trigger)
     w = finish(st.w, state, trigger, t)
-    st = event(%{st | w: w}, state, r, trigger, t)
+    mode = Records.watch_mode(st.cfg)
+    st = event(%{st | w: w}, state, r, trigger, t, {mode, true})
+    wake? = state in (w["spec"]["wake_on"] || [])
+
+    # records shadow/new mode: the end goes to the hub, which hints the reconciler; the reconciler writes the seen
+    # half and (new mode) the wake request. The report is cast before the untrack, so the hub has it before it
+    # stops knowing the watch
+    if mode != "old",
+      do:
+        report(
+          st,
+          mode,
+          Records.report("end", st.w, state, trigger, r, %{wake?: wake?, at: t, digest: st.w["last_digest"]})
+        )
+
     GenServer.cast(st.hub, {:untrack, w["id"]})
     st
   end
+
+  # the mode rides on the report: a new-mode wake the reconciler did not write before a flip back goes the old way
+  defp report(st, mode, rep), do: GenServer.cast(st.hub, {:records_report, st.w["id"], Map.put(rep, "mode", mode)})
 
   defp finish(w, state, reason, t),
     do:
       Map.merge(w, %{"state" => state, "ended_at" => Core.iso(t), "end_reason" => reason, "updated_at" => Core.iso(t)})
 
-  defp event(st, kind, r, trigger, t) do
+  defp event(st, kind, r, trigger, t), do: event(st, kind, r, trigger, t, {Records.watch_mode(st.cfg), false})
+
+  # new mode: no hub (WakeRows) wake at all; a wake event goes to the reconciler as a report (an end's wake rides on
+  # the end report) and becomes one D2 `wake` request
+  defp event(st, kind, r, trigger, t, {mode, final?}) do
     w = st.w
     owner_name = st.cfg.owner_name.(w["owner"])
     d = Core.digest(w, kind, r, trigger, t, owner_name)
     w = Map.merge(w, %{"last_digest" => d, "last_event" => %{"kind" => kind, "at" => Core.iso(t)}})
     pg = w["progress"]
+    wakes? = kind in (w["spec"]["wake_on"] || [])
     # the wake rides on the same event as the transition (outbox row in the projection), so a restart between
     # the two cannot lose it; the hub marks it delivered or held
-    wid = if kind in (w["spec"]["wake_on"] || []), do: "#{w["id"]}:#{kind}:#{t}"
+    wid = if wakes? and mode != "new", do: "#{w["id"]}:#{kind}:#{t}"
     p = %{"watch" => w["id"], "kind" => kind, "digest" => d, "pct" => pg["pct"], "eta" => pg["eta"]}
     p = if wid, do: Map.put(p, "wake", wid), else: p
     st.cfg.emit.("watch.event", w["owner"], p, "watch #{w["name"]}: #{kind} — #{trigger}")
     if wid, do: GenServer.cast(st.hub, {:queue_wake, w, kind, d, self(), wid})
-    %{st | w: w}
+    st = %{st | w: w}
+
+    if wakes? and mode == "new" and not final?,
+      do: report(st, mode, Records.report("event", w, kind, trigger, r, %{wake?: true, at: t, digest: d}))
+
+    st
   end
 end

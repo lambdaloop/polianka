@@ -37,7 +37,16 @@ defmodule Polianka.Edge.TopicEdge.Calls do
 
   # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask. A switch
   # marks the row before it goes out, so a reconnect check that read the row earlier never sends older values after it
-  defp do_call({:live_session, cmd}, _f, st) do
+  defp do_call({:live_session, cmd}, f, st) do
+    # records lane B, switch "new": a model / thinking switch is a pick record, run as a command (no direct send)
+    if Polianka.Records.Settings.record_switch?(st, Roots.sync_rpc(cmd)),
+      do: {:reply, :record, st},
+      else: old_live_session(cmd, f, st)
+  end
+
+  defp do_call(msg, f, st), do: do_call_2(msg, f, st)
+
+  defp old_live_session(cmd, _f, st) do
     case live_session_reply(st, cmd) do
       {:ok, sid, _m, _s} = ok ->
         if Rpc.switch_type?(Roots.sync_rpc(cmd)),
@@ -48,8 +57,6 @@ defmodule Polianka.Edge.TopicEdge.Calls do
         {:reply, other, st}
     end
   end
-
-  defp do_call(msg, f, st), do: do_call_2(msg, f, st)
 
   defp live_session_reply(st, cmd) do
     sid = sid(cmd)

@@ -5,6 +5,9 @@ defmodule Polianka.Actions.HubRelease do
   instead. The step is forwarded as `_hub_run` over the topic's edge link, and core runs its own fixed script
   (`Polianka.EdgeLink.HubRun`) with its node name and cookie. The cookie never leaves core.
 
+  A start that never left this node (the link was down) is sent again within the start window; a run core has no
+  record of is sent again while the topic waits, since core starts a run only when it has no record.
+
   Core keeps a durable verdict per request id. A forwarded run whose reply was lost (the link dropped, or core
   restarted with the release) waits for that verdict (`_hub_run_status`) instead of being reported as failed.
   A topic that restarted mid-run asks for it the same way (`status/2`, used by `Polianka.Actions.Runs`).
@@ -14,6 +17,7 @@ defmodule Polianka.Actions.HubRelease do
   """
 
   alias Polianka.Actions.Decl
+  require Logger
 
   @names ~w(hot-reload-polianka-elixir restart-polianka-elixir deploy)
   # the longest a forwarded run is waited for: core's timeout plus a minute
@@ -24,6 +28,9 @@ defmodule Polianka.Actions.HubRelease do
   }
   @poll_ms 5_000
   @status_timeout 30_000
+  # a start that provably never left this node is sent again for this long, every @retry_ms
+  @start_window_ms 30_000
+  @retry_ms 5_000
 
   @doc "Whether a run of `name` in this node is forwarded to core: a topic sandbox and one of the three names."
   def forwarded?(name), do: topic_sandbox?() and name in @names
@@ -37,11 +44,11 @@ defmodule Polianka.Actions.HubRelease do
   @doc """
   The `exec` for `Polianka.Actions.Runner` (`base` is the normal exec). Opts: `:run` (the run id: the request
   id is then `request_id/1` of it, so a restarted topic can ask for the verdict), `:tool_req`
-  (`(frame, timeout) -> {:ok, res} | {:error, term}`, default `Polianka.EdgeLink.Client.tool_req/2`),
+  (`(frame, timeout) -> {:ok, res} | {:error, term}`, default `Polianka.EdgeLink.Client.tool_req_unsent/2`),
   `:wait_ms` and `:poll_ms` (tests).
   """
   def exec_for(decl, values, base, opts \\ []) do
-    tool_req = opts[:tool_req] || (&Polianka.EdgeLink.Client.tool_req/2)
+    tool_req = opts[:tool_req] || (&Polianka.EdgeLink.Client.tool_req_unsent/2)
 
     fn argv, o ->
       if forward?(decl, values, argv) do
@@ -66,48 +73,121 @@ defmodule Polianka.Actions.HubRelease do
 
     rid = if is_binary(opts[:run]), do: request_id(opts[:run]), else: "hub-run-" <> Polianka.EdgeLink.Ulid.generate()
     frame = %{"t" => "tool_req", "req_id" => rid, "tool" => "_hub_run", "args" => args}
-    wait = opts[:wait_ms] || wait_ms(decl.name)
 
-    case call(frame, wait, tool_req) do
-      {:ok, %{"ok" => true, "details" => %{"state" => "done"} = d}} -> result(d, o)
-      {:ok, %{"ok" => false} = r} -> refused(r["text"] || "refused by core")
-      # no reply, or core is still running it (or restarting it): wait for its verdict
-      _ -> await(rid, wait, o, opts, tool_req)
-    end
+    run = %{
+      rid: rid,
+      frame: frame,
+      wait: opts[:wait_ms] || wait_ms(decl.name),
+      poll: opts[:poll_ms] || @poll_ms,
+      window: opts[:start_window_ms] || @start_window_ms,
+      retry: opts[:retry_ms] || @retry_ms,
+      began: System.monotonic_time(:millisecond),
+      tool_req: tool_req,
+      o: o,
+      first: nil
+    }
+
+    Logger.info("hub run #{rid} (#{decl.name}): start sent to core over the edge link")
+    start(run)
   end
 
-  defp await(rid, wait, o, opts, tool_req) do
-    poll = opts[:poll_ms] || @poll_ms
-    loop(rid, System.monotonic_time(:millisecond) + wait, poll, o, tool_req)
-  end
+  # A start that provably never left this node (the link was down) is sent again until the window is over. A
+  # start that may have left (a lost reply) is not sent again here: the await below asks core for its record.
+  defp start(run) do
+    reply = call(run.frame, run.wait, run.tool_req)
 
-  defp loop(rid, deadline, poll, o, tool_req) do
-    case status(rid, tool_req) do
-      {:done, d} ->
-        result(d, o)
+    cond do
+      reply == {:error, :not_sent} and elapsed(run) < run.window ->
+        Logger.warning("hub run #{run.rid}: start not sent, edge link to core is down; retry in #{run.retry} ms")
+        pause(run.retry)
+        start(run)
 
-      :pending ->
-        if System.monotonic_time(:millisecond) < deadline do
-          # a timed wait between polls; the deadline above bounds the loop
-          receive do
-          after
-            poll -> :ok
-          end
+      reply == {:error, :not_sent} ->
+        msg =
+          "core never got the request: the edge link to core was down for #{run.window} ms, " <>
+            "so nothing was sent and nothing ran on core"
 
-          loop(rid, deadline, poll, o, tool_req)
-        else
-          refused("core did not report back before the deadline (its record: var/hub-run/#{rid}.json on core)")
+        Logger.warning("hub run #{run.rid}: #{msg}")
+        refused(msg)
+
+      true ->
+        case handle(reply, run) do
+          {:final, res} -> res
+          :wait -> await(%{run | first: reply})
         end
     end
   end
+
+  # core's answer to a start or a resend: `{:final, result}` ends the step, `:wait` means core has it running
+  defp handle({:ok, %{"ok" => true, "details" => %{"state" => "done"} = d}}, run), do: {:final, result(d, run.o)}
+
+  defp handle({:ok, %{"ok" => false} = r}, _run) do
+    text = r["text"] || "refused by core"
+    if text =~ "already running", do: :wait, else: {:final, refused(text)}
+  end
+
+  defp handle(_reply, _run), do: :wait
+
+  defp await(run), do: loop(run, System.monotonic_time(:millisecond) + run.wait)
+
+  defp loop(run, deadline) do
+    case poll(run.rid, run.tool_req) do
+      {:done, d} -> result(d, run.o)
+      :no_record -> resend(run, deadline)
+      :pending -> continue(run, deadline)
+    end
+  end
+
+  # core has no record of the run, so the start never reached it: send it again. Core starts a run only when it
+  # has no record and refuses a second one while the first is registered, so this cannot run it twice.
+  defp resend(run, deadline) do
+    Logger.warning("hub run #{run.rid}: core has no record of it, sending the start again")
+
+    case handle(call(run.frame, run.wait, run.tool_req), run) do
+      {:final, res} -> res
+      :wait -> continue(run, deadline)
+    end
+  end
+
+  defp continue(run, deadline) do
+    if System.monotonic_time(:millisecond) < deadline do
+      pause(run.poll)
+      loop(run, deadline)
+    else
+      msg =
+        "core did not report back before the deadline (its record: var/hub-run/#{run.rid}.json on core" <>
+          first_note(run) <> ")"
+
+      Logger.warning("hub run #{run.rid}: #{msg}")
+      refused(msg)
+    end
+  end
+
+  defp first_note(%{first: {:error, why}}), do: "; the start call returned {:error, #{inspect(why)}}"
+  defp first_note(_run), do: ""
+
+  defp pause(ms) do
+    receive do
+    after
+      ms -> :ok
+    end
+  end
+
+  defp elapsed(run), do: System.monotonic_time(:millisecond) - run.began
 
   @doc """
   Core's verdict for the forwarded run with request id `rid`: `{:done, details}` once core has one, else
   `:pending` (still running or restarting, unknown to core so far, or core not reachable yet).
   """
   def status(rid, tool_req \\ nil) do
-    tool_req = tool_req || (&Polianka.EdgeLink.Client.tool_req/2)
+    case poll(rid, tool_req || (&Polianka.EdgeLink.Client.tool_req_unsent/2)) do
+      {:done, d} -> {:done, d}
+      _ -> :pending
+    end
+  end
 
+  # core's state for the run: `{:done, details}`, `:no_record` (core never got the start), or `:pending`
+  defp poll(rid, tool_req) do
     frame = %{
       "t" => "tool_req",
       "req_id" => "hub-status-" <> Polianka.EdgeLink.Ulid.generate(),
@@ -117,6 +197,7 @@ defmodule Polianka.Actions.HubRelease do
 
     case call(frame, @status_timeout, tool_req) do
       {:ok, %{"ok" => true, "details" => %{"state" => "done"} = d}} -> {:done, d}
+      {:ok, %{"ok" => false, "text" => t}} when is_binary(t) -> if t =~ "no record", do: :no_record, else: :pending
       _ -> :pending
     end
   end

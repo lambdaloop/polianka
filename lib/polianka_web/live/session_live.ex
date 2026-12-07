@@ -118,6 +118,8 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_info(:load_cmds, socket), do: {:noreply, Pending.load_cmds(socket)}
   def handle_info({:stop_timeout, nid}, socket), do: {:noreply, Composer.stop_timeout(nid, socket)}
+  def handle_info({:page_cursor, _} = m, socket), do: {:noreply, Transcript.page_cursor(m, socket)}
+  def handle_info({:page_tick, _, _} = m, socket), do: {:noreply, Transcript.page_cursor(m, socket)}
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: Refresh.resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 

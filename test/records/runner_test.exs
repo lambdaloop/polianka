@@ -110,6 +110,34 @@ defmodule Polianka.Records.RunnerTest do
     assert Enum.at(order, 1) == "new"
   end
 
+  @tag :tmp_dir
+  test "the sweep uses keys/1 of a reconciler module that is not loaded yet", %{store: s, tmp_dir: dir} do
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    mod = :"Elixir.Polianka.Records.RunnerTest.Unloaded#{System.unique_integer([:positive])}"
+
+    [{^mod, beam}] =
+      Code.compile_string("""
+      defmodule #{inspect(mod)} do
+        def keys(%{pid: pid}), do: send(pid, :keys_called) && []
+        def fetch(_key, _st), do: {:ok, nil}
+        def reconcile(_item, _actual, _st), do: :ok
+        def finish(_item, _result, _ctx), do: {:ok, nil}
+      end
+      """)
+
+    # on the code path as a beam file, but not loaded: what a release's lazy loading gives a fresh runner
+    File.write!(Path.join(dir, "#{mod}.beam"), beam)
+    :code.purge(mod)
+    :code.delete(mod)
+    true = Code.prepend_path(dir)
+    on_exit(fn -> Code.delete_path(dir) end)
+    refute :erlang.module_loaded(mod)
+
+    %{runner: r} = start_runner(s, reconciler: mod, state: %{pid: self()})
+    :ok = Runner.sweep(r)
+    assert_receive :keys_called, 2_000
+  end
+
   test "the cursor is saved in the store and resumed after a restart", %{store: s} do
     fake = new_fake()
     %{runner: r} = start_runner(s, fake: fake, id: :r1)

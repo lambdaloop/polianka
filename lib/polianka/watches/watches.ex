@@ -5,7 +5,7 @@ defmodule Polianka.Watches do
   callbacks so this module has no dependency on the topic process.
   """
   use Supervisor
-  alias Polianka.Watches.{Core, Hub, Runner}
+  alias Polianka.Watches.{Core, Hub, Records, Runner}
 
   @defaults %{
     emit: &__MODULE__.noop4/4,
@@ -61,8 +61,23 @@ defmodule Polianka.Watches do
     )
   end
 
-  @doc "Arm a watch. Returns `{:ok, text, details}` or `{:error, msg}` (TS register)."
-  def register(hub, spec, caller) do
+  @doc """
+  Arm a watch. Returns `{:ok, text, details}` or `{:error, msg}` (TS register). Goes through the topic's records
+  mode (spec c11, `Polianka.Watches.Records`): old arms on the hub, shadow also writes the wanted record, new
+  writes only the record and the reconciler arms it.
+  """
+  def register(hub, spec, caller),
+    do: Records.register(cfg(hub), spec, caller, fn -> register_now(hub, spec, caller) end)
+
+  @doc "The hub's cfg map (records mode lookups); `%{}` when the hub does not answer."
+  def cfg(hub) do
+    GenServer.call(hub, :cfg, 5_000)
+  catch
+    :exit, _ -> %{}
+  end
+
+  @doc "Arm a watch on the hub directly (the old path, and the reconciler's in new mode)."
+  def register_now(hub, spec, caller) do
     case GenServer.call(hub, {:register, spec, caller}, 5_000) do
       {:error, _} = e ->
         e
@@ -182,14 +197,36 @@ defmodule Polianka.Watches do
     end
   end
 
-  def unregister(hub, id_or_name, reason, by \\ "agent") do
+  def unregister(hub, id_or_name, reason, by \\ "agent"),
+    do:
+      Records.unregister(cfg(hub), record_id(hub, id_or_name), reason, by, fn ->
+        unregister_now(hub, id_or_name, reason, by)
+      end)
+
+  def edit(hub, id_or_name, changes, by \\ "agent"),
+    do:
+      Records.edit(cfg(hub), record_id(hub, id_or_name), changes, by, fn ->
+        edit_now(hub, id_or_name, changes, by)
+      end)
+
+  # the watch id for a name or id: the armed watch's id, else the argument itself (a record not armed yet)
+  defp record_id(hub, id_or_name) do
+    case get(hub, id_or_name) do
+      %{"id" => id} -> id
+      _ -> id_or_name
+    end
+  catch
+    :exit, _ -> id_or_name
+  end
+
+  def unregister_now(hub, id_or_name, reason, by \\ "agent") do
     case GenServer.call(hub, {:lookup, id_or_name}, 5_000) do
       nil -> {:error, "no armed watch #{id_or_name}"}
       pid -> GenServer.call(pid, {:unregister, reason, by}, 5_000)
     end
   end
 
-  def edit(hub, id_or_name, changes, by \\ "agent") do
+  def edit_now(hub, id_or_name, changes, by \\ "agent") do
     case GenServer.call(hub, {:lookup, id_or_name}, 5_000) do
       nil -> {:error, "no armed watch #{id_or_name}"}
       pid -> GenServer.call(pid, {:edit, changes, by}, 5_000)

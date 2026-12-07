@@ -67,6 +67,7 @@ neither checked nor listed as an exception.
 | `Polianka.Root.Server` | `:o` from `Edge.Runtime.ensure_root` is all MFA; `cb/2` accepts funs too | struct `State` vsn 2; v2 clause kept old keys | **fixed**: v2 clause rebuilds struct (tested) |
 | `Polianka.Search` | none | map | OK (not run: search.db) |
 | `Polianka.Records.Runner` | `:hint_filter` (test-only fault hook, `nil` in prod); reconciler `:state` is lane data and must hold no local funs | map; workers are short-lived `spawn_link` passes | OK (not run: needs a store and PubSub) |
+| `Polianka.Records.Link` | none (link is a server name, store a name) | map of store, topic, link name, interval | OK (init checked in test/hot_load/state_shape_test.exs). Only on topic nodes with a hub url; idles under rollback and while every kind of the topic is `old` |
 | `Polianka.Session.Budget` | default `:now` was `&now/0` (local capture) | map, vsn 2 | **fixed**: `&Budget.now/0` (tested) |
 | `Polianka.Session.Server` (gen_statem) | none in `Data` | struct, `@vsn 6`, code_change with `map_size` guard | OK (not owned; audited only) |
 | `Polianka.SlowLog` | telemetry handler `&__MODULE__.handle_event/4` (external) | map | OK |
@@ -97,6 +98,7 @@ neither checked nor listed as an exception.
 | `Polianka.Harness.Jcode.Acks` / `Polianka.Jcode.Ping` | none (pure functions over the Session.Server map; keys `:harness_branch`, `:harness_granted`, `:jcode_seq`, `:daemon_epoch` are added dynamically, `Process.send_after` timers carry plain tuples) | none of their own | OK. No `@vsn` bump: no struct field added; new keys are re-read on the next connect |
 | `PoliankaWeb.Presence` | default `:ping` is `&ping/1` (local capture of a defp) | map | **glue**: `var/hlsafe-glue.diff` makes it `&__MODULE__.ping/1` |
 | `PoliankaWeb.SessionLive.LiveText` | none | `State` struct (`watchers`, `subs`, `buf`, `timer`), `@vsn 1`, code_change from the plain map | OK (code_change tested) |
+| `Polianka.Records.Monitors.Server` | none in production: `:stores` opt may be a 0-arity fun (tests only, default hub + open topic stores); named ETS `:polianka_records_monitors` and `:polianka_records_monitors_log` | plain map (`opts`, `keep`, `memo`, `history`, `slow`, `slow_at`) | OK (not run: named ETS tables and the monitors log file) |
 | `PoliankaWeb.PageCache` | none (`Task.start` closures run once); named ETS `@cache` | `State` struct (`vsn`, `dirty`), `@vsn 1`, code_change from the plain map | OK (not run: ETS table and PubSub; code_change tested) |
 | `PoliankaWeb.PageWarmer` | none in state; warm-up work runs in `Task.Supervisor` children | `State` struct (`ov_task` pid), `@vsn 1`, code_change from the plain map | OK (not run: starts warm-up on init; code_change tested) |
 

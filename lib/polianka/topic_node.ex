@@ -77,8 +77,17 @@ defmodule Polianka.TopicNode do
   # the hub link starts only when a hub url is configured; without one the node runs alone (the default)
   defp link_child(children, cfg, rt) do
     case cfg[:hub_url] do
-      nil -> children
-      url -> children ++ [{nil, {Link, link_opts(cfg, rt, url)}}]
+      nil ->
+        children
+
+      # lane G: records addressed to this node come from the hub over the link (message requests and the hub's
+      # switch records included), its seen halves go back
+      url ->
+        children ++
+          [
+            {nil, {Link, link_opts(cfg, rt, url)}},
+            {nil, {Polianka.Records.Link, store: Polianka.EventStore, topic: cfg[:id]}}
+          ]
     end
   end
 

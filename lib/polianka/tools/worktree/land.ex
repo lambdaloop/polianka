@@ -24,7 +24,17 @@ defmodule Polianka.Tools.Worktree.Land do
   end
 
   @doc false
-  def land(ctx, name, tests, check, node, only \\ nil) do
+  def land(ctx, name, tests, check, node, only \\ nil),
+    do: merge_core(ctx, name, tests, check, node, only: only, remove: true)
+
+  @doc """
+  The land itself, below any records gate: checks, LandJobs, rebase and move under the land lock, then the tree's
+  removal when `remove: true`. Opts `only:` (as for `land/6`) and `remove:`. The records land reconciler calls it with
+  `remove: false` and removes in its own step.
+  """
+  def merge_core(ctx, name, tests, check, node, opts) do
+    only = opts[:only]
+    remove? = Keyword.get(opts, :remove, true)
     w = Trees.must(ctx, name, only)
     repo = Trees.repo_of(ctx, w)
     tests = String.trim(to_string(tests || ""))
@@ -52,7 +62,7 @@ defmodule Polianka.Tools.Worktree.Land do
 
     s = Util.shortstat(repo, [before, sha])
     commits = Util.count(repo, "#{before}..#{sha}")
-    rm = Lifecycle.remove(ctx, name, false, node || w["owner"], "landed", only)
+    rm = if remove?, do: Lifecycle.remove(ctx, name, false, node || w["owner"], "landed", only), else: %{removed: false}
     Util.safe(fn -> Polianka.Worktrees.main_moved(repo) end)
     landed_result(sha, main, s, commits, check, rm)
   end

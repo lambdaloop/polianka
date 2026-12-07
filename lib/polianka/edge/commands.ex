@@ -25,9 +25,13 @@ defmodule Polianka.Edge.Commands do
     case family(op) do
       nil -> {Util.err("unknown op #{inspect(op)}"), st}
       # S2: a moved or frozen topic takes no write here; a stop or a close still runs
-      mod -> if allowed?(op, st), do: mod.apply(Map.put(c, "op", op), st), else: refused(st)
+      mod -> if allowed?(op, st), do: apply_op(mod, op, c, st), else: refused(st)
     end
   end
+
+  # records lane B: settings ops are compared (shadow) or recorded (new) after the family ran; old mode: just runs
+  defp apply_op(mod, op, c, st),
+    do: Polianka.Records.Settings.around(op, c, st, fn -> mod.apply(Map.put(c, "op", op), st) end)
 
   @stops ~w(kill complete_session pause close_topic topic_watches)
 

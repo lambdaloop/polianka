@@ -51,6 +51,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
     PoliankaWeb.Presence => "web tree; default ping is a local capture: see var/hlsafe-glue.diff",
     PoliankaWeb.SessionLive.LiveText => "named ETS table; state holds no funs",
     Polianka.GitLock => "registered singleton name; state maps only",
+    Polianka.Records.Monitors.Server =>
+      "owns the named ETS tables :polianka_records_monitors and the monitors log; state is opts, memo, history and slow summary maps; :stores may be a test fun, production passes none",
     PoliankaWeb.PageCache => "named ETS table @cache and a PubSub subscription; state is vsn and dirty maps only",
     PoliankaWeb.PageWarmer => "warm-up work runs in Task.Supervisor children; state holds only the overview task pid",
     Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
@@ -150,7 +152,9 @@ defmodule Polianka.HotLoad.StateShapeTest do
       {Polianka.Actions.Server, [repo: tmp("actions")]},
       {Polianka.Root.Server, [dir: tmp("root"), topic: "hl-state-#{System.unique_integer([:positive])}"]},
       {Polianka.Watches.Watch, [w: %{}, hub: self(), cfg: %{now: &Polianka.Watches.now_ms/0}, first_check: true]},
-      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
+      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]},
+      {Polianka.Machine.Daemon, [qmax: 2]},
+      {Polianka.Records.Link, [store: Polianka.EventStore, topic: "hl-state", every_ms: 60_000]}
     ]
 
     for {mod, arg} <- cases, do: assert_no_local_funs(mod, init_state(mod, arg))
@@ -190,7 +194,9 @@ defmodule Polianka.HotLoad.StateShapeTest do
         Polianka.Root.Server,
         Polianka.Watches.Watch,
         Polianka.Watches.Hub,
-        Polianka.Config.Loader
+        Polianka.Config.Loader,
+        Polianka.Machine.Daemon,
+        Polianka.Records.Link
       ])
 
     found =

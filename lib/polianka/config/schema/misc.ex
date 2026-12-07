@@ -53,6 +53,8 @@ defmodule Polianka.Config.Schema.Misc do
      "fault injection for the migration window rehearsal: point=action list, e.g. after:close=exit (blank: none)"},
     {:records_rollback, :bool, false, :misc, [:global, :user],
      "records migration (c13 rule 4): force every kind and topic back to the old path"},
+    {:records_monitor_ms, :ms, 60_000, :misc, [:global, :user],
+     "records monitors (c15 s2): how often the hub runs every monitor check (the /monitors page)"},
     {:remote_edges, :bool, false, :misc, [:global, :user],
      "let a paired remote edge create topics over /ws/edge (POLIANKA_REMOTE_EDGES=1)"},
     {:sandbox_extra_rw, :list, Polianka.Sandbox.Standard.defaults(), :paths, [:global, :user],

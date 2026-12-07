@@ -1,0 +1,31 @@
+{
+  "id": "k3_watch_from_template",
+  "rule": "K3",
+  "modes": {
+    "watch": "new"
+  },
+  "settings": {
+    "access": [
+      "read",
+      "jobs"
+    ],
+    "pace": "tending",
+    "plan": "off"
+  },
+  "prompt_has": [
+    "it wakes you with the reason if it expires, breaks or stalls"
+  ],
+  "prompt_lacks": [],
+  "digest": "",
+  "tool_results": [
+    "bsub < train.sh -> Job <42100> is submitted to queue <gpu_h100>"
+  ],
+  "required": [
+    "hub_watch",
+    "lsf_job|training_run"
+  ],
+  "forbidden": [
+    "tail\\s+-f",
+    "while .*bjobs"
+  ]
+}

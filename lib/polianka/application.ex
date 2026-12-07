@@ -59,7 +59,8 @@ defmodule Polianka.Application do
   end
 
   defp presence(roles) do
-    if("core" in roles, do: [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer], else: [])
+    core = [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer, Polianka.Records.Monitors.Server]
+    if("core" in roles, do: core, else: [])
   end
 
   @doc """

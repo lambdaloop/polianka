@@ -89,6 +89,7 @@ defmodule Polianka.EdgeLinkToolReqTest do
     {cl, pid} = client(ctx, port)
     t0 = System.monotonic_time(:millisecond)
     assert {:error, :offline} = Client.tool_req(cl, frame(1), 2_000)
+    assert {:error, :not_sent} = Client.tool_req_unsent(cl, frame(1), 2_000)
     assert System.monotonic_time(:millisecond) - t0 < 500
 
     assert :ok = Client.queue_tool(cl, frame(2))

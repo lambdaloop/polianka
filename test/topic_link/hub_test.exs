@@ -62,7 +62,7 @@ defmodule Polianka.TopicLink.HubTest do
     {:ok, 2, 2} = Replica.apply(c.store, @topic, [ev(1), ev(2)])
     :ok = Catalog.put(c.store, @topic, %{"owner" => "topic_node", "home" => "m1", "window_epoch" => 1})
     {w, []} = link!(c, %{"head_seq" => 2})
-    assert %{"acked_seq" => 2, "owner" => "topic_node", "topic" => @topic} = w
+    assert %{"acked_seq" => 2, "owner" => "topic_node", "topic" => @topic, "ask" => true} = w
     assert %{up: true, home: "m1"} = Hub.link(c.hub, @topic)
   end
 
@@ -299,6 +299,38 @@ defmodule Polianka.TopicLink.HubTest do
       Process.sleep(100)
       Process.exit(conn, :kill)
       assert {:error, {:topic_node_down, _}} = Task.await(task)
+    end
+  end
+
+  describe "ask (a question to the topic node, answered by id)" do
+    test "the node's answer goes back to the asker, an error answer too", c do
+      link!(c, %{"caps" => ["append", "ask"]})
+      task = Task.async(fn -> Hub.ask(c.hub, @topic, "copy_sum", %{"upto" => 3}, 2_000) end)
+      assert_receive {:topic_push, %{"t" => "ask", "id" => id, "q" => "copy_sum", "args" => %{"upto" => 3}}}, 1_000
+      Hub.answered(c.hub, @topic, self(), Proto.answer(id, {:ok, %{"count" => 3}}))
+      assert {:ok, %{"count" => 3}} = Task.await(task)
+
+      task = Task.async(fn -> Hub.ask(c.hub, @topic, "nope", %{}, 2_000) end)
+      assert_receive {:topic_push, %{"t" => "ask", "id" => id}}, 1_000
+      Hub.answered(c.hub, @topic, self(), Proto.answer(id, {:error, "unknown question nope"}))
+      assert {:error, "unknown question nope"} = Task.await(task)
+    end
+
+    test "no node, a node without the capability, a node that never answers", c do
+      assert {:error, {:topic_node_down, _}} = Hub.ask(c.hub, @topic, "copy_sum", %{}, 500)
+      link!(c)
+      assert Hub.ask(c.hub, @topic, "copy_sum", %{}, 500) == :no_cap
+    end
+
+    test "the node's own question about records is served from the hub store", c do
+      link!(c, %{"caps" => ["append", "ask"]})
+      Hub.asked(c.hub, @topic, self(), Proto.ask("q1", "records_since", %{"cursor" => 0, "owner" => "node:#{@topic}"}))
+
+      assert_receive {:topic_push, %{"t" => "answer", "id" => "q1", "result" => %{"records" => [], "cursor" => _}}},
+                     1_000
+
+      Hub.asked(c.hub, @topic, self(), Proto.ask("q2", "records_since", %{"cursor" => 0, "owner" => "hub"}))
+      assert_receive {:topic_push, %{"t" => "answer", "id" => "q2", "error" => "not yours" <> _}}, 1_000
     end
   end
 end

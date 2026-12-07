@@ -208,8 +208,9 @@ defmodule Polianka.Records.Runner do
   end
 
   defp do_sweep(s) do
+    # a reconciler module not loaded yet (interactive code loading) would otherwise look like it has no keys/1
     keys =
-      if function_exported?(s.mod, :keys, 1) do
+      if Code.ensure_loaded?(s.mod) and function_exported?(s.mod, :keys, 1) do
         s.mod.keys(s.o.state)
       else
         for r <- Store.list(s.store, kinds: s.kinds, owner: s.owner),
@@ -334,7 +335,9 @@ defmodule Polianka.Records.Runner do
   defp crash_seen(s, %{wanted: %Record{} = w, seen: seen}, n, why) do
     sv = (seen && seen.seen_version) || 0
     reason = "crashed (#{n}/#{s.o.max_crashes}): #{why}"
-    write(s, fn -> Store.see(s.store, s.owner, w.kind, w.id, seen_version: sv, state: "error", reason: reason) end)
+    # the reconciler's own notes in seen.data (a failure count, a step) survive the crash write
+    fields = [seen_version: sv, state: "error", reason: reason] ++ if(seen, do: [data: seen.data], else: [])
+    write(s, fn -> Store.see(s.store, s.owner, w.kind, w.id, fields) end)
   end
 
   defp crash_seen(_s, _item, _n, _why), do: :ok

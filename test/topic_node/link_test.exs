@@ -314,7 +314,7 @@ defmodule Polianka.TopicNode.LinkTest do
     seed(c.store, 2)
     link = start_link!(c)
     {conn, h} = hello!(link)
-    assert h["caps"] == ["append"]
+    assert h["caps"] == ["append", "ask", "records/1", "records/1:message"]
 
     hub(
       link,
@@ -337,6 +337,52 @@ defmodule Polianka.TopicNode.LinkTest do
     )
 
     assert_receive {:sent, ^conn, %{"t" => "appended", "id" => "a2", "error" => "{:error, :boom}"}}, 1_000
+  end
+
+  test "the hub asks about the copy: the node answers from its store", c do
+    seed(c.store, 3)
+    link = start_link!(c)
+    {conn, _} = hello!(link)
+    hub(link, conn, Proto.ask("k1", "copy_ids", %{"from" => 0, "to" => 3}))
+
+    assert_receive {:sent, ^conn,
+                    %{"t" => "answer", "id" => "k1", "result" => %{"rows" => [[1, "e1"], [2, "e2"], [3, "e3"]]}}},
+                   1_000
+
+    hub(link, conn, Proto.ask("k2", "what", %{}))
+    assert_receive {:sent, ^conn, %{"t" => "answer", "id" => "k2", "error" => _}}, 1_000
+  end
+
+  test "the node asks the hub once synced and gets the answer back by id", c do
+    link = start_link!(c)
+    {conn, _} = hello!(link)
+    assert {:error, :down} = Link.ask(link, "records_since", %{}, 500)
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0, "ask" => true}))
+    assert %{phase: :synced} = Link.state(link)
+    task = Task.async(fn -> Link.ask(link, "records_since", %{"cursor" => 0}, 2_000) end)
+    assert_receive {:sent, ^conn, %{"t" => "ask", "id" => id, "q" => "records_since"}}, 1_000
+    hub(link, conn, Proto.answer(id, {:ok, %{"records" => [], "cursor" => 0}}))
+    assert {:ok, %{"records" => [], "cursor" => 0}} = Task.await(task)
+    assert {:error, :timeout} = Link.ask(link, "records_since", %{}, 100)
+  end
+
+  test "a hub that does not welcome with ask gets no questions: :no_cap", c do
+    link = start_link!(c)
+    {conn, _} = hello!(link)
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0}))
+    assert %{phase: :synced} = Link.state(link)
+    assert :no_cap = Link.ask(link, "records_pull", %{}, 500)
+    refute_receive {:sent, ^conn, %{"t" => "ask"}}, 100
+  end
+
+  test "a question pending when the conn drops is answered :down at once", c do
+    link = start_link!(c)
+    {conn, _} = hello!(link)
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0, "ask" => true}))
+    task = Task.async(fn -> Link.ask(link, "records_pull", %{}, 30_000) end)
+    assert_receive {:sent, ^conn, %{"t" => "ask"}}, 1_000
+    send(link, {:link_closed, conn, :tcp_closed})
+    assert {:error, :down} = Task.await(task, 1_000)
   end
 
   test "a lost connection is retried with a backoff", c do

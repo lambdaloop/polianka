@@ -20,6 +20,7 @@ defmodule Polianka.Edge.Runtime.Models do
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Rpc
+  alias Polianka.Records.Settings, as: RecSettings
   @live ~w(starting live)
   # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
@@ -186,6 +187,13 @@ defmodule Polianka.Edge.Runtime.Models do
   # Returns `st` unchanged.
   @doc false
   def on_connected(st, m, sid, hold \\ nil) do
+    # records lane B, switch "new": the settings runner applies and releases the hold (Polianka.Records.Settings)
+    if RecSettings.on_connected(st, m, sid, hold) == :handled,
+      do: st,
+      else: old_on_connected(st, m, sid, hold)
+  end
+
+  defp old_on_connected(st, m, sid, hold) do
     case row(st, sid) do
       %{"status" => s} = r when s != "starting" ->
         want = Map.take(r, ["model", "thinking", "picked_at"])
@@ -243,6 +251,31 @@ defmodule Polianka.Edge.Runtime.Models do
   end
 
   # the same model whatever the spelling (claude/x, anthropic/x, claude:x, x); an unknown wanted model is never sent
+  # records lane B: send the wanted model and effort where jcode runs something else, then read back what it runs.
+  # Returns {what jcode runs, the sends that failed}; nothing is written to the row here.
+  @doc false
+  def apply_want(st, m, sid, want) do
+    deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
+    have = readback_attrs(runtime_info(m, %{"id" => sid}, deadline) || %{})
+    s = Map.merge(row(st, sid) || %{"id" => sid}, want)
+    model_reqs = if same_model?(want["model"], have["model"]), do: [], else: restore_model_reqs(st, m, sid, s, deadline)
+    wire = launch_effort(s)
+
+    effort_reqs =
+      if wire != nil and (model_reqs != [] or from_wire(wire) != have["thinking"]), do: [H.set_effort(wire)], else: []
+
+    fails =
+      for body <- model_reqs ++ effort_reqs,
+          res = Rpc.request_when_connected(m, sid, body, deadline, fn -> true end),
+          res not in [:ok, :superseded] and not match?({:ok, _}, res),
+          do: "#{H.setting(body)}: #{inspect(res, limit: 5)}"
+
+    {if(model_reqs ++ effort_reqs == [], do: have, else: read_back(m, sid)), fails}
+  end
+
+  @doc false
+  def same_model(want, have), do: same_model?(want, have)
+
   defp same_model?(want, have) do
     case known_model(want) do
       nil -> true
@@ -473,26 +506,34 @@ defmodule Polianka.Edge.Runtime.Models do
       {:ok, r} ->
         choice = pick_attrs(r)
 
-        case row(st, sid) do
-          %{"status" => stt} = s when stt not in @live and choice != %{} ->
-            st = Runtime.update(st, sid, picked(choice))
-            Runtime.publish(st, s, "session.status", choice)
-
-            {ok(
-               reject_nil(%{
-                 "session" => sid,
-                 "applies" => "next_start",
-                 "model" => choice["model"],
-                 "level" => choice["thinking"]
-               })
-             ), st}
-
-          %{} when choice != %{} ->
-            live.(Runtime.update(st, sid, picked(choice)), r)
-
-          _ ->
-            live.(st, r)
+        # records lane B, switch "new": the pick is a wanted record; the settings runner stores and sends it
+        case RecSettings.pick(st, c, sid, row(st, sid), choice) do
+          {:handled, reply} -> {reply, st}
+          :pass -> store_choice(st, sid, choice, r, live)
         end
+    end
+  end
+
+  defp store_choice(st, sid, choice, r, live) do
+    case row(st, sid) do
+      %{"status" => stt} = s when stt not in @live and choice != %{} ->
+        st = Runtime.update(st, sid, picked(choice))
+        Runtime.publish(st, s, "session.status", choice)
+
+        {ok(
+           reject_nil(%{
+             "session" => sid,
+             "applies" => "next_start",
+             "model" => choice["model"],
+             "level" => choice["thinking"]
+           })
+         ), st}
+
+      %{} when choice != %{} ->
+        live.(Runtime.update(st, sid, picked(choice)), r)
+
+      _ ->
+        live.(st, r)
     end
   end
 

@@ -288,7 +288,8 @@ defmodule Polianka.Session.Server.Delivery do
   # After a connect jcode runs what it restored itself (its saved session or config default), not necessarily the row's
   # model and effort: the edge sends those (Models.on_connected/4) and answers `{:model_hold_done, ref}`; until then
   # (or model_hold_ms) a prompt waits in the queue, so no turn runs on the wrong model or the half-applied pair.
-  def model_hold?(d), do: Map.get(d, :model_hold) != nil
+  # records mode new: a model / effort pick holds delivery too, until seen confirms it (Polianka.Records.Settings)
+  def model_hold?(d), do: Map.get(d, :model_hold) != nil or Polianka.Records.Settings.gated?(d.id)
 
   def with_model_hold_timer(res, nil), do: res
 

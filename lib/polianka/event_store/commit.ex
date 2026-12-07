@@ -306,7 +306,7 @@ defmodule Polianka.EventStore.Commit do
 
     with {:ok, seq, rowid} <- Insert.place(ev, last, mode) do
       with :ok <- Sql.run(st.db, st.stmts.ins, Insert.params(ev, id, seq, rowid)),
-           do: {:ok, seq, Map.put(seqs, topic, seq), Map.put(ids, id, seq)}
+           do: {:ok, seq, Map.put(seqs, topic, max(seq, last)), Map.put(ids, id, seq)}
     end
   end
 

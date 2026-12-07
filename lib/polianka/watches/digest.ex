@@ -153,7 +153,7 @@ defmodule Polianka.Watches.Digest do
        "[polianka watch] #{w["name"]} — #{head} (#{w["id"]}, owner #{owner_name})#{if note, do: " #{note}", else: ""}",
        ~s(Your wake note: "#{w["spec"]["wake"]}")
      ] ++
-       if(kind in ["failed", "error", "stalled", "idle"],
+       if(kind in ["failed", "error", "stalled", "idle", "broken", "unmatched"],
          do: [
            "This is an infrastructure event; decide whether it's an infra failure (OOM, node, quota) or a code/data failure before acting."
          ],
@@ -167,6 +167,8 @@ defmodule Polianka.Watches.Digest do
       "done" => "DONE after #{ran}",
       "failed" => "FAILED after #{ran}",
       "expired" => "EXPIRED after #{ran}",
+      "broken" => "BROKEN: the check keeps failing",
+      "unmatched" => "ENDED UNMATCHED: the work ended but neither done nor failed",
       "error" => "CHECK ERRORS (3 in a row)",
       "stalled" => "STALLED: log unchanged",
       "idle" => "IDLE",
@@ -194,6 +196,24 @@ defmodule Polianka.Watches.Digest do
     end
   end
 
-  @wake_order ["failed", "error", "stalled", "idle", "done", "near_limit", "expired"]
+  @doc """
+  The c11 rule 4 backstop wake: an owner whose open watches raised no wake for 2 h gets one short wake listing each
+  watch with its state, last check and next check.
+  """
+  def backstop_text(ws, now, owner_name) do
+    rows =
+      ws
+      |> Enum.sort_by(& &1["name"])
+      |> Enum.map(fn w ->
+        c = w["checks"] || %{}
+        last = if c["last_at"], do: "#{Core.fmt_dur((now - Core.parse_iso(c["last_at"])) / 1000)} ago", else: "never"
+        nxt = if is_integer(c["next_at"]), do: "in #{Core.fmt_dur(max(0, c["next_at"] - now) / 1000)}", else: "?"
+        "- #{w["name"]} (#{w["id"]}): #{w["state"] || "armed"}, last check #{last}, next check #{nxt}"
+      end)
+
+    Enum.join(["[polianka watch] no wake for 2 h for #{owner_name}; open watches:" | rows], "\n")
+  end
+
+  @wake_order ["failed", "broken", "unmatched", "error", "stalled", "idle", "done", "near_limit", "expired"]
   def wake_order(kind), do: Enum.find_index(@wake_order, &(&1 == kind)) || -1
 end
