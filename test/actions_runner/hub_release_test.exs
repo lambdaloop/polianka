@@ -200,6 +200,75 @@ defmodule Polianka.Actions.HubReleaseTest do
     refute_received {:local, _, _}
   end
 
+  test "a start that never left this node is sent again once the link is back", ctx do
+    d = decl("hot-reload-polianka-elixir", ["bash", "/r/scripts/hot-reload.sh"])
+    Process.put(:starts, 0)
+
+    link_flap = fn
+      %{"tool" => "_hub_run"} ->
+        n = Process.get(:starts) + 1
+        Process.put(:starts, n)
+        if n == 1, do: {:error, :not_sent}, else: done(%{"output" => "reloaded\n"})
+    end
+
+    exec =
+      HubRelease.exec_for(d, %{}, ctx.base,
+        run: "r4",
+        retry_ms: 1,
+        tool_req: core(ctx.test_pid, link_flap)
+      )
+
+    assert %{code: 0, stdout: "reloaded\n", error: nil} = exec.(["bash", "/r/scripts/hot-reload.sh"], opts())
+    assert Process.get(:starts) == 2
+    refute_received {:local, _, _}
+  end
+
+  test "a start that never got through is refused within its window, naming the link", ctx do
+    d = decl("restart-polianka-elixir", ["bash", "/r/scripts/restart.sh"])
+    t0 = System.monotonic_time(:millisecond)
+
+    exec =
+      HubRelease.exec_for(d, %{}, ctx.base,
+        run: "r5",
+        retry_ms: 1,
+        start_window_ms: 20,
+        wait_ms: 2_000,
+        tool_req: core(ctx.test_pid, fn _ -> {:error, :not_sent} end)
+      )
+
+    r = exec.(["bash", "/r/scripts/restart.sh"], opts())
+    assert r.code == nil and r.error =~ "core never got the request"
+    assert System.monotonic_time(:millisecond) - t0 < 1_500
+    refute_received {:local, _, _}
+  end
+
+  test "a start lost on the link is sent again when core has no record of the run", ctx do
+    d = decl("hot-reload-polianka-elixir", ["bash", "/r/scripts/hot-reload.sh"])
+    Process.put(:starts, 0)
+
+    lost_then_no_record = fn
+      %{"tool" => "_hub_run"} ->
+        n = Process.get(:starts) + 1
+        Process.put(:starts, n)
+        if n == 1, do: {:error, :no_link}, else: done(%{"output" => "reloaded\n"})
+
+      %{"tool" => "_hub_run_status"} ->
+        {:ok, %{"t" => "tool_res", "ok" => false, "text" => "_hub_run_status: no record of hub-run-r6 on this core"}}
+    end
+
+    exec =
+      HubRelease.exec_for(d, %{}, ctx.base,
+        run: "r6",
+        poll_ms: 1,
+        wait_ms: 2_000,
+        tool_req: core(ctx.test_pid, lost_then_no_record)
+      )
+
+    assert %{code: 0, stdout: "reloaded\n", error: nil} = exec.(["bash", "/r/scripts/hot-reload.sh"], opts())
+    assert Process.get(:starts) == 2
+    refute_received {:local, _, _}
+  end
+
   test "core's output reaches the run log once", ctx do
     d = decl("hot-reload-polianka-elixir", ["bash", "/r/scripts/hot-reload.sh"])
     test = ctx.test_pid
