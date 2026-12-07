@@ -36,7 +36,11 @@ defmodule Polianka.Records.Runners do
     {:topic, ~w(handoff), Polianka.Records.Requests.Handoff, state: &Polianka.Records.Requests.runner_state/1},
     {:topic, ~w(session_run), Polianka.Records.Requests.SessionRun, state: &Polianka.Records.Requests.runner_state/1},
     # J: watch records (c11); the reconciler is idle while the topic's watch mode is "old"
-    {:topic, ["watch"], Polianka.Watches.Reconciler, [sweep_ms: 30_000, state: &Polianka.Watches.Reconciler.state/1]}
+    {:topic, ["watch"], Polianka.Watches.Reconciler, [sweep_ms: 30_000, state: &Polianka.Watches.Reconciler.state/1]},
+    # H: topic home, move and meta
+    {:topic, ["topic_home"], Polianka.TopicLink.HomeRec, [sweep_ms: 5_000]},
+    {:hub, ["topic_move"], Polianka.TopicLink.MoveRec, [sweep_ms: 5_000]},
+    {:hub, ["topic_meta"], Polianka.TopicLink.MetaRec, [sweep_ms: 60_000]}
   ]
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
