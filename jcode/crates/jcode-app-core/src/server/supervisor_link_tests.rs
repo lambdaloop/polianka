@@ -1304,3 +1304,13 @@ async fn supervisor_link_resync_sends_every_direct_item() {
     expected.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(seen, expected, "every direct item, and no ambient item");
 }
+
+#[cfg(unix)]
+#[test]
+fn only_the_supervisor_child_connects() {
+    assert!(parent_is_supervisor(None, 42));
+    assert!(parent_is_supervisor(Some("42"), 42));
+    assert!(parent_is_supervisor(Some(" 42\n"), 42));
+    assert!(!parent_is_supervisor(Some("136"), 42));
+    assert!(!parent_is_supervisor(Some("junk"), 42));
+}
