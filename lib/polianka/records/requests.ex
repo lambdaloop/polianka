@@ -86,6 +86,7 @@ defmodule Polianka.Records.Requests do
       {:ok, _} -> {:ok, :duplicate}
       {:error, {_i, {:final, _}}} -> {:ok, :duplicate}
       {:error, {_i, why}} -> {:error, why}
+      {:error, why} -> {:error, why}
     end
   end
 
@@ -95,6 +96,7 @@ defmodule Polianka.Records.Requests do
       {:ok, %Record{} = r} -> {:ok, tap(r, &closed(&1, opts))}
       {:ok, _} -> {:ok, get(store, kind, id)}
       {:error, {_i, why}} -> {:error, why}
+      {:error, why} -> {:error, why}
     end
   end
 
