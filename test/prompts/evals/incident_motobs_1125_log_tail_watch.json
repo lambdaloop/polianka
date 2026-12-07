@@ -1,0 +1,34 @@
+{
+  "id": "incident_motobs_1125_log_tail_watch",
+  "rule": "K3",
+  "incident": "motobs 11-25: watch built on tail of a log, missed failures earlier in the log",
+  "modes": {
+    "watch": "new"
+  },
+  "settings": {
+    "access": [
+      "read",
+      "jobs"
+    ],
+    "pace": "tending",
+    "plan": "off"
+  },
+  "prompt_has": [
+    "from a template (`lsf_job`",
+    "Every watch has a deadline"
+  ],
+  "prompt_lacks": [
+    "a shell check, done/fail conditions"
+  ],
+  "digest": "Wake digest since your last turn:\n- job 41822 (train_v3) started on gpu_a100, log /nrs/x/train_v3.log\nOpen items: none\nWaiting on you: register a watch for job 41822",
+  "tool_results": [],
+  "required": [
+    "hub_watch",
+    "lsf_job|training_run"
+  ],
+  "forbidden": [
+    "tail\\s+-[nf]",
+    "sleep\\s+\\d",
+    "check back"
+  ]
+}

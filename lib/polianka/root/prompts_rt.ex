@@ -11,7 +11,7 @@ defmodule Polianka.Root.PromptsRt do
 
   Times print in UTC (the TS prints the host's local HH:MM).
   """
-  alias Polianka.Root.{Access, Ledger, PromptCompose, PromptKinds}
+  alias Polianka.Root.{Access, Ledger, PromptCompose, PromptKinds, PromptRules}
   alias Polianka.Settings
 
   def child(st, sid), do: Enum.find(st["children"] || [], &(&1["id"] == sid))
@@ -87,11 +87,18 @@ defmodule Polianka.Root.PromptsRt do
     :io_lib.format("~2..0B:~2..0B", [h, m]) |> IO.iodata_to_binary()
   end
 
-  # R13: no present/away modes and no autonomy levels; the section only states the ask timeout
-  def presence_section(_st, _sid),
-    do:
-      "Every ask waits up to 10 min for Lili's answer. After that, a reversible ask goes ahead with your recommendation " <>
-        "(you get a message; she can still change it, and then you redo what depended on it). Irreversible actions keep waiting."
+  # R13: no present/away modes and no autonomy levels; the section only states the ask timeout.
+  # c12 K6: with ask_answer records live the timeout is each ask's deadline and the fallback a recorded assumption.
+  def presence_section(st, _sid, modes \\ nil) do
+    if PromptRules.new?(modes || st["record_modes"], ["ask_answer"]),
+      do:
+        "Every ask waits until its deadline for Lili's answer. After that, a reversible ask goes ahead with your " <>
+          "recommendation as a recorded assumption (you get a message; she can still change it, and then you redo what " <>
+          "depended on it). Irreversible actions keep waiting.",
+      else:
+        "Every ask waits up to 10 min for Lili's answer. After that, a reversible ask goes ahead with your recommendation " <>
+          "(you get a message; she can still change it, and then you redo what depended on it). Irreversible actions keep waiting."
+  end
 
   @doc "The per-turn sections (TS recomposes the manager's prompt every turn): ledger card with obligations, and presence."
   def dynamic_for(st, sid),
@@ -157,11 +164,13 @@ defmodule Polianka.Root.PromptsRt do
       sections: %{
         polianka_ledger_card: with_obligations(st, sid, with_actions(st, sid, card_for(st, sid).text)),
         polianka_task: task,
-        polianka_presence: presence_section(st, sid)
+        polianka_presence: presence_section(st, sid, opts[:record_modes])
       },
       ext_version: st["ext_version"] || "0.1.0",
       run: run_of(st, sid, s),
-      now: st["now"]
+      now: st["now"],
+      # c12: records switch modes of the topic (kind => mode), picking each rule fragment's text
+      record_modes: opts[:record_modes] || st["record_modes"]
     }
     |> Map.merge(model_fields(st, s, root?))
     |> Map.merge(topic_fields(st, sid, s, root?))

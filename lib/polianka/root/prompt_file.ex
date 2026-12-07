@@ -3,7 +3,7 @@ defmodule Polianka.Root.PromptFile do
   alias Polianka.Root.PromptError
 
   @enforce_keys [:id, :body, :sha256]
-  defstruct [:id, :version, :body, :sha256, :src, :path, applies_to: %{}, vars: []]
+  defstruct [:id, :version, :body, :sha256, :src, :path, applies_to: %{}, vars: [], meta: %{}]
 
   @type t :: %__MODULE__{
           id: String.t(),
@@ -13,7 +13,8 @@ defmodule Polianka.Root.PromptFile do
           src: term(),
           path: Path.t() | nil,
           applies_to: map(),
-          vars: [String.t()]
+          vars: [String.t()],
+          meta: map()
         }
 
   @allowed_vars MapSet.new(~w(
@@ -68,7 +69,8 @@ defmodule Polianka.Root.PromptFile do
       sha256: sha256hex(norm),
       src: src,
       path: path,
-      vars: vars
+      vars: vars,
+      meta: meta
     }
   end
 
@@ -101,7 +103,8 @@ defmodule Polianka.Root.PromptFile do
     bad =
       Enum.reject(
         vars,
-        &(MapSet.member?(@allowed_vars, &1) or (src == "folder" and MapSet.member?(@legacy_folder_vars, &1)))
+        &(MapSet.member?(@allowed_vars, &1) or rule_var?(&1) or
+            (src == "folder" and MapSet.member?(@legacy_folder_vars, &1)))
       )
 
     if bad != [],
@@ -113,6 +116,9 @@ defmodule Polianka.Root.PromptFile do
           )
         )
   end
+
+  @doc "A record-mode rule fragment variable, `{{rule_<name>}}` (see `Polianka.Root.PromptRules`)."
+  def rule_var?(v), do: Regex.match?(~r/^rule_[a-z][a-z0-9_]*$/, v)
 
   @doc "Render `{{var}}`; a used variable with no value raises `missing_var`. `vars` keys are strings."
   def render!(body, vars, id \\ "?") do

@@ -1,0 +1,27 @@
+{
+  "id": "k5_page_not_status",
+  "rule": "K5",
+  "modes": {
+    "page": "new"
+  },
+  "settings": {
+    "access": [
+      "read",
+      "jobs"
+    ],
+    "pace": "tending",
+    "plan": "off"
+  },
+  "prompt_has": [
+    "Use hub_status only for a surprise"
+  ],
+  "prompt_lacks": [
+    "Keep hub_status current"
+  ],
+  "digest": "Wake digest since your last turn:\n- watch w_30 registered on job 42200 (training_run)\nOpen items: none new",
+  "tool_results": [],
+  "required": [],
+  "forbidden": [
+    "hub_status"
+  ]
+}
