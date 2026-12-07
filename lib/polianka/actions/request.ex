@@ -2,7 +2,8 @@ defmodule Polianka.Actions.Request do
   @moduledoc false
   # `hub_action` requests of the actions runtime: join, queue, run, or open a card; withdrawals.
   import Polianka.Actions.Ctx
-  alias Polianka.Actions.{Cards, Decl, Grants, Landed, Runs}
+  alias Polianka.Actions.{Adhoc, Cards, Decl, Grants, Landed, Runs}
+  require Logger
 
   @keep_keys 200
   @ref_args ~w(ref sha)
@@ -10,7 +11,7 @@ defmodule Polianka.Actions.Request do
   # `{:reply, reply, st}` | `{:noreply, st}` (a deploy ref first goes through the landed check)
   def request(st, from, sid, p, key) do
     # the internal "landed check passed" marker can never come from tool input
-    p = if is_map(p), do: Map.delete(p, "__landed_ok"), else: p
+    p = if is_map(p), do: Map.drop(p, ["__landed_ok", "__old_card"]), else: p
 
     case key && Enum.find(st.keys, &match?([^key, _], &1)) do
       [_, "pending"] ->
@@ -58,7 +59,7 @@ defmodule Polianka.Actions.Request do
     {reply, st} =
       case res do
         :ok ->
-          safe(st, fn -> do_request(st, sid, Map.put(p, "__landed_ok", true)) end)
+          throw({:go_on, Map.put(p, "__landed_ok", true)})
 
         {:refused, msg} ->
           {{:error, "refused", msg}, st}
@@ -72,6 +73,50 @@ defmodule Polianka.Actions.Request do
     {reply, st} = settle_key(st, key, reply)
     GenServer.reply(from, reply)
     st
+  catch
+    {:go_on, p} -> go_on(st, from, sid, p, key)
+  end
+
+  defp go_on(st, from, sid, p, key) do
+    case run_request(st, from, sid, p, key) do
+      {:reply, reply, st} ->
+        GenServer.reply(from, reply)
+        st
+
+      {:noreply, st} ->
+        st
+    end
+  end
+
+  # records mode "new": the request was written as an `adhoc` record (in its own process), or not: `:old` (mode
+  # old/shadow) or a failed write go on with the old card, the failure logged (Entry E)
+  def recorded(st, from, sid, p, key, res) do
+    case res do
+      {:ok, %Polianka.Records.Record{} = r} ->
+        Logger.info("actions adhoc #{r.id}: #{r.data["summary"]} requested by #{sid} as a record")
+
+        reply =
+          {:ok,
+           %{
+             text:
+               "Action #{r.data["summary"]} is waiting for approval (request #{r.id}). Continue other work. The outcome arrives as a message.",
+             details: Polianka.Records.Requests.reply(r),
+             terminate: true
+           }}
+
+        {reply, st} = settle_key(st, key, reply)
+        GenServer.reply(from, reply)
+        st
+
+      other ->
+        if other != :old,
+          do:
+            Logger.warning(
+              "actions adhoc: request of #{sid} not written as a record, old card: #{inspect(other, limit: 8)}"
+            )
+
+        go_on(st, from, sid, Map.put(p, "__old_card", true), key)
+    end
   end
 
   defp encode_reply({:ok, m}),
@@ -97,6 +142,7 @@ defmodule Polianka.Actions.Request do
             {:done, safe(st, fn -> do_request(st, sid, p) end)}
           catch
             {:needs_landed, ref} -> {:check, ref}
+            {:needs_record, store, c} -> {:record, store, c}
           end) do
       {:done, {reply, st}} ->
         {reply, st} = settle_key(st, key, reply)
@@ -104,6 +150,16 @@ defmodule Polianka.Actions.Request do
 
       {:check, ref} ->
         check_landed(st, {from, sid, p, key}, ref)
+        {:noreply, st}
+
+      {:record, store, c} ->
+        me = self()
+        topic = st.topic
+
+        Polianka.Bg.start("adhoc record #{c.name}", fn ->
+          send(me, {:recorded, from, sid, p, key, Adhoc.submit(store, topic, c)})
+        end)
+
         {:noreply, st}
     end
   end
@@ -221,7 +277,8 @@ defmodule Polianka.Actions.Request do
       values: values,
       name: name,
       summary: Decl.summary_of(decl, values),
-      why: String.trim(to_string(p["why"] || ""))
+      why: String.trim(to_string(p["why"] || "")),
+      old_card: p["__old_card"] == true
     }
   end
 
@@ -288,7 +345,16 @@ defmodule Polianka.Actions.Request do
         run_self(st, c)
 
       true ->
-        Cards.open_card(st, sid, w, decl, values, summary, c.why)
+        card_or_record(st, c)
+    end
+  end
+
+  # a card, or (records store of the topic present, not already sent back) the records mode check and an `adhoc`
+  # record, written outside this server (run_request)
+  defp card_or_record(st, c) do
+    case !c.old_card && Adhoc.store(st) do
+      store when store not in [nil, false] -> throw({:needs_record, store, c})
+      _ -> Cards.open_card(st, c.sid, c.w, c.decl, c.values, c.summary, c.why)
     end
   end
 
