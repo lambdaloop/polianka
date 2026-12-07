@@ -105,8 +105,12 @@ defmodule Polianka.Topic.Owner do
   def start_allowed?(nil), do: true
 
   def start_allowed?(topic) do
-    local?(topic) and (not Flags.on?(topic, :strict_no_autostart) or gate_allows?(topic))
+    local?(topic) and home_allows?(topic) and (not Flags.on?(topic, :strict_no_autostart) or gate_allows?(topic))
   end
+
+  # records lane H: once `topic_home` is switched `new` for the topic, only its stored home may start it (the marks
+  # above live in memory and are lost on a restart; the record is not)
+  defp home_allows?(topic), do: Polianka.TopicLink.HomeRec.may_start?(topic)
 
   defp gate_allows?(topic) do
     case :persistent_term.get({__MODULE__, :gate, topic}, nil) do

@@ -12,7 +12,7 @@ defmodule Polianka.TopicLink.Owner do
   """
   alias Polianka.EdgeLink.Hub, as: EdgeHub
   alias Polianka.Topic.Owner, as: TopicOwner
-  alias Polianka.TopicLink.{Catalog, Hub}
+  alias Polianka.TopicLink.{Catalog, HomeRec, Hub}
 
   @pjcode_version 2
 
@@ -37,7 +37,7 @@ defmodule Polianka.TopicLink.Owner do
     %{
       kind: :topic_node,
       link: if(match?(%{up: true}, view), do: :up, else: :down),
-      home: row["home"],
+      home: HomeRec.home(store(opts), topic) || row["home"],
       window_epoch: row["window_epoch"],
       since: view && view.since,
       behind: view && view.behind

@@ -28,7 +28,7 @@ defmodule Polianka.TopicLink.Hub do
   use GenServer
 
   alias Polianka.EventStore
-  alias Polianka.TopicLink.{Catalog, Forward, Inbox, Proto, Replica}
+  alias Polianka.TopicLink.{Catalog, Forward, HomeRec, Inbox, Proto, Replica}
 
   require Logger
 
@@ -281,8 +281,9 @@ defmodule Polianka.TopicLink.Hub do
     end
   end
 
+  # topic_home `new` for this link (c13 rule 5, the hello's caps): the records decide, else the catalog as today
   defp verdict(st, topic, h, last) do
-    with :accept <- Catalog.reconcile(st.store, topic, h, last), do: single_home(st, topic, h)
+    with :accept <- HomeRec.hello_verdict(st.store, topic, h, last), do: single_home(st, topic, h)
   end
 
   defp single_home(st, topic, %{"mode" => "normal", "node_epoch" => new}) do
