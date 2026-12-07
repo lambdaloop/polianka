@@ -43,12 +43,41 @@ defmodule Polianka.Actions.Cards do
       when not is_map_key(ans, "option") or :erlang.map_get("option", ans) not in @answer_options ->
         {{:error, :unknown_option}, st}
 
+      # a card of an `adhoc` request record: approve or reject only, and the answer is a decision written on the
+      # record by the caller (`Server.answer/3`, outside this server); the record's owner runs it
+      %{"status" => "open", "request" => rid} ->
+        case ans["option"] do
+          "approve" ->
+            {{:decide, Polianka.Actions.Adhoc.store(st), st.topic, rid, decider_writer(st, ans), :accept}, st}
+
+          "reject" ->
+            {{:decide, Polianka.Actions.Adhoc.store(st), st.topic, rid, decider_writer(st, ans), :reject}, st}
+
+          _ ->
+            {{:error, :unknown_option}, st}
+        end
+
       %{"status" => "open"} = a ->
         st = %{st | cards: Map.put(st.cards, id, Map.put(a, "status", "answered"))} |> save()
         {:ok, on_answer(st, a, ans)}
 
       _ ->
         {{:error, :not_open}, st}
+    end
+  end
+
+  defp decider_writer(_st, %{"by" => "human"}), do: "lili"
+  defp decider_writer(st, _ans), do: "manager:" <> to_string(st.root_sid)
+
+  @doc "The decision on request card `id` was written: mark it answered and tell the requester of a rejection."
+  def request_answered(st, id, ans) do
+    case st.cards[id] do
+      %{"status" => "open", "request" => _} = a ->
+        st = %{st | cards: Map.put(st.cards, id, Map.put(a, "status", "answered"))} |> save()
+        if ans["option"] == "reject", do: on_answer(st, a, ans), else: st
+
+      _ ->
+        st
     end
   end
 
@@ -60,7 +89,11 @@ defmodule Polianka.Actions.Cards do
     end
   end
 
-  def open_card(st, sid, w, decl, values, summary, why) do
+  @doc """
+  Open a card. `extra` (a request card: `"request" => id`) is merged into the ask; a request card offers only
+  approve and reject, since a standing grant would let the action run outside its request.
+  """
+  def open_card(st, sid, w, decl, values, summary, why, extra \\ %{}) do
     scope = Grants.grant_scope_of(decl, values)
     allows = Grants.describe_grant(scope)
     id = new_id("a")
@@ -83,6 +116,11 @@ defmodule Polianka.Actions.Cards do
       "action_req" => card_request(sid, w, decl, values, summary, why),
       "gate" => %{"allows" => allows, "grantable" => true, "grant_scope" => scope, "classes" => [Decl.grant_class()]}
     }
+
+    ask =
+      if extra["request"],
+        do: ask |> Map.merge(extra) |> Map.put("options", @action_options) |> put_in(["gate", "grantable"], false),
+        else: Map.merge(ask, extra)
 
     ask = Polianka.Tools.ManagerCards.route(ask, %{topic: Map.get(st, :topic)})
     emit(st, "ask.created", sid, ask, ask["takeaway"])

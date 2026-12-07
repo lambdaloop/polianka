@@ -56,6 +56,9 @@ defmodule Polianka.Actions.Mirror do
 
   @doc "Mirror the end of a run (its one verdict); in shadow, first check the record tracked the run as open."
   def ended(st, run) do
+    # a run of an `adhoc` request record writes that request's result too
+    Polianka.Actions.Adhoc.ended(st, run)
+
     guard(st, run, fn s ->
       owner = Action.owner(st.topic, run["name"])
       state = verdict(run)

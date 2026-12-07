@@ -105,7 +105,8 @@ defmodule Polianka.Actions.Runs do
         fail.(Enum.join(es, "; "))
 
       {:ok, values} ->
-        {run, st} = start(st, q["session"], decl, values, "#{q["how"]}, queued", q["ask"], q["requesters"])
+        tag = Map.take(q, ["request"])
+        {run, st} = start(st, q["session"], decl, values, "#{q["how"]}, queued", q["ask"], q["requesters"], tag)
         rs = run["requesters"]
         who_all = Enum.map_join(rs, ", ", & &1["name"])
 
@@ -122,11 +123,12 @@ defmodule Polianka.Actions.Runs do
     end
   end
 
-  def start(st, sid, decl, values, how, ask, reqs) do
+  # `tag`: extra keys of the run (`"request"`: the id of the request record it runs, `Polianka.Actions.Adhoc`)
+  def start(st, sid, decl, values, how, ask, reqs, tag \\ %{}) do
     w = who(st, sid) || %{name: sid, mode: nil}
     id = new_id("act")
     log = Path.join([st.dev_dir, "actions", "#{id}.log"])
-    run = new_run(st, {id, log}, {sid, w, decl, values}, {ask, how, reqs})
+    run = st |> new_run({id, log}, {sid, w, decl, values}, {ask, how, reqs}) |> Map.merge(tag)
     intent = record_intent(st, run, decl, values)
 
     run = Map.put(run, "intent", intent)
