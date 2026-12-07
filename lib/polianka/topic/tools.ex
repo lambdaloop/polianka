@@ -219,10 +219,22 @@ defmodule Polianka.Topic.Tools do
          {:ok, hst} <- append(h, hst, ctx.topic, events, []) do
       {Polianka.Tools.to_res_frame(req_id, {:ok, result}), hst}
     else
-      {:error, msg} -> {Polianka.Tools.to_res_frame(req_id, {:error, to_string(msg)}), hst}
+      {:error, msg} ->
+        log_failure(:warning, frame, to_string(msg))
+        {Polianka.Tools.to_res_frame(req_id, {:error, to_string(msg)}), hst}
     end
   rescue
-    e -> {Polianka.Tools.to_res_frame(frame["req_id"], {:error, "#{frame["tool"]}: #{Exception.message(e)}"}), hst}
+    e ->
+      log_failure(:error, frame, Exception.message(e))
+      {Polianka.Tools.to_res_frame(frame["req_id"], {:error, "#{frame["tool"]}: #{Exception.message(e)}"}), hst}
+  end
+
+  # A failed call is answered without retry, so the edge deletes the queued call and sends nothing
+  # again: log the reason here, or a write that failed after the agent saw "queued" leaves no trace.
+  @doc false
+  def log_failure(level, frame, msg) do
+    Logger.log(level, "tool #{frame["tool"]} (req #{frame["req_id"]}) was not recorded: #{msg}")
+    :ok
   end
 
   defp build_deferred(frame, ctx, _store) do
