@@ -156,6 +156,20 @@ defmodule Polianka.EdgeLink.Client do
     do: call(client, {:tool_req, frame, timeout}, timeout + 1_000)
 
   @doc """
+  `tool_req/3`, except `{:error, :not_sent}` while the link is down (or the client is not running): the frame
+  never left this node, so a caller may send it again without a second run on core.
+  """
+  def tool_req_unsent(client \\ __MODULE__, frame, timeout) when is_map(frame) do
+    if link_down?(client), do: {:error, :not_sent}, else: tool_req(client, frame, timeout)
+  end
+
+  defp link_down?(client) do
+    match?(%{up: false}, status(client))
+  catch
+    :exit, _ -> true
+  end
+
+  @doc """
   Durably queue a `ToolReqFrame` (edge.db `tool_outbox`) and return `:ok` at once. It is sent
   now if the link is up and re-sent on every (re)connect and every few seconds until core
   answers `tool_res`; a req_id already queued is not queued twice (core dedupes on it too).
