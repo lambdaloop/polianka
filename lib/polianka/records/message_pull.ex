@@ -35,7 +35,7 @@ defmodule Polianka.Records.MessagePull do
     st = %{
       topic: Keyword.fetch!(opts, :topic),
       store: opts[:store] || Polianka.EventStore,
-      since: opts[:since] || (&link_since/3),
+      since: opts[:since] || (&__MODULE__.link_since/3),
       pull_ms: opts[:pull_ms] || @pull_ms
     }
 
@@ -119,15 +119,21 @@ defmodule Polianka.Records.MessagePull do
   defp ok({:error, {_index, why}}), do: {:error, why}
   defp ok({:error, why}), do: {:error, why}
 
-  # lane G's transport (late bound: `RecordsLink` lands with lane G)
-  defp link_since(topic, cursor, opts) do
-    mod = Polianka.TopicLink.RecordsLink
-
-    if Code.ensure_loaded?(mod) and function_exported?(mod, :since, 4) do
+  # lane G's transport (late bound: `RecordsLink` lands with lane G); public so the state holds an external capture
+  @doc false
+  def link_since(topic, cursor, opts) do
+    # resolved at run time so the compiler does not fold it into a remote call to a module absent until lane G lands
+    case records_link() do
+      nil -> {:ok, {[], cursor}}
       # credo:disable-for-next-line Credo.Check.Refactor.Apply
-      apply(mod, :since, [Polianka.TopicNode.Link, topic, cursor, opts])
-    else
-      {:ok, {[], cursor}}
+      mod -> apply(mod, :since, [Polianka.TopicNode.Link, topic, cursor, opts])
     end
+  end
+
+  defp records_link do
+    mod = Module.safe_concat([Polianka.TopicLink, "RecordsLink"])
+    if Code.ensure_loaded?(mod) and function_exported?(mod, :since, 4), do: mod
+  rescue
+    ArgumentError -> nil
   end
 end
