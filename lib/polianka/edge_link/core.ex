@@ -270,6 +270,7 @@ defmodule Polianka.EdgeLink.Core do
   def handle_continue(:load, st) do
     st = load_policy(st)
     warm_grants(st)
+    grant_sync_tick()
     {:noreply, st}
   end
 
@@ -509,6 +510,13 @@ defmodule Polianka.EdgeLink.Core do
   # the local read missed (no file, unreadable, other content): ask the edge over the link
   def handle_info({:blob_fallback, sha, ref}, st), do: {:noreply, blob_fallback(st, sha, ref)}
   def handle_info({:blob_timeout, sha, ref}, st), do: {:noreply, blob_finish(st, sha, ref, {:error, :timeout})}
+
+  # records path (lane C): want `grant` records for topics whose grant switch is not "old" (GrantFold.sync/2)
+  def handle_info(:grant_sync, st) do
+    GrantFold.sync_async(st.store, st.grant_cache)
+    grant_sync_tick()
+    {:noreply, st}
+  end
 
   def handle_info(:load_policy, %{policy: nil} = st), do: {:noreply, load_policy(st)}
   def handle_info(_, st), do: {:noreply, st}
@@ -754,6 +762,7 @@ defmodule Polianka.EdgeLink.Core do
     do: GrantFold.reply_async(from, welcome, edge, st.store, st.grant_cache)
 
   defp warm_grants(st), do: GrantFold.warm(st.store)
+  defp grant_sync_tick, do: Process.send_after(self(), :grant_sync, 5_000)
 
   defp owner_of(st, sid), do: owner_in(st.store, sid)
 
