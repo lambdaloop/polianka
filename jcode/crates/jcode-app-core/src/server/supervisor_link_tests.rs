@@ -1668,9 +1668,19 @@ async fn records_new_session_close_cancels_its_requests() {
 #[cfg(unix)]
 #[test]
 fn only_the_supervisor_child_connects() {
-    assert!(parent_is_supervisor(None, 42));
-    assert!(parent_is_supervisor(Some("42"), 42));
-    assert!(parent_is_supervisor(Some(" 42\n"), 42));
-    assert!(!parent_is_supervisor(Some("136"), 42));
-    assert!(!parent_is_supervisor(Some("junk"), 42));
+    assert!(parent_is_supervisor(None, 42, None));
+    assert!(parent_is_supervisor(Some("42"), 42, None));
+    assert!(parent_is_supervisor(Some(" 42\n"), 42, None));
+    assert!(!parent_is_supervisor(Some("136"), 42, None));
+    assert!(!parent_is_supervisor(Some("junk"), 42, None));
+}
+
+// An Erlang Port forks through erl_child_setup, so the supervisor VM is the
+// server's grandparent (live: the crash loop after the c0584dc46 deploy).
+#[cfg(unix)]
+#[test]
+fn the_supervisor_behind_erl_child_setup_connects() {
+    assert!(parent_is_supervisor(Some("136"), 174, Some(136)));
+    assert!(!parent_is_supervisor(Some("136"), 174, Some(99)));
+    assert!(erl_child_setup_parent(std::process::id() as libc::pid_t).is_none());
 }

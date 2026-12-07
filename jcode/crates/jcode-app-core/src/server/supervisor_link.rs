@@ -1684,15 +1684,37 @@ mod link {
 #[cfg(unix)]
 static LINK: std::sync::OnceLock<SupervisorLink> = std::sync::OnceLock::new();
 
-/// True when this process is a direct child of the supervisor named in
-/// `JCODE_SUPERVISOR_PID`. Without that variable (older supervisors) there is
-/// nothing to check.
+/// True when this process was started by the supervisor named in
+/// `JCODE_SUPERVISOR_PID`: its parent, or its grandparent when the parent is
+/// the VM's `erl_child_setup` helper (an Erlang Port forks through it, so a
+/// supervised server's parent is never the VM itself). Without that variable
+/// (older supervisors) there is nothing to check.
 #[cfg(unix)]
-fn parent_is_supervisor(supervisor_pid: Option<&str>, ppid: libc::pid_t) -> bool {
+fn parent_is_supervisor(
+    supervisor_pid: Option<&str>,
+    ppid: libc::pid_t,
+    grandparent: Option<libc::pid_t>,
+) -> bool {
     match supervisor_pid {
         None => true,
-        Some(value) => value.trim().parse::<libc::pid_t>().is_ok_and(|pid| pid == ppid),
+        Some(value) => value
+            .trim()
+            .parse::<libc::pid_t>()
+            .is_ok_and(|pid| pid == ppid || grandparent == Some(pid)),
     }
+}
+
+/// The parent pid of `pid` when `pid` is an `erl_child_setup` process, read
+/// from `/proc/<pid>/stat`. None otherwise or when /proc is unreadable.
+#[cfg(unix)]
+fn erl_child_setup_parent(pid: libc::pid_t) -> Option<libc::pid_t> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (head, rest) = stat.rsplit_once(')')?;
+    let comm = head.split_once('(')?.1;
+    if comm != "erl_child_setup" {
+        return None;
+    }
+    rest.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Connects to the supervisor named in the environment, if any. Returns
@@ -1709,7 +1731,8 @@ pub async fn connect_from_env(info: HelloInfo) -> Result<bool, LinkError> {
     // the link. SAFETY: getppid(2) takes no arguments and cannot fail.
     let ppid = unsafe { libc::getppid() };
     let supervisor_pid = std::env::var(ENV_SUPERVISOR_PID).ok();
-    if !parent_is_supervisor(supervisor_pid.as_deref(), ppid) {
+    let grandparent = erl_child_setup_parent(ppid);
+    if !parent_is_supervisor(supervisor_pid.as_deref(), ppid, grandparent) {
         crate::logging::warn(&format!(
             "Not connecting to the supervisor socket: parent pid {ppid} is not {ENV_SUPERVISOR_PID}={}",
             supervisor_pid.as_deref().unwrap_or("")
