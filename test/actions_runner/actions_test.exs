@@ -592,7 +592,16 @@ defmodule Polianka.ActionsRunnerTest do
     Process.unlink(s)
     Process.exit(s, :kill)
     System.cmd("kill", ["-9", "#{os}"], env: [])
-    eventually(fn -> not File.exists?("/proc/#{os}") or File.read!("/proc/#{os}/stat") =~ ~r/\) Z / end, 100)
+
+    eventually(
+      fn ->
+        case File.read("/proc/#{os}/stat") do
+          {:ok, stat} -> stat =~ ~r/\) Z /
+          {:error, _} -> true
+        end
+      end,
+      100
+    )
 
     t0 = System.monotonic_time(:millisecond)
 
