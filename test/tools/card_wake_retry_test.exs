@@ -47,6 +47,23 @@ defmodule Polianka.Tools.CardWakeRetryTest do
     refute Enum.any?(msgs, &match?({:escalate, _}, &1))
   end
 
+  test "the open check reads the topic rows tuple: an unanswered ask is open, an answered or missing one is not" do
+    assert CardWake.ask_open?({:ok, [%{"id" => "a1", "answer" => nil}]}, "a1")
+    refute CardWake.ask_open?({:ok, [%{"id" => "a1", "answer" => %{"option" => "approve"}}]}, "a1")
+    refute CardWake.ask_open?({:ok, [%{"id" => "b2", "answer" => nil}]}, "a1")
+  end
+
+  test "a failed read keeps the wake open so it is retried" do
+    assert CardWake.ask_open?({:error, :timeout}, "a1")
+  end
+
+  test "without an open stub, a topic that is not running keeps retrying and fails after 4 attempts" do
+    assert :failed = run(open: nil, receipt: fn _cid, _after -> false end)
+    msgs = messages()
+    assert Enum.count(msgs, &match?({:record, "wake.sent", _}, &1)) == 4
+    assert {:escalate, _} = List.keyfind(msgs, :escalate, 0)
+  end
+
   test "after 4 failed attempts it records wake.failed and queues a now item for the manager" do
     assert :failed = run(attempt: fn _n -> {:error, :boom} end)
     msgs = messages()

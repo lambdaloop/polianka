@@ -110,9 +110,14 @@ defmodule Polianka.Topic.CardWake do
   @doc "The delivery key of a card wake: `card` plus the ask id's letters and digits (the edge cmd id is `msg:` + this)."
   def card_key(id), do: "card" <> String.replace(to_string(id), ~r/[^A-Za-z0-9]/, "")
 
-  defp open?(topic, id) do
-    Enum.any?(Topic.rows(topic, "asks"), &(&1["id"] == id and is_nil(&1["answer"])))
-  end
+  defp open?(topic, id), do: ask_open?(Topic.rows(topic, "asks"), id)
+
+  @doc false
+  # Topic.rows returns {:ok, rows} or {:error, reason}. A failed read counts as open, so the wake keeps its retries.
+  def ask_open?({:ok, rows}, id) when is_list(rows),
+    do: Enum.any?(rows, &(&1["id"] == id and is_nil(&1["answer"])))
+
+  def ask_open?(_read_error, _id), do: true
 
   defp record(topic, type, payload), do: Topic.append(topic, [%{"type" => type, "payload" => payload}])
 
