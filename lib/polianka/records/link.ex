@@ -11,8 +11,11 @@ defmodule Polianka.Records.Link do
       advances) are sent to the hub, which stores them with the same copy op (writer `copy:node:<topic>`). A
       record the hub already has at the same version writes nothing, so copies going back and forth settle.
 
-  Both run every `every_ms` (default 2 s) and on `poke/1`. Under the records rollback flag, while every kind of the topic is
-  switched `old`, or when the hub lacks the `ask` cap (`:no_cap`), the process idles.
+  Both run every `every_ms` (default 2 s) and on `poke/1`. Every tick first pulls the topic's switch records and
+  applies them (`Polianka.Records.Migrate.sync_switches/3`, lane M): one extra `records_since` ask per tick, also
+  while every kind is `old`, so the first flip arrives. While every kind of the topic is switched `old`, or when the
+  hub lacks the `ask` cap (`:no_cap`), nothing else is carried. Under the records rollback flag the process idles
+  completely: switches do not sync either, so a topic flip made during a rollback is not caught up until it is off.
   Deleted records (forget) are not carried: each side forgets its own.
 
   Other lanes register the topic-scoped kinds their node reconcilers need:
@@ -84,9 +87,18 @@ defmodule Polianka.Records.Link do
   defp run(st) do
     cond do
       Switch.rollback?() -> {:error, :rollback}
-      not active?(st) -> {:error, :old}
+      # lane M: switch records come over first, even while every kind is old, and their seen goes back
+      not switched?(st) -> {:error, :old}
       true -> sync_now(st)
     end
+  end
+
+  # pulls and applies the topic's switches, then: is any kind of this topic off old?
+  defp switched?(st) do
+    with {:error, why} when why != :no_cap <- Polianka.Records.Migrate.sync_switches(st.store, st.topic, st.link),
+         do: Logger.debug("records link #{st.topic}: switches: #{inspect(why, limit: 5)}")
+
+    active?(st)
   end
 
   # old mode stays as it was: nothing is carried until a kind of this topic is switched off old

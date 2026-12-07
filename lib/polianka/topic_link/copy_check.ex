@@ -138,6 +138,9 @@ defmodule Polianka.TopicLink.CopyCheck do
     end
   end
 
+  # lane M: the hub reads this node's shadow counters (`Polianka.Records.Migrate.shadow_report/3`)
+  def answer(_store, topic, "records_shadow", args), do: Polianka.Records.Migrate.answer_shadow(topic, args)
+
   def answer(store, topic, "records_" <> _ = q, args),
     do: Polianka.TopicLink.RecordsCopy.answer(store, topic, q, args)
 
