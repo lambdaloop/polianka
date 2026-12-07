@@ -307,7 +307,11 @@ defmodule Polianka.Tools.Hub.Common do
   def inline(a, ctx, stem, tool) do
     tables = Inline.tables(a)
     snips = Inline.markdown(a)
-    atts = Inline.table_attachments(tables, stem) ++ Inline.markdown_attachments(snips, stem, ctx.topic)
+    blobs = [put_opts: [store: Inline.blob_store(ctx.topic)]]
+
+    atts =
+      Inline.table_attachments(tables, stem, blobs) ++ Inline.markdown_attachments(snips, stem, ctx.topic, blobs)
+
     tp = if tables == [], do: "", else: "\n\n" <> Enum.map_join(tables, "\n\n", &Inline.table_md/1)
     mp = Inline.markdown_preview(atts)
     {:ok, atts, tp <> if(mp == "", do: "", else: "\n\n" <> mp)}

@@ -162,7 +162,18 @@ defmodule Polianka.Tools.Hub.Inline do
     if(t["title"], do: "**#{esc.(t["title"])}**\n\n", else: "") <> Enum.join(lines, "\n")
   end
 
-  @doc "Table attachments (`stem` names the CSVs)."
+  @doc """
+  Store that holds a topic's inline attachment blobs: the `:test_blob_store` seam when a test sets it,
+  else the topic's own store (`Topic.Store.name/1`), which is the file the topic's events are written to.
+  """
+  def blob_store(topic) do
+    case Polianka.Config.get(:test_blob_store) do
+      Polianka.EventStore -> Polianka.Topic.Store.name(topic)
+      seam -> seam
+    end
+  end
+
+  @doc "Table attachments (`stem` names the CSVs). `opts` may carry `put_opts: [store: ...]`."
   def table_attachments(tables, stem, opts \\ []) do
     tables
     |> Enum.with_index(1)
@@ -350,11 +361,9 @@ defmodule Polianka.Tools.Hub.Inline do
   # a blob that could not be stored fails the call (rescued into an error result by Common.inline/4): the attachment
   # would otherwise point at a sha with no bytes behind it
   defp put_blob(sha, data, mime, extra) do
-    case Polianka.Blobs.put_hashed(
-           sha,
-           data,
-           [mime: mime, origin: "inline", store: Polianka.Config.get(:test_blob_store)] ++ extra
-         ) do
+    {store, extra} = Keyword.pop(extra, :store, Polianka.Config.get(:test_blob_store))
+
+    case Polianka.Blobs.put_hashed(sha, data, [mime: mime, origin: "inline", store: store] ++ extra) do
       {:error, e} -> raise ArgumentError, "could not store the attachment (#{inspect(e, limit: 3)})"
       _ -> :ok
     end
