@@ -48,7 +48,7 @@ defmodule Polianka.MachineNodeFx do
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     cli = :"machine_node_cli_#{n}"
     cfg = Boot.config(id: tid, topics_dir: dir, halt: false, stop_fun: fn _ -> :ok end)
-    start_supervised!({CliSocket, [name: cli, cfg: cfg, runtime: :machine_node_fx_none]}, id: cli)
+    start_supervised!({CliSocket, [name: cli, cfg: cfg, runtime: :machine_node_fx_none, records_store: store]}, id: cli)
     %{store: store, cli: cli}
   end
 
