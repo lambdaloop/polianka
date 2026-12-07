@@ -13,6 +13,9 @@ defmodule PoliankaWeb.Router do
     plug :accepts, ["html"]
     plug :fetch_session
     plug PoliankaWeb.ViewOnly
+    plug PoliankaWeb.HomeRedirect
+    plug PoliankaWeb.HomeAuth
+    plug PoliankaWeb.HomeRole
     plug :fetch_live_flash
     plug :put_root_layout, html: {PoliankaWeb.Layouts, :root}
     plug :protect_from_forgery
@@ -116,7 +119,14 @@ defmodule PoliankaWeb.Router do
     get "/frag/toolcard/:nid/*eid", ToolCardController, :show
 
     # LiveView pages (phase 3); on_mount re-checks the RequireLogin session key on the socket
-    live_session :authed, on_mount: [PoliankaWeb.LiveAuth, PoliankaWeb.Sidebar, PoliankaWeb.Assets, PoliankaWeb.Ack] do
+    live_session :authed,
+      on_mount: [
+        PoliankaWeb.LiveAuth,
+        PoliankaWeb.HomeAuth,
+        PoliankaWeb.Sidebar,
+        PoliankaWeb.Assets,
+        PoliankaWeb.Ack
+      ] do
       live "/", HomeLive
       # a full page load of /t/:tid 302s to the manager's session before any LiveView mounts
       scope "/" do

@@ -132,6 +132,8 @@ defmodule PoliankaWeb.SessionLive.Load do
         )
 
     send(self(), :mark_seen)
+    # records pages: a cursor on the home's transcript view, pulled on a timer (nothing when the switch is old)
+    send(self(), {:page_cursor, nid})
     if resync? == true, do: send(self(), :resync)
     if resync? == :late, do: late(nid, tid_of(node))
   end

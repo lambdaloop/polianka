@@ -21,7 +21,8 @@ defmodule Polianka.Records.Runners do
     {:hub, ["presence"], Polianka.Records.Presence, state: %{store: Polianka.EventStore}},
     {:topic, ["message"], Polianka.Records.Message, state: %{store: Polianka.EventStore}},
     {:topic, ["wake"], Polianka.Records.D2.WakeReconciler, [sweep_ms: 10_000]},
-    {:topic, ["ask_answer"], Polianka.Records.D2.AskAnswerReconciler, [sweep_ms: 15_000]}
+    {:topic, ["ask_answer"], Polianka.Records.D2.AskAnswerReconciler, [sweep_ms: 15_000]},
+    {:topic, ["page"], Polianka.Pages.Reconciler, []}
   ]
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
