@@ -15,7 +15,9 @@ defmodule Polianka.TopicLink.MoveRec do
     * step `"released"` -> step `"started"`: the old home's seen says `"released"` at `v` (`HANDOFF_WAIT`).
     * step `"started"` -> `done`: the new home's seen says `"running"` (or `"closed"`) at `v`. The owner catalog row
       (`Polianka.TopicLink.Catalog`) is rewritten from the new home in the same pass: the mirror c13 rule 4 rolls
-      back to (`Polianka.TopicLink.HomeBackfill.mirror/3`).
+      back to (`Polianka.TopicLink.HomeBackfill.mirror/3`). Then a separate compare-and-set write drops `"from"` from
+      the wanted (still at `v` and naming `to`), so the finished move no longer names the old home; the new home takes
+      the new version up without stopping.
     * leaving `new` mode (rollback flag, or either kind switched back to `old`/`shadow` through
       `Polianka.Records.Switch`) hands an accepted or running move back to the old path: `failed` with the reason,
       in one write with the home put back to `from` unless the new home already started (step `"started"`), then
@@ -234,12 +236,25 @@ defmodule Polianka.TopicLink.MoveRec do
   def finish(%Record{} = r, {:advance, "done", _reason, _data} = result, ctx) do
     with {:ok, _} = ok <- Reconciler.write_result(r, result, ctx) do
       %{"topic" => topic, "to" => to} = r.data
+      guarded("clear from", fn -> clear_from(ctx.store, ctx.writer, r) end)
       guarded("catalog mirror", fn -> HomeBackfill.mirror(ctx.store, topic, to: to) end)
       ok
     end
   end
 
   def finish(item, result, ctx), do: Reconciler.write_result(item, result, ctx)
+
+  # the move is over: drop the old home from the wanted (a new version the new home takes up without stopping), as
+  # long as the wanted is still the one this move wrote. Its own write after the done, so a lost race never fails it.
+  defp clear_from(store, writer, %Record{id: id, data: d}) do
+    %{"topic" => topic, "from" => from, "to" => to, "v" => v} = d
+
+    with %Record{version: ^v, data: %{"home" => ^to, "from" => ^from}} <- Store.get(store, @home, topic, "wanted"),
+         {:error, why} <-
+           Store.want(store, writer, @home, topic, %{merge: %{"from" => nil}, expect: v, reason: "move #{id} done"}) do
+      Logger.warning("topic_move #{id}: clearing from on #{topic} failed: #{inspect(why, limit: 5)}")
+    end
+  end
 
   # mirror `home`, or with nil the current wanted home, into the owner catalog
   defp mirror_home(store, topic, home) do

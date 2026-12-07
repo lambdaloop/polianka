@@ -79,6 +79,7 @@ defmodule Polianka.Records.TopicHomeTest do
       )
 
   defp seen(s), do: Store.get(s, "topic_home", @topic, "seen")
+  defp wanted(s), do: Store.get(s, "topic_home", @topic, "wanted")
 
   defp eventually(fun, n \\ 200) do
     cond do
@@ -166,9 +167,14 @@ defmodule Polianka.Records.TopicHomeTest do
     {:ok, %{id: id}} = MoveRec.request_move(s, "lili", @topic, "b")
     assert %{state: "done", data: %{"step" => "started", "v" => 2}} = await_request_state(s, "topic_move", id, "done")
 
+    # the finished move drops the old home from the wanted half; b takes the new version up without stopping
+    Polianka.TestWait.until(fn -> match?(%{version: 3, data: %{"home" => "b"}}, wanted(s)) end)
+    refute Map.get(wanted(s).data, "from")
+    Polianka.TestWait.until(fn -> match?(%{state: "running", seen_version: 3, data: %{"home" => "b"}}, seen(s)) end)
+
     assert watched(w) == 0
-    assert %{state: "running", seen_version: 2, data: %{"home" => "b"}} = seen(s)
     assert World.get(wa).stops == 1 and World.get(wa).blocked
+    assert World.get(wb).stops == 0
     refute World.get(wb).blocked
     assert HomeRec.may_start?(@topic, store: s, host: "b")
     refute HomeRec.may_start?(@topic, store: s, host: "a")
