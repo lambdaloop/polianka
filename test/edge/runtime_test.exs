@@ -896,7 +896,15 @@ defmodule Polianka.Edge.RuntimeTest do
     test "a failed start is tried once (no blind retry) and counted by the daemon", c do
       run_mode!(c.store, "new")
       me = self()
-      {_, rt} = start(c, start: failing(me), launch_attempts: 4, launch_backoff_ms: 10, records_store: c.store, daemon: c.daemon)
+
+      {_, rt} =
+        start(c,
+          start: failing(me),
+          launch_attempts: 4,
+          launch_backoff_ms: 10,
+          records_store: c.store,
+          daemon: c.daemon
+        )
 
       Runtime.handle(rt, spawn_cmd("dm1"))
       wait_status(rt, "dm1", "failed", 300)

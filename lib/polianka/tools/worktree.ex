@@ -100,6 +100,7 @@ defmodule Polianka.Tools.Worktree do
 
   defp git_op_land(ctx, args) do
     w = Trees.git_must(ctx, Util.s(args["worktree"]))
+
     land_or_queued(ctx, w["name"], args, nil, nil, fn r ->
       {"Landed #{w["name"]} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines). The worktree is removed. Deploy it: hub_action deploy #{Util.short(r.sha)}.",
        Map.reject(%{"sha" => r.sha, "main" => r.main, "request" => r[:request]}, fn {_k, v} -> is_nil(v) end)}
@@ -271,6 +272,7 @@ defmodule Polianka.Tools.Worktree do
     mine(ctx, name, repo)
     LandCheck.commit_gate!(ctx, name)
     LandCheck.caller_check!(ctx, args["check"])
+
     land_or_queued(ctx, name, args, sid, repo, fn r ->
       if f = ctx[:on_landed], do: Util.safe(fn -> f.(Map.merge(r, %{name: name, tests: args["tests"], node: sid})) end)
 

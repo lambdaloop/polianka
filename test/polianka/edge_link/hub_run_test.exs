@@ -348,6 +348,7 @@ defmodule Polianka.EdgeLink.HubRunTest do
 
       # status reads the record, also when the verdict file is gone
       File.rm!(Path.join(ctx.dir, "var/hub-run/hub-run-rec.json"))
+
       assert %{"ok" => true, "details" => %{"state" => "done", "ok" => true}} =
                HubRun.topic_res("t_a", st_frame("hub-run-rec"), topic_opts(ctx))
 

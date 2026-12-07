@@ -136,7 +136,11 @@ defmodule Polianka.EdgeLink.HubRun do
       data = Map.take(args(frame), ["action", "sha"])
       fields = [topic: topic, owner: @rec_writer, parent: false, data: data]
 
-      case Polianka.Safe.run(:hub_run_record, fn -> submit.(store, @rec_writer, "reload", id, fields) end, {:error, :raised}) do
+      case Polianka.Safe.run(
+             :hub_run_record,
+             fn -> submit.(store, @rec_writer, "reload", id, fields) end,
+             {:error, :raised}
+           ) do
         {:ok, %Record{} = r} ->
           Logger.info("hub run #{id}: reload request recorded (#{r.state}) for #{topic}")
           {store, r}
@@ -180,14 +184,27 @@ defmodule Polianka.EdgeLink.HubRun do
 
   defp mirror({store, _r}, id, %{"state" => "done"} = m) do
     {state, reason} = if m["ok"] == true, do: {"done", nil}, else: {"failed", m["line"] || "failed"}
-    got = Polianka.Safe.run(:hub_run_record, fn -> Requests.result(store, @rec_writer, {"reload", id}, state, m, reason) end, {:error, :raised})
+
+    got =
+      Polianka.Safe.run(
+        :hub_run_record,
+        fn -> Requests.result(store, @rec_writer, {"reload", id}, state, m, reason) end,
+        {:error, :raised}
+      )
+
     rec_logged(id, state, got)
     m
   end
 
   defp mirror({store, r}, id, %{"state" => s} = m) when s in ["running", "restarting"] do
     if r.state in ["new", "accepted"] do
-      got = Polianka.Safe.run(:hub_run_record, fn -> Store.advance(store, @rec_writer, "reload", id, "running") end, {:error, :raised})
+      got =
+        Polianka.Safe.run(
+          :hub_run_record,
+          fn -> Store.advance(store, @rec_writer, "reload", id, "running") end,
+          {:error, :raised}
+        )
+
       rec_logged(id, "running", got)
     end
 
@@ -199,7 +216,10 @@ defmodule Polianka.EdgeLink.HubRun do
   defp rec_logged(_id, _state, {:ok, _}), do: :ok
 
   defp rec_logged(id, state, other),
-    do: Logger.warning("hub run #{id}: reload request not moved to #{state}: #{inspect(other)} (the file keeps the verdict)")
+    do:
+      Logger.warning(
+        "hub run #{id}: reload request not moved to #{state}: #{inspect(other)} (the file keeps the verdict)"
+      )
 
   # the verdict so far: state done, or running / restarting with the file's fields
   defp answer(id, m) do

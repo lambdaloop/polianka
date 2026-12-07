@@ -156,11 +156,13 @@ defmodule Polianka.Edge.Runtime.Launch do
 
   defp daemon_start(daemon, sid, attempt, old) do
     key = {__MODULE__, :launched, sid}
+
     start = fn ->
       r = attempt.()
       with {:ok, cwd} <- r, do: Process.put(key, cwd)
       r
     end
+
     go = fn -> Polianka.Machine.Daemon.start_session(sid, server: daemon, start: start) end
 
     r =
