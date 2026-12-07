@@ -90,17 +90,20 @@ defmodule Polianka.TopicLink.CopyChecker do
     res |> result(mode) |> with_records(RecordsCopy.sync(env))
   end
 
-  # old path: no check, the copy is taken as a prefix; new path: what the check found
+  # old path: no check, the copy is taken as a prefix; new path: what the check found. The old side is a
+  # constant, so a found gap (holes, missing or extra rows) is the check doing its job, not a regression: it is
+  # counted as explained. Anything else (a crash, an unknown answer) stays an unexplained diff.
   defp shadow(topic, res) do
-    new = fn ->
-      case res do
-        {:ok, %{"state" => state}} -> %{"prefix" => state == "same"}
-        _ -> %{"prefix" => true}
-      end
-    end
-
-    Shadow.run(@kind, topic, %{"prefix" => true}, new)
+    state = with {:ok, %{"state" => s}} <- res, do: s, else: (_ -> nil)
+    new = fn -> %{"prefix" => state in ["same", nil]} end
+    Shadow.run(@kind, topic, %{"prefix" => true}, new, explain: &explain(state, &1))
   end
+
+  @doc false
+  def explain(state, _diffs) when is_binary(state) and state != "same",
+    do: "the old path never checks the copy; the check found #{state}"
+
+  def explain(_state, _diffs), do: nil
 
   defp result({:ok, %{"state" => "same"} = r}, mode),
     do: {:ok, "prefix", data(r, mode, ~w(count hash home_seq upto))}
