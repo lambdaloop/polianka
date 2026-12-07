@@ -70,10 +70,28 @@ defmodule Polianka.DeployJcodeTest do
     assert File.read!(ctx.verdict) =~ "no previous build to roll back to"
   end
 
-  defp deploy(ctx) do
+  test "a source that changes during the build is rebuilt before install", ctx do
+    write_stub(ctx.built, "none")
+    File.mkdir_p!(Path.join(ctx.repo, "crates"))
+    File.write!(Path.join(ctx.repo, "crates/a.rs"), "fn a() {}\n")
+    git!(ctx.repo, ["add", "crates/a.rs"])
+    git!(ctx.repo, ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "two"])
+    ctx = %{ctx | sha: git!(ctx.repo, ["rev-parse", "HEAD"]), h: git!(ctx.repo, ["rev-parse", "--short=9", "HEAD"])}
+    count = Path.join(ctx.dir, "builds-run")
+    # the first build sees the file change under it (as a late NFS update does), the second one does not
+    cmd = Path.join(ctx.dir, "build.sh")
+    File.write!(cmd, "echo x >> #{count}\n[ $(wc -l < #{count}) = 1 ] && sleep 1 && touch crates/a.rs\ntrue\n")
+    File.chmod!(cmd, 0o755)
+
+    assert {out, 0} = deploy(ctx, cmd)
+    assert out =~ "sources changed during the build, rebuilding"
+    assert File.read!(count) == "x\nx\n"
+  end
+
+  defp deploy(ctx, build \\ "true") do
     env = [
       {"JCODE_BUILDS_DIR", ctx.builds},
-      {"JCODE_BUILD_CMD", "true"},
+      {"JCODE_BUILD_CMD", build},
       {"JCODE_BUILT_BIN", ctx.built},
       {"JCODE_SUPERVISOR_INSTALL", "0"},
       {"POLIANKA_LOCAL_BASE", "off"},

@@ -45,8 +45,18 @@ if [ ! -x "$B/versions/$H/jcode" ]; then
   # Build with a FIXED identity placeholder (hash "sidecar"): cargo's build-meta input never changes, so a deploy only recompiles
   # crates whose code changed, not jcode-build-meta and everything above it (was ~25 s for a commit-only change). The real identity
   # is installed next to the binary as jcode.identity / jcode.changelog, which jcode-build-meta reads at startup.
-  JCODE_BUILD_GIT_HASH=sidecar JCODE_BUILD_GIT_DATE=unknown JCODE_BUILD_GIT_DIRTY=0 JCODE_BUILD_GIT_TAG= JCODE_BUILD_CHANGELOG_RAW= \
-    ${JCODE_BUILD_CMD:-scripts/dev_cargo.sh build --profile selfdev -p jcode --bin jcode}
+  # A source newer than the build start means cargo may have compiled the old text: on NFS a just-landed file can show up (new
+  # mtime and content) seconds after the merge, so ecd6bb3e shipped without its fix. Rebuild until no source is newer (max 3).
+  for try in 1 2 3; do
+    MARK="$(mktemp "${TMPDIR:-/tmp}/jcode-build-start.XXXXXX")"
+    JCODE_BUILD_GIT_HASH=sidecar JCODE_BUILD_GIT_DATE=unknown JCODE_BUILD_GIT_DIRTY=0 JCODE_BUILD_GIT_TAG= JCODE_BUILD_CHANGELOG_RAW= \
+      ${JCODE_BUILD_CMD:-scripts/dev_cargo.sh build --profile selfdev -p jcode --bin jcode}
+    NEWER="$(find crates src vendor Cargo.toml Cargo.lock build.rs -newer "$MARK" -type f \( -name '*.rs' -o -name '*.toml' -o -name Cargo.lock \) 2>/dev/null | head -5 || true)"
+    rm -f "$MARK"
+    [ -z "$NEWER" ] && break
+    [ "$try" = 3 ] && { echo "refusing: sources kept changing during the build:" >&2; echo "$NEWER" >&2; exit 5; }
+    echo "sources changed during the build, rebuilding:" >&2; echo "$NEWER" >&2
+  done
   jcode_refuse_if_dirty
   mkdir -p "$B/versions/$H"
   # Same version math as crates/jcode-build-meta/build.rs: base semver from Cargo.toml + commits since tag v<base>.
