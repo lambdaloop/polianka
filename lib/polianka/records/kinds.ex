@@ -35,6 +35,17 @@ defmodule Polianka.Records.Kinds do
     },
     "topic_home" => %{home: :hub, shape: :wanted, deciders: ~w(lili hub), owners: ~w(node), lane: "H"},
     "switch" => %{home: :topic, shape: :wanted, deciders: ~w(lili manager hub), owners: ~w(node hub), lane: "0"},
+    # added from the command sort (sort.md)
+    "topic_settings" => %{home: :topic, shape: :wanted, deciders: ~w(lili manager hub), owners: ~w(node), lane: "B"},
+    "topic_meta" => %{home: :hub, shape: :wanted, deciders: ~w(lili manager hub), owners: ~w(hub), lane: "H"},
+    "session_run" => %{
+      home: :topic,
+      shape: :wanted,
+      deciders: ~w(lili manager session hub),
+      owners: ~w(node jcode),
+      lane: "E"
+    },
+    "presence" => %{home: :hub, shape: :wanted, deciders: ~w(lili hub), owners: ~w(hub), lane: "D1"},
     # c10 table 1: request records
     "message" => %{
       home: :topic,
@@ -46,11 +57,17 @@ defmodule Polianka.Records.Kinds do
     "wake" => %{
       home: :topic,
       shape: :request,
-      deciders: ~w(hub node session manager),
+      deciders: ~w(hub node session manager jcode),
+      owners: ~w(node session jcode),
+      lane: "D2"
+    },
+    "ask_answer" => %{
+      home: :topic,
+      shape: :request,
+      deciders: ~w(lili hub manager),
       owners: ~w(node session),
       lane: "D2"
     },
-    "ask_answer" => %{home: :topic, shape: :request, deciders: ~w(lili hub), owners: ~w(node session), lane: "D2"},
     "land" => %{
       home: :topic,
       shape: :request,
@@ -75,6 +92,7 @@ defmodule Polianka.Records.Kinds do
     },
     "spawn" => %{home: :topic, shape: :request, deciders: ~w(lili manager hub), owners: ~w(node machine), lane: "E"},
     "task" => %{home: :machine, shape: :request, deciders: ~w(jcode session), owners: ~w(jcode), lane: "F"},
+    "handoff" => %{home: :topic, shape: :request, deciders: ~w(lili manager session hub), owners: ~w(node), lane: "E"},
     "topic_move" => %{home: :hub, shape: :request, deciders: ~w(lili hub), owners: ~w(hub node), lane: "H"}
   }
 
