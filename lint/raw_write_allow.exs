@@ -44,6 +44,7 @@
   "lib/polianka/session/server.ex" => [:secret],
   "lib/polianka/session/server/tool_setup.ex" => [:secret],
   "lib/polianka/slow_log.ex" => [:log],
+  "lib/polianka/records/monitors/log.ex" => [:log],
   "lib/polianka/studio/turns.ex" => [:scratch],
   "lib/polianka/subcall/jcode.ex" => [:env],
   "lib/polianka/tools/files/fix.ex" => [:workfile],
