@@ -95,7 +95,7 @@ defmodule Polianka.Records.Monitors.Log do
   defp write(nil, _line), do: :ok
 
   defp write(file, line) do
-    if match?({:ok, %{size: s}} when s > @max_bytes, File.stat(file)), do: File.rename(file, file <> ".1")
+    if match?({:ok, %{size: s}} when s > @max_bytes, File.stat(file)), do: Raw.rename(:log, file, file <> ".1")
     _ = Raw.append(:log, file, JSON.encode!(line) <> "\n")
     :ok
   rescue
