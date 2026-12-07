@@ -88,9 +88,20 @@ defmodule Polianka.Machine.Agent do
           backfill(opts, state) ++
           [
             {Polianka.Records.Runners, home: :machine, store: store, owner: owner, state: state, name: opts[:runners]}
-          ] ++ for(m <- Keyword.get(opts, :monitors, []), do: {m, store: store, owner: owner, host: host})
+          ] ++
+          for(m <- Keyword.get(opts, :monitors, []), do: {m, store: store, owner: owner, host: host}) ++
+          pages(opts, host)
 
       Supervisor.init(children, strategy: :rest_for_one)
+    end
+  end
+
+  # c15 (lane L2): the web endpoint for the topics this machine homes, only with `config :machine_pages`
+  defp pages(opts, host) do
+    case Keyword.get_lazy(opts, :pages, &Polianka.Machine.Pages.on?/0) do
+      false -> []
+      true -> [{Polianka.Machine.Pages, host: host}]
+      kw when is_list(kw) -> [{Polianka.Machine.Pages, Keyword.put_new(kw, :host, host)}]
     end
   end
 

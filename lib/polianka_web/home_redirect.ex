@@ -17,7 +17,9 @@ defmodule PoliankaWeb.HomeRedirect do
 
   @impl true
   def call(%Plug.Conn{method: "GET"} = conn, opts) do
-    if Keyword.get(opts, :home?, &home?/0).(), do: conn, else: redirect_home(conn, opts)
+    if Keyword.get(opts, :home?, &home?/0).() or PoliankaWeb.HomeEndpoint.machine?(conn),
+      do: conn,
+      else: redirect_home(conn, opts)
   end
 
   def call(conn, _opts), do: conn
@@ -32,22 +34,32 @@ defmodule PoliankaWeb.HomeRedirect do
          tid when is_binary(tid) <- topic(conn.path_params),
          true <- Map.has_key?(serving, tid),
          url when is_binary(url) <- target(store, tid, path(conn)),
-         false <- same_host?(url, conn) do
+         false <- same_host?(url, conn),
+         false <- sent_back?(url, conn) do
       conn |> Phoenix.Controller.redirect(external: url) |> Plug.Conn.halt()
     else
       _ -> conn
     end
   end
 
+  # a machine that no longer serves the topic (switch flipped back there first, topic moved) sent the request
+  # here with `from_home=<its host>` (`PoliankaWeb.MachineGate`): never send it back to that machine
+  defp sent_back?(url, conn) do
+    from = Plug.Conn.fetch_query_params(conn).query_params["from_home"]
+    is_binary(from) and from != "" and URI.parse(url).host == from
+  end
+
   @doc """
-  The url at the topic's home for `path` (a path with its query), or nil when the hub serves the page.
+  The url at the topic's home for `path` (a path with its query), or nil when the hub serves the page. A home that
+  serves session pages only (seen `scope: "sessions"`, a machine's pages endpoint) gets no topic page (`/t/...`).
   """
   @spec target(Store.store(), String.t(), String.t()) :: String.t() | nil
   def target(store, tid, path) do
     with "new" <- Switch.mode(store, @kind, tid),
          %{seen: %{state: "ok", data: %{"address" => a}}} = pair when is_binary(a) and a != "" <-
            Store.pair(store, @kind, tid),
-         true <- Store.caught_up?(pair) do
+         true <- Store.caught_up?(pair),
+         false <- pair.seen.data["scope"] == "sessions" and String.starts_with?(path, "/t/") do
       String.trim_trailing(a, "/") <> path
     else
       _ -> nil

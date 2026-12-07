@@ -18,6 +18,7 @@ defmodule PoliankaWeb.Read do
   `{:store, term}`.
   """
   alias Polianka.EventStore.Reader
+  alias Polianka.Machine.Pages, as: MachinePages
   alias Polianka.Topic
   alias PoliankaWeb.Read.{Nodes, Topics}
 
@@ -172,6 +173,28 @@ defmodule PoliankaWeb.Read do
   end
 
   def q(sql, params, t) do
+    case machine_topic(params) do
+      nil ->
+        store_q(sql, params, t)
+
+      tid ->
+        case MachinePages.call(tid, {:q, sql, params}) do
+          {:ok, res} -> res
+          {:error, why} -> {:error, {:store, why}}
+        end
+    end
+  end
+
+  # On a machine's pages endpoint (`Polianka.Machine.Pages`, lane L2) there is no event store process: a read of a
+  # homed topic or of one of its sessions (the first parameter) runs in that topic's node.
+  defp machine_topic([p | _]) when is_binary(p) do
+    if MachinePages.running?() and Process.whereis(Topic.store_name()) == nil,
+      do: if(p in MachinePages.topics(), do: p, else: MachinePages.topic_of(p))
+  end
+
+  defp machine_topic(_), do: nil
+
+  defp store_q(sql, params, t) do
     case Reader.q(Topic.store_name(), sql, params, t) do
       {:ok, rows} -> {:ok, rows}
       {:error, :timeout} -> {:error, :timeout}

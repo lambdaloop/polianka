@@ -42,7 +42,8 @@ defmodule PoliankaWeb.RouteSmokeTest do
       "code" => "ABCD-1234",
       "uid" => sha,
       "alias" => "nohost",
-      "kind" => "thumb"
+      "kind" => "thumb",
+      "fun" => "node"
     }
 
     {:ok, ids: ids, params: params}

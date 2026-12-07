@@ -16,6 +16,7 @@ defmodule PoliankaWeb.Router do
     plug PoliankaWeb.HomeRedirect
     plug PoliankaWeb.HomeAuth
     plug PoliankaWeb.HomeRole
+    plug PoliankaWeb.MachineGate
     plug :fetch_live_flash
     plug :put_root_layout, html: {PoliankaWeb.Layouts, :root}
     plug :protect_from_forgery
@@ -40,6 +41,8 @@ defmodule PoliankaWeb.Router do
   # Origin/Referer (TS hub auth/web.py:9-11); a JSON body alone does not stop a cross-site form/fetch.
   pipeline :api_session do
     plug :fetch_session
+    plug PoliankaWeb.HomeAuth
+    plug PoliankaWeb.MachineGate
     plug PoliankaWeb.RequireLogin
     plug PoliankaWeb.SameOrigin
   end
@@ -56,6 +59,7 @@ defmodule PoliankaWeb.Router do
     get "/api/inbox", ApiController, :inbox
     get "/api/nodes/:nid", ApiController, :node
     get "/api/nodes/:nid/transcript", ApiController, :transcript
+    get "/home/api/read/:fun", HomeReadController, :show
     get "/api/nodes/:nid/access_timeline", ApiController, :access_timeline
     get "/api/topics/:tid/recovery/latest", ApiController, :recovery_latest
     post "/api/topics/:tid/recovery/apply", ApiController, :recovery_apply
@@ -123,11 +127,13 @@ defmodule PoliankaWeb.Router do
       on_mount: [
         PoliankaWeb.LiveAuth,
         PoliankaWeb.HomeAuth,
+        PoliankaWeb.MachineGate,
         PoliankaWeb.Sidebar,
         PoliankaWeb.Assets,
         PoliankaWeb.Ack
       ] do
       live "/", HomeLive
+      live "/machine", MachineIndexLive
       # a full page load of /t/:tid 302s to the manager's session before any LiveView mounts
       scope "/" do
         pipe_through :topic_manager

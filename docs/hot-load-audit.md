@@ -58,6 +58,7 @@ neither checked nor listed as an exception.
 | `Polianka.Config.Loader` | none (files + mtime stamps, plain data) | map | OK (tested) |
 | `Polianka.ExportView` | default `:rows` was `&topic_rows/2` (local capture of a defp) | map, `@vsn` | **fixed**: `&ExportView.topic_rows/2` (tested) |
 | `Polianka.GitLock` | none | map | OK |
+| `Polianka.Machine.Pages.Readers` | none; named ETS `:polianka_machine_pages` (homed topics, nid -> topic cache, serves cache; never opens topic.db, asks the node over cli.sock) | map (`dir`, `every`, `hint_ms`, `seqs`) | OK (not run: needs a topic node socket) |
 | `Polianka.Jcode.Conn` | none | map, vsn 2 | OK |
 | `Polianka.Jcode.LaunchGate` | none | map: slots, running pids/monitors, queue of `{mon, from}` | OK (not run: named singleton, tested in `test/jcode/launch_gate_test.exs`) |
 | `Polianka.Jobs` | defaults for `:emit` / `:now` were `fn` | map | **fixed**: `&Jobs.noop_emit/4`, `&Jobs.now_ms/0` (tested) |

@@ -1,0 +1,98 @@
+defmodule Polianka.Machine.Pages.Node do
+  @moduledoc """
+  The topic node's side of a machine's pages endpoint (spec c15, lane L2): the `page` verb of its `cli.sock`
+  (`Polianka.TopicNode.CliSocket`). The endpoint runs in the machine agent's BEAM, which never opens a topic's
+  `topic.db` (the node holds it under an exclusive lock): every page read and send of a homed topic is one call
+  here, answered from the node's own store and tables (`Polianka.Machine.Pages.call/3` is the caller).
+
+  The request carries one operation as base64 ETF, decoded `:safe`; only the operations below run, always on this
+  node's topic:
+
+    * `{:home, fun, nid, opts}`: a home read (`PoliankaWeb.Read.Home`, `fun` in `funs/0`): `{:ok, seq, v}` or
+      `{:error, seq, why}`, `seq` the view seq it reflects
+    * `{:q, sql, params}`: one read-only query of the store (`SELECT`/`WITH`)
+    * `{:serves, host}`: the page switch is `"new"` and the topic was not moved off `host`
+    * `{:has_session, nid}`: the session belongs to this topic
+    * `:mark`: `{view seq, last event seq}`, the change hint a machine polls
+    * `{:cursor_start, nid}`, `{:pull, cursor}`: the page cursor (`Polianka.Pages.PageCursor`) and its delta
+    * `{:index, host}`: `%{serves, cards}` for the machine index
+    * `{:send_on, nid, opts}`, `{:send, nid, text, opts}`: a page send (`Polianka.Pages.Send`); the node writes
+  """
+  alias Polianka.Machine.Pages
+  alias Polianka.Pages.{PageCursor, Send, Views}
+  alias PoliankaWeb.Read.Home
+
+  # a session's transcript rows (indexed by kind, topic), else any event of it (a session with no entry yet)
+  @entry_sql "SELECT 1 FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 LIMIT 1"
+  @event_sql "SELECT 1 FROM events WHERE node = ?1 LIMIT 1"
+
+  @doc "Answer one `page` request (`call` the base64 ETF operation) for topic `id`, as the cli.sock reply map."
+  def verb(call, id) when is_binary(call) and is_binary(id) do
+    op = call |> Base.decode64!() |> :erlang.binary_to_term([:safe])
+    %{"ok" => true, "term" => Base.encode64(:erlang.term_to_binary(run(op, id, Home.store())))}
+  rescue
+    e -> %{"ok" => false, "error" => Exception.message(e)}
+  end
+
+  @doc false
+  def run({:home, fun, nid, opts}, id, st) when is_binary(nid) and is_list(opts) do
+    true = fun in Home.funs()
+    seq = seq(st)
+
+    case apply(Home, fun, [nid, Keyword.merge(clean(opts), topic: id, store: st)]) do
+      {:ok, v} -> {:ok, seq, v}
+      {:error, why} -> {:error, seq, why}
+    end
+  end
+
+  def run({:q, sql, params}, _id, st) when is_binary(sql) and is_list(params) do
+    true = read_only?(sql)
+    Views.q(st, sql, params)
+  end
+
+  def run({:serves, host}, id, st), do: Pages.serves_in?(st, id, host)
+  def run({:has_session, nid}, _id, st) when is_binary(nid), do: has?(st, @entry_sql, nid) or has?(st, @event_sql, nid)
+
+  def run(:mark, id, st) do
+    view = with {:ok, n} <- Views.seq(st), do: n
+    {:ok, [[ev]]} = Views.q(st, "SELECT coalesce(max(seq), 0) FROM events WHERE topic = ?1", [id])
+    {view, ev}
+  end
+
+  def run({:cursor_start, nid}, id, st) when is_binary(nid), do: PageCursor.start(st, id, nid)
+
+  def run({:pull, %PageCursor{topic: id} = c}, id, st),
+    do: PoliankaWeb.SessionLive.Transcript.pull_here(%{c | store: st})
+
+  def run({:index, host}, id, st), do: %{serves: Pages.serves_in?(st, id, host), cards: cards(id)}
+
+  def run({:send_on, nid, opts}, id, _st) when is_binary(nid) and is_list(opts),
+    do: Send.on?(nid, Keyword.put(clean(opts), :topic, id))
+
+  def run({:send, nid, text, opts}, id, _st) when is_binary(nid) and is_binary(text) and is_list(opts),
+    do: Send.send(nid, text, Keyword.put(clean(opts), :topic, id))
+
+  # what a machine passes is options only: the topic and store are this node's
+  defp clean(opts), do: Keyword.drop(opts, [:store, :machine, :topic])
+
+  defp read_only?(sql), do: Regex.match?(~r/\A\s*(SELECT|WITH)\b/i, sql) and not String.contains?(sql, ";")
+
+  defp has?(st, sql, nid), do: match?({:ok, [_]}, Views.q(st, sql, [nid]))
+
+  defp seq(st) do
+    case Views.seq(st) do
+      {:ok, n} -> n
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
+
+  # the topic's open asks, from the node's tables
+  defp cards(id) do
+    case Polianka.Topic.Tables.select(id, "asks", []) do
+      {:ok, rows} -> rows |> Enum.filter(&(&1["status"] == "open")) |> PoliankaWeb.Read.by_created()
+      _ -> []
+    end
+  end
+end

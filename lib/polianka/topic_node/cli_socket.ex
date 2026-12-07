@@ -18,6 +18,8 @@ defmodule Polianka.TopicNode.CliSocket do
     * `hot_load` `{"script", "new_ebin", "mods", "apply", "new_structs", "release"}`: run scripts/hot_load.exs in
       this node (scripts/node-hot-load.sh sends it), answer `{"ok": true, "result": "{:ok, loaded}" | "{:restart, why}"}`;
       a load that went through also pins `release` (`Polianka.TopicNode.Holders.pin_release/3`)
+    * `page` `{"call": base64 ETF}`: one read or send of the machine's pages endpoint, run on this node's store
+      (`Polianka.Machine.Pages.Node`), answered `{"ok": true, "term": base64 ETF}`
 
   A stale socket (nothing accepts on it) is removed at start; a live one means another node owns the
   topic and this one does not start (`:ignore`).
@@ -168,6 +170,9 @@ defmodule Polianka.TopicNode.CliSocket do
   defp verb(%{"verb" => "hot_load", "script" => s, "new_ebin" => e, "mods" => m} = req, _srv, ctx, _snap)
        when is_binary(s) and is_binary(e) and is_list(m),
        do: hot_load(req, ctx)
+
+  defp verb(%{"verb" => "page", "call" => c}, _srv, ctx, _snap) when is_binary(c),
+    do: Polianka.Machine.Pages.Node.verb(c, ctx.id)
 
   defp verb(%{"verb" => v}, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "unknown verb #{inspect(v)}"}
   defp verb(_req, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "bad request"}

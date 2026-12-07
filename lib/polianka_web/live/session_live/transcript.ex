@@ -4,10 +4,11 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   """
   use Phoenix.Component
   import Phoenix.LiveView
+  alias Polianka.Machine.Pages, as: MachinePages
   alias Polianka.Pages.PageCursor
   alias PoliankaWeb.Components.Data
   alias PoliankaWeb.Folded
-  alias PoliankaWeb.Read.Timeline
+  alias PoliankaWeb.Read.{Home, Nodes, Timeline}
   alias PoliankaWeb.SessionLive.{Load, Model, Pending}
   alias PoliankaWeb.SessionLive.Cards
   alias PoliankaWeb.SessionLive.LiveTools
@@ -25,9 +26,20 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   `{:page_tick, nid, ref}` pulls the view every `PageCursor.tick_ms/0` and applies what changed for this session
   (a hint the page missed shows within one tick). Changed rows are applied as a page delta; a deleted row reloads
   the latest page. Nothing runs while the `page` switch is `old`.
+
+  On a machine's pages endpoint (`Polianka.Machine.Pages`, lane L2, no topic node in this BEAM) the cursor reads
+  the homed topic's `topic.db` (store `{:machine, tid}`, opened per pull) and also pulls on every change hint
+  (`{:page_tick, :hint, tid}`, `Polianka.Machine.Pages.hint_topic/1`), so a new record shows within a hint poll.
   """
+  def page_cursor({:page_tick, :hint, tid}, %{assigns: %{page_cursor: %{topic: tid} = c}} = socket) do
+    case pull(c) do
+      {:off, _} -> assign(socket, :page_cursor, nil)
+      {res, delta} -> page_pulled(res, delta, socket)
+    end
+  end
+
   def page_cursor({:page_cursor, nid}, %{assigns: %{nid: nid}} = socket) do
-    case PageCursor.start(PageCursor.store(), Model.topic_id(socket.assigns[:node]), nid) do
+    case start(Model.topic_id(socket.assigns[:node]), nid) do
       nil ->
         assign(socket, :page_cursor, nil)
 
@@ -40,29 +52,76 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   end
 
   def page_cursor({:page_tick, nid, ref}, %{assigns: %{nid: nid, page_cursor: %{} = c, page_tick: ref}} = socket) do
-    case PageCursor.pull(c) do
-      :off ->
+    case pull(c) do
+      {:off, _} ->
         assign(socket, :page_cursor, nil)
 
-      res ->
+      {res, delta} ->
         Process.send_after(self(), {:page_tick, nid, ref}, PageCursor.tick_ms())
-        page_pulled(res, socket)
+        page_pulled(res, delta, socket)
     end
   end
 
   def page_cursor(_, socket), do: socket
 
-  defp page_pulled({:changed, c, changes}, socket) do
+  defp start(tid, nid) do
+    if machine?(tid) do
+      case MachinePages.call(tid, {:cursor_start, nid}) do
+        {:ok, %PageCursor{} = c} ->
+          Phoenix.PubSub.unsubscribe(Polianka.PubSub, MachinePages.hint_topic(tid))
+          Phoenix.PubSub.subscribe(Polianka.PubSub, MachinePages.hint_topic(tid))
+          %{c | store: {:machine, tid}}
+
+        _ ->
+          nil
+      end
+    else
+      PageCursor.start(PageCursor.store(), tid, nid)
+    end
+  end
+
+  defp machine?(tid),
+    do:
+      is_binary(tid) and MachinePages.running?() and Home.topic() == nil and
+        tid in MachinePages.topics()
+
+  # on a machine the pull and the reads of its delta run in the homed topic's node (one call); a node that does
+  # not answer keeps the cursor and the next tick asks again
+  defp pull(%PageCursor{store: {:machine, tid} = m} = c) do
+    case MachinePages.call(tid, {:pull, %{c | store: nil}}) do
+      {:ok, {res, delta}} -> {put_store(res, m), delta}
+      {:error, why} -> {{:error, c, why}, nil}
+    end
+  end
+
+  defp pull(c), do: pull_here(c)
+
+  @doc false
+  # the pull and the delta's reads on the cursor's own store (in the topic node)
+  def pull_here(c) do
+    case PageCursor.pull(c) do
+      {:changed, c, changes} = res -> {res, page_delta(c, changes)}
+      :off -> {:off, nil}
+      res -> {res, nil}
+    end
+  end
+
+  defp put_store({:changed, c, ch}, m), do: {:changed, %{c | store: m}, ch}
+  defp put_store({:same, c}, m), do: {:same, %{c | store: m}}
+  defp put_store({:error, c, r}, m), do: {:error, %{c | store: m}, r}
+  defp put_store(:off, _), do: :off
+
+  defp page_pulled({:changed, c, _}, delta, socket) do
     socket = socket |> assign(:page_cursor, c) |> PoliankaWeb.SessionLive.Refresh.refresh_node()
 
-    case page_delta(c, changes) do
+    case delta do
       {:ok, page} -> apply_page(socket, {:ok, page})
       :reload -> load_latest(socket)
     end
   end
 
-  defp page_pulled({_, c}, socket), do: assign(socket, :page_cursor, c)
-  defp page_pulled({:error, c, _}, socket), do: assign(socket, :page_cursor, c)
+  defp page_pulled({_, c}, _, socket), do: assign(socket, :page_cursor, c)
+  defp page_pulled({:error, c, _}, _, socket), do: assign(socket, :page_cursor, c)
 
   @doc false
   # the changed rows as a transcript page (oldest first, cleaned like a read); a deleted row needs a full reload
@@ -70,8 +129,8 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     if Enum.any?(changes, &is_nil(&1.entry)) do
       :reload
     else
-      entries = changes |> Enum.map(&PoliankaWeb.Read.Nodes.clean_entry(&1.entry)) |> Enum.sort_by(& &1["ord"])
-      {res, calls} = PoliankaWeb.Read.Home.outside_pairs(c.store, c.session, entries, 2_000)
+      entries = changes |> Enum.map(&Nodes.clean_entry(&1.entry)) |> Enum.sort_by(& &1["ord"])
+      {res, calls} = Home.outside_pairs(c.store, c.session, entries, 2_000)
       {:ok, %{entries: entries, cursor: nil, ext_results: res, ext_calls: calls}}
     end
   end

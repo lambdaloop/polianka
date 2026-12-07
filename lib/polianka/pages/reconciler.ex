@@ -25,7 +25,10 @@ defmodule Polianka.Pages.Reconciler do
 
     with true <- Views.present?(st) || {:error, "view tables missing"},
          {:ok, seq} <- Views.seq(st) do
-      {:ok, %{"address" => address(state), "views_seq" => seq}}
+      a = address(state)
+      data = %{"address" => a, "views_seq" => seq}
+      # a machine's pages endpoint serves session pages only: topic pages stay on the hub (`PoliankaWeb.HomeRedirect`)
+      {:ok, if(is_binary(a) and a == machine_url(), do: Map.put(data, "scope", "sessions"), else: data)}
     else
       {:error, r} when is_binary(r) -> {:error, r}
       {:error, r} -> {:error, "store: " <> inspect(r)}
@@ -51,9 +54,20 @@ defmodule Polianka.Pages.Reconciler do
   defp address(%{address: a}) when is_binary(a), do: a
   defp address(_), do: default_address()
 
-  @doc "The address this node serves pages at, or nil when it runs no endpoint."
+  @doc """
+  The address this topic's pages are served at, or nil: `config :page_address`, else the url the machine agent's
+  pages endpoint wrote next to the topics while it is fresh (`Polianka.Machine.Pages.published/1`, lane L2), else
+  this node's own endpoint.
+  """
   def default_address do
-    Application.get_env(:polianka, :page_address) || endpoint_url()
+    Application.get_env(:polianka, :page_address) || machine_url() || endpoint_url()
+  end
+
+  defp machine_url do
+    with dir when is_binary(dir) <- Polianka.TopicNode.Boot.config()[:topics_dir],
+         do: Polianka.Machine.Pages.published(dir)
+  catch
+    _, _ -> nil
   end
 
   defp endpoint_url do

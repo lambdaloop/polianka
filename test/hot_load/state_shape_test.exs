@@ -51,6 +51,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
     PoliankaWeb.Presence => "web tree; default ping is a local capture: see var/hlsafe-glue.diff",
     PoliankaWeb.SessionLive.LiveText => "named ETS table; state holds no funs",
     Polianka.GitLock => "registered singleton name; state maps only",
+    Polianka.Machine.Pages.Readers =>
+      "owns the named ETS table :polianka_machine_pages (homed topics, nid -> topic, live rows; no db conn kept); state is plain data, no funs",
     Polianka.Records.Monitors.Server =>
       "owns the named ETS tables :polianka_records_monitors and the monitors log; state is opts, memo, history and slow summary maps; :stores may be a test fun, production passes none",
     PoliankaWeb.PageCache => "named ETS table @cache and a PubSub subscription; state is vsn and dirty maps only",

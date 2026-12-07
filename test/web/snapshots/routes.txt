@@ -41,9 +41,11 @@ GET /frag/text/:sha
 GET /frag/toolcall/:nid/*eid
 GET /frag/toolcard/:nid/*eid
 GET /health
+GET /home/api/read/:fun
 GET /inbox
 GET /login
 GET /loose
+GET /machine
 GET /manifest.webmanifest
 GET /md/:sha
 GET /metrics

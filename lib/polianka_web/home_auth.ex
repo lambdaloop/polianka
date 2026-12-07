@@ -20,7 +20,7 @@ defmodule PoliankaWeb.HomeAuth do
   @behaviour Plug
   import Plug.Conn
   alias Polianka.Records.{Record, Store}
-  alias PoliankaWeb.{HomeRedirect, TailscaleWhois}
+  alias PoliankaWeb.{HomeEndpoint, HomeRedirect, TailscaleWhois}
   alias PoliankaWeb.Read.Home
 
   @kind "page_access"
@@ -30,13 +30,15 @@ defmodule PoliankaWeb.HomeAuth do
 
   @impl true
   def call(conn, opts) do
-    if Keyword.get(opts, :home?, &HomeRedirect.home?/0).(), do: check(conn, opts), else: conn
+    if Keyword.get(opts, :home?, &HomeRedirect.home?/0).() or HomeEndpoint.machine?(conn),
+      do: check(conn, opts),
+      else: conn
   end
 
   defp check(conn, opts) do
     login = Keyword.get(opts, :login, &TailscaleWhois.login/1).(conn)
     allowed = Keyword.get_lazy(opts, :allowed, fn -> Application.get_env(:polianka, :page_allowed_logins, []) end)
-    store = Keyword.get_lazy(opts, :store, &Home.store/0)
+    store = Keyword.get_lazy(opts, :store, fn -> access_store(conn) end)
 
     cond do
       not is_binary(login) or login not in allowed -> refuse(conn, "not an allowed tailnet login")
@@ -50,7 +52,7 @@ defmodule PoliankaWeb.HomeAuth do
   def on_mount(:default, _params, session, socket) do
     login = session["home_login"]
 
-    if HomeRedirect.home?() and is_binary(login) do
+    if (HomeRedirect.home?() or HomeEndpoint.machine?(socket)) and is_binary(login) do
       {:cont, Phoenix.LiveView.attach_hook(socket, :home_auth, :handle_event, &event(login, &1, &2, &3))}
     else
       {:cont, socket}
@@ -59,10 +61,14 @@ defmodule PoliankaWeb.HomeAuth do
 
   @doc false
   def event(login, _event, _params, socket, store \\ nil) do
-    if revoked?(store || Home.store(), login),
+    if revoked?(store || access_store(socket), login),
       do: {:halt, Phoenix.LiveView.redirect(socket, external: Application.get_env(:polianka, :page_hub_url, "/"))},
       else: {:cont, socket}
   end
+
+  # a machine's pages endpoint reads the machine agent's copy of `page_access` (lane L2), a topic node its own
+  defp access_store(conn_or_socket),
+    do: if(HomeEndpoint.machine?(conn_or_socket), do: Polianka.Machine.Agent.store(), else: Home.store())
 
   @doc "True when the machine's copy of `page_access` revokes `login` (false when the store cannot be read)."
   @spec revoked?(Store.store(), String.t()) :: boolean

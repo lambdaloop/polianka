@@ -8,6 +8,7 @@ defmodule Polianka.Pages.Send do
   (`PoliankaWeb.Actions.Sessions.send/3`), so the runner delivers what the old path would have. No process is
   called to decide: the switch and the session row are store and ETS reads.
   """
+  alias Polianka.Machine.Pages, as: MachinePages
   alias Polianka.Records.Switch
   alias PoliankaWeb.Read.Home
 
@@ -20,6 +21,20 @@ defmodule Polianka.Pages.Send do
   @doc "True when a send to `nid` goes through a `message` record."
   @spec on?(String.t(), keyword) :: boolean
   def on?(nid, opts \\ []) do
+    case machine(nid, opts) do
+      nil -> on_home?(nid, opts)
+      tid -> MachinePages.call(tid, {:send_on, nid, opts}) == {:ok, true}
+    end
+  end
+
+  # On a machine's pages endpoint (lane L2) no topic node runs here: the decision and the send run in the
+  # session's homed topic's node (over its cli.sock), which writes the record; this BEAM opens no topic.db.
+  defp machine(nid, opts) do
+    if not Keyword.has_key?(opts, :topic) and MachinePages.running?() and Home.topic() == nil,
+      do: MachinePages.topic_of(nid)
+  end
+
+  defp on_home?(nid, opts) do
     mod = message_mod()
 
     with tid when is_binary(tid) <- Keyword.get(opts, :topic, Home.topic()),
@@ -39,6 +54,13 @@ defmodule Polianka.Pages.Send do
   record id, which the bubble then follows), `{:error, {:bad_arg, "empty message"}}`, `{:error, why}`.
   """
   def send(nid, text, opts \\ []) when is_binary(text) do
+    case machine(nid, opts) do
+      nil -> send_home(nid, text, opts)
+      tid -> unwrap(MachinePages.call(tid, {:send, nid, text, opts}))
+    end
+  end
+
+  defp send_home(nid, text, opts) do
     tid = Keyword.get(opts, :topic, Home.topic())
     store = Keyword.get(opts, :store, Home.store())
     mod = message_mod()
@@ -54,6 +76,9 @@ defmodule Polianka.Pages.Send do
       end
     end
   end
+
+  defp unwrap({:ok, res}), do: res
+  defp unwrap(err), do: err
 
   @doc false
   # the old path's command frame (PoliankaWeb.Actions.Sessions.send/3 + Cmd.cmd/5)
