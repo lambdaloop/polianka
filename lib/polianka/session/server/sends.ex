@@ -34,9 +34,14 @@ defmodule Polianka.Session.Server.Sends do
   def send_message(from, text, :idle, d) when is_map_key(d, :model_hold) and :erlang.map_get(:model_hold, d) != nil,
     do: queue_send(from, text, :idle, d)
 
-  def send_message(from, text, :idle, d) when :erlang.map_get(:foreign_turn, d) == true, do: foreign_send(from, text, d)
-  def send_message(from, msg, :idle, d) when d.follow_ups != {[], []}, do: flush_send(from, msg, d)
-  def send_message(from, msg, :idle, d), do: idle_send(from, msg, d)
+  # records mode new: a model / effort pick not yet confirmed holds the prompt too (Delivery.model_hold?/1)
+  def send_message(from, text, :idle, d) do
+    if Delivery.model_hold?(d), do: queue_send(from, text, :idle, d), else: idle_route(from, text, d)
+  end
+
+  defp idle_route(from, text, d) when :erlang.map_get(:foreign_turn, d) == true, do: foreign_send(from, text, d)
+  defp idle_route(from, msg, d) when d.follow_ups != {[], []}, do: flush_send(from, msg, d)
+  defp idle_route(from, msg, d), do: idle_send(from, msg, d)
 
   # J6 (TS JcodeQueue.claim): a hub command id is taken once; a re-sent command (its host died
   # before answering) is acknowledged and not sent again. The ids survive restarts (state file).
