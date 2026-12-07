@@ -20,11 +20,22 @@ defmodule Polianka.EdgeLink.HubRun do
   scope unit a previous core started is not active) is settled as failed, `child gone`, before answering
   (`live_or_gone/3`), so a core restart never leaves a topic waiting on a run that cannot finish.
 
+  Records (switch `reload` on the asking topic, or on the edge's `_cmd:<edge>` topic, `"new"`): the run is also a
+  `reload` request in the hub store (`Polianka.Topic.store/0`), id the request id, written by and owned by `hub`,
+  before anything runs (c10 rule 7). It goes `running` when the script starts and ends `done` or `failed` with the
+  verdict map as its result; a refused plan ends it `failed`. A repeated `_hub_run` or a `_hub_run_status` for a
+  final request answers from the record, also when the file is gone; a file verdict the record has not seen yet
+  (a restart that settled it) is copied into the record. The file stays the executor's verdict (the scripts write
+  it). If the request cannot be written, the run takes the old path (file only) and says so in the log. In
+  `"old"` and `"shadow"` nothing is written.
+
   Opts (tests): `:exec` (default `Polianka.Actions.Runner.default_exec/2`), `:checkout` (default the core's
-  working directory: the unit's WorkingDirectory is the checkout), `:edges` and `:core` (as TopicCreate).
+  working directory: the unit's WorkingDirectory is the checkout), `:edges` and `:core` (as TopicCreate),
+  `:records_store` (default `Polianka.Topic.store/0`), `:submit` (default `Polianka.Records.Requests.submit/5`).
   """
 
   alias Polianka.Actions.{Liveness, Runner}
+  alias Polianka.Records.{Record, Requests, Store, Switch}
   alias Polianka.Tools
   require Logger
 
@@ -47,6 +58,7 @@ defmodule Polianka.EdgeLink.HubRun do
 
     case allowed(edge, opts) do
       :ok ->
+        opts = Keyword.put(opts, :rec_topic, Polianka.EdgeLink.CmdLog.topic(edge))
         if frame["tool"] == "_hub_run_status", do: status(id, frame, opts), else: start(id, frame, opts)
 
       {:error, msg} ->
@@ -63,6 +75,7 @@ defmodule Polianka.EdgeLink.HubRun do
 
   def topic_res(topic, %{"req_id" => id} = frame, opts) when is_binary(topic) and topic != "" and is_binary(id) do
     Logger.info("hub run #{id}: #{frame["tool"]} received from the topic link of #{topic}")
+    opts = Keyword.put(opts, :rec_topic, topic)
     if frame["tool"] == "_hub_run_status", do: status(id, frame, opts), else: start(id, frame, opts)
   end
 
@@ -74,36 +87,119 @@ defmodule Polianka.EdgeLink.HubRun do
 
   defp start(id, frame, opts) do
     if valid_id?(id) do
-      case read(path(opts, id)) do
-        nil -> fresh(id, frame, opts)
-        m -> answer(id, live_or_gone(path(opts, id), m, opts))
+      rec = rec_submit(id, frame, opts)
+
+      case {rec, read(path(opts, id))} do
+        {{_, %Record{} = r}, _} when r.state in ~w(done failed cancelled) -> rec_answer(id, r)
+        {rec, nil} -> fresh(id, frame, opts, rec)
+        {rec, m} -> answer(id, mirror(rec, id, live_or_gone(path(opts, id), m, opts)))
       end
     else
       Tools.to_res_frame(id, {:error, "_hub_run refused: bad request id"})
     end
   end
 
-  defp fresh(id, frame, opts) do
+  defp fresh(id, frame, opts, rec) do
     with {:ok, name, argv, checkout, timeout} <- plan(args(frame), opts),
          :ok <- register(name, id) do
       try do
-        run(id, name, argv, checkout, timeout, opts)
+        run(id, name, argv, checkout, timeout, Keyword.put(opts, :rec, rec))
       after
         Registry.unregister(Polianka.Registry, {:hub_run, name})
       end
     else
-      {:error, msg} -> Tools.to_res_frame(id, {:error, msg})
+      {:error, msg} ->
+        mirror(rec, id, %{"state" => "done", "ok" => false, "refused" => true, "line" => msg, "req_id" => id})
+        Tools.to_res_frame(id, {:error, msg})
     end
   end
 
   defp status(id, frame, opts) do
     key = args(frame)["req_id"]
+    rec = valid_id?(key) && rec_lookup(key, opts)
 
-    case valid_id?(key) && read(path(opts, key)) do
-      %{} = m -> answer(id, live_or_gone(path(opts, key), m, opts))
+    case {rec, valid_id?(key) && read(path(opts, key))} do
+      {{_, %Record{} = r}, _} when r.state in ~w(done failed cancelled) -> rec_answer(id, r)
+      {rec, %{} = m} -> answer(id, mirror(rec, key, live_or_gone(path(opts, key), m, opts)))
       _ -> Tools.to_res_frame(id, {:error, "_hub_run_status: no record of #{inspect(key)} on this core"})
     end
   end
+
+  # -- records (switch `reload` new): the run as a `reload` request owned by `hub` ---------------------------
+
+  @rec_writer "hub"
+
+  # {store, record} when the switch is new and the request is written (or was already), else nil (old path)
+  defp rec_submit(id, frame, opts) do
+    with {store, topic} <- rec_on(opts) do
+      submit = opts[:submit] || (&Requests.submit/5)
+      data = Map.take(args(frame), ["action", "sha"])
+      fields = [topic: topic, owner: @rec_writer, parent: false, data: data]
+
+      case Polianka.Safe.run(:hub_run_record, fn -> submit.(store, @rec_writer, "reload", id, fields) end, {:error, :raised}) do
+        {:ok, %Record{} = r} ->
+          Logger.info("hub run #{id}: reload request recorded (#{r.state}) for #{topic}")
+          {store, r}
+
+        other ->
+          Logger.warning("hub run #{id}: reload request not recorded (#{inspect(other)}), running the old path")
+          nil
+      end
+    end
+  end
+
+  defp rec_lookup(id, opts) do
+    with {store, _topic} <- rec_on(opts),
+         %Record{} = r <- Polianka.Safe.run(:hub_run_record, fn -> Requests.get(store, "reload", id) end, nil) do
+      {store, r}
+    else
+      _ -> nil
+    end
+  end
+
+  defp rec_on(opts) do
+    store = Keyword.get_lazy(opts, :records_store, &Polianka.Topic.store/0)
+    topic = opts[:rec_topic]
+
+    if is_binary(topic) and store != nil and
+         Polianka.Safe.run(:hub_run_record, fn -> Switch.mode(store, "reload", topic) end, "old") == "new",
+       do: {store, topic},
+       else: nil
+  end
+
+  defp rec_answer(id, %Record{} = r) do
+    m = if is_map(r.data["result"]), do: r.data["result"], else: %{"state" => "done", "ok" => false, "line" => r.reason}
+
+    if m["refused"] == true,
+      do: Tools.to_res_frame(id, {:error, m["line"] || r.reason || "_hub_run refused"}),
+      else: answer(id, Map.put(m, "state", "done"))
+  end
+
+  # copy a verdict into the request: running when the script starts, done / failed with the verdict map when it ends
+  defp mirror(nil, _id, m), do: m
+
+  defp mirror({store, _r}, id, %{"state" => "done"} = m) do
+    {state, reason} = if m["ok"] == true, do: {"done", nil}, else: {"failed", m["line"] || "failed"}
+    got = Polianka.Safe.run(:hub_run_record, fn -> Requests.result(store, @rec_writer, {"reload", id}, state, m, reason) end, {:error, :raised})
+    rec_logged(id, state, got)
+    m
+  end
+
+  defp mirror({store, r}, id, %{"state" => s} = m) when s in ["running", "restarting"] do
+    if r.state in ["new", "accepted"] do
+      got = Polianka.Safe.run(:hub_run_record, fn -> Store.advance(store, @rec_writer, "reload", id, "running") end, {:error, :raised})
+      rec_logged(id, "running", got)
+    end
+
+    m
+  end
+
+  defp mirror(_rec, _id, m), do: m
+
+  defp rec_logged(_id, _state, {:ok, _}), do: :ok
+
+  defp rec_logged(id, state, other),
+    do: Logger.warning("hub run #{id}: reload request not moved to #{state}: #{inspect(other)} (the file keeps the verdict)")
 
   # the verdict so far: state done, or running / restarting with the file's fields
   defp answer(id, m) do
@@ -205,16 +301,19 @@ defmodule Polianka.EdgeLink.HubRun do
     file = path(opts, id)
     t0 = System.os_time(:millisecond)
 
-    write(file, %{
-      "state" => "running",
-      "action" => name,
-      "req_id" => id,
-      "started_ms" => t0,
-      # who owns the run: a core that restarts finds out whether it is still there (`live_or_gone/3`)
-      "core_pid" => System.pid(),
-      "boot_id" => Liveness.boot_id(),
-      "unit" => unit(id)
-    })
+    running =
+      write(file, %{
+        "state" => "running",
+        "action" => name,
+        "req_id" => id,
+        "started_ms" => t0,
+        # who owns the run: a core that restarts finds out whether it is still there (`live_or_gone/3`)
+        "core_pid" => System.pid(),
+        "boot_id" => Liveness.boot_id(),
+        "unit" => unit(id)
+      })
+
+    mirror(opts[:rec], id, running)
 
     # systemd-run puts the script in its own named scope, outside the unit that started it
     scoped = ["systemd-run", "--user", "--scope", "--quiet", "--unit=" <> unit(id), "--" | argv]
@@ -237,7 +336,7 @@ defmodule Polianka.EdgeLink.HubRun do
       "ms" => System.os_time(:millisecond) - t0
     }
 
-    final = settle(file, done)
+    final = mirror(opts[:rec], id, settle(file, done))
     Tools.to_res_frame(id, {:ok, %{"text" => final["line"] || text, "details" => final}})
   end
 

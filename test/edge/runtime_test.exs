@@ -881,6 +881,76 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_received {:start, _}
   end
 
+  describe "records lane A: session_run new starts through the machine daemon" do
+    setup do
+      store = Polianka.Records.ReconcilerKit.start_store(:event_store)
+      daemon = :"daemon#{System.unique_integer([:positive])}"
+      start_supervised!({Polianka.Machine.Daemon, name: daemon})
+      %{store: store, daemon: daemon}
+    end
+
+    defp run_mode!(store, mode), do: {:ok, _} = Polianka.Records.Switch.set(store, "lili", "session_run", "t1", mode)
+
+    defp failing(me), do: fn o -> send(me, {:start, o[:id]}) && {:error, :boom} end
+
+    test "a failed start is tried once (no blind retry) and counted by the daemon", c do
+      run_mode!(c.store, "new")
+      me = self()
+      {_, rt} = start(c, start: failing(me), launch_attempts: 4, launch_backoff_ms: 10, records_store: c.store, daemon: c.daemon)
+
+      Runtime.handle(rt, spawn_cmd("dm1"))
+      wait_status(rt, "dm1", "failed", 300)
+      assert_received {:start, "dm1"}
+      refute_received {:start, "dm1"}
+      assert %{"dm1" => %{state: :down, fails: 1}} = Polianka.Machine.Daemon.info(c.daemon)
+    end
+
+    test "a quarantined session is not started at all", c do
+      run_mode!(c.store, "new")
+      me = self()
+      for _ <- 1..2, do: Polianka.Machine.Daemon.start_session("dm2", server: c.daemon, start: fn -> {:error, :x} end)
+      {_, rt} = start(c, start: failing(me), records_store: c.store, daemon: c.daemon)
+
+      Runtime.handle(rt, spawn_cmd("dm2"))
+      wait_status(rt, "dm2", "failed", 300)
+      refute_received {:start, "dm2"}
+      assert Runtime.sessions(rt)["dm2"]["error"] =~ "quarantined"
+    end
+
+    test "a good start marks the daemon running", c do
+      run_mode!(c.store, "new")
+      {_, rt} = start(c, records_store: c.store, daemon: c.daemon)
+      Runtime.handle(rt, spawn_cmd("dm3"))
+      wait_status(rt, "dm3", "live", 300)
+      assert_received {:start, o}
+      assert o[:id] == "dm3"
+      assert Polianka.Machine.Daemon.running?("dm3", c.daemon)
+    end
+
+    for {mode, daemon} <- [{"old", :daemon}, {"new", :no_such_daemon}] do
+      test "#{mode} mode with #{daemon} keeps the old retries", c do
+        me = self()
+        run_mode!(c.store, unquote(mode))
+        daemon = if unquote(daemon) == :daemon, do: c.daemon, else: unquote(daemon)
+
+        {_, rt} =
+          start(c,
+            start: failing(me),
+            launch_attempts: 2,
+            launch_backoff_ms: 10,
+            records_store: c.store,
+            daemon: daemon
+          )
+
+        Runtime.handle(rt, spawn_cmd("dm4"))
+        wait_status(rt, "dm4", "failed", 300)
+        assert_received {:start, "dm4"}
+        assert_received {:start, "dm4"}
+        assert Polianka.Machine.Daemon.info(c.daemon) == %{}
+      end
+    end
+  end
+
   test "H3: a human message that started a session whose launch then failed is kept and sent with its next start", c do
     me = self()
     n = :counters.new(1, [])

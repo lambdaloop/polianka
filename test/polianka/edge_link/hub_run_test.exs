@@ -321,4 +321,100 @@ defmodule Polianka.EdgeLink.HubRunTest do
     assert m["state"] == "running" and m["core_pid"] == System.pid() and m["unit"] == "polianka-hub-run-own.scope"
     assert m["boot_id"] == Liveness.boot_id()
   end
+
+  describe "records: _hub_run as a reload request (switch reload new)" do
+    alias Polianka.Records.{Requests, Store, Switch}
+
+    setup ctx do
+      store = Polianka.Records.ReconcilerKit.start_store(:event_store)
+      Map.put(ctx, :store, store)
+    end
+
+    defp topic_opts(ctx, extra \\ []),
+      do: Keyword.merge([checkout: ctx.dir, exec: ctx.exec, edges: %{}, records_store: ctx.store], extra)
+
+    defp st_frame(rid),
+      do: %{"t" => "tool_req", "req_id" => "hub-status-r", "tool" => "_hub_run_status", "args" => %{"req_id" => rid}}
+
+    test "new: the run is a reload request owned by hub, ended done with the verdict", ctx do
+      {:ok, _} = Switch.set(ctx.store, "lili", "reload", "t_a", "new")
+      req = frame(%{"action" => "hot-reload-polianka-elixir"}, "hub-run-rec")
+
+      assert %{"ok" => true, "details" => %{"state" => "done"}} = HubRun.topic_res("t_a", req, topic_opts(ctx))
+      r = Requests.get(ctx.store, "reload", "hub-run-rec")
+      assert r.state == "done" and r.owner == "hub" and r.topic == "t_a"
+      assert r.data["action"] == "hot-reload-polianka-elixir"
+      assert r.data["result"]["ok"] == true and r.data["result"]["exit"] == 0
+
+      # status reads the record, also when the verdict file is gone
+      File.rm!(Path.join(ctx.dir, "var/hub-run/hub-run-rec.json"))
+      assert %{"ok" => true, "details" => %{"state" => "done", "ok" => true}} =
+               HubRun.topic_res("t_a", st_frame("hub-run-rec"), topic_opts(ctx))
+
+      # a repeated _hub_run for the same id runs nothing and answers from the record
+      assert_received {:exec, _, _}
+      assert %{"details" => %{"state" => "done"}} = HubRun.topic_res("t_a", req, topic_opts(ctx))
+      refute_received {:exec, _, _}
+    end
+
+    test "new: a failed run ends the request failed with its reason", ctx do
+      {:ok, _} = Switch.set(ctx.store, "lili", "reload", "t_a", "new")
+      bad = fn _argv, _opts -> %{code: 3, stdout: "nope", timed_out: false, error: nil} end
+      req = frame(%{"action" => "restart-polianka-elixir"}, "hub-run-bad")
+
+      assert %{"details" => %{"ok" => false}} = HubRun.topic_res("t_a", req, topic_opts(ctx, exec: bad))
+      r = Requests.get(ctx.store, "reload", "hub-run-bad")
+      assert r.state == "failed" and r.reason =~ "failed (exit 3)"
+    end
+
+    test "new: a refused plan ends the request failed", ctx do
+      {:ok, _} = Switch.set(ctx.store, "lili", "reload", "t_a", "new")
+      req = frame(%{"action" => "rm-rf"}, "hub-run-no")
+      assert %{"ok" => false} = HubRun.topic_res("t_a", req, topic_opts(ctx))
+      assert %{state: "failed", reason: "_hub_run refused: " <> _} = Requests.get(ctx.store, "reload", "hub-run-no")
+    end
+
+    test "new: a running request whose file says done is settled from the file on status", ctx do
+      {:ok, _} = Switch.set(ctx.store, "lili", "reload", "t_a", "new")
+      {:ok, _} = Requests.Reload.submit(ctx.store, "hub", "hub", "hub-run-late", %{"action" => "deploy"}, topic: "t_a")
+      {:ok, _} = Store.advance(ctx.store, "hub", "reload", "hub-run-late", "running")
+      file = Path.join(ctx.dir, "var/hub-run/hub-run-late.json")
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, JSON.encode!(%{"state" => "done", "ok" => true, "action" => "deploy", "line" => "deploy ok"}))
+
+      assert %{"details" => %{"state" => "done"}} = HubRun.topic_res("t_a", st_frame("hub-run-late"), topic_opts(ctx))
+      assert %{state: "done"} = Requests.get(ctx.store, "reload", "hub-run-late")
+    end
+
+    test "old and shadow write no record", ctx do
+      for {m, id} <- [{"old", "hub-run-o"}, {"shadow", "hub-run-s"}] do
+        {:ok, _} = Switch.set(ctx.store, "lili", "reload", "t_a", m)
+        req = frame(%{"action" => "hot-reload-polianka-elixir"}, id)
+        assert %{"ok" => true} = HubRun.topic_res("t_a", req, topic_opts(ctx))
+        assert Requests.get(ctx.store, "reload", id) == nil
+      end
+    end
+
+    test "new: an edge request switches on the edge's command topic", ctx do
+      {:ok, _} = Switch.set(ctx.store, "lili", "reload", Polianka.EdgeLink.CmdLog.topic("ws1"), "new")
+      assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, records_store: ctx.store)
+      assert %{state: "done", topic: "_cmd:ws1"} = Requests.get(ctx.store, "reload", "hub-run-1")
+    end
+
+    test "new: a record write that fails logs and runs the old path", ctx do
+      {:ok, _} = Switch.set(ctx.store, "lili", "reload", "t_a", "new")
+      req = frame(%{"action" => "hot-reload-polianka-elixir"}, "hub-run-fb")
+      broken = fn _store, _writer, _kind, _id, _fields -> {:error, :disk_full} end
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert %{"ok" => true, "details" => %{"state" => "done"}} =
+                   HubRun.topic_res("t_a", req, topic_opts(ctx, submit: broken))
+        end)
+
+      assert log =~ "hub-run-fb" and log =~ "disk_full"
+      assert_received {:exec, _, _}
+      assert Requests.get(ctx.store, "reload", "hub-run-fb") == nil
+    end
+  end
 end
