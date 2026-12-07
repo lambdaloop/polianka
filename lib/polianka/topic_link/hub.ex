@@ -28,6 +28,7 @@ defmodule Polianka.TopicLink.Hub do
   use GenServer
 
   alias Polianka.EventStore
+  alias Polianka.Records.Message
   alias Polianka.TopicLink.{Catalog, Forward, Inbox, Proto, Replica}
 
   require Logger
@@ -86,6 +87,15 @@ defmodule Polianka.TopicLink.Hub do
   """
   def heal_from(hub \\ __MODULE__, topic, from_seq) when is_integer(from_seq) and from_seq > 0,
     do: GenServer.call(hub, {:heal_from, topic, from_seq}, @call_timeout)
+
+  @doc "The `hello` caps the node of `topic` last linked with during this hub run (`nil` when never)."
+  def known_caps(topic), do: :persistent_term.get({__MODULE__, :caps, topic}, nil)
+
+  @doc false
+  def remember_caps(topic, caps) do
+    if known_caps(topic) != caps, do: :persistent_term.put({__MODULE__, :caps, topic}, caps)
+    :ok
+  end
 
   @doc "The inbox record of a command (`nil` when unknown)."
   def command_status(hub \\ __MODULE__, topic, idem_key),
@@ -316,6 +326,7 @@ defmodule Polianka.TopicLink.Hub do
     }
 
     if ahead, do: send(self(), {:strays, topic, pid, ahead})
+    remember_caps(topic, List.wrap(h["caps"]))
     {{:ok, [Proto.welcome(topic, welcome(st, topic, pos)) | cmds_frames(st, topic)]}, st}
   end
 
@@ -501,8 +512,12 @@ defmodule Polianka.TopicLink.Hub do
          do: Enum.each(frames, &push(pid, &1))
   end
 
+  # records (lane D1): in mode new (and a node with the cap) stored messages leave the old queue; a mode change moves
+  # the open ones over first (Message.sync/3). Mode old: the queue as before.
   defp cmds_frames(st, topic) do
-    case Inbox.pending(st.store, topic) do
+    route = Message.route(st.store, topic, %{"op" => "send"}, known_caps(topic))
+
+    case Inbox.pending(st.store, topic) |> Message.old_items(st.store, topic, route) do
       [] ->
         []
 

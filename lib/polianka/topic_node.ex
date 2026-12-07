@@ -22,6 +22,7 @@ defmodule Polianka.TopicNode do
 
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.SessionTable
+  alias Polianka.Records.MessagePull
   alias Polianka.Topic
   alias Polianka.TopicNode.Boot
   alias Polianka.TopicNode.CliSocket
@@ -78,7 +79,8 @@ defmodule Polianka.TopicNode do
   defp link_child(children, cfg, rt) do
     case cfg[:hub_url] do
       nil -> children
-      url -> children ++ [{nil, {Link, link_opts(cfg, rt, url)}}]
+      # records (lane D1): the hub's message records for this topic reach the node's store over the link
+      url -> children ++ [{nil, {Link, link_opts(cfg, rt, url)}}, {nil, {MessagePull, topic: cfg[:id]}}]
     end
   end
 

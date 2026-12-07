@@ -7,6 +7,7 @@ defmodule Polianka.Commands.Native do
   """
 
   alias Polianka.Commands.Edge, as: EdgeQueue
+  alias Polianka.Records.Message
   alias Polianka.TopicLink.{Hub, Owner}
 
   # Default native sender: queue on the owner and wait until applied/failed/expired (30 s).
@@ -14,7 +15,7 @@ defmodule Polianka.Commands.Native do
     case Owner.route(frame["topic"] || "", edge: edge) do
       {:live, core} -> live(core, edge, id, frame, timeout)
       {:topic_node, hub} -> node(hub, frame["topic"], id, frame, timeout)
-      {:error, text} -> {:error, text}
+      {:error, text} -> down(frame["topic"], id, frame, timeout, text)
     end
   end
 
@@ -32,6 +33,35 @@ defmodule Polianka.Commands.Native do
 
   defp node(hub, topic, id, frame, timeout) do
     key = "topic:" <> id
+
+    case message_route(topic, frame) do
+      :records -> record(topic, key, frame, timeout, false)
+      route -> old_node(hub, topic, key, frame, timeout, route)
+    end
+  end
+
+  # records (lane D1): in mode new a message is stored as a `message` request (id = inbox key) and answered queued at
+  # once, also while the link is down (row 2); the node's reconciler delivers it. Other ops and mode old: unchanged.
+  # c13 rule 5: only while the node's last hello lists `records/1:message`
+  defp message_route(topic, frame), do: Message.route(rstore(), topic, frame, Hub.known_caps(topic))
+
+  defp record(topic, key, frame, timeout, shadow?),
+    do: Message.store_command(rstore(), topic, key, frame, timeout, shadow?)
+
+  defp rstore, do: (Polianka.Config.get(:test_topic_link_owner) || [])[:store] || Polianka.EventStore
+
+  defp down(topic, id, frame, timeout, text) do
+    if Owner.lookup(topic).kind == :topic_node and message_route(topic, frame) == :records,
+      do: record(topic, "topic:" <> id, frame, timeout, false),
+      else: {:error, text}
+  rescue
+    _ -> {:error, text}
+  end
+
+  defp old_node(hub, topic, key, frame, timeout, route) do
+    # shadow: the old frame carries the record id as cmd id, so the session's delivery event names the record
+    frame =
+      if route == :shadow and record(topic, key, frame, timeout, true), do: Map.put(frame, "cmd_id", key), else: frame
 
     case Hub.enqueue(hub, topic, key, frame, timeout) do
       {:ok, _} ->
