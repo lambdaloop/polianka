@@ -84,6 +84,10 @@ defmodule Polianka.EdgeLink.GrantFold do
 
   defp fold(c, _), do: c
 
+  @doc "The edge's hello caps (a list of strings), else nil: an edge without caps keeps every grant in its welcome."
+  def hello_caps(%{"caps" => caps}) when is_list(caps), do: if(Enum.all?(caps, &is_binary/1), do: caps)
+  def hello_caps(_), do: nil
+
   @doc """
   Answer a pending register call from a task: fold, then reply with `welcome` plus this edge's `:grants`
   (nil on a read failure, never an empty list), and hand the cache back to the calling core process.
