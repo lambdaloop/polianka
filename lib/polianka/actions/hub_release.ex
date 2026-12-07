@@ -2,7 +2,8 @@ defmodule Polianka.Actions.HubRelease do
   @moduledoc """
   A declared action that runs the hub's release (`hot-reload-polianka-elixir`, `restart-polianka-elixir`,
   `deploy`) inside a topic sandbox (POLIANKA_ROLE=topic: no node name, no cookie) runs its run step on core
-  instead. The step is forwarded as `_hub_run` over the topic's edge link, and core runs its own fixed script
+  instead. The step is forwarded as `_hub_run` over the topic's link to core (`Polianka.TopicNode.Link`, a topic
+  node has no edge link), and core runs its own fixed script
   (`Polianka.EdgeLink.HubRun`) with its node name and cookie. The cookie never leaves core.
 
   A start that never left this node (the link was down) is sent again within the start window; a run core has no
@@ -44,11 +45,11 @@ defmodule Polianka.Actions.HubRelease do
   @doc """
   The `exec` for `Polianka.Actions.Runner` (`base` is the normal exec). Opts: `:run` (the run id: the request
   id is then `request_id/1` of it, so a restarted topic can ask for the verdict), `:tool_req`
-  (`(frame, timeout) -> {:ok, res} | {:error, term}`, default `Polianka.EdgeLink.Client.tool_req_unsent/2`),
+  (`(frame, timeout) -> {:ok, res} | {:error, term}`, default `Polianka.TopicNode.Link.tool_req/2`),
   `:wait_ms` and `:poll_ms` (tests).
   """
   def exec_for(decl, values, base, opts \\ []) do
-    tool_req = opts[:tool_req] || (&Polianka.EdgeLink.Client.tool_req_unsent/2)
+    tool_req = opts[:tool_req] || (&Polianka.TopicNode.Link.tool_req/2)
 
     fn argv, o ->
       if forward?(decl, values, argv) do
@@ -87,7 +88,7 @@ defmodule Polianka.Actions.HubRelease do
       first: nil
     }
 
-    Logger.info("hub run #{rid} (#{decl.name}): start sent to core over the edge link")
+    Logger.info("hub run #{rid} (#{decl.name}): start sent to core over the topic link")
     start(run)
   end
 
@@ -98,13 +99,13 @@ defmodule Polianka.Actions.HubRelease do
 
     cond do
       reply == {:error, :not_sent} and elapsed(run) < run.window ->
-        Logger.warning("hub run #{run.rid}: start not sent, edge link to core is down; retry in #{run.retry} ms")
+        Logger.warning("hub run #{run.rid}: start not sent, the topic link to core is not up; retry in #{run.retry} ms")
         pause(run.retry)
         start(run)
 
       reply == {:error, :not_sent} ->
         msg =
-          "core never got the request: the edge link to core was down for #{run.window} ms, " <>
+          "core never got the request: the topic link to core was not up for #{run.window} ms, " <>
             "so nothing was sent and nothing ran on core"
 
         Logger.warning("hub run #{run.rid}: #{msg}")
@@ -180,7 +181,7 @@ defmodule Polianka.Actions.HubRelease do
   `:pending` (still running or restarting, unknown to core so far, or core not reachable yet).
   """
   def status(rid, tool_req \\ nil) do
-    case poll(rid, tool_req || (&Polianka.EdgeLink.Client.tool_req_unsent/2)) do
+    case poll(rid, tool_req || (&Polianka.TopicNode.Link.tool_req/2)) do
       {:done, d} -> {:done, d}
       _ -> :pending
     end
