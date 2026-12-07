@@ -264,9 +264,10 @@ defmodule Polianka.Broker.Grants do
     |> Map.reject(fn {_, v} -> v == nil end)
   end
 
-  defp record_state("open"), do: "active"
-  defp record_state(s) when s in ["revoked", "expired"], do: s
-  defp record_state(_), do: "active"
+  @doc "Record state of a projection row state: `open` (or unknown) is `active`, `revoked`/`expired` stay."
+  def record_state("open"), do: "active"
+  def record_state(s) when s in ["revoked", "expired"], do: s
+  def record_state(_), do: "active"
 
   @doc """
   Mode a grant record asks for: its `data.mode` (written by the hub from its switch), `"old"` when missing or
@@ -482,7 +483,9 @@ defmodule Polianka.Broker.Grants do
 
     defp live(w, "new", actual, want, st) do
       case apply_row(st, w.id, actual, want) do
-        {:ok, g} -> {:ok, "applied", %{"state" => g["state"]}}
+        # the seen state speaks the wanted record's words (`active`, not the file's `open`), so GrantWithinWanted
+        # compares like with like
+        {:ok, g} -> {:ok, "applied", %{"state" => Grants.record_state(g["state"])}}
         {:error, e} -> {:error, "apply failed: " <> inspect(e)}
       end
     end
@@ -502,7 +505,7 @@ defmodule Polianka.Broker.Grants do
     # already has, open or closed, is left exactly as it is)
     defp live(w, "old", nil, want, st) do
       case Grants.put_row(path(st), w.id, want) do
-        {:ok, g} -> {:ok, "old mode, handed back", %{"state" => g["state"]}}
+        {:ok, g} -> {:ok, "old mode, handed back", %{"state" => Grants.record_state(g["state"])}}
         {:error, e} -> {:error, "hand back failed: " <> inspect(e)}
       end
     end

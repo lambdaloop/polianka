@@ -67,9 +67,11 @@ defmodule Polianka.Records.GrantRecordsTest do
       test "new mode: a wanted grant lands in the projection file, a revoke closes it", %{store: s, path: p} do
         runner(s, p)
         want(s, "g1", "t1", "new")
-        assert %{state: "ok", reason: "applied", data: %{"state" => "open"}} = await_seen(s, @k, "g1", 1)
+        assert %{state: "ok", reason: "applied", data: %{"state" => "active"}} = await_seen(s, @k, "g1", 1)
         assert %{"state" => "open", "topic" => "t1", "class" => "access"} = file(p)["g1"]
         assert Grants.row_key(file(p)["g1"]) == Grants.row_key(hub_row("g1", "t1"))
+        recs = Polianka.Records.Store.list(s, kind: @k, topic: "t1")
+        assert Polianka.Records.Monitors.check("GrantWithinWanted", recs, %{topic: "t1", kind: @k}) == []
 
         want(s, "g1", "t1", "new", state: "revoked")
         assert %{data: %{"state" => "revoked"}} = await_seen(s, @k, "g1", 2)
@@ -265,7 +267,7 @@ defmodule Polianka.Records.GrantRecordsTest do
       Polianka.Config.put_test(:records_rollback, true)
       st = %{path: p}
 
-      assert {:ok, "old mode, handed back", %{"state" => "open"}} =
+      assert {:ok, "old mode, handed back", %{"state" => "active"}} =
                Grants.Reconciler.reconcile(%{wanted: w, seen: nil}, Grants.Reconciler.fetch({@k, "g1"}, st), st)
 
       assert file(p)["g1"]["state"] == "open"
