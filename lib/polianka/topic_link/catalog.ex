@@ -88,6 +88,44 @@ defmodule Polianka.TopicLink.Catalog do
     read(store, topic, row, mode(store, topic))
   end
 
+  @doc """
+  Like `get!/2` but writes nothing: the row a read would hand back (old mode) or take back (new mode) is returned
+  without writing it, and shadow mode reads the entity row without a shadow compare. A records side that fails
+  raises too.
+  """
+  def peek!(store, topic) do
+    row =
+      case Reader.entity_get(store, @kind, topic) do
+        %{} = row -> row
+        nil -> nil
+        e -> raise "owner catalog unreadable: #{inspect(e, limit: 5)}"
+      end
+
+    peek(store, topic, row, mode(store, topic)) || @live
+  end
+
+  defp peek(store, topic, row, "old") do
+    with %Record{seq: s} = r <- Store.get(store, @rec, topic, "wanted"),
+         %{} = rrow <- catalog_record_row(r),
+         true <- s > marker(store, topic) do
+      rrow
+    else
+      _ -> row
+    end
+  end
+
+  defp peek(_store, _topic, row, "shadow"), do: row
+
+  defp peek(store, topic, row, "new") do
+    case Store.get(store, @rec, topic, "wanted") do
+      %Record{seq: s} = r ->
+        if is_map(row) and s <= marker(store, topic), do: row, else: record_row(r) || row
+
+      nil ->
+        row
+    end
+  end
+
   @doc "Like `all/1` but a store that fails raises."
   def all!(store) do
     case Reader.entities(store, @kind, @bucket) do

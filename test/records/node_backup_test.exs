@@ -121,11 +121,57 @@ defmodule Polianka.Records.NodeBackupTest do
     assert {:error, {:unknown_topic, "nosuch"}} = Migrate.backup_topic("nosuch", opts)
     {:ok, _} = EventStore.append(hub, "away", [%{"type" => "a.x", "payload" => %{}}])
 
-    _ =
-      EventStore.entity_put(hub, "topic_owner", "away", "hub:owners", %{"owner" => "topic_node", "home" => "elsewhere"})
+    assert :ok =
+             EventStore.entity_put(hub, "topic_owner", "away", "hub:owners", %{
+               "owner" => "topic_node",
+               "home" => "elsewhere"
+             })
 
     assert {:error, :node_not_local} = Migrate.backup_topic("away", opts)
     assert File.ls!(Path.join(bdir, "records")) == ["hubonly"]
+  end
+
+  describe "a hub-hosted backup" do
+    setup c do
+      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+      hub = :"nbak_hub_#{System.unique_integer([:positive])}"
+      start_supervised!({EventStore, store_opts(Path.join(c.dir, "core.db"), hub)}, id: hub)
+      :ok = EventStore.await_ready(hub, 30_000)
+      opts = [topics_dir: c.dir, backup_dir: Path.join(c.dir, "hub-backups"), topic_store: hub, catalog_store: hub]
+      {:ok, hub: hub, opts: opts}
+    end
+
+    test "reads the catalog without writing it: an old-mode record is not handed back", c do
+      {:ok, _} = EventStore.append(c.hub, "away2", [%{"type" => "a.x", "payload" => %{}}])
+      row = Polianka.TopicLink.Catalog.moved_row("elsewhere", 1, nil, nil)
+      fields = [owner: "node:away2", topic: "away2", data: row]
+      assert {:ok, _} = Polianka.Records.Store.want(c.hub, "hub", "topic_home", "away2", fields)
+
+      assert {:error, :node_not_local} = Migrate.backup_topic("away2", c.opts)
+      assert EventStore.Reader.entity_get(c.hub, "topic_owner", "away2") == nil
+      assert EventStore.Reader.entity_get(c.hub, "topic_owner_handback", "away2") == nil
+    end
+
+    test "an unreadable catalog is a catalog error, a broken topic store a store error", c do
+      {:ok, _} = EventStore.append(c.hub, "hub2", [%{"type" => "a.x", "payload" => %{}}])
+
+      assert {:error, {:catalog, msg}} =
+               Migrate.backup_topic("hub2", Keyword.put(c.opts, :catalog_store, :nbak_no_catalog))
+
+      assert msg =~ "unreadable"
+
+      assert {:error, {:store, _}} =
+               Migrate.backup_topic("hub2", Keyword.put(c.opts, :topic_store, :nbak_no_store))
+
+      refute File.exists?(Path.join(c.dir, "hub-backups"))
+    end
+
+    test "a failed snapshot is a snapshot error, not a catalog one", c do
+      {:ok, _} = EventStore.append(c.hub, "hub3", [%{"type" => "a.x", "payload" => %{}}])
+      # a file where the backup dir should be: the snapshot cannot create its dest
+      File.write!(Path.join(c.dir, "hub-backups"), "")
+      assert {:error, {:snapshot, _}} = Migrate.backup_topic("hub3", c.opts)
+    end
   end
 
   describe "a flip to new" do

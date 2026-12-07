@@ -228,8 +228,9 @@ defmodule Polianka.Records.Migrate do
   link (hub-hosted) is copied from the hub-held store (`Polianka.Topic.Store.name/1`) into
   `<backup_dir>/records/<topic>/`. Returns `{:ok, path}`, `{:error, :node_down}` (the node does not answer),
   `{:error, :node_not_local}` (linked from another machine, or homed on a node the catalog names and no link is up:
-  run it there), `{:error, {:unknown_topic, topic}}` (no node homes it and the hub holds no event of it) or
-  `{:error, reason}`.
+  run it there), `{:error, {:unknown_topic, topic}}` (no node homes it and the hub holds no event of it), or an error
+  labelled by its source: `{:catalog, _}` (the owner catalog, read without writing), `{:store, _}` (the hub-held
+  store), `{:snapshot, _}` (the copy itself), `{:node, _}` (the node's reply).
 
   Options: `topics_dir` (`Polianka.Machine.Pages.topics_dir/0`), `backup_dir` (`config :backup_dir`),
   `topic_store`, `catalog_store` (`Polianka.EventStore`), `hub`, `backup_ms` (10 min).
@@ -263,21 +264,29 @@ defmodule Polianka.Records.Migrate do
     store = opts[:topic_store] || Polianka.Topic.Store.name(topic)
     catalog = opts[:catalog_store] || Polianka.EventStore
 
-    case Polianka.TopicLink.Catalog.get!(catalog, topic) do
-      %{"owner" => "topic_node"} ->
+    case catalog_row(catalog, topic) do
+      {:ok, %{"owner" => "topic_node"}} ->
         {:error, :node_not_local}
 
-      _ ->
+      {:ok, _} ->
         case Polianka.EventStore.Reader.last_seq(store, topic) do
           n when is_integer(n) and n > 0 -> hub_backup(topic, opts, timeout)
           n when is_integer(n) -> {:error, {:unknown_topic, topic}}
           e -> {:error, {:store, e}}
         end
+
+      e ->
+        e
     end
+  end
+
+  # read only: a backup must not hand a record back to the entity row (`Catalog.get!/2` would)
+  defp catalog_row(catalog, topic) do
+    {:ok, Polianka.TopicLink.Catalog.peek!(catalog, topic)}
   rescue
     e -> {:error, {:catalog, Exception.message(e)}}
   catch
-    :exit, why -> {:error, {:store, why}}
+    :exit, why -> {:error, {:catalog, why}}
   end
 
   defp topic_dir(topic, opts) do
@@ -296,7 +305,7 @@ defmodule Polianka.Records.Migrate do
 
         case Polianka.EventStore.snapshot(store, dest, timeout) do
           {:ok, info} -> {:ok, info.path}
-          e -> e
+          {:error, why} -> {:error, {:snapshot, why}}
         end
 
       _ ->
