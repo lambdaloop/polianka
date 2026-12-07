@@ -77,6 +77,11 @@ defmodule Polianka.Records.MonitorsTest do
      [w("grant", "g", data: %{"state" => "ro"}), s("grant", "g", data: %{"state" => "ro"})]},
     {"OneHome", [s("topic_home", "t1", data: %{"running_on" => ["m1", "m2"]})],
      [s("topic_home", "t1", data: %{"running_on" => ["m1"]})]},
+    {"NoSilentRun", [q("action", "a", state: "running", data: %{"name" => "x", "started_ms" => -1_000_000})],
+     [
+       q("action", "a", state: "running", reason: "no output since x", data: %{"started_ms" => -1_000_000}),
+       q("action", "b", state: "running", data: %{"last_output_ms" => 0})
+     ]},
     {"NoFalseDone", [s("watch", "w", state: "done", data: %{"outcome" => "failed"})],
      [s("watch", "w", state: "done", data: %{"outcome" => "ok"})]}
   ]

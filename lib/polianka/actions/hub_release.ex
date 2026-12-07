@@ -176,12 +176,15 @@ defmodule Polianka.Actions.HubRelease do
   defp elapsed(run), do: System.monotonic_time(:millisecond) - run.began
 
   @doc """
-  Core's verdict for the forwarded run with request id `rid`: `{:done, details}` once core has one, else
-  `:pending` (still running or restarting, unknown to core so far, or core not reachable yet).
+  Core's verdict for the forwarded run with request id `rid`: `{:done, details}` once core has one,
+  `{:gone, why}` when core has no record of it (the start never reached this core, or core lost it: nothing runs
+  it there), else `:pending` (still running, or core not reachable yet). A verdict core settled because the run's
+  child was gone carries `"gone" => true` and `"why"`.
   """
   def status(rid, tool_req \\ nil) do
     case poll(rid, tool_req || (&Polianka.EdgeLink.Client.tool_req_unsent/2)) do
       {:done, d} -> {:done, d}
+      :no_record -> {:gone, "core has no record of #{rid}"}
       _ -> :pending
     end
   end

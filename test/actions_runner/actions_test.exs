@@ -560,32 +560,119 @@ defmodule Polianka.ActionsRunnerTest do
     assert File.read!(Path.join([dir, "dev/actions", id <> ".log"])) =~ "healthy: http://127.0.0.1:8442/health"
   end
 
-  test "restart mid-run: aborted with state unknown, never re-run", %{tmp_dir: dir} do
-    hub(dir, %{"slow" => %{"run" => "sleep 30", "approve" => "auto"}})
+  # the ghost run: a run whose child is gone when its host restarts gets one verdict, and its queue moves on
+  test "restart mid-run: the run whose child is gone is failed, child gone, once, and the queued run starts",
+       %{tmp_dir: dir} do
+    hub(dir, %{
+      "slow" => %{"run" => "sleep {n}", "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 99}}, "approve" => "auto"}
+    })
     marker = Path.join(dir, "ran")
     me = self()
 
-    s =
-      start(dir, %{
-        exec: fn _argv, _o ->
-          File.write!(marker, "x", [:append])
-          send(me, :executing)
-          Process.sleep(:infinity)
-        end
-      })
+    # the fake child: an OS process the runner waits on; it dies with its runner, as MuonTrap's does
+    child = fn _argv, _o ->
+      port = Port.open({:spawn, "sleep 300"}, [:binary])
+      {:os_pid, os} = Port.info(port, :os_pid)
+      File.write!(marker, "x", [:append])
+      send(me, {:executing, os})
+      Process.sleep(:infinity)
+    end
 
+    s = start(dir, %{exec: child})
+    {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "slow", "args" => %{"n" => 30}})
+    assert_receive {:executing, os}, 5_000
+    {:ok, %{details: %{"queued" => _}}} = Server.request(s, "s2", %{"name" => "slow", "args" => %{"n" => 1}})
+
+    Process.unlink(s)
+    Process.exit(s, :kill)
+    System.cmd("kill", ["-9", "#{os}"])
+    eventually(fn -> not File.exists?("/proc/#{os}") or File.read!("/proc/#{os}/stat") =~ ~r/\) Z / end, 100)
+
+    t0 = System.monotonic_time(:millisecond)
+    quick = fn _argv, _o ->
+      send(me, :queued_ran)
+      %{code: 0, signal: nil, stdout: "", stderr: "", timed_out: false, error: nil}
+    end
+
+    s2 = start(dir, %{exec: quick})
+    t = wait_note("s1", ~r/child gone/, 5_000)
+    assert System.monotonic_time(:millisecond) - t0 < 5_000
+    assert t =~ "slow 30 ✗ failed: child gone (the actions server restarted; its linked runner stopped with it)"
+    assert t =~ "read the log (dev/actions/#{id}.log)"
+
+    # the queued run is not blocked behind the dead one
+    assert_receive :queued_ran, 5_000
+    wait_note("s2", ~r/✓|done|ok/, 10_000)
+    runs = Server.snapshot(s2).runs
+    assert [%{"state" => "done", "outcome" => "failed", "reason" => "child gone (" <> _}] = Enum.filter(runs, &(&1["id"] == id))
+    assert File.read!(marker) == "x"
+    assert File.read!(Path.join([dir, "dev/actions", id <> ".log"])) =~ "child gone"
+
+    # one verdict: another restart reports nothing more for it
+    Server.persist(s2)
+    GenServer.stop(s2)
+    s3 = start(dir)
+    refute_receive {:note, "s1", _, _}, 300
+    assert Enum.count(Server.snapshot(s3).runs, &(&1["id"] == id and &1["outcome"] == "failed")) == 1
+  end
+
+  test "restart: a run record without a recorded host, and a run log without a record, both end failed", %{tmp_dir: dir} do
+    hub(dir, %{"slow" => %{"run" => "sleep 30", "approve" => "auto"}})
+    s = start(dir, %{exec: fn _argv, _o -> Process.sleep(:infinity) end})
     {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "slow"})
-    assert_receive :executing, 5_000
+    eventually(fn -> match?([%{"state" => "running"}], Server.snapshot(s).runs) end, 100)
+    Server.persist(s)
     Process.unlink(s)
     Process.exit(s, :kill)
 
+    # a record from before runs had a host (no os pid), and a log whose record was lost with its host
+    file = Path.join([dir, "rt", "actions.json"])
+    j = Polianka.Persist.get(:actions_state, file)
+    j = %{j | "runs" => Enum.map(j["runs"], &Map.delete(&1, "host"))}
+    :ok = Polianka.Persist.put(:actions_state, file, j)
+    Polianka.Persist.Latest.settle(file)
+    orphan = Path.join([dir, "dev/actions", "act_orphan1.log"])
+    File.mkdir_p!(Path.dirname(orphan))
+    File.write!(orphan, "# polianka action slow\n$ [run] sleep 30\n")
+
     s2 = start(dir)
-    t = wait_note("s1", ~r/aborted/)
-    assert t =~ "state unknown"
-    assert t =~ "Check the state by hand (log: dev/actions/#{id}.log)"
-    assert [%{"state" => "aborted"}] = Server.snapshot(s2).runs
-    assert File.read!(marker) == "x"
-    assert File.read!(Path.join([dir, "dev/actions", id <> ".log"])) =~ "aborted"
+    t = wait_note("s1", ~r/child gone/, 5_000)
+    assert t =~ "child gone (the node restarted mid-run; its runner went with it)"
+    assert [%{"id" => ^id, "outcome" => "failed"}] = Server.snapshot(s2).runs
+    assert File.read!(orphan) =~ "# act_orphan1 ✗ failed: child gone (no run record survived the restart)"
+  end
+
+  test "a call that races the server's start waits for its name; one that never comes gets a clear error" do
+    topic = "t_race_#{System.unique_integer([:positive])}"
+    name = Polianka.Edge.Runtime.Hosts.actions_name(topic)
+    me = self()
+
+    late =
+      Task.async(fn ->
+        send(me, :calling)
+        Server.snapshot(name)
+      end)
+
+    assert_receive :calling
+    Process.sleep(200)
+    dir = Path.join(System.tmp_dir!(), "pe-race-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+    {:ok, _} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt"), topic: topic, name: name, deps: %{})
+    assert %{runs: []} = Task.await(late, 10_000)
+
+    Polianka.Config.put_test(:actions_boot_wait_ms, 100)
+    on_exit(fn -> Polianka.Config.put_test(:actions_boot_wait_ms, 5_000) end)
+    gone = Polianka.Edge.Runtime.Hosts.actions_name("t_never_#{System.unique_integer([:positive])}")
+    assert {:error, "unavailable", msg} = Server.snapshot(gone)
+    assert msg =~ "not running yet"
+  end
+
+  defp eventually(f, n) do
+    cond do
+      f.() -> :ok
+      n == 0 -> flunk("condition not met")
+      true -> Process.sleep(50) && eventually(f, n - 1)
+    end
   end
 
   test "withdraw a card via cancel", %{tmp_dir: dir} do
@@ -704,7 +791,7 @@ defmodule Polianka.ActionsRunnerTest do
     wait_note("s1", ~r/✓ done/)
   end
 
-  test "restart: same idempotency key reports unknown, queued run dropped", %{tmp_dir: dir} do
+  test "restart: same idempotency key replays its reply, and the queued run starts after the dead head fails", %{tmp_dir: dir} do
     hub(dir, %{
       "slow" => %{
         "run" => "sleep {n}",
@@ -737,7 +824,9 @@ defmodule Polianka.ActionsRunnerTest do
         end
       })
 
-    wait_note("s2", ~r/did NOT run/)
+    wait_note("s1", ~r/child gone/)
+    assert_receive :ran_again, 5_000
+    wait_note("s2", ~r/✓ done/)
     assert Server.snapshot(s2).queued == []
     # k1 finished its call before the kill so its reply replays; a key still pending would say unknown
     assert {:ok, _} = Server.request(s2, "s1", %{"name" => "slow", "args" => %{"n" => 1}}, "k1")

@@ -36,6 +36,11 @@ defmodule Polianka.Records.Runners do
     {:topic, ~w(adhoc), Polianka.Records.Requests.Adhoc, state: &Polianka.Records.Requests.runner_state/1},
     {:topic, ~w(spawn), Polianka.Records.Requests.Spawn, state: &Polianka.Records.Requests.runner_state/1},
     {:topic, ~w(handoff), Polianka.Records.Requests.Handoff, state: &Polianka.Records.Requests.runner_state/1},
+    # action runs: the run host owns them (node:<topic>, or the hub for a hub-release run)
+    {:topic, ~w(action), Polianka.Records.Requests.Action,
+     [sweep_ms: 30_000, state: &Polianka.Records.Requests.runner_state/1]},
+    {:hub, ~w(action), Polianka.Records.Requests.Action,
+     [sweep_ms: 30_000, state: &Polianka.Records.Requests.runner_state/1]},
     {:topic, ~w(session_run), Polianka.Records.Requests.SessionRun, state: &Polianka.Records.Requests.runner_state/1},
     # J: watch records (c11); the reconciler is idle while the topic's watch mode is "old"
     {:topic, ["watch"], Polianka.Watches.Reconciler, [sweep_ms: 30_000, state: &Polianka.Watches.Reconciler.state/1]},

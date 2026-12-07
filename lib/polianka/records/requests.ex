@@ -17,7 +17,7 @@ defmodule Polianka.Records.Requests do
 
   alias Polianka.Records.{Record, Store, Switch}
 
-  @kinds ~w(land prune adhoc reload spawn handoff)
+  @kinds ~w(land prune adhoc reload spawn handoff action)
   @poll_ms 100
 
   def kinds, do: @kinds

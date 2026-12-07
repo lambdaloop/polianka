@@ -85,6 +85,13 @@ defmodule Polianka.Records.Kinds do
       owners: ~w(machine node),
       lane: "E"
     },
+    "action" => %{
+      home: :topic,
+      shape: :request,
+      deciders: ~w(lili manager session hub node),
+      owners: ~w(node hub),
+      lane: "E"
+    },
     "reload" => %{home: :hub, shape: :request, deciders: ~w(lili manager hub), owners: ~w(machine hub), lane: "E"},
     "adhoc" => %{
       home: :topic,

@@ -57,6 +57,7 @@ defmodule Polianka.EdgeLink.HubRunTest do
              "--user",
              "--scope",
              "--quiet",
+             "--unit=polianka-hub-run-1.scope",
              "--",
              "bash",
              Path.join(ctx.dir, "scripts/hot-reload.sh")
@@ -230,5 +231,73 @@ defmodule Polianka.EdgeLink.HubRunTest do
 
     assert_receive {:edge_push, %{"req_id" => "hub-run-9", "ok" => true}}, 5_000
     assert_received {:exec, _, _}
+  end
+
+  # a running record another core wrote (core restarted mid-run): the run is gone unless its scope still runs
+  defp ghost(ctx, id, extra) do
+    file = Path.join(ctx.dir, "var/hub-run/#{id}.json")
+    File.mkdir_p!(Path.dirname(file))
+
+    base = %{"state" => "running", "action" => "deploy", "req_id" => id, "started_ms" => System.os_time(:millisecond)}
+    File.write!(file, JSON.encode!(Map.merge(base, extra)))
+    file
+  end
+
+  defp status(ctx, rid, extra) do
+    HubRun.res(
+      "ws1",
+      %{"t" => "tool_req", "req_id" => "hub-status-1", "tool" => "_hub_run_status", "args" => %{"req_id" => rid}},
+      Keyword.merge([checkout: ctx.dir, edges: ctx.edges], extra)
+    )
+  end
+
+  test "core restart: a running record whose scope is not active is settled failed, child gone, once", ctx do
+    owner = %{"core_pid" => "1", "boot_id" => Polianka.Actions.Liveness.boot_id(), "unit" => "polianka-hub-run-g.scope"}
+    file = ghost(ctx, "hub-run-g", owner)
+
+    res = status(ctx, "hub-run-g", unit_active?: fn "polianka-hub-run-g.scope" -> false end)
+    assert %{"ok" => true, "text" => text, "details" => d} = res
+    assert d["state"] == "done" and d["ok"] == false and d["gone"] == true
+    assert text =~ "deploy failed: child gone" and d["why"] =~ "not active"
+
+    # durable and idempotent: a later ask (or a repeated _hub_run) answers the same verdict and runs nothing
+    assert JSON.decode!(File.read!(file))["state"] == "done"
+    assert %{"details" => ^d} = status(ctx, "hub-run-g", unit_active?: fn _ -> raise "not asked again" end)
+    assert %{"details" => ^d} = run(ctx, "ws1", %{"action" => "deploy", "sha" => "4d8572b6"}, id: "hub-run-g")
+    refute_received {:exec, _, _}
+  end
+
+  test "core restart: a running record whose scope is still active stays running", ctx do
+    ghost(ctx, "hub-run-live", %{"core_pid" => "1", "unit" => "polianka-hub-run-live.scope"})
+    res = status(ctx, "hub-run-live", unit_active?: fn _ -> true end)
+    assert %{"details" => %{"state" => "running"}} = res
+  end
+
+  test "core restart: a legacy running record without an owner is gone", ctx do
+    ghost(ctx, "hub-run-old", %{})
+    assert %{"details" => d} = status(ctx, "hub-run-old", unit_active?: fn _ -> true end)
+    assert d["state"] == "done" and d["gone"] == true and d["why"] =~ "no owner"
+  end
+
+  test "a running record of this core whose run is no longer registered is gone; a registered one is alive", ctx do
+    ghost(ctx, "hub-run-mine", %{"core_pid" => System.pid(), "unit" => "polianka-hub-run-mine.scope"})
+    {:ok, _} = Registry.register(Polianka.Registry, {:hub_run, "deploy"}, "hub-run-mine")
+    assert %{"details" => %{"state" => "running"}} = status(ctx, "hub-run-mine", [])
+    Registry.unregister(Polianka.Registry, {:hub_run, "deploy"})
+    assert %{"details" => %{"state" => "done", "gone" => true}} = status(ctx, "hub-run-mine", [])
+  end
+
+  test "a fresh run records its owner: core os pid, boot id and its scope unit", ctx do
+    test = self()
+
+    peek = fn argv, opts ->
+      send(test, {:file, JSON.decode!(File.read!(Path.join(ctx.dir, "var/hub-run/hub-run-own.json")))})
+      ctx.exec.(argv, opts)
+    end
+
+    run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, exec: peek, id: "hub-run-own")
+    assert_received {:file, m}
+    assert m["state"] == "running" and m["core_pid"] == System.pid() and m["unit"] == "polianka-hub-run-own.scope"
+    assert m["boot_id"] == Polianka.Actions.Liveness.boot_id()
   end
 end

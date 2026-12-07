@@ -1,0 +1,19 @@
+{
+  "kind": "action",
+  "id": "act_fixture1",
+  "half": "request",
+  "topic": "t1",
+  "owner": "node:t1",
+  "writer": "manager",
+  "version": 1,
+  "state": "new",
+  "data": {
+    "name": "deploy",
+    "args": [],
+    "os_pid": 4242,
+    "boot_id": "b0",
+    "started_ms": 1700000000000,
+    "last_output_ms": 1700000000000
+  },
+  "schema_v": 1
+}

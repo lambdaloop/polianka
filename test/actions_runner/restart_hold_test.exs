@@ -136,7 +136,7 @@ defmodule Polianka.ActionsRestartHoldTest do
     wait_note("s1", ~r/deploy two ✓/)
   end
 
-  test "a queued run behind an ordinary run is still dropped on restart", %{tmp_dir: dir} do
+  test "a queued run behind an ordinary run starts after the restart fails the dead head", %{tmp_dir: dir} do
     hub(dir, %{"slow" => %{"run" => "sleep {n}", "args" => %{"n" => %{"pattern" => "[0-9]"}}, "approve" => "auto"}})
     s = start(dir)
     {:ok, %{details: %{"run" => _}}} = Server.request(s, "s1", %{"name" => "slow", "args" => %{"n" => "3"}})
@@ -144,7 +144,8 @@ defmodule Polianka.ActionsRestartHoldTest do
     Process.unlink(s)
     GenServer.stop(s)
     _ = start(dir, hold_release_ms: 20)
-    wait_note("s1", ~r/root restarted before it could start/)
+    wait_note("s1", ~r/slow 3 ✗ failed: child gone/)
+    wait_note("s1", ~r/slow 1 ✓/)
   end
 
   test "B092: a handed-over run finishing after the root restart does not restart the root again", %{tmp_dir: dir} do
@@ -239,6 +240,139 @@ defmodule Polianka.ActionsRestartHoldTest do
     assert_received {:core_req, %{"tool" => "_hub_run_status", "args" => %{"req_id" => "hub-run-" <> _}}}
     assert [%{"state" => "done", "outcome" => "failed"}] = Server.snapshot(s2).runs
     refute_received {:restart_root, _, _}
+  end
+
+  # the ghost run, forwarded: core lost the run (no record), or core settled it as child gone
+  for {label, reply} <- [
+        no_record:
+          {:ok, %{"t" => "tool_res", "ok" => false, "text" => "_hub_run_status: no record of x on this core"}},
+        core_gone:
+          {:ok,
+           %{
+             "t" => "tool_res",
+             "ok" => true,
+             "details" => %{
+               "state" => "done",
+               "ok" => false,
+               "gone" => true,
+               "why" => "its scope unit is not active",
+               "line" => "deploy failed: child gone (its scope unit is not active)"
+             }
+           }}
+      ] do
+    @reply reply
+    test "a forwarded run that core reports #{label} ends failed, child gone, and the queued one starts", %{
+      tmp_dir: dir
+    } do
+      prev = System.get_env("POLIANKA_ROLE")
+      System.put_env("POLIANKA_ROLE", "topic")
+
+      on_exit(fn ->
+        if prev, do: System.put_env("POLIANKA_ROLE", prev), else: System.delete_env("POLIANKA_ROLE")
+      end)
+
+      me = self()
+      hub(dir, %{
+        "deploy" => %{"run" => "sleep {n}", "args" => %{"n" => %{"pattern" => "[0-9]+"}}, "approve" => "auto"}
+      })
+
+      lost = fn frame, _timeout ->
+        send(me, {:core_req, frame})
+        Process.sleep(:infinity)
+      end
+
+      s = start(dir, hub_req: lost)
+      {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"n" => "30"}})
+      assert_receive {:core_req, %{"tool" => "_hub_run"}}, 5_000
+      {:ok, %{details: %{"queued" => _}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"n" => "1"}})
+      Process.unlink(s)
+      Process.exit(s, :kill)
+      flush_restarts()
+
+      reply = @reply
+
+      # status polls answer the ghost verdict; the queued run's start is answered done ok
+      core = fn
+        %{"tool" => "_hub_run_status"} = f, _t ->
+          send(me, {:core_req, f})
+          reply
+
+        %{"tool" => "_hub_run"} = f, _t ->
+          send(me, {:core_req, f})
+
+          {:ok,
+           %{
+             "t" => "tool_res",
+             "ok" => true,
+             "details" => %{"state" => "done", "ok" => true, "line" => "deploy ok", "ms" => 1}
+           }}
+      end
+
+      t0 = System.monotonic_time(:millisecond)
+      s2 = start(dir, hub_req: core, handoff_poll_ms: 50, gone_grace_ms: 0)
+      t = wait_note("s1", ~r/child gone/, 5_000)
+      assert System.monotonic_time(:millisecond) - t0 < 5_000
+      assert t =~ "deploy 30 ✗ failed: child gone ("
+      wait_note("s1", ~r/deploy 1 ✓/, 10_000)
+      runs = Server.snapshot(s2).runs
+      assert [%{"outcome" => "failed", "reason" => "child gone (" <> _}] = Enum.filter(runs, &(&1["id"] == id))
+      assert Enum.count(runs, &(&1["outcome"] == "ok")) == 1
+      refute_receive {:note, "s1", "[polianka action] deploy 30 ✗" <> _, _}, 300
+    end
+  end
+
+  test "a ghost deploy at the head does not block a hot reload: the reload's start reaches core at once", %{
+    tmp_dir: dir
+  } do
+    prev = System.get_env("POLIANKA_ROLE")
+    System.put_env("POLIANKA_ROLE", "topic")
+
+    on_exit(fn ->
+      if prev, do: System.put_env("POLIANKA_ROLE", prev), else: System.delete_env("POLIANKA_ROLE")
+    end)
+
+    me = self()
+
+    hub(dir, %{
+      "deploy" => %{"run" => "sleep 30", "approve" => "auto"},
+      "hot-reload-polianka-elixir" => %{"run" => "sleep 30", "approve" => "auto"}
+    })
+
+    lost = fn frame, _timeout ->
+      send(me, {:core_req, frame})
+      Process.sleep(:infinity)
+    end
+
+    s = start(dir, hub_req: lost)
+    {:ok, %{details: %{"run" => ghost}}} = Server.request(s, "s1", %{"name" => "deploy"})
+    assert_receive {:core_req, %{"tool" => "_hub_run"}}, 5_000
+    Process.unlink(s)
+    Process.exit(s, :kill)
+    flush_restarts()
+
+    # core still says the ghost runs (its verdict pending): the deploy waits, the reload must not
+    core = fn
+      %{"tool" => "_hub_run_status"}, _t ->
+        {:ok, %{"t" => "tool_res", "ok" => true, "details" => %{"state" => "running"}}}
+
+      %{"tool" => "_hub_run"} = f, _t ->
+        send(me, {:core_req, f})
+
+        {:ok,
+         %{
+           "t" => "tool_res",
+           "ok" => true,
+           "details" => %{"state" => "done", "ok" => true, "line" => "reloaded", "ms" => 1}
+         }}
+    end
+
+    s2 = start(dir, hub_req: core, handoff_poll_ms: 50)
+    {:ok, %{details: details}} = Server.request(s2, "s1", %{"name" => "hot-reload-polianka-elixir"})
+    refute Map.has_key?(details, "queued")
+    assert_receive {:core_req, %{"tool" => "_hub_run", "args" => args}}, 1_000
+    assert inspect(args) =~ "hot-reload-polianka-elixir"
+    wait_note("s1", ~r/hot reload|hot-reload-polianka-elixir.*✓/, 5_000)
+    assert [%{"state" => "running"}] = Enum.filter(Server.snapshot(s2).runs, &(&1["id"] == ghost))
   end
 
   defp flush_restarts do

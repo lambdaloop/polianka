@@ -9,9 +9,11 @@ defmodule Polianka.Actions.Server do
   answer comes back through `answer/3`.
 
   Restart safety (idempotency): the run record is persisted with `state: "running"` before the
-  command starts. A node that comes back finds it still running and closes it as aborted with
-  "state unknown, check the log": it never runs an action twice. Requests may carry an
-  idempotency `key` (the tool call id); a repeated key gets the first reply back.
+  command starts. A server that comes back (server, node or sandbox restart) finds it still
+  running while its child is gone (the runner is linked, MuonTrap kills the command with it) and
+  closes it with one final verdict, failed with reason "child gone (...)": it never runs an
+  action twice, and the next queued run of that name starts. Requests may carry an idempotency
+  `key` (the tool call id); a repeated key gets the first reply back.
 
   `restart_root` (B63/B68, TS actionsrt.ts): after a good run the `restart_root` dep relaunches
   the topic's manager once (its session daemons hot-swap to a new binary on their own when
@@ -28,7 +30,8 @@ defmodule Polianka.Actions.Server do
   use GenServer
   alias Polianka.Actions.{Cards, Ctx, Decl, Landed, Request, Runs}
   alias Polianka.Persist.Latest
-  import Polianka.Actions.Ctx, only: [note: 3, save: 1]
+  import Polianka.Actions.Ctx, only: [save: 1]
+  require Logger
 
   @vsn 3
 
@@ -54,7 +57,9 @@ defmodule Polianka.Actions.Server do
       held: false,
       hold_release_ms: 3_000,
       handoff_poll_ms: 2_000,
-      handoff_wait_ms: 600_000
+      handoff_wait_ms: 600_000,
+      # a forwarded run core has no record of is asked about this long after its start before it is failed
+      gone_grace_ms: 30_000
     ]
   end
 
@@ -70,30 +75,81 @@ defmodule Polianka.Actions.Server do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
   @doc "hub_action{name,args,why,supersedes}. Replies `{:ok, %{text, details, terminate}}` | `{:error, code, msg}`."
-  def request(s, sid, params, key \\ nil), do: GenServer.call(s, {:request, sid, params, key}, call_timeout())
+  def request(s, sid, params, key \\ nil), do: call(s, {:request, sid, params, key})
 
   @doc "hub_action_cancel{id, reason}."
-  def cancel(s, sid, params), do: GenServer.call(s, {:cancel, sid, params}, call_timeout())
+  def cancel(s, sid, params), do: call(s, {:cancel, sid, params})
 
   @doc "Lili's answer to an action card (`ans`: `%{\"option\", \"text\"}`)."
-  def answer(s, ask_id, ans), do: GenServer.call(s, {:answer, ask_id, ans}, call_timeout())
+  def answer(s, ask_id, ans), do: call(s, {:answer, ask_id, ans})
 
   @doc "The ask store closed card `ask_id` outside `answer/3` (a timed-out answer): it stops counting as waiting."
   def card_closed(s, ask_id), do: GenServer.cast(s, {:card_closed, ask_id})
 
   @doc "Runs, queue and open cards (for UIs and tests)."
-  def snapshot(s), do: GenServer.call(s, :snapshot, call_timeout())
+  def snapshot(s), do: call(s, :snapshot)
 
   @doc "B68: `true` while the topic's manager relaunch is pending; `false` releases what was held."
-  def hold(s, on?), do: GenServer.cast(s, {:hold, on? == true})
+  def hold(s, on?), do: cast(s, {:hold, on? == true})
 
   @doc "Prompt lines for a session mode (the actions this mode may request)."
-  def prompt_lines(s, mode), do: GenServer.call(s, {:prompt_lines, mode}, call_timeout())
+  def prompt_lines(s, mode), do: call(s, {:prompt_lines, mode})
 
   # ------------------------------------------------------------------ init / recover
 
   # tests raise this under full-suite load (config :polianka, :actions_call_timeout)
   defp call_timeout, do: Polianka.Config.get(:actions_call_timeout)
+
+  # A call that races the server's start (a command at boot, or the hosts restarting after a late lease attach)
+  # finds no process behind the `{:actions, topic}` name: it waits for the registration (`actions_boot_wait_ms`)
+  # and is sent once more, else it gets a clear error instead of a crash or a silent drop.
+  defp call(s, msg) do
+    GenServer.call(s, msg, call_timeout())
+  catch
+    :exit, {:noproc, _} = why ->
+      case await_name(s) do
+        :ok -> GenServer.call(s, msg, call_timeout())
+        :none -> exit(why)
+        :timeout -> {:error, "unavailable", unavailable(s)}
+      end
+  end
+
+  defp cast(s, msg) do
+    case await_name(s) do
+      :timeout -> Logger.warning("actions: #{inspect(msg)} not delivered: #{unavailable(s)}")
+      _ -> GenServer.cast(s, msg)
+    end
+  end
+
+  # :ok once a via name is registered, :timeout when it is not within the boot wait, :none for anything else
+  @doc false
+  def await_name(s, wait \\ nil)
+
+  def await_name({:via, Registry, {reg, key}}, wait) do
+    deadline = System.monotonic_time(:millisecond) + (wait || Polianka.Config.get(:actions_boot_wait_ms))
+    await_key(reg, key, deadline)
+  end
+
+  def await_name(_s, _wait), do: :none
+
+  defp await_key(reg, key, deadline) do
+    cond do
+      Registry.lookup(reg, key) != [] ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        :timeout
+
+      true ->
+        Process.sleep(50)
+        await_key(reg, key, deadline)
+    end
+  end
+
+  defp unavailable({:via, Registry, {_, {:actions, topic}}}),
+    do: "the actions server of topic #{topic} is not running yet (its hosts start once the edge is attached); try again"
+
+  defp unavailable(s), do: "the actions server #{inspect(s)} is not running; try again"
 
   @impl true
   def init(opts) do
@@ -110,7 +166,8 @@ defmodule Polianka.Actions.Server do
       deps: deps,
       hold_release_ms: Keyword.get(opts, :hold_release_ms, 3_000),
       handoff_poll_ms: Keyword.get(opts, :handoff_poll_ms, 2_000),
-      handoff_wait_ms: Keyword.get(opts, :handoff_wait_ms, 600_000)
+      handoff_wait_ms: Keyword.get(opts, :handoff_wait_ms, 600_000),
+      gone_grace_ms: Keyword.get(opts, :gone_grace_ms, 30_000)
     }
 
     # the runner process is linked: a crashed runtime never leaves a run going that it can no longer report
@@ -124,7 +181,8 @@ defmodule Polianka.Actions.Server do
     {:ok, %{st | deps: Polianka.Actions.Defaults.refresh(st.deps, __MODULE__)}}
   end
 
-  defp migrate(%State{} = st), do: st
+  # fields added since the old code get their defaults
+  defp migrate(%State{} = st), do: struct(State, Map.from_struct(st))
   defp migrate(st) when is_map(st), do: struct(State, st)
 
   defp load(st) do
@@ -150,13 +208,17 @@ defmodule Polianka.Actions.Server do
   @doc "Wait until every state change so far is on disk (tests, shutdown)."
   def persist(server), do: GenServer.call(server, :persist, 30_000)
 
-  # a run that was in flight when the previous node died is closed as aborted and reported: never re-run
+  # A run that was in flight when the previous incarnation stopped: its child went with it (the runner is linked
+  # to this server, and MuonTrap kills the command's process group when the runner goes), so it is closed with a
+  # final verdict, failed with reason "child gone (...)", and reported once. It is never re-run, and the queue
+  # behind it is not blocked: the next queued run of that name starts. Runs that handed their outcome over, and
+  # forwarded hub release runs (their child is on core), are followed to their end instead.
   defp recover(st) do
     open = Enum.filter(st.runs, &(&1["state"] == "running"))
 
     # A run that handed its outcome over before the root stopped (a hot reload falling back to a restart writes
     # {"state":"restarting"} to POLIANKA_ACTION_RESULT, and a detached finisher writes the verdict) is followed
-    # to its end instead of being reported as aborted.
+    # to its end instead of being reported as gone.
     {handoff, open} = Enum.split_with(open, &(Runs.read_result(&1) != nil))
 
     st =
@@ -170,35 +232,41 @@ defmodule Polianka.Actions.Server do
         %{st | live: Map.put(st.live, r["name"], r["id"])}
       end)
 
-    # a forwarded hub release run (this node is a topic sandbox): its verdict is on core, asked for until its deadline
+    # a forwarded hub release run (this node is a topic sandbox): its verdict is on core, asked for until its
+    # deadline; core answering that it has no record of it (or that its child is gone) fails it
     {forwarded, open} = Enum.split_with(open, &Polianka.Actions.HubRelease.forwarded?(&1["name"]))
 
     st =
       Enum.reduce(forwarded, st, fn r, st ->
         deadline = System.monotonic_time(:millisecond) + Polianka.Actions.HubRelease.wait_ms(r["name"])
-        Process.send_after(self(), {:poll_forwarded, r["id"], deadline}, st.handoff_poll_ms)
+        Process.send_after(self(), {:poll_forwarded, r["id"], deadline}, 0)
         %{st | live: Map.put(st.live, r["name"], r["id"])}
       end)
 
-    st =
-      Enum.reduce(open, st, fn r, st ->
-        Runs.abort_run(st, r, "#{r["summary"]} ✗ aborted (the root restarted mid-run; state unknown)")
-      end)
+    # a run whose child is gone is failed now; its queue is drained after init (`:drain`), not inside it
+    st = Enum.reduce(open, st, &Runs.fail_gone(&2, &1, Runs.gone_why(&1), false))
 
-    # B68: held for a root restart: they survive it and start after it; the rest is dropped
-    {keep, dropped} = Enum.split_with(st.queued, &(&1["behind"] == Runs.hold_id()))
+    # a run log without a run record (the record was lost with its host) is closed with a verdict line
+    orphans = Runs.close_orphan_logs(st)
 
-    for q <- dropped, r <- q["requesters"] || [] do
-      note(
-        st,
-        r["sid"],
-        "[polianka action] #{q["summary"]} was approved and queued, but the root restarted before it could start (the run ahead of it is in an unknown state). It did NOT run; check the state, then request it again."
-      )
-    end
+    # B68: held for a root restart: they survive it and start after it. The rest start as soon as nothing of
+    # their name is live (a waited run keeps them queued behind it; a failed one does not).
+    {held, rest} = Enum.split_with(st.queued, &(&1["behind"] == Runs.hold_id()))
+    names = rest |> Enum.map(& &1["name"]) |> Enum.uniq()
+    starting = Enum.reject(names, &Map.has_key?(st.live, &1))
 
-    st = %{st | queued: keep}
-    if keep != [], do: Process.send_after(self(), :release_held, st.hold_release_ms)
-    if open != [] or dropped != [], do: save(st), else: st
+    if held != [], do: Process.send_after(self(), :release_held, st.hold_release_ms)
+    if starting != [], do: send(self(), {:drain, starting})
+
+    Logger.info(
+      "actions #{st.topic || "?"}: recover open=#{length(open) + length(handoff) + length(forwarded)} " <>
+        "failed=#{length(open)} waited=#{length(handoff) + length(forwarded)} " <>
+        "(handoff #{length(handoff)}, forwarded #{length(forwarded)}) queued=#{length(st.queued)} " <>
+        "(held #{length(held)}, starting #{Enum.count(rest, &(&1["name"] in starting))}) " <>
+        "orphan_logs=#{length(orphans)}"
+    )
+
+    if open != [], do: save(st), else: st
   end
 
   # ------------------------------------------------------------------ calls
@@ -226,6 +294,7 @@ defmodule Polianka.Actions.Server do
   def handle_info({:DOWN, mref, :process, _, reason}, st), do: {:noreply, Runs.down(st, mref, reason)}
   def handle_info({:landed, from, sid, p, key, res}, st), do: {:noreply, Request.landed(st, from, sid, p, key, res)}
   def handle_info(:release_held, st), do: {:noreply, Runs.release_held(st)}
+  def handle_info({:drain, names}, st), do: {:noreply, Enum.reduce(names, st, &Runs.drain(&2, &1))}
   def handle_info({:poll_result, id, deadline}, st), do: {:noreply, Runs.poll_result(st, id, deadline)}
 
   def handle_info({:poll_forwarded, id, deadline}, st), do: {:noreply, Runs.poll_forwarded(st, id, deadline)}

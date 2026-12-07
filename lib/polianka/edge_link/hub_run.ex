@@ -15,7 +15,9 @@ defmodule Polianka.EdgeLink.HubRun do
   output tail and line. The script gets that path as POLIANKA_ACTION_RESULT, so a restart.sh or hot-reload.sh
   that restarts core writes its own verdict there. A topic that lost the reply, or restarted, asks
   `_hub_run_status` with the request id. A repeated `_hub_run` for an id that has a file runs nothing: it
-  answers from the file.
+  answers from the file. A file still `running` whose run is gone (this core no longer runs it, and the
+  scope unit a previous core started is not active) is settled as failed, `child gone`, before answering
+  (`live_or_gone/3`), so a core restart never leaves a topic waiting on a run that cannot finish.
 
   Opts (tests): `:exec` (default `Polianka.Actions.Runner.default_exec/2`), `:checkout` (default the core's
   working directory: the unit's WorkingDirectory is the checkout), `:edges` and `:core` (as TopicCreate).
@@ -54,7 +56,7 @@ defmodule Polianka.EdgeLink.HubRun do
     if valid_id?(id) do
       case read(path(opts, id)) do
         nil -> fresh(id, frame, opts)
-        m -> answer(id, m)
+        m -> answer(id, live_or_gone(path(opts, id), m, opts))
       end
     else
       Tools.to_res_frame(id, {:error, "_hub_run refused: bad request id"})
@@ -63,7 +65,7 @@ defmodule Polianka.EdgeLink.HubRun do
 
   defp fresh(id, frame, opts) do
     with {:ok, name, argv, checkout, timeout} <- plan(args(frame), opts),
-         :ok <- register(name) do
+         :ok <- register(name, id) do
       try do
         run(id, name, argv, checkout, timeout, opts)
       after
@@ -78,7 +80,7 @@ defmodule Polianka.EdgeLink.HubRun do
     key = args(frame)["req_id"]
 
     case valid_id?(key) && read(path(opts, key)) do
-      %{} = m -> answer(id, m)
+      %{} = m -> answer(id, live_or_gone(path(opts, key), m, opts))
       _ -> Tools.to_res_frame(id, {:error, "_hub_run_status: no record of #{inspect(key)} on this core"})
     end
   end
@@ -88,14 +90,111 @@ defmodule Polianka.EdgeLink.HubRun do
     Tools.to_res_frame(id, {:ok, %{"text" => m["line"] || "#{m["action"]} #{m["state"]}", "details" => m}})
   end
 
+  @doc """
+  A `running` record whose run is gone is settled here, once: `done`, ok false, `gone` true, `why`, line
+  `"<action> failed: child gone (<why>)"`. A run is alive while this core has it registered (`{:hub_run, name}`
+  with its request id) or, for a record a previous core wrote, while its systemd scope unit is active (opts
+  `:unit_active?` in tests). A record without an owner, or one whose unit cannot be checked past the action's
+  timeout, is gone. Any other record is returned as it is.
+  """
+  def live_or_gone(file, %{"state" => "running"} = m, opts) do
+    case liveness(m, opts) do
+      :alive ->
+        m
+
+      {:gone, why} ->
+        Logger.warning("hub run #{m["req_id"]}: #{m["action"]} is recorded running but its child is gone: #{why}")
+        now = System.os_time(:millisecond)
+
+        write(
+          file,
+          Map.merge(m, %{
+            "state" => "done",
+            "ok" => false,
+            "gone" => true,
+            "why" => why,
+            "line" => "#{m["action"]} failed: child gone (#{why})",
+            "ms" => now - (m["started_ms"] || now)
+          })
+        )
+    end
+  end
+
+  def live_or_gone(_file, m, _opts), do: m
+
+  defp liveness(m, opts) do
+    me = System.pid()
+
+    cond do
+      registered?(m["action"], m["req_id"]) ->
+        :alive
+
+      m["core_pid"] == me ->
+        {:gone, "its run on this core (os pid #{me}) ended without a verdict"}
+
+      not is_binary(m["unit"]) ->
+        {:gone, "core restarted under it, and its record names no owner to check"}
+
+      is_binary(m["boot_id"]) and m["boot_id"] != Polianka.Actions.Liveness.boot_id() ->
+        {:gone, "the machine rebooted under it"}
+
+      true ->
+        unit_liveness(m, opts)
+    end
+  end
+
+  defp unit_liveness(m, opts) do
+    case (opts[:unit_active?] || (&unit_active?/1)).(m["unit"]) do
+      true ->
+        :alive
+
+      false ->
+        {:gone, "core #{m["core_pid"] || "?"} restarted under it and its scope #{m["unit"]} is not active"}
+
+      :unknown ->
+        {_, timeout} = Map.get(@runs, m["action"], {nil, 1_800_000})
+
+        if System.os_time(:millisecond) - (m["started_ms"] || 0) > timeout,
+          do: {:gone, "no verdict within its #{div(timeout, 60_000)} min timeout and its scope cannot be checked"},
+          else: :alive
+    end
+  end
+
+  # true / false from `systemctl --user is-active`, :unknown when systemctl cannot answer
+  defp unit_active?(unit) do
+    case System.cmd("systemctl", ["--user", "is-active", unit], stderr_to_stdout: true) do
+      {_, 0} -> true
+      {out, _} -> if out =~ ~r/inactive|failed|unknown|not.found|could not be found/, do: false, else: :unknown
+    end
+  rescue
+    _ -> :unknown
+  end
+
+  defp registered?(name, id) do
+    is_binary(name) and
+      Enum.any?(Registry.lookup(Polianka.Registry, {:hub_run, name}), fn {_, v} -> v == id end)
+  end
+
+  @doc "The systemd scope unit a hub run with request id `id` runs in."
+  def unit(id), do: "polianka-#{id}.scope"
+
   defp run(id, name, argv, checkout, timeout, opts) do
     exec = opts[:exec] || (&Polianka.Actions.Runner.default_exec/2)
     file = path(opts, id)
     t0 = System.os_time(:millisecond)
-    write(file, %{"state" => "running", "action" => name, "req_id" => id, "started_ms" => t0})
+    write(file, %{
+      "state" => "running",
+      "action" => name,
+      "req_id" => id,
+      "started_ms" => t0,
+      # who owns the run: a core that restarts finds out whether it is still there (`live_or_gone/3`)
+      "core_pid" => System.pid(),
+      "boot_id" => Polianka.Actions.Liveness.boot_id(),
+      "unit" => unit(id)
+    })
 
-    # systemd-run puts the script in its own scope, outside the unit that started it
-    scoped = ["systemd-run", "--user", "--scope", "--quiet", "--" | argv]
+    # systemd-run puts the script in its own named scope, outside the unit that started it
+    scoped = ["systemd-run", "--user", "--scope", "--quiet", "--unit=" <> unit(id), "--" | argv]
     env = Polianka.Actions.Runner.runner_env() |> Enum.to_list() |> Kernel.++([{"POLIANKA_ACTION_RESULT", file}])
     r = exec.(scoped, %{cwd: checkout, timeout_ms: timeout, env: env, on_output: nil})
     code = r[:code]
@@ -161,8 +260,8 @@ defmodule Polianka.EdgeLink.HubRun do
     end
   end
 
-  defp register(name) do
-    case Registry.register(Polianka.Registry, {:hub_run, name}, nil) do
+  defp register(name, id) do
+    case Registry.register(Polianka.Registry, {:hub_run, name}, id) do
       {:ok, _} -> :ok
       {:error, {:already_registered, _}} -> {:error, "_hub_run refused: #{name} is already running on this core"}
     end

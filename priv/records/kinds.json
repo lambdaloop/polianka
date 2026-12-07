@@ -2,6 +2,22 @@
   "schema_v": 1,
   "source": "Polianka.Records.Kinds.all/0 (test/records/kinds_json_test.exs keeps them equal)",
   "kinds": {
+    "action": {
+      "home": "topic",
+      "shape": "request",
+      "deciders": [
+        "lili",
+        "manager",
+        "session",
+        "hub",
+        "node"
+      ],
+      "owners": [
+        "node",
+        "hub"
+      ],
+      "lane": "E"
+    },
     "adhoc": {
       "home": "topic",
       "shape": "request",

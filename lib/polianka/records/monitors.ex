@@ -70,6 +70,7 @@ defmodule Polianka.Records.Monitors do
     {"OneMergeEach", "E", :records, ~w(land), "one land merged twice"},
     {"OneLive", "E", :records, ~w(land), "two lands running on one repo"},
     {"OneRunEach", "E", :records, ~w(prune), "one prune run twice"},
+    {"NoSilentRun", "E", :records, ~w(action), "action running with no output past the silence limit and no reason"},
     {"GrantWithinWanted", "C", :records, ~w(grant), "grant applied beyond or unlike the wanted grant"},
     {"GrantNoLapse", "C", :breach, [], "call denied while its grant was active"},
     {"NoWriteOutsideGrant", "C", :breach, [], "write allowed after the grant was revoked"},
@@ -234,6 +235,21 @@ defmodule Polianka.Records.Monitors do
   def check("OneMergeEach", recs, ctx), do: dup_effects("OneMergeEach", recs, ctx, ~w(land))
   def check("OneRunEach", recs, ctx), do: dup_effects("OneRunEach", recs, ctx, ~w(prune))
   def check("OnceEach", recs, ctx), do: dup_effects("OnceEach", recs, ctx, ~w(ask_answer wake message))
+
+  # a silent run is allowed, a silent run nobody named is not: past `action_silent_min` the reconciler writes
+  # "no output since ..." (or the run ends)
+  def check("NoSilentRun", recs, ctx) do
+    now = Map.get(ctx, :now) || System.system_time(:millisecond)
+    limit = Polianka.Records.Requests.Action.silent_ms()
+
+    for r <- requests(recs, "action"),
+        r.state == "running",
+        last = r.data["last_output_ms"] || r.data["started_ms"],
+        is_integer(last) and now - last > limit,
+        not String.starts_with?(r.reason || "", "no output since") do
+      v("NoSilentRun", ctx, r, "no output for #{div(now - last, 60_000)} min and no reason")
+    end
+  end
 
   def check("OneLive", recs, ctx) do
     requests(recs, "land")
