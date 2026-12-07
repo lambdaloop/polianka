@@ -94,7 +94,12 @@ defmodule Polianka.TopicLink.CopyChecker do
   # constant, so a found gap (holes, missing or extra rows) is the check doing its job, not a regression: it is
   # counted as explained. Anything else (a crash, an unknown answer) stays an unexplained diff.
   defp shadow(topic, res) do
-    state = with {:ok, %{"state" => s}} <- res, do: s, else: (_ -> nil)
+    state =
+      case res do
+        {:ok, %{"state" => s}} -> s
+        _ -> nil
+      end
+
     new = fn -> %{"prefix" => state in ["same", nil]} end
     Shadow.run(@kind, topic, %{"prefix" => true}, new, explain: &explain(state, &1))
   end
