@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# polianka-release install|trial|commit|current|follow|rollback: the stored steps of a release rollout on this machine
+# (records lane A). The machine agent (Polianka.Machine.Release) runs them one at a time from a `release` record and
+# writes what it saw after each; every step checks the disk first, so a step run twice does nothing the second time.
+#   install <v> <src>  copy a built release (directory or .tar.gz) to var/releases/<v>; no-op when <v>/.installed exists
+#   trial <v>          boot <v> without starting it: it reads one record of each kind from the machine store (spec
+#                      c15, schema N and N-1); nonzero exit = the release is not taken and `current` stays as it is
+#   commit <v>         point var/releases/current at <v> (atomic rename), keep the old target as current.prev
+#   current            the release `current` points at (its directory name), empty when there is none
+#   follow <v>         restart the edge service onto <v> after a second (detached, so the caller can answer first)
+#   rollback           point current back at current.prev
+# Never runs inside a topic sandbox (POLIANKA_ROLE=topic): release actions belong to the machine (issue 4).
+# Exit codes: 0 ok, 1 step failed, 2 usage, 4 refused in a topic sandbox.
+# Environment: POLIANKA_RELEASES (default $ROOT/var/releases), POLIANKA_MACHINE_STORE (the machine store's db, for
+# trial), POLIANKA_EDGE_UNIT (systemd user unit restarted by follow, default polianka-elixir).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+RELS="${POLIANKA_RELEASES:-$ROOT/var/releases}"
+
+die() { echo "polianka-release: $1" >&2; exit "${2:-1}"; }
+[[ ${POLIANKA_ROLE:-} == topic ]] && die "refused: release steps never run inside a topic sandbox" 4
+
+cmd="${1:-}"; shift || true
+valid() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != . && $1 != .. ]] || die "bad release name '$1'" 2; }
+lock() { mkdir -p "$RELS"; exec 9>>"$RELS/.lock"; flock -w 60 9 || die "releases lock busy"; }
+
+case "$cmd" in
+  install)
+    v="${1:-}"; src="${2:-}"; valid "$v"; [[ -n $src ]] || die "usage: install <v> <src>" 2
+    lock
+    if [[ -e "$RELS/$v/.installed" ]]; then echo "already installed $v"; exit 0; fi
+    tmp="$RELS/.$v.tmp.$$"
+    rm -rf "$tmp"; mkdir -p "$tmp"
+    if [[ -d $src ]]; then cp -a "$src/." "$tmp/"
+    elif [[ -f $src ]]; then tar -xzf "$src" -C "$tmp"
+    else rm -rf "$tmp"; die "no release source at $src"; fi
+    [[ -x "$tmp/bin/polianka" ]] || { rm -rf "$tmp"; die "$src has no bin/polianka"; }
+    rm -rf "${RELS:?}/$v"; mv -T "$tmp" "$RELS/$v"
+    date -u +%FT%TZ >"$RELS/$v/.installed"
+    echo "installed $v"
+    ;;
+  trial)
+    v="${1:-}"; valid "$v"
+    [[ -x "$RELS/$v/bin/polianka" ]] || die "no release $v"
+    store="${POLIANKA_MACHINE_STORE:-}"
+    out=$(POLIANKA_TRIAL=1 POLIANKA_MACHINE_STORE="$store" timeout "${POLIANKA_TRIAL_WAIT:-60}" \
+      "$RELS/$v/bin/polianka" eval 'Polianka.Machine.Trial.main()' 2>&1) || die "trial of $v failed: $(tail -n 3 <<<"$out")"
+    echo "$out" | tail -n 1
+    ;;
+  commit)
+    v="${1:-}"; valid "$v"
+    [[ -x "$RELS/$v/bin/polianka" ]] || die "no release $v"
+    lock
+    prev=$(readlink "$RELS/current" 2>/dev/null || true)
+    ln -sfn "$v" "$RELS/current.new" && mv -T "$RELS/current.new" "$RELS/current"
+    if [[ -n $prev && $(basename "$prev") != "$v" ]]; then ln -sfn "$prev" "$RELS/current.new" && mv -T "$RELS/current.new" "$RELS/current.prev"; fi
+    echo "current $v"
+    ;;
+  current)
+    t=$(readlink "$RELS/current" 2>/dev/null || true)
+    [[ -n $t ]] && basename "$t" || true
+    ;;
+  follow)
+    v="${1:-}"; valid "$v"
+    unit="${POLIANKA_EDGE_UNIT:-polianka-elixir}"
+    systemd-run --user --quiet --collect --on-active=1 systemctl --user restart "$unit" >/dev/null 2>&1 \
+      || die "could not schedule a restart of $unit"
+    echo "restarting $unit onto $v"
+    ;;
+  rollback)
+    lock
+    prev=$(readlink "$RELS/current.prev" 2>/dev/null) || die "no current.prev"
+    ln -sfn "$prev" "$RELS/current.new" && mv -T "$RELS/current.new" "$RELS/current"
+    echo "current $(basename "$prev")"
+    ;;
+  *) die "usage: polianka-release install|trial|commit|current|follow|rollback" 2 ;;
+esac

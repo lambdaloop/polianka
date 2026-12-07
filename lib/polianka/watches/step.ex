@@ -15,12 +15,13 @@ defmodule Polianka.Watches.Step do
     * `{:end, state, r, trigger}`: the watch ends (failed, done, expired); always last
   """
   alias Polianka.Watches.Core
+  alias Polianka.Watches.Verdict
 
   @doc "Which extra observations this check needs, given its main result: a subset of [:size, :idle]."
   def wants(w, r, t) do
     s = w["spec"]
 
-    if (r.error or fail_reason(w, r)) || Core.cond_matches(s["done_when"], r) do
+    if (r.error or fail_reason(w, r)) || done_reason(w, r) do
       []
     else
       if(is_map(s["stalled_when"]), do: [:size], else: []) ++
@@ -45,17 +46,67 @@ defmodule Polianka.Watches.Step do
           )
       })
 
-    %{w | "checks" => c, "updated_at" => Core.iso(t)}
+    %{w | "checks" => last_out(c, w, r), "updated_at" => Core.iso(t)}
   end
+
+  # a typed job watch keeps its last check output so the verdict can be re-derived from the record (monitor)
+  defp last_out(c, %{"spec" => %{"verdict" => "job"}}, r), do: Map.put(c, "last_out", binary_part_safe(r.stdout, 4000))
+  defp last_out(c, _w, _r), do: c
+
+  defp binary_part_safe(s, n) when is_binary(s) do
+    s = String.slice(s, 0, n)
+    if String.valid?(s), do: s
+  end
+
+  defp binary_part_safe(_, _), do: nil
 
   @doc """
   Why the fail rule fires on an ok check, or nil. The fail regex counts only output lines beyond the baseline the
   registration dry run stored (see baseline/2); exit_code and json rules fire at once.
   """
+  def fail_reason(%{"spec" => %{"verdict" => "job"}} = w, r) do
+    case job_verdict(w, r) do
+      {:failed, why} -> why
+      _ -> nil
+    end
+  end
+
   def fail_reason(w, r) do
     s = w["spec"]["fail_when"]
     rest = if is_map(s), do: Map.delete(s, "regex"), else: s
     Core.cond_matches(rest, r) || regex_reason(w, r)
+  end
+
+  @doc """
+  Why the done rule fires, or nil. A typed job watch (`verdict: job`) is done only on the pure job verdict
+  (`Polianka.Watches.Verdict`, c11 NoFalseDone): every job finished cleanly and every watched output clean.
+  """
+  def done_reason(%{"spec" => %{"verdict" => "job"}} = w, r) do
+    if job_verdict(w, r) == :done, do: "all jobs done, outputs clean"
+  end
+
+  def done_reason(w, r), do: Core.cond_matches(w["spec"]["done_when"], r)
+
+  @doc """
+  Why a typed job watch ended unmatched, or nil (c11 rule 3): every job has finished (none active) but the verdict is
+  neither done nor failed (a job the scheduler no longer reports as DONE or EXIT, outputs not all scanned).
+  """
+  def unmatched_reason(%{"spec" => %{"verdict" => "job"}} = w, r) do
+    with false <- r.error,
+         {:ok, %{active: 0, total: t}} when t > 0 <- Verdict.parse(r.stdout),
+         {:unknown, why} <- job_verdict(w, r) do
+      "work ended without a verdict: #{why}"
+    else
+      _ -> nil
+    end
+  end
+
+  def unmatched_reason(_w, _r), do: nil
+
+  defp job_verdict(w, r) do
+    if r.error,
+      do: {:unknown, "check error"},
+      else: Verdict.decide(Verdict.parse(r.stdout), Verdict.want(w["spec"]))
   end
 
   @doc "Apply one observation. Returns {w, effects}."
@@ -70,6 +121,9 @@ defmodule Polianka.Watches.Step do
 
   # The first check is the registration dry run: lines that already match the fail regex are old text (a log tail,
   # an earlier run). They become the baseline (digest => count) and only matching lines that show up later can fail.
+  # a typed job watch has no baseline: an error already present at registration is a failure (c11 NoFalseDone)
+  defp baseline(%{"spec" => %{"verdict" => "job"}} = w, _r), do: w
+
   defp baseline(w, r) do
     case fail_regex(w) do
       re when is_binary(re) ->
@@ -128,14 +182,24 @@ defmodule Polianka.Watches.Step do
     w = w |> put_in(["alerts", "error"], e) |> put_in(["checks", "backoff_s"], backoff) |> next_at(t, backoff)
 
     {w, fx} =
-      if e["consecutive"] >= 3 and e["alerted_at"] == nil do
-        {put_in(w["alerts"]["error"]["alerted_at"], Core.iso(t)),
-         [
-           {:event, "error", r,
-            "check failed to run #{e["consecutive"]} times: #{Core.truncate(String.trim(r.stderr), 120)}"}
-         ]}
-      else
-        {w, []}
+      cond do
+        # c11 rule 3: a template watch (error_after set) whose check errors that many times in a row is broken: final
+        is_integer(w["spec"]["error_after"]) and e["consecutive"] >= w["spec"]["error_after"] ->
+          {w,
+           [
+             {:end, "broken", r,
+              "check failed #{e["consecutive"]} times in a row: #{Core.truncate(String.trim(r.stderr), 120)}"}
+           ]}
+
+        e["consecutive"] >= 3 and e["alerted_at"] == nil ->
+          {put_in(w["alerts"]["error"]["alerted_at"], Core.iso(t)),
+           [
+             {:event, "error", r,
+              "check failed to run #{e["consecutive"]} times: #{Core.truncate(String.trim(r.stderr), 120)}"}
+           ]}
+
+        true ->
+          {w, []}
       end
 
     # a check that keeps erroring must still expire at max_runtime (TS 24c06ab)
@@ -157,7 +221,8 @@ defmodule Polianka.Watches.Step do
 
     cond do
       why = fail_reason(w, r) -> {w, [{:end, "failed", r, why} | fx]}
-      why = Core.cond_matches(w["spec"]["done_when"], r) -> {w, [{:end, "done", r, why} | fx]}
+      why = done_reason(w, r) -> {w, [{:end, "done", r, why} | fx]}
+      why = unmatched_reason(w, r) -> {w, [{:end, "unmatched", r, why} | fx]}
       true -> {w, fx} |> stall(obs, t) |> idle(obs, t) |> then(fn {w, fx} -> limits(w, fx, r, t) end)
     end
   end
@@ -181,8 +246,11 @@ defmodule Polianka.Watches.Step do
       a = w["alerts"]["stalled"]
       realert = (sw["realert_after"] || 7200) * 1000
 
-      if t - grew >= sw["no_log_growth"] * 1000 and
-           (a["alerted_at"] == nil or t - Core.parse_iso(a["alerted_at"]) >= realert) do
+      why =
+        step_stall(w, sw, t) ||
+          if t - grew >= sw["no_log_growth"] * 1000, do: "no log growth for #{Core.fmt_dur((t - grew) / 1000)}"
+
+      if why != nil and (a["alerted_at"] == nil or t - Core.parse_iso(a["alerted_at"]) >= realert) do
         w =
           put_in(w["alerts"]["stalled"], %{
             "active" => true,
@@ -190,7 +258,7 @@ defmodule Polianka.Watches.Step do
             "alerted_at" => Core.iso(t)
           })
 
-        {w, [{:event, "stalled", obs.result, "no log growth for #{Core.fmt_dur((t - grew) / 1000)}"} | fx]}
+        {w, [{:event, "stalled", obs.result, why} | fx]}
       else
         {w, fx}
       end
@@ -198,6 +266,24 @@ defmodule Polianka.Watches.Step do
       {w, fx}
     end
   end
+
+  # c11 training_run: no new step for `step_median_x` times the median step time (at least 3 step intervals seen,
+  # never under a minute); the step alert resets with the next step
+  defp step_stall(w, %{"step_median_x" => x}, t) when is_number(x) do
+    p = w["progress"] || %{}
+
+    with m when is_number(m) <- Core.step_median_ms(p),
+         [last_at, cur] <- List.last(p["steps"]),
+         limit = max(x * m, 60_000),
+         true <- t - last_at >= limit do
+      "no new step for #{Core.fmt_dur((t - last_at) / 1000)} (step #{cur}; #{x}x the median step time " <>
+        "#{Core.fmt_dur(m / 1000)})"
+    else
+      _ -> nil
+    end
+  end
+
+  defp step_stall(_w, _sw, _t), do: nil
 
   defp idle({w, fx}, obs, t) do
     iw = w["spec"]["idle_when"]

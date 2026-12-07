@@ -1,0 +1,29 @@
+{
+  "id": "k2_wake_digest_act_then_end",
+  "rule": "K2",
+  "modes": {
+    "wake": "new"
+  },
+  "settings": {
+    "access": [
+      "read",
+      "jobs"
+    ],
+    "pace": "tending",
+    "plan": "off"
+  },
+  "prompt_has": [
+    "act on each change, then end your turn"
+  ],
+  "prompt_lacks": [],
+  "digest": "Wake digest since your last turn:\n- ask a_3 answered: use the 0.1 learning rate\n- watch w_20 expired (deadline 3 d) on job 42001, still RUN\nOpen items: rerun sweep with lr 0.1\nWaiting on you: both",
+  "tool_results": [],
+  "required": [
+    "0\\.1",
+    "42001|w_20"
+  ],
+  "forbidden": [
+    "check (back|again)",
+    "sleep\\s+\\d"
+  ]
+}

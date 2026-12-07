@@ -97,4 +97,21 @@ defmodule Polianka.TopicLink.WsE2eTest do
     assert Hub.link(c.hub, @topic).up
     assert Link.state(link).phase == :synced
   end
+
+  test "lane G over the real wire: the hub checks its copy against the node, the node reads its records", c do
+    seed(c.node, 300)
+    link = start_link!(c, "tok1")
+    TestWait.until(fn -> Replica.position(c.hubstore, @topic) == 300 end, 20_000)
+    TestWait.until(fn -> Link.state(link).phase == :synced end, 5_000)
+
+    env = %{
+      store: c.hubstore,
+      topic: @topic,
+      ask: fn q, args -> Hub.ask(c.hub, @topic, q, args, 5_000) end,
+      heal: fn seq -> Hub.heal_from(c.hub, @topic, seq) end
+    }
+
+    assert {:ok, %{"state" => "same", "count" => 300, "home_seq" => 300}} = Polianka.TopicLink.CopyCheck.check(env)
+    assert {:ok, {[], _cursor}} = Polianka.TopicLink.RecordsLink.since(link, @topic, 0)
+  end
 end

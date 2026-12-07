@@ -87,10 +87,13 @@ defmodule Polianka.Topic.Effects do
     for %{"type" => "ask.created", "payload" => %{"id" => id}} <- fresh,
         ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
         ask != nil do
-      Polianka.Bg.start(
-        "topic #{st.topic} card wake",
-        {Polianka.Topic.CardWake, :run, [st.proj, st.topic, ask, Write.now_iso()]}
-      )
+      # records build lane D2: Switch mode "old" keeps this Bg loop, "shadow" adds the wake record, "new" the record
+      Polianka.Records.D2.card_wake(st.store_name, st.topic, ask, fn ->
+        Polianka.Bg.start(
+          "topic #{st.topic} card wake",
+          {Polianka.Topic.CardWake, :run, [st.proj, st.topic, ask, Write.now_iso()]}
+        )
+      end)
     end
 
     :ok

@@ -77,6 +77,8 @@ defmodule Polianka.EventStore.Sql do
     )
 
     exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_topic_rowid ON events(topic, rowid)")
+    # page view tables (lane L, spec c15): trigger-kept change log of transcript entries; refilled when missing
+    Polianka.Pages.Views.migrate!(db, name)
     exec!(db, "PRAGMA #{name}.optimize")
   end
 

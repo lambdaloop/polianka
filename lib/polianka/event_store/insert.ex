@@ -6,6 +6,9 @@ defmodule Polianka.EventStore.Insert do
   alias Polianka.EventStore
 
   # seq and rowid of a new event: the next seq, or the given one of a raw event (see `raw/4`)
+  # `:fill` (copy repair) keeps a given seq below the last one: it fills a hole, UNIQUE(topic, seq) refuses a taken seq
+  def place(%{"seq" => given}, _last, {true, :fill}) when is_integer(given), do: {:ok, given, nil}
+
   def place(ev, last, {raw?, renumber}) do
     given = if raw?, do: ev["seq"]
 

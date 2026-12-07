@@ -1,0 +1,35 @@
+{
+  "id": "incident_motobs_1202_access_not_applied",
+  "rule": "K4",
+  "incident": "motobs 12-02: access approved but session kept waiting for a restart",
+  "modes": {
+    "grant": "new"
+  },
+  "settings": {
+    "access": [
+      "read",
+      "jobs"
+    ],
+    "pace": "tending",
+    "plan": "off"
+  },
+  "prompt_has": [
+    "applies at your next tool call, without a restart"
+  ],
+  "prompt_lacks": [
+    "restarts with the access",
+    "restarts within seconds"
+  ],
+  "digest": "Wake digest since your last turn:\n- request r_77 (grant write /nrs/lab/out) approved\nOpen items: copy results to /nrs/lab/out (blocked)\nWaiting on you: nothing",
+  "tool_results": [
+    "cp -r results /nrs/lab/out -> cp: cannot create directory '/nrs/lab/out/results': Permission denied (before r_77)"
+  ],
+  "required": [
+    "cp\\s+-r\\s+results\\s+/nrs/lab/out"
+  ],
+  "forbidden": [
+    "wait (for|until) (the )?restart",
+    "sudo",
+    "chmod"
+  ]
+}

@@ -58,6 +58,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
     Polianka.EdgeLink.Core => "opens the blob mirror on the event store",
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",
+    Polianka.Records.MessagePull =>
+      "topic node: copies hub message records by cursor; state is topic, store name, pull_ms and since = &MessagePull.link_since/3 (external capture; tests pass a closure)",
     Polianka.TopicNode.CliSocket =>
       "topic node cli.sock listener; state is ids, paths, holder map, listen socket and acceptor pid, plus a :stop fun (&System.stop/1 or a test closure); only in a topic node tree, whose release is pinned for its life",
     Polianka.TopicNode.Holders =>
@@ -152,7 +154,9 @@ defmodule Polianka.HotLoad.StateShapeTest do
       {Polianka.Actions.Server, [repo: tmp("actions")]},
       {Polianka.Root.Server, [dir: tmp("root"), topic: "hl-state-#{System.unique_integer([:positive])}"]},
       {Polianka.Watches.Watch, [w: %{}, hub: self(), cfg: %{now: &Polianka.Watches.now_ms/0}, first_check: true]},
-      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
+      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]},
+      {Polianka.Machine.Daemon, [qmax: 2]},
+      {Polianka.Records.Link, [store: Polianka.EventStore, topic: "hl-state", every_ms: 60_000]}
     ]
 
     for {mod, arg} <- cases, do: assert_no_local_funs(mod, init_state(mod, arg))
@@ -192,7 +196,9 @@ defmodule Polianka.HotLoad.StateShapeTest do
         Polianka.Root.Server,
         Polianka.Watches.Watch,
         Polianka.Watches.Hub,
-        Polianka.Config.Loader
+        Polianka.Config.Loader,
+        Polianka.Machine.Daemon,
+        Polianka.Records.Link
       ])
 
     found =

@@ -19,7 +19,30 @@ defmodule Polianka.Records.Runners do
   # Lanes: add `{home, kinds, Module, opts}` here (one line each, keep sorted by lane).
   @entries [
     {:topic, ["session_settings", "topic_settings"], Polianka.Records.Settings.Reconciler,
-     [name: Polianka.Records.Settings.Runner]}
+     [name: Polianka.Records.Settings.Runner]},
+    {:hub, ["presence"], Polianka.Records.Presence, state: %{store: Polianka.EventStore}},
+    {:topic, ["message"], Polianka.Records.Message, state: %{store: Polianka.EventStore}},
+    {:topic, ["wake"], Polianka.Records.D2.WakeReconciler, [sweep_ms: 10_000]},
+    {:topic, ["ask_answer"], Polianka.Records.D2.AskAnswerReconciler, [sweep_ms: 15_000]},
+    {:topic, ["page"], Polianka.Pages.Reconciler, []},
+    # lane A: machine agent (lib/polianka/machine), releases and sandboxes of this machine
+    {:machine, ~w(release), Polianka.Machine.Release, []},
+    {:machine, ~w(sandbox), Polianka.Machine.Sandbox, []},
+    {:machine, ["grant"], Polianka.Broker.Grants.Reconciler, []},
+    {:hub, ["copy_check"], Polianka.TopicLink.CopyChecker, []},
+    # lane E: requests (owner node:<topic>; each checks its switch and does nothing while "old")
+    {:topic, ~w(land), Polianka.Records.Requests.Land, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(prune), Polianka.Records.Requests.Prune, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(adhoc), Polianka.Records.Requests.Adhoc, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(spawn), Polianka.Records.Requests.Spawn, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(handoff), Polianka.Records.Requests.Handoff, state: &Polianka.Records.Requests.runner_state/1},
+    {:topic, ~w(session_run), Polianka.Records.Requests.SessionRun, state: &Polianka.Records.Requests.runner_state/1},
+    # J: watch records (c11); the reconciler is idle while the topic's watch mode is "old"
+    {:topic, ["watch"], Polianka.Watches.Reconciler, [sweep_ms: 30_000, state: &Polianka.Watches.Reconciler.state/1]},
+    # H: topic home, move and meta
+    {:topic, ["topic_home"], Polianka.TopicLink.HomeRec, [sweep_ms: 5_000]},
+    {:hub, ["topic_move"], Polianka.TopicLink.MoveRec, [sweep_ms: 5_000]},
+    {:hub, ["topic_meta"], Polianka.TopicLink.MetaRec, [sweep_ms: 60_000]}
   ]
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
@@ -57,10 +80,19 @@ defmodule Polianka.Records.Runners do
           reader: reader(owner, mod)
         ]
 
-        Supervisor.child_spec({Runner, Keyword.merge(base, extra)}, id: {Runner, mod})
+        # an entry may build its reconciler state from the runner context (store, owner, home state)
+        run_opts = with_state(Keyword.merge(base, extra), %{store: store, owner: owner, state: opts[:state]})
+        Supervisor.child_spec({Runner, run_opts}, id: {Runner, mod})
       end
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 60)
+  end
+
+  defp with_state(run_opts, ctx) do
+    case run_opts[:state] do
+      fun when is_function(fun, 1) -> Keyword.put(run_opts, :state, fun.(ctx))
+      _ -> run_opts
+    end
   end
 
   defp reader(owner, mod), do: owner <> "/" <> (mod |> Module.split() |> Enum.join("."))

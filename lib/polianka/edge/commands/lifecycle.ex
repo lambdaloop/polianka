@@ -32,6 +32,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   alias Polianka.Edge.Runtime.Stale
   alias Polianka.Edge.Runtime.Strict
   alias Polianka.Topic.Owner
+  alias Polianka.TopicLink.HomeRec
   @live ~w(starting live)
 
   @doc "The topic a command addresses: its own key, args, or the topic of its session."
@@ -329,6 +330,8 @@ defmodule Polianka.Edge.Commands.Lifecycle do
     if is_binary(topic) do
       # the close ends the topic's root lease (no start until a jcode attaches) and pauses its watches for the close
       ids = Lifecycle.live_ids(rows(st), topic, @live)
+      # records (topic_home switched new): the home node also stops it and refuses starts until the next attach
+      home_record("close", topic, HomeRec.close(Polianka.EventStore, "hub", topic))
       st = Lease.close(st)
       Hosts.pause_watches(st, topic, true, "topic_close")
       # who asked is written on each row (and logged when the stop runs): the stop may run in another tick or process
@@ -407,9 +410,16 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   defp attached_start(st, _topic, true), do: st
 
   defp attached_start(st, topic, false) do
+    home_record("open", topic, HomeRec.open(Polianka.EventStore, "hub", topic))
     Hosts.pause_watches(st, topic, false, "topic_close")
     st |> Boot.attached() |> Message.replay_refused() |> Strict.resume_lost()
   end
+
+  # the topic_home record could not be written: today's close/open still runs, the home keeps the previous version
+  defp home_record(_what, _topic, :ok), do: :ok
+
+  defp home_record(what, topic, {:error, why}),
+    do: Logger.warning("edge runtime: topic_home #{what} of #{topic} failed: #{inspect(why, limit: 5)}")
 
   # topic_watches: archive pauses the topic's armed watches (records kept) and holds their wakes; unarchive resumes
   # both. A topic with no watch hub running has nothing to pause: its restored records carry paused_by.

@@ -48,6 +48,7 @@ GET /manifest.webmanifest
 GET /md/:sha
 GET /metrics
 GET /metrics/view
+GET /monitors
 GET /n/:nid
 GET /n/:nid/doc/:doc
 GET /n/:nid/report

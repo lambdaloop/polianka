@@ -4,6 +4,8 @@ defmodule Polianka.Watches.Core do
   side-effect classification, progress + ETA, digests and wake texts. No processes, no clock: `now` is in ms.
   """
 
+  alias Polianka.Watches.Templates
+
   @type result :: %{
           exit: integer() | nil,
           stdout: String.t(),
@@ -157,7 +159,7 @@ defmodule Polianka.Watches.Core do
   # watches (an LSF job, a timer) need no hand-written shell or regex. Explicit fields win.
 
   @lsf_awk ~S"""
-  awk '$1 ~ /^[0-9]+(\[[0-9]+\])?$/ {n++; if ($2=="DONE") d++; else if ($2=="EXIT") e++; else a++; next} /is not found/ {n++; l++; next} {o=$0} END {if (n==0) {print "jobs unknown: " o; exit 255} printf "jobs %d/%d finished: active=%d done=%d exit=%d lost=%d\n", d+e+l, n, a, d, e, l}'
+  awk '$1 ~ /^[0-9]+(\[[0-9]+\])?$/ {n++; if ($2=="DONE" && $3 ~ /^[1-9]/) e++; else if ($2=="DONE") d++; else if ($2=="EXIT") e++; else a++; next} /is not found/ {n++; l++; next} {o=$0} END {if (n==0) {print "jobs unknown: " o; exit 255} printf "jobs %d/%d finished: active=%d done=%d exit=%d lost=%d\n", d+e+l, n, a, d, e, l}'
   """
 
   defp expand_kind(%{"kind" => "job"} = s, bad), do: expand_job(s, bad)
@@ -165,9 +167,26 @@ defmodule Polianka.Watches.Core do
   defp expand_kind(%{"kind" => "file"} = s, bad), do: expand_file(s, bad)
 
   defp expand_kind(%{"kind" => k} = _s, bad) when k not in [nil, "", "check"],
-    do: bad.("kind: job, timer, file or check (default)")
+    do: bad.("kind: job, timer, file, check (default) or a template: #{Enum.join(Templates.names(), ", ")}")
 
   defp expand_kind(s, _bad), do: s
+
+  # c11 job verdict extras: output files to scan after the jobs finish, and the markers that fail a run
+  defp job_outputs(s, bad) do
+    outputs = List.wrap(s["outputs"])
+
+    unless Enum.all?(outputs, &(is_binary(&1) and &1 != "" and not String.contains?(&1, "\n"))),
+      do: bad.("outputs: a list of output file paths to scan for failure markers")
+
+    markers = s["markers"]
+
+    unless markers == nil or (is_list(markers) and Enum.all?(markers, &valid_regex?/1)),
+      do: bad.("markers: a list of regexes that mark a failed run in an output")
+
+    outputs
+  end
+
+  defp valid_regex?(r), do: is_binary(r) and match?({:ok, _}, Regex.compile(r))
 
   defp expand_job(s, bad) do
     ids = s["jobs"] |> List.wrap() |> Enum.map(&to_string/1)
@@ -180,7 +199,14 @@ defmodule Polianka.Watches.Core do
     if host != nil and not (is_binary(host) and Regex.match?(~r/^[A-Za-z0-9.-]+$/, host)),
       do: bad.("host: a plain host name")
 
-    q = "bjobs -a -noheader -o 'jobid stat' #{Enum.join(ids, " ")} 2>&1"
+    outputs = job_outputs(s, bad)
+
+    # c11 typed verdict only for a template watch or one that names outputs; a plain kind job keeps the old
+    # regex verdict, query and baseline unchanged
+    typed = s["template"] != nil or outputs != []
+    # exit_code: a DONE job with a nonzero exit (a wrapper that hides its status) counts as exited
+    fields = if typed, do: "jobid stat exit_code", else: "jobid stat"
+    q = "bjobs -a -noheader -o '#{fields}' #{Enum.join(ids, " ")} 2>&1"
     q = if host, do: ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 #{host} "#{q}" 2>&1), else: q
 
     Map.merge(
@@ -192,6 +218,8 @@ defmodule Polianka.Watches.Core do
       },
       s
     )
+    # typed: the done/fail verdict is the pure job verdict (Verdict, c11 NoFalseDone), not the regexes above
+    |> then(&if(typed, do: Map.merge(&1, %{"verdict" => "job", "outputs" => outputs}), else: &1))
     # the check is the hub's own fixed command (validated ids + host), run hub-side outside the
     # session's sandbox (Watch.run_cmd): never taken from the caller
     |> Map.put("check", "#{q} | #{String.trim(@lsf_awk)}")
@@ -289,7 +317,7 @@ defmodule Polianka.Watches.Core do
   def normalize(spec, opts \\ []) do
     min_every = Keyword.get(opts, :min_every, 15)
     bad = fn m -> raise ArgumentError, m end
-    s = spec |> stringify() |> expand_kind(bad) |> required_fields(bad)
+    s = spec |> stringify() |> Templates.expand(bad) |> expand_kind(bad) |> required_fields(bad)
     {s, every} = timing(s, bad, min_every)
     check_regexes(s, bad)
     s = s |> stalled_when() |> idle_when(bad, every)
@@ -703,7 +731,49 @@ defmodule Polianka.Watches.Core do
         "samples" => samples
       })
 
-    eta(p, samples, now, pct)
+    p |> eta(samples, now, pct) |> record_steps(now)
+  end
+
+  # training steps (cur of a cur/total progress): when each new step was first seen, for the median step time that
+  # drives the ETA and the stall rule (c11 training_run: stalled at 3x the median step time)
+  defp record_steps(%{"cur" => cur} = p, now) when is_number(cur) do
+    steps = p["steps"] || []
+
+    steps =
+      case List.last(steps) do
+        [_, c] when c == cur -> steps
+        _ -> Enum.take(steps ++ [[now, cur]], -20)
+      end
+
+    p = Map.put(p, "steps", steps)
+
+    case {step_median_ms(p), p["total"]} do
+      {m, total} when is_number(m) and is_number(total) and total > cur ->
+        Map.put(p, "eta", iso(now + round((total - cur) * m)))
+
+      _ ->
+        p
+    end
+  end
+
+  defp record_steps(p, _now), do: p
+
+  @doc "The median time of one step (ms) over the recorded step changes, or nil below 3 intervals."
+  def step_median_ms(p) when is_map(p) do
+    per_step =
+      (p["steps"] || [])
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.flat_map(fn [[t0, c0], [t1, c1]] -> if c1 > c0, do: [(t1 - t0) / (c1 - c0)], else: [] end)
+
+    if length(per_step) >= 3, do: median(per_step)
+  end
+
+  def step_median_ms(_), do: nil
+
+  defp median(xs) do
+    s = Enum.sort(xs)
+    n = length(s)
+    if rem(n, 2) == 1, do: Enum.at(s, div(n, 2)), else: (Enum.at(s, div(n, 2) - 1) + Enum.at(s, div(n, 2))) / 2
   end
 
   # a progress event only on a first reading, a 5 point move, or any move after 15 min

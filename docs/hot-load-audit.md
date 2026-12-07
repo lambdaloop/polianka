@@ -46,6 +46,7 @@ neither checked nor listed as an exception.
 | `Polianka.EdgeLink.Core` | none | map, `@vsn` | OK (not run: needs store) |
 | `Polianka.Egress.Listener` | default `on_event` was `fn _ -> :ok end` (kept in cfg for the listener lifetime) | map | **fixed**: `&Listener.ignore_event/1` |
 | `Polianka.EventStore` | none | map, `@vsn` | OK (owns core.db, not run) |
+| `Polianka.Records.MessagePull` | `:since` default `&MessagePull.link_since/3` (external capture; a test may pass a closure) | map (topic, store name, pull_ms, since) | OK (exception). Only in a topic node tree with a hub url (lane D1) |
 | `Polianka.TopicNode.CliSocket` | none (acceptor is a monitored Task.Supervisor child) | map, holds a `:stop` fun | OK (exception, tested by test/topic_node/cli_socket_test.exs). Only in a topic node tree (`POLIANKA_ROLE=topic`), loaded there by scripts/node-hot-load.sh; the `:stop` fun is `&System.stop/1` (external, survives a load) |
 | `Polianka.TopicNode.Holders` | none | map (id, cli server name, timer ms, empty-check counter, flock port) | OK (exception, tested by test/topic_node/holders_test.exs and release_pin_test.exs). Only in a topic node tree, loaded there by scripts/node-hot-load.sh; `pin_release/3` adds the `:pins` key on first use, so the init shape is unchanged |
 | `Polianka.TopicNode.Link` | `apply_fun`, `status_fun`, `append_fun` kept in the start options (captures of `Runtime.handle/2` and `Topic.append/2`, default none) | map | OK (exception, tested by test/topic_node/link_test.exs). Only in a topic node tree with `POLIANKA_HUB_URL` set, loaded there by scripts/node-hot-load.sh. `apply_fun`/`status_fun` are closures of `Polianka.TopicNode`: while they live, a second load of that module finds old code in use and is refused (that node is logged as needing a restart) |
@@ -67,6 +68,7 @@ neither checked nor listed as an exception.
 | `Polianka.Root.Server` | `:o` from `Edge.Runtime.ensure_root` is all MFA; `cb/2` accepts funs too | struct `State` vsn 2; v2 clause kept old keys | **fixed**: v2 clause rebuilds struct (tested) |
 | `Polianka.Search` | none | map | OK (not run: search.db) |
 | `Polianka.Records.Runner` | `:hint_filter` (test-only fault hook, `nil` in prod); reconciler `:state` is lane data and must hold no local funs | map; workers are short-lived `spawn_link` passes | OK (not run: needs a store and PubSub) |
+| `Polianka.Records.Link` | none (link is a server name, store a name) | map of store, topic, link name, interval | OK (init checked in test/hot_load/state_shape_test.exs). Only on topic nodes with a hub url; idles under rollback and while every kind of the topic is `old` |
 | `Polianka.Session.Budget` | default `:now` was `&now/0` (local capture) | map, vsn 2 | **fixed**: `&Budget.now/0` (tested) |
 | `Polianka.Session.Server` (gen_statem) | none in `Data` | struct, `@vsn 6`, code_change with `map_size` guard | OK (not owned; audited only) |
 | `Polianka.SlowLog` | telemetry handler `&__MODULE__.handle_event/4` (external) | map | OK |

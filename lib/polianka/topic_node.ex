@@ -22,6 +22,7 @@ defmodule Polianka.TopicNode do
 
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.SessionTable
+  alias Polianka.Records.MessagePull
   alias Polianka.Topic
   alias Polianka.TopicNode.Boot
   alias Polianka.TopicNode.CliSocket
@@ -77,8 +78,18 @@ defmodule Polianka.TopicNode do
   # the hub link starts only when a hub url is configured; without one the node runs alone (the default)
   defp link_child(children, cfg, rt) do
     case cfg[:hub_url] do
-      nil -> children
-      url -> children ++ [{nil, {Link, link_opts(cfg, rt, url)}}]
+      nil ->
+        children
+
+      # lane G: records addressed to this node come from the hub over the link, its seen halves go back
+      # lane D1: MessagePull also imports message requests and follows the hub's message switch
+      url ->
+        children ++
+          [
+            {nil, {Link, link_opts(cfg, rt, url)}},
+            {nil, {Polianka.Records.Link, store: Polianka.EventStore, topic: cfg[:id]}},
+            {nil, {MessagePull, topic: cfg[:id]}}
+          ]
     end
   end
 

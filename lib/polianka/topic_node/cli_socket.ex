@@ -64,6 +64,7 @@ defmodule Polianka.TopicNode.CliSocket do
       cfg: cfg,
       id: cfg[:id],
       runtime: Keyword.get(opts, :runtime, Runtime),
+      records: Keyword.get(opts, :records_store, Polianka.EventStore),
       path: p.cli_sock,
       holders: %{},
       stop: cfg[:stop_fun] || (&System.stop/1),
@@ -122,7 +123,7 @@ defmodule Polianka.TopicNode.CliSocket do
     :ok
   end
 
-  defp ctx(st), do: %{id: st.id, runtime: st.runtime, cfg: st.cfg}
+  defp ctx(st), do: %{id: st.id, runtime: st.runtime, cfg: st.cfg, records: st.records}
 
   # ------------------------------------------------------------ verbs (run in the connection's task, not the server)
 
@@ -155,7 +156,11 @@ defmodule Polianka.TopicNode.CliSocket do
 
   defp verb(%{"verb" => "op", "cmd" => cmd}, _srv, ctx, _snap) when is_map(cmd) do
     cmd = cmd |> Map.put("topic", ctx.id) |> Map.put_new("actor", "cli") |> Map.put_new("via", "cli")
-    Map.put(Runtime.handle(ctx.runtime, cmd), "ok", true)
+
+    if Polianka.Records.Message.recordable?(cmd) and
+         Polianka.TopicLink.Forward.message_route(ctx.records, ctx.id) == :records,
+       do: record_op(cmd, ctx),
+       else: Map.put(Runtime.handle(ctx.runtime, cmd), "ok", true)
   end
 
   defp verb(%{"verb" => "topic_op", "args" => args}, _srv, ctx, _snap) when is_list(args), do: topic_op(args, ctx)
@@ -233,6 +238,19 @@ defmodule Polianka.TopicNode.CliSocket do
       end
     else
       %{"ok" => false, "error" => "topic_op: only rename ops of topic #{ctx.id}"}
+    end
+  end
+
+  # records (lane D1, mode new): a TUI message is stored in this node's topic store (id = the client's id, so a resend
+  # adds nothing) and answered at once; the node's message reconciler delivers it (TuiWorks, no hub on the path)
+  defp record_op(cmd, ctx) do
+    alias Polianka.Records.Message
+    id = cmd["client_id"] || cmd["cmd_id"] || cmd["id"] || "cli:" <> Polianka.EventStore.new_id()
+    data = cmd |> Message.data_of_command() |> Map.put("client_id", id)
+
+    case Message.send(ctx.records, "lili", ctx.id, id, data) do
+      {:ok, r} -> %{"ok" => true, "accepted" => true, "queued" => true, "id" => id, "status" => Message.status(r)}
+      {:error, why} -> %{"ok" => false, "error" => "not stored: #{inspect(why, limit: 5)}"}
     end
   end
 

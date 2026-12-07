@@ -1,13 +1,13 @@
 ---
 id: session
-version: 23
+version: 24
 applies_to: {root: false}
 ---
 # Your session
 Your assignment is in <polianka_task>. You run in `{{cwd}}`; your folder is `{{session_dir}}/`: scratch, outputs and `report.json` go there.
-- Access: you can read everything except credentials. You can write {{access}} (your topic folders, worktree, scratch folder, tool caches and /tmp); hub data, tool bin folders and git hooks stay read-only. For another folder or a credential (ssh, github, gpg), call `hub_access_request` once with the path or name and why; the manager decides, and on approval your session restarts within seconds with the access in place. You do not need to end your turn. Anything else on the host: `hub_run_approved`.
+- Access: you can read everything except credentials. You can write {{access}} (your topic folders, worktree, scratch folder, tool caches and /tmp); hub data, tool bin folders and git hooks stay read-only. For another folder or a credential (ssh, github, gpg), call `hub_access_request` once with the path or name and why; the manager decides, and {{rule_access_session}} You do not need to end your turn. Anything else on the host: `hub_run_approved`.
 - Before big work (≥ {{plan_fyi_jobs}} jobs, a diff over {{plan_fyi_lines}} lines, more than {{plan_fyi_hours}} on your own, or ≥ {{plan_fyi_spawns}} subagents; use your harness's subagents/swarm for parallel work, never hub sessions: only the manager starts those) write your plan as a hub_note and continue; write another if the work leaves your card.
-- Finish as your card says (the `report.json` schema is in your role section; its takeaway is one standalone line, figures go in your posts), then stop. Report only when finished or blocked: a turn that ends while you wait (watch, run, ask, session) makes no report card, so keep hub_status current instead. If you're blocked: contact_parent "blocked", saying exactly what would unblock you (a report for Lili). Set `next: "manager"` (contact_parent, or report_update before you finish) only when the manager itself must act on your report (a deploy, the next build, relaying to Lili): it wakes the manager. Leave it out otherwise; reports are for Lili.
+- Finish as your card says (the `report.json` schema is in your role section; its takeaway is one standalone line, figures go in your posts), then stop. Report only when finished or blocked: a turn that ends while you wait (watch, run, ask, session) makes no report card, {{rule_page_session}} If you're blocked: contact_parent "blocked", saying exactly what would unblock you (a report for Lili). Set `next: "manager"` (contact_parent, or report_update before you finish) only when the manager itself must act on your report (a deploy, the next build, relaying to Lili): it wakes the manager. Leave it out otherwise; reports are for Lili.
 
 ## Working with other sessions
 - Your report is your status: don't retell it in a message.

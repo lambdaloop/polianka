@@ -52,7 +52,9 @@ defmodule Polianka.TopicLink.Proto do
     "append" => ~w(id events),
     "appended" => ~w(id),
     "live" => ~w(sid ev),
-    "blob_put" => ~w(id sha256)
+    "blob_put" => ~w(id sha256),
+    "ask" => ~w(id q),
+    "answer" => ~w(id)
   }
 
   @doc "The protocol version this build speaks."
@@ -134,6 +136,25 @@ defmodule Polianka.TopicLink.Proto do
   def blob_put(sha256), do: frame("blob_put", %{"id" => "blob:" <> sha256, "sha256" => sha256})
 
   def blob(sha256, data64), do: frame("blob", %{"sha256" => sha256, "data" => data64})
+
+  @doc """
+  A question to the other side (cap `ask`), answered by `answer` with the same `id`. Hub -> node: `copy_sum`,
+  `copy_ids`, `copy_rows` (`Polianka.TopicLink.CopyCheck`); node -> hub: `records_since`, `records_see`
+  (`Polianka.TopicLink.RecordsLink`).
+  """
+  def ask(id, q, args \\ %{}), do: frame("ask", %{"id" => id, "q" => q, "args" => args})
+
+  @doc "The answer to `ask` `id`: `{:ok, map}` -> `result`, `{:error, reason}` -> `error` (text)."
+  def answer(id, {:ok, %{} = result}), do: frame("answer", %{"id" => id, "result" => result})
+  def answer(id, {:error, reason}), do: frame("answer", %{"id" => id, "error" => error_text(reason)})
+
+  @doc "An `answer` frame as a result."
+  def answer_result(%{"result" => %{} = r}), do: {:ok, r}
+  def answer_result(%{"error" => e}), do: {:error, e}
+  def answer_result(f), do: {:error, "bad answer: #{inspect(Map.drop(f, ["t"]))}"}
+
+  defp error_text(r) when is_binary(r), do: r
+  defp error_text(r), do: inspect(r)
 
   defp frame(type, fields), do: Map.put(fields, "t", type)
 

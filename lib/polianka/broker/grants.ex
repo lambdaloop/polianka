@@ -13,6 +13,7 @@ defmodule Polianka.Broker.Grants do
   `Polianka.Actions.Server` matches its own action grants against.
   """
   alias Polianka.Broker.Creds
+  alias Polianka.Records.{Record, Shadow, Store, Switch}
 
   require Logger
 
@@ -228,4 +229,276 @@ defmodule Polianka.Broker.Grants do
 
   @doc "`grant.changed` revoked payload."
   def revoked_payload(gid, via \\ "revoke"), do: %{"op" => "revoked", "grant" => gid, "via" => via}
+
+  # ---- records path (spec c10 to c14, lane C): kind "grant" ----------------------------------------------------
+  #
+  # The hub (`Polianka.EdgeLink.GrantFold.sync/3`) writes one wanted `grant` record per standing grant of a topic
+  # whose `grant` switch is not "old", owned by the machine that hosts the topic. That machine's runner
+  # (`Polianka.Broker.Grants.Reconciler`) applies it to this projection file; the records stay in the machine's
+  # durable store, so a lost or unwritable file is re-applied on the next pass (issue #11) and readers that go
+  # through `applied/2` read the latest pulled version at call time (GrantAppliedByNextCall), not the launch copy.
+
+  @kind "grant"
+
+  @doc "The record kind."
+  def kind, do: @kind
+
+  @doc """
+  The wanted-record data for a projection row (kinds.ex grant shape: class, pattern, sid, via, why, state) plus
+  `fields` (the row's attrs, so the machine rebuilds the identical row) and `mode` (the hub's switch mode for the
+  topic when it wrote the record: the machine applies in "new" and only compares in "shadow").
+  """
+  def record_data(row, mode) when is_map(row) do
+    f = row["fields"] || %{}
+
+    %{
+      "class" => row["class"] || row["cls"],
+      "pattern" => row["pattern"],
+      "sid" => row["session"],
+      "via" => f["via"],
+      "why" => f["allows"],
+      "state" => record_state(row["state"]),
+      "fields" => f,
+      "mode" => mode
+    }
+    |> Map.reject(fn {_, v} -> v == nil end)
+  end
+
+  defp record_state("open"), do: "active"
+  defp record_state(s) when s in ["revoked", "expired"], do: s
+  defp record_state(_), do: "active"
+
+  @doc """
+  Mode a grant record asks for: its `data.mode` (written by the hub from its switch), `"old"` when missing or
+  unknown, and `"old"` under the global rollback flag (`Switch.rollback?/0`).
+  """
+  def record_mode(%Record{data: d}) do
+    m = (d || %{})["mode"]
+
+    cond do
+      Switch.rollback?() -> "old"
+      m in ["shadow", "new"] -> m
+      true -> "old"
+    end
+  end
+
+  @doc "`row/1` that never raises: `{:ok, row}` or `{:error, reason}` for a malformed record."
+  def safe_row(w) do
+    {:ok, row(w)}
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
+  @doc "The projection row a wanted `grant` record stands for (the same row `reduce/2` builds from the event)."
+  def row(%Record{id: gid, topic: topic} = w) do
+    d = w.data || %{}
+    p = (d["fields"] || %{}) |> Map.merge(%{"op" => "created", "grant" => gid})
+    p = if topic, do: Map.put_new(p, "topic", topic), else: p
+    g = Map.fetch!(reduce(%{}, p), gid)
+
+    cond do
+      Record.ending?(w) -> Map.put(g, "state", "revoked")
+      d["state"] in ["revoked", "expired"] -> Map.put(g, "state", d["state"])
+      true -> g
+    end
+  end
+
+  @doc "Compare key of a row (what must match between the old projection and the records path)."
+  def row_key(nil), do: nil
+
+  def row_key(g) when is_map(g) do
+    g
+    |> Map.take(~w(id class cls pattern topic session state fields))
+    # the hub's fold adds the event's topic to the attrs, the edge's own write does not
+    |> Map.update("fields", %{}, &Map.drop(&1 || %{}, ["topic"]))
+  end
+
+  @doc """
+  The open grants that apply to `topic` (topic-less ones included), read now. `opts`: `:path` (projection file),
+  `:store` (this machine's records store, default `Polianka.EventStore`).
+
+  Mode comes from the topic's grant records in the local store (`data.mode`, written by the hub from its switch;
+  none or rollback means "old"): "old" reads the projection file, "new" the records (topic-less grants stay on the
+  file), "shadow" returns the file and compares it with the records (`Polianka.Records.Shadow`).
+  """
+  def applied(topic, opts \\ []) when is_binary(topic) do
+    path = opts[:path] || path()
+    file = for g <- list(path), g["topic"] in [nil, topic], do: g
+
+    case local_mode(opts, topic) do
+      {"new", recs} ->
+        Enum.reject(file, &(&1["topic"] == topic)) ++ open_rows(recs)
+
+      {"shadow", recs} ->
+        Shadow.run(@kind, topic, file, fn -> Enum.reject(file, &(&1["topic"] == topic)) ++ open_rows(recs) end,
+          normalize: &shadow_norm/1
+        )
+
+      _ ->
+        file
+    end
+  end
+
+  # a malformed record is skipped (logged once per id and version), never crashes the caller
+  defp open_rows(recs) do
+    for w <- recs, g = good_row(w), g != nil, g["state"] == "open", do: g
+  end
+
+  defp good_row(w) do
+    case safe_row(w) do
+      {:ok, g} ->
+        g
+
+      {:error, e} ->
+        key = {__MODULE__, :bad_record, w.id, w.version}
+
+        if :persistent_term.get(key, false) == false do
+          :persistent_term.put(key, true)
+          Logger.warning("grants: skipping malformed grant record #{w.id} v#{w.version}: #{e}")
+        end
+
+        nil
+    end
+  end
+
+  @doc """
+  The records store `applied/2` reads by default: this machine's store once the machine agent registered it with
+  `put_records_store/1` (lane A), else `Polianka.EventStore`.
+  """
+  def records_store, do: :persistent_term.get({__MODULE__, :records_store}, Polianka.EventStore)
+
+  @doc "Register this machine's records store for `applied/2` (called by the machine agent at start)."
+  def put_records_store(store), do: :persistent_term.put({__MODULE__, :records_store}, store)
+
+  defp shadow_norm(rows) when is_list(rows), do: rows |> Enum.map(&row_key/1) |> Enum.sort_by(& &1["id"])
+  defp shadow_norm(other), do: other
+
+  defp local_mode(opts, topic) do
+    store = Keyword.get_lazy(opts, :store, &records_store/0)
+
+    if Switch.rollback?() do
+      {"old", []}
+    else
+      recs = Store.list(store, kind: @kind, half: "wanted", topic: topic)
+      modes = Enum.map(recs, &record_mode/1)
+
+      cond do
+        "new" in modes -> {"new", recs}
+        "shadow" in modes -> {"shadow", recs}
+        true -> {"old", []}
+      end
+    end
+  rescue
+    _ -> {"old", []}
+  catch
+    :exit, _ -> {"old", []}
+  end
+
+  @doc """
+  Put one row into the projection file under the lock (the reconciler's apply step). A row the file already
+  closed (revoked or expired) stays closed: a grant id is never reopened, and a local revoke may still be on its
+  way to the hub. Returns `{:ok, row_written}` or `{:error, reason}`.
+  """
+  def put_row(path \\ path(), gid, row) do
+    locked(path, fn ->
+      case Polianka.Persist.get_checked(:broker_grants, path) do
+        {:ok, cur} ->
+          cur = sanitize(cur || %{})
+
+          row =
+            case cur[gid] do
+              %{"state" => s} = mine when s in ["revoked", "expired"] -> mine
+              _ -> row
+            end
+
+          case store(path, Map.put(cur, gid, row)) do
+            {:error, _} = e -> e
+            _ -> {:ok, row}
+          end
+
+        {:error, _} = e ->
+          e
+      end
+    end)
+  end
+
+  defmodule Reconciler do
+    @moduledoc """
+    Machine-side owner of `grant` records (`Polianka.Records.Runners` entry `:machine`). `fetch/2` reads the
+    projection file row (the real world here). A record in mode "new" is applied to the file; in "shadow" the file
+    is only compared (the old path still writes it); "old" does nothing. Seen data carries the applied `state`.
+    `state` (from Runners) may be a map with `:path` (tests); nil means the default file.
+    """
+    use Polianka.Records.Reconciler
+
+    alias Polianka.Broker.Grants
+
+    @impl true
+    def fetch({"grant", gid}, st) do
+      case Polianka.Persist.get_checked(:broker_grants, path(st)) do
+        {:ok, cur} -> {:ok, Map.get(Grants.sanitize(cur || %{}), gid)}
+        {:error, e} -> {:error, "projection unreadable: " <> inspect(e)}
+      end
+    end
+
+    @impl true
+    def reconcile(%{wanted: nil}, _actual, _st), do: :unchanged
+    def reconcile(_item, {:error, why}, _st), do: {:error, why}
+
+    def reconcile(%{wanted: %Record{} = w}, {:ok, actual}, st) do
+      case Grants.safe_row(w) do
+        {:ok, want} -> decide(w, Grants.record_mode(w), actual, want, st)
+        {:error, e} -> {:error, "malformed grant record: " <> e}
+      end
+    end
+
+    # an ending record (revoked at the hub) answers gone; in "new" the file row is closed first
+    defp decide(%Record{} = w, mode, actual, want, st) do
+      if Record.ending?(w), do: ending(w, mode, actual, want, st), else: live(w, mode, actual, want, st)
+    end
+
+    defp ending(w, "new", actual, want, st) do
+      case apply_row(st, w.id, actual, want) do
+        {:ok, _} -> {:seen, "gone", "ended", %{}}
+        {:error, e} -> {:error, "apply failed: " <> inspect(e)}
+      end
+    end
+
+    defp ending(_w, _mode, _actual, _want, _st), do: {:seen, "gone", "ended", %{}}
+
+    defp live(w, "new", actual, want, st) do
+      case apply_row(st, w.id, actual, want) do
+        {:ok, g} -> {:ok, "applied", %{"state" => g["state"]}}
+        {:error, e} -> {:error, "apply failed: " <> inspect(e)}
+      end
+    end
+
+    defp live(w, "shadow", actual, want, _st) do
+      same = Shadow.compare("grant", w.topic || "", Grants.row_key(actual), Grants.row_key(want)) == :same
+      {:ok, if(same, do: "shadow same", else: "shadow differs"), %{"same" => same}}
+    end
+
+    # rollback or flip back: the old path owns the file again; hand it the grant it is missing (a row the old path
+    # already has, open or closed, is left exactly as it is)
+    defp live(w, "old", nil, want, st) do
+      case Grants.put_row(path(st), w.id, want) do
+        {:ok, g} -> {:ok, "old mode, handed back", %{"state" => g["state"]}}
+        {:error, e} -> {:error, "hand back failed: " <> inspect(e)}
+      end
+    end
+
+    defp live(_w, "old", _actual, _want, _st), do: {:ok, "old mode", %{}}
+
+    # a closed row is final (a grant id is never reopened); an equal row costs no write
+    defp apply_row(st, gid, actual, want) do
+      cond do
+        is_map(actual) and actual["state"] in ["revoked", "expired"] -> {:ok, actual}
+        Grants.row_key(actual) == Grants.row_key(want) -> {:ok, actual}
+        true -> Grants.put_row(path(st), gid, want)
+      end
+    end
+
+    defp path(%{path: p}) when is_binary(p), do: p
+    defp path(_), do: Grants.path()
+  end
 end

@@ -28,7 +28,8 @@ defmodule Polianka.TopicLink.Hub do
   use GenServer
 
   alias Polianka.EventStore
-  alias Polianka.TopicLink.{Catalog, Forward, Inbox, Proto, Replica}
+  alias Polianka.Records.Message
+  alias Polianka.TopicLink.{Catalog, Forward, HomeRec, Inbox, Proto, RecordsLink, Replica}
 
   require Logger
 
@@ -80,12 +81,37 @@ defmodule Polianka.TopicLink.Hub do
   end
 
   @doc """
+  Ask the node of `topic` a question (`ask` frame, cap `ask`; `Polianka.TopicLink.CopyCheck`): `{:ok, map}`,
+  `{:error, reason}`, or `:no_cap` for a node that does not know the frame.
+  """
+  def ask(hub \\ __MODULE__, topic, q, args, timeout \\ 30_000) do
+    GenServer.call(hub, {:ask, topic, q, args, timeout}, timeout + 1_000)
+  catch
+    :exit, reason -> {:error, {:topic_node_down, "the topic link is not available: #{inspect(reason)}"}}
+  end
+
+  @doc "The node's `answer` to an `ask` frame it was sent."
+  def answered(hub \\ __MODULE__, topic, pid, frame), do: GenServer.cast(hub, {:answered, topic, pid, frame})
+
+  @doc "The node asks (`records_since`, `records_see`): answered from the hub store, off the hub process."
+  def asked(hub \\ __MODULE__, topic, pid, frame), do: GenServer.cast(hub, {:asked, topic, pid, frame})
+
+  @doc """
   Operator repair: the hub's copy of `topic` holds events at and above `from_seq` that are not the node's. They move to
   `_stray:<topic>`, the node resumes from below them and gets them back as its own events, plus a visible note
   (the same repair a conflicting `events` frame triggers). `{:error, :node_down}` when the node is not linked.
   """
   def heal_from(hub \\ __MODULE__, topic, from_seq) when is_integer(from_seq) and from_seq > 0,
     do: GenServer.call(hub, {:heal_from, topic, from_seq}, @call_timeout)
+
+  @doc "The `hello` caps the node of `topic` last linked with during this hub run (`nil` when never)."
+  def known_caps(topic), do: :persistent_term.get({__MODULE__, :caps, topic}, nil)
+
+  @doc false
+  def remember_caps(topic, caps) do
+    if known_caps(topic) != caps, do: :persistent_term.put({__MODULE__, :caps, topic}, caps)
+    :ok
+  end
 
   @doc "The inbox record of a command (`nil` when unknown)."
   def command_status(hub \\ __MODULE__, topic, idem_key),
@@ -170,6 +196,9 @@ defmodule Polianka.TopicLink.Hub do
 
   def handle_call({:forward, topic, events, timeout}, from, st), do: forward(st, topic, events, timeout, from)
 
+  def handle_call({:ask, topic, q, args, timeout}, from, st),
+    do: ask_node(st, topic, Proto.ask("", q, args), timeout, from)
+
   def handle_call({:heal_from, topic, seq}, _from, st) do
     case st.conns[topic] do
       %{pid: pid} -> {:reply, :ok, heal(st, topic, pid, seq)}
@@ -214,6 +243,30 @@ defmodule Polianka.TopicLink.Hub do
       _ ->
         {:noreply, st}
     end
+  end
+
+  def handle_cast({:answered, topic, pid, %{"id" => id} = frame}, st) do
+    case Map.pop(st.fwd, id) do
+      {%{topic: ^topic, pid: ^pid} = f, fwd} ->
+        Process.cancel_timer(f.timer)
+        if f.from, do: GenServer.reply(f.from, Proto.answer_result(frame))
+        {:noreply, %{st | fwd: fwd}}
+
+      _ ->
+        {:noreply, st}
+    end
+  end
+
+  def handle_cast({:asked, topic, pid, %{"id" => id, "q" => q} = f}, st) do
+    if home?(st, topic, pid) do
+      store = st.store
+
+      Task.Supervisor.start_child(Polianka.Tasks, fn ->
+        push(pid, Proto.answer(id, RecordsLink.serve(store, topic, q, f["args"] || %{})))
+      end)
+    end
+
+    {:noreply, st}
   end
 
   def handle_cast({:status, topic, pid, status}, st) do
@@ -281,8 +334,9 @@ defmodule Polianka.TopicLink.Hub do
     end
   end
 
+  # topic_home `new` for this link (c13 rule 5, the hello's caps): the records decide, else the catalog as today
   defp verdict(st, topic, h, last) do
-    with :accept <- Catalog.reconcile(st.store, topic, h, last), do: single_home(st, topic, h)
+    with :accept <- HomeRec.hello_verdict(st.store, topic, h, last), do: single_home(st, topic, h)
   end
 
   defp single_home(st, topic, %{"mode" => "normal", "node_epoch" => new}) do
@@ -316,6 +370,7 @@ defmodule Polianka.TopicLink.Hub do
     }
 
     if ahead, do: send(self(), {:strays, topic, pid, ahead})
+    remember_caps(topic, List.wrap(h["caps"]))
     {{:ok, [Proto.welcome(topic, welcome(st, topic, pos)) | cmds_frames(st, topic)]}, st}
   end
 
@@ -362,6 +417,24 @@ defmodule Polianka.TopicLink.Hub do
     end
   end
 
+  # a question to the node (`ask`), the answer comes as `answer`; shares the forward table (timeouts, node down)
+  defp ask_node(st, topic, frame, timeout, from) do
+    case st.conns[topic] do
+      %{pid: pid, caps: caps} ->
+        if "ask" in caps do
+          id = "ask_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+          push(pid, %{frame | "id" => id})
+          timer = Process.send_after(self(), {:fwd_timeout, id}, timeout)
+          {:noreply, put_in(st.fwd[id], %{from: from, topic: topic, pid: pid, timer: timer})}
+        else
+          {:reply, :no_cap, st}
+        end
+
+      nil ->
+        {:reply, {:error, {:topic_node_down, down_text(st, topic)}}, st}
+    end
+  end
+
   # the hub holds events above the node's head (it wrote them itself): the node would never be sent below its acked
   # seq, so they are moved out of the way now and handed back as the node's own events once the node is welcomed
   defp trim_ahead(store, topic, %{"mode" => "normal", "head_seq" => head}, pos)
@@ -388,7 +461,9 @@ defmodule Polianka.TopicLink.Hub do
       "catalog_version" => 0,
       "owner" => Catalog.get(st.store, topic)["owner"],
       "live" => true,
-      "blobs" => true
+      "blobs" => true,
+      # node-to-hub questions (records pull/push) are answered: older nodes ignore the flag
+      "ask" => true
     }
   end
 
@@ -501,8 +576,12 @@ defmodule Polianka.TopicLink.Hub do
          do: Enum.each(frames, &push(pid, &1))
   end
 
+  # records (lane D1): in mode new (and a node with the cap) stored messages leave the old queue; a mode change moves
+  # the open ones over first (Message.sync/3). Mode old: the queue as before.
   defp cmds_frames(st, topic) do
-    case Inbox.pending(st.store, topic) do
+    route = Message.route(st.store, topic, %{"op" => "send"}, known_caps(topic))
+
+    case Inbox.pending(st.store, topic) |> Message.old_items(st.store, topic, route) do
       [] ->
         []
 

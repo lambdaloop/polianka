@@ -7,7 +7,7 @@ defmodule Polianka.Root.PromptCompose do
   `%{sections: [{key, text}], record: map, warnings: [..]}`; sections are an ordered keyword-like list of string keys.
   """
   alias Polianka.Fs
-  alias Polianka.Root.{PromptError, PromptFile, PromptKinds}
+  alias Polianka.Root.{PromptError, PromptFile, PromptKinds, PromptRules}
   alias Polianka.Settings
 
   @section_order ~w(polianka_base polianka_asks polianka_role polianka_overview polianka_ledger_card polianka_task polianka_presence)
@@ -195,7 +195,7 @@ defmodule Polianka.Root.PromptCompose do
   """
   def blocks_text!(lib, inp, ids) do
     mode = family_of(inp)
-    vars = template_vars(inp, false, mode, inp[:role])
+    vars = template_vars(inp, false, mode, inp[:role]) |> with_rules(lib, inp)
 
     ids
     |> Enum.flat_map(fn id -> Enum.reject([lib.shipped[id], lib.folder[id]], &is_nil/1) end)
@@ -207,7 +207,7 @@ defmodule Polianka.Root.PromptCompose do
     root? = !!inp[:is_root]
     mode = if root?, do: nil, else: family_of(inp)
     role = checked_role!(inp, root?, mode)
-    vars = template_vars(inp, root?, mode, role)
+    vars = template_vars(inp, root?, mode, role) |> with_rules(lib, inp)
     {base_text, asks, role_text, layers, sl_role} = render_layers(lib, inp, vars, root?, mode, role)
 
     ext = inp[:sections] || %{}
@@ -231,8 +231,22 @@ defmodule Polianka.Root.PromptCompose do
       lib.warnings ++
         if(bytes > @oversize, do: ["prompt is #{round(bytes / 1024)} KB (> 40 KB): base+role+task"], else: [])
 
-    record = prompt_record(inp, lib.shipped[sl_role], {layers, base_text, role_text, task}, {mode, role, bytes})
+    record =
+      prompt_record(inp, lib.shipped[sl_role], {layers, base_text, role_text, task}, {mode, role, bytes})
+      |> with_rule_record(lib, inp)
+
     %{sections: sections, record: record, warnings: warnings}
+  end
+
+  # c12 rule fragments ({{rule_<name>}}) follow the records switch modes in inp[:record_modes]
+  defp with_rules(vars, lib, inp), do: Map.merge(vars, PromptRules.vars(lib, inp[:record_modes], vars))
+
+  # which text each fragment used, so a running session can be told when a rule changes; absent with no fragments
+  defp with_rule_record(record, lib, inp) do
+    case PromptRules.used(lib, inp[:record_modes]) do
+      used when map_size(used) == 0 -> record
+      used -> Map.put(record, :record_modes, used)
+    end
   end
 
   # the prompt family: from the session's settings, else from a legacy mode name
