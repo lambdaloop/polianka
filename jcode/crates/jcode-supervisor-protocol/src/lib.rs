@@ -384,6 +384,7 @@ pub const MESSAGES: &[MessageSpec] = &[
         "Empty",
     ),
     req_res("ping", "A", ELIXIR_RUST, "Empty", "Empty"),
+    req_res("records.hint", "A", RUST_ELIXIR, "RecordsHintReq", "Empty"),
     req_res("jcode.stop", "B", HOST_JCODE, "JcodeStopReq", "Empty"),
     req_res("work.list", "B", HOST_JCODE, "WorkListReq", "WorkListRes"),
     ev("jcode.state", "B", JCODE_HOST, "JcodeStateEv"),

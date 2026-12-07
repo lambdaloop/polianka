@@ -112,7 +112,7 @@ fn local_loop_skips_direct_items_while_supervisor_fires_them() {
         .expect("schedule");
 
     let mut manager = AmbientManager::new().expect("manager");
-    let (ready, next_due) = take_local_direct_items(&mut manager, true);
+    let (ready, next_due) = take_local_direct_items(&mut manager, true, false);
     assert!(
         ready.is_empty(),
         "nothing is delivered locally while linked and within the grace"
@@ -131,7 +131,7 @@ fn local_loop_skips_direct_items_while_supervisor_fires_them() {
     );
 
     let mut manager = AmbientManager::new().expect("manager");
-    let (ready, _) = take_local_direct_items(&mut manager, false);
+    let (ready, _) = take_local_direct_items(&mut manager, false, false);
     assert_eq!(
         ready.into_iter().map(|item| item.id).collect::<Vec<_>>(),
         vec![id],
@@ -158,7 +158,7 @@ fn local_loop_delivers_items_the_supervisor_left_overdue() {
         .expect("schedule");
 
     let mut manager = AmbientManager::new().expect("manager");
-    let (ready, _) = take_local_direct_items(&mut manager, true);
+    let (ready, _) = take_local_direct_items(&mut manager, true, false);
     assert_eq!(
         ready.into_iter().map(|item| item.id).collect::<Vec<_>>(),
         vec![overdue.clone()],
@@ -173,4 +173,26 @@ fn local_loop_delivers_items_the_supervisor_left_overdue() {
         claim_direct_item(&overdue).expect("claim").is_none(),
         "a late fire of the fallback item is a duplicate"
     );
+}
+
+#[test]
+fn records_only_schedules_have_no_local_fallback() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+
+    let long_ago = chrono::Utc::now() - chrono::Duration::minutes(5);
+    let id = AmbientManager::new()
+        .expect("manager")
+        .schedule(request(session_target(), long_ago))
+        .expect("schedule");
+
+    let mut manager = AmbientManager::new().expect("manager");
+    let (ready, next_due) = take_local_direct_items(&mut manager, true, true);
+    assert!(
+        ready.is_empty(),
+        "in records new the supervisor's wanted row is the only firing path"
+    );
+    assert_eq!(next_due, None, "the loop does not wake for direct items");
+    assert_eq!(queued_ids(), vec![id], "the item stays for the fire");
 }

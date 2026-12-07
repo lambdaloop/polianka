@@ -136,6 +136,12 @@
       "req": "#/$defs/Empty",
       "res": "#/$defs/Empty"
     },
+    "records.hint": {
+      "channel": "A",
+      "direction": "rust->elixir",
+      "req": "#/$defs/RecordsHintReq",
+      "res": "#/$defs/Empty"
+    },
     "jcode.stop": {
       "channel": "B",
       "direction": "host->jcode",
@@ -500,6 +506,22 @@
       "required": [
         "session_id",
         "cwd"
+      ]
+    },
+    "RecordsHintReq": {
+      "description": "Rust wrote record kind/id in the local records store. A nudge only: the supervisor also pulls by cursor on a timer. Sent only when both hellos carry the records cap.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
       ]
     },
     "SessionCloseReq": {
