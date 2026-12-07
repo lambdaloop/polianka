@@ -78,6 +78,14 @@ defmodule Polianka.TopicNode do
   # the runtime's own events (session.paused, ...) take the direct path to this node's writer
   def publish(sid, topic, ev), do: Polianka.Events.Sink.Local.publish_nowait(nil, sid, topic, ev)
 
+  # the reconcilers of this topic's records (`home: :topic`, owner `node:<topic>`), on the node's own store; last, so a
+  # runner crash restarts nothing else (rest_for_one)
+  @doc false
+  def runners_child(cfg) do
+    store = records_store(cfg)
+    {nil, {Polianka.Records.Runners, home: :topic, store: store, owner: "node:" <> cfg[:id], state: %{store: store}}}
+  end
+
   # the hub link starts only when a hub url is configured; without one the node runs alone (the default)
   defp link_child(children, cfg, rt) do
     case cfg[:hub_url] do
@@ -194,6 +202,7 @@ defmodule Polianka.TopicNode do
     |> List.insert_at(7, machine_children(cfg))
     |> List.flatten()
     |> link_child(cfg, rt)
+    |> Kernel.++([runners_child(cfg)])
     |> Enum.reject(fn {name, _} -> name != nil and Process.whereis(name) != nil end)
     |> Enum.map(&elem(&1, 1))
   end

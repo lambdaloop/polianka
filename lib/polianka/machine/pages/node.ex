@@ -3,7 +3,7 @@ defmodule Polianka.Machine.Pages.Node do
   The topic node's side of a machine's pages endpoint (spec c15, lane L2): the `page` verb of its `cli.sock`
   (`Polianka.TopicNode.CliSocket`). The endpoint runs in the machine agent's BEAM, which never opens a topic's
   `topic.db` (the node holds it under an exclusive lock): every page read and send of a homed topic is one call
-  here, answered from the node's own store and tables (`Polianka.Machine.Pages.call/3` is the caller).
+  here, answered from the node's own store (`Polianka.Topic.Stores.via/1`, never the hub's default store) and tables (`Polianka.Machine.Pages.call/3` is the caller).
 
   The request carries one operation as base64 ETF, decoded `:safe`; only the operations below run, always on this
   node's topic:
@@ -29,7 +29,7 @@ defmodule Polianka.Machine.Pages.Node do
   @doc "Answer one `page` request (`call` the base64 ETF operation) for topic `id`, as the cli.sock reply map."
   def verb(call, id) when is_binary(call) and is_binary(id) do
     op = call |> Base.decode64!() |> :erlang.binary_to_term([:safe])
-    %{"ok" => true, "term" => Base.encode64(:erlang.term_to_binary(run(op, id, Home.store())))}
+    %{"ok" => true, "term" => Base.encode64(:erlang.term_to_binary(run(op, id, Polianka.Topic.Stores.via(id))))}
   rescue
     e -> %{"ok" => false, "error" => Exception.message(e)}
   end
@@ -66,11 +66,11 @@ defmodule Polianka.Machine.Pages.Node do
 
   def run({:index, host}, id, st), do: %{serves: Pages.serves_in?(st, id, host), cards: cards(id)}
 
-  def run({:send_on, nid, opts}, id, _st) when is_binary(nid) and is_list(opts),
-    do: Send.on?(nid, Keyword.put(clean(opts), :topic, id))
+  def run({:send_on, nid, opts}, id, st) when is_binary(nid) and is_list(opts),
+    do: Send.on?(nid, Keyword.merge(clean(opts), topic: id, store: st))
 
-  def run({:send, nid, text, opts}, id, _st) when is_binary(nid) and is_binary(text) and is_list(opts),
-    do: Send.send(nid, text, Keyword.put(clean(opts), :topic, id))
+  def run({:send, nid, text, opts}, id, st) when is_binary(nid) and is_binary(text) and is_list(opts),
+    do: Send.send(nid, text, Keyword.merge(clean(opts), topic: id, store: st))
 
   # what a machine passes is options only: the topic and store are this node's
   defp clean(opts), do: Keyword.drop(opts, [:store, :machine, :topic])

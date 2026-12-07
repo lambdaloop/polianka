@@ -21,7 +21,7 @@ defmodule Polianka.Records.Runners do
     {:topic, ["session_settings", "topic_settings"], Polianka.Records.Settings.Reconciler,
      [name: Polianka.Records.Settings.Runner]},
     {:hub, ["presence"], Polianka.Records.Presence, state: %{store: Polianka.EventStore}},
-    {:topic, ["message"], Polianka.Records.Message, state: %{store: Polianka.EventStore}},
+    {:topic, ["message"], Polianka.Records.Message, state: &Polianka.Records.Runners.store_state/1},
     {:topic, ["wake"], Polianka.Records.D2.WakeReconciler, [sweep_ms: 10_000]},
     {:topic, ["ask_answer"], Polianka.Records.D2.AskAnswerReconciler, [sweep_ms: 15_000]},
     {:topic, ["page"], Polianka.Pages.Reconciler, []},
@@ -49,6 +49,9 @@ defmodule Polianka.Records.Runners do
     {:hub, ["topic_move"], Polianka.TopicLink.MoveRec, [sweep_ms: 5_000]},
     {:hub, ["topic_meta"], Polianka.TopicLink.MetaRec, [sweep_ms: 60_000]}
   ]
+
+  @doc "Reconciler state `%{store: store}` with the runner's own store (a topic node's is its `topic.db`)."
+  def store_state(%{store: store}), do: %{store: store}
 
   @doc "Entries for `home` (test hook: `:persistent_term` `{#{inspect(__MODULE__)}, :test}` replaces the list)."
   def entries(home) do

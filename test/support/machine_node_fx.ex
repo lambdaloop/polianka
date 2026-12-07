@@ -14,8 +14,8 @@ defmodule Polianka.MachineNodeFx do
 
   @doc """
   Create `<dir>/<tid>/topic.db` (core schema, then `seed.(db)` on a connection closed before the node opens the
-  file), start the node's store and `cli.sock`. Returns `%{store: name, cli: name}`; `Read.Home.store/0` in this
-  BEAM is the node's store (`config :page_store`) for the duration.
+  file), start the node's store under its node name (`Polianka.Topic.Stores.via(tid)`) and `cli.sock`. Returns
+  `%{store: name, cli: name}`.
   """
   def start(dir, tid, seed \\ fn _ -> :ok end) do
     path = Path.join([dir, tid, "topic.db"])
@@ -29,20 +29,11 @@ defmodule Polianka.MachineNodeFx do
     :ok = Exqlite.Sqlite3.close(db)
 
     n = System.unique_integer([:positive])
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    store = :"machine_node_store_#{n}"
+    # the name a real node opens its store under (Boot.prepare), so the `page` verb finds it as it does live
+    store = Polianka.Topic.Stores.via(tid)
     opts = [path: path, name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off]
-    start_supervised!({EventStore, opts}, id: store)
+    start_supervised!({EventStore, opts}, id: {:machine_node_store, n})
     :ok = EventStore.await_ready(store, 30_000)
-
-    prev = Application.get_env(:polianka, :page_store)
-    Application.put_env(:polianka, :page_store, store)
-
-    on_exit(fn ->
-      if prev,
-        do: Application.put_env(:polianka, :page_store, prev),
-        else: Application.delete_env(:polianka, :page_store)
-    end)
 
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
