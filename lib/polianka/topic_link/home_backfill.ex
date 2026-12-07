@@ -4,12 +4,13 @@ defmodule Polianka.TopicLink.HomeBackfill do
   from a finished move:
 
     * `run/2` (rule 2, fill from what is stored, same ids as rule 1): one `topic_home` wanted per owner catalog row
-      (`Polianka.TopicLink.Catalog.all/1`), written by `hub`, `data: %{"home", "slug", "cwd"}`, id = topic. A live
-      row's home is the core host. Only where no wanted exists (`expect: 0`), so it never overwrites a decision. While
-      the topic's `topic_home` switch is `old` the catalog is still the truth: a wanted that names another home is
-      brought back in step (one write per catalog change, never a no-op write), so a flip to `new` starts current.
-    * `rollback/2` (rule 4, rollback rebuilds the old path): with the rollback flag on, every catalog row is rebuilt
-      from the last `topic_home` wanted, so the `old` path answers with the home the records decided.
+      (`Polianka.TopicLink.Catalog.all/1`), written by `hub`, id = topic, data in the one `topic_home` shape
+      (`Polianka.TopicLink.Catalog.home_data/3`: `"home"`, `"slug"`, `"cwd"`, the row). A live row's home is the core
+      host. Only where no wanted exists (`expect: 0`), so it never overwrites a decision. While the topic's
+      `topic_home` switch is `old` the catalog is still the truth: a wanted that names another home is brought back
+      in step (one write per catalog change, never a no-op write), so a flip to `new` starts current.
+    * `rollback/2` (rule 4, rollback rebuilds the old path): with the rollback flag on, every catalog entity row is
+      rebuilt from the last `topic_home` wanted, so the `old` path answers with the home the records decided.
     * `mirror/3`: rewrite one catalog row from a home (a finished move keeps the catalog current in `new`).
 
   Each answers `{:ok, n}` with the number of rows or records written.
@@ -28,16 +29,16 @@ defmodule Polianka.TopicLink.HomeBackfill do
 
     n =
       Enum.count(Catalog.all(store), fn {topic, row} ->
-        data = wanted_data(row, core)
-
         case Store.get(store, @kind, topic, "wanted") do
           nil ->
-            write(store, topic, data, 0, "backfill from the owner catalog")
+            write(store, topic, wanted_data(row, core), 0, "backfill from the owner catalog")
 
           %Record{} = w ->
             old? = Switch.mode(store, @kind, topic) == "old" and not Record.ending?(w)
+            data = Catalog.home_data(row, w.data, core)
 
-            if old? and (w.data || %{})["home"] != data["home"],
+            # one write per catalog change: only when the catalog row names another home than the record
+            if old? and catalog_home(row, core) != (w.data || %{})["home"],
               do: write(store, topic, data, w.version, "the owner catalog moved #{topic} (old mode)"),
               else: false
         end
@@ -62,11 +63,8 @@ defmodule Polianka.TopicLink.HomeBackfill do
     end
   end
 
-  @doc "The wanted data of an owner catalog row: a live row lives on `core`."
-  def wanted_data(%{"owner" => "topic_node"} = row, _core),
-    do: %{"home" => row["home"], "slug" => row["slug"], "cwd" => row["cwd"]}
-
-  def wanted_data(row, core), do: %{"home" => core, "slug" => row["slug"], "cwd" => row["cwd"]}
+  @doc "The wanted data of an owner catalog row (`Polianka.TopicLink.Catalog.home_data/3`): a live row lives on `core`."
+  def wanted_data(row, core), do: Catalog.home_data(row, nil, core)
 
   @doc """
   Rebuild the owner catalog from the last `topic_home` wanted (rule 4), only for topics whose stored `topic_home`
@@ -75,7 +73,7 @@ defmodule Polianka.TopicLink.HomeBackfill do
   """
   def rollback(store, opts \\ []) do
     core = core(opts)
-    rows = Catalog.all(store)
+    rows = Catalog.entities(store)
     switched = for {t, %{@kind => m}} <- Switch.table(store), m in ["new", "shadow"], into: MapSet.new(), do: t
 
     changed =
@@ -84,7 +82,7 @@ defmodule Polianka.TopicLink.HomeBackfill do
           not Record.ending?(w),
           home = (w.data || %{})["home"],
           is_binary(home),
-          row = Map.get(rows, w.id, Catalog.get(store, w.id)),
+          row = Map.get(rows, w.id, %{"owner" => "live", "window_epoch" => 0}),
           catalog_home(row, core) != home,
           into: %{},
           do: {w.id, row_for(row, home, core, w.data)}
@@ -92,7 +90,7 @@ defmodule Polianka.TopicLink.HomeBackfill do
     if changed == %{} do
       {:ok, 0}
     else
-      with :ok <- Catalog.put_many(store, changed), do: {:ok, map_size(changed)}
+      with :ok <- Catalog.put_entities(store, changed), do: {:ok, map_size(changed)}
     end
   end
 
@@ -121,5 +119,5 @@ defmodule Polianka.TopicLink.HomeBackfill do
     Catalog.moved_row(home, row["window_epoch"] || 0, data["slug"] || row["slug"], data["cwd"] || row["cwd"])
   end
 
-  defp core(opts), do: opts[:core] || Polianka.Migrate.Flip.host()
+  defp core(opts), do: opts[:core] || Catalog.core_host()
 end
