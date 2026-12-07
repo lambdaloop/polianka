@@ -207,8 +207,7 @@ defmodule Polianka.Records.Link do
         # unanswered push keeps the cursor and is sent again
         with {:ok, %{"acked" => acked} = ans} <- TopicLink.ask(st.link, "records_push", args),
              :ok <- Store.put_cursor(st.store, @reader, "local", next) do
-          for bad <- ans["refused"] || [],
-              do: Logger.warning("records link #{st.topic}: hub refused #{inspect(bad, limit: 5)}")
+          for bad <- ans["refused"] || [], do: log_refused(st.topic, bad)
 
           {:ok, length(acked)}
         else
@@ -217,6 +216,18 @@ defmodule Polianka.Records.Link do
         end
     end
   end
+
+  # a topic-home kind (session_settings) whose wanted half was written on the node has no pair at the hub, so its
+  # seen half is refused with :no_wanted: expected, kept at debug; every other refusal is a warning
+  defp log_refused(topic, %{"error" => "{:error, :no_wanted}", "ref" => ref} = bad) when is_binary(ref) do
+    kind = ref |> String.split(":") |> hd()
+
+    if match?(%{home: :topic}, Polianka.Records.Kinds.all()[kind]),
+      do: Logger.debug("records link #{topic}: hub holds no wanted for #{ref}"),
+      else: Logger.warning("records link #{topic}: hub refused #{inspect(bad, limit: 5)}")
+  end
+
+  defp log_refused(topic, bad), do: Logger.warning("records link #{topic}: hub refused #{inspect(bad, limit: 5)}")
 
   defp pushed?(%Record{half: "seen", writer: w}, me), do: w == me
   defp pushed?(%Record{half: "request", state: s}, _me), do: s != "new"
