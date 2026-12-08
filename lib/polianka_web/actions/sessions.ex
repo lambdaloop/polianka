@@ -3,8 +3,8 @@ defmodule PoliankaWeb.Actions.Sessions do
   Session-level actions: send, abort, answer an ask, model, complete, resume, archive and delete.
   """
   alias Polianka.Topic
-  alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Actions.Access
+  alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Read
 
   @archivable ~w(complete stopped)
