@@ -3,6 +3,10 @@ defmodule Polianka.Watches do
   Watches for one topic: a supervisor holding the `Hub` and a DynamicSupervisor of `Watch` processes, plus the
   public API used by the hub_watch / hub_watches tools. Host wiring (emit, wake, owner resolution) comes in as `cfg`
   callbacks so this module has no dependency on the topic process.
+
+  Two paths, chosen by the hub cfg alone (no per-topic switch): a hub whose cfg has a `:records_store` (every hub in
+  prod) goes through records (`Polianka.Watches.Records`, the reconciler arms and wakes); a hub without one (tests,
+  no store running) arms and wakes on the hub directly (`Polianka.Watches.Hub.Wakes`).
   """
   use Supervisor
   alias Polianka.Watches.{Core, Hub, Records, Runner}
