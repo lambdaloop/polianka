@@ -18,7 +18,7 @@ defmodule Polianka.Records.GrantIssuesTest do
   alias Polianka.Broker.Grants
   alias Polianka.EdgeLink.GrantFold
   alias Polianka.{EventStore, Persist, TopicAccess}
-  alias Polianka.Records.{Store, Switch}
+  alias Polianka.Records.Store
 
   @k "grant"
   @access %{"read" => ["/data"]}
@@ -92,7 +92,6 @@ defmodule Polianka.Records.GrantIssuesTest do
 
   test "issue #4: the welcome carried no grants, the grant still applies", %{store: s, path: p} do
     {:ok, _} = EventStore.append(s, "t4", [hello("edge1"), created("g4")])
-    {:ok, _} = Switch.set(s, "lili", @k, "t4", "new")
 
     # the welcome failed (grants nil), so the edge restored nothing into its projection
     assert Grants.list(p) == []
@@ -104,7 +103,6 @@ defmodule Polianka.Records.GrantIssuesTest do
 
   test "issue #11: grants survive a node restart that loses the projection", %{store: s, path: p} do
     {:ok, _} = EventStore.append(s, "t11", [hello("edge1"), created("g11")])
-    {:ok, _} = Switch.set(s, "lili", @k, "t11", "new")
     hub_sync(s)
     # the old path's welcome restore stands in for the projection the node had before the restart
     Grants.record(
@@ -129,7 +127,6 @@ defmodule Polianka.Records.GrantIssuesTest do
 
   test "an approval is in effect at the next call, with no restart and before any reconcile", %{store: s, path: p} do
     {:ok, _} = EventStore.append(s, "tn", [hello("edge1")])
-    {:ok, _} = Switch.set(s, "lili", @k, "tn", "new")
     refute granted?("tn", p)
 
     # approval: the hub writes the grant; no machine runner has run yet

@@ -11,10 +11,10 @@ defmodule Polianka.EdgeLink.GrantFold do
   sends an edge only the grants of its own topics plus topic-less ones. A grant whose topic has no
   known edge is sent to everyone: a grant is never dropped for lack of a host.
 
-  Records path (lane C): `sync/3` turns every folded grant of a hosted topic whose `grant` switch is not "old"
-  into a wanted `grant` record owned by `"machine:<host>"` (`machines` maps a topic to its host), re-wanted when
-  the host or the grant changes. The machine applies it (`Polianka.Broker.Grants.Reconciler`). A topic in "new"
-  is left out of the welcome rows: its grants arrive as records only.
+  Records path (lane C): `sync/3` turns every folded grant of a hosted topic into a wanted `grant` record owned by
+  `"machine:<host>"` (`machines` maps a topic to its host), re-wanted when the host or the grant changes. The
+  machine applies it (`Polianka.Broker.Grants.Reconciler`). A topic with grant records is left out of the welcome
+  rows of an edge that reads them: its grants arrive as records only.
   """
   require Logger
   alias Polianka.Broker.Grants
@@ -92,8 +92,8 @@ defmodule Polianka.EdgeLink.GrantFold do
   Answer a pending register call from a task: fold, then reply with `welcome` plus this edge's `:grants`
   (nil on a read failure, never an empty list), and hand the cache back to the calling core process.
   The reply is sent even if the fold crashes, so the edge is never left waiting. `caps` are the edge's hello
-  caps: a topic's grants leave the welcome only when `Switch.link_mode/4` says "new" for that edge (nil caps,
-  as today's register sends, never skip).
+  caps: a topic's grants leave the welcome only when the topic has grant records and the edge reads them
+  (`Switch.topic_ready?/2`; nil caps never skip).
   """
   @spec reply_async(GenServer.from(), map(), String.t(), term(), t() | nil, [String.t()] | nil) :: :ok
   def reply_async(from, welcome, edge, store, cache, caps \\ nil) do
@@ -132,10 +132,8 @@ defmodule Polianka.EdgeLink.GrantFold do
   defp snapshot(store, cache, edge, caps) do
     case advance(store, cache) do
       {:ok, c} ->
-        modes =
-          if switched?(store), do: topic_modes(store, c, &Switch.link_mode(store, Grants.kind(), &1, caps)), else: %{}
-
-        {rows(c, edge, &(modes[&1] == "new")), c}
+        recorded = if Switch.topic_ready?(caps, Grants.kind()), do: recorded_topics(store), else: MapSet.new()
+        {rows(c, edge, &MapSet.member?(recorded, &1)), c}
 
       {:error, e} ->
         Logger.warning("edge link: grant snapshot unavailable (#{inspect(e)})")
@@ -149,8 +147,7 @@ defmodule Polianka.EdgeLink.GrantFold do
 
   @doc """
   Bring the wanted `grant` records in line with the fold (hub side, writer `"hub"`). For each grant of a topic with
-  a known host: no record and switch "old" is skipped; otherwise the record is (re)wanted with the grant's data,
-  the switch mode and owner `"machine:<host>"` when any of them changed (compare-and-set on the version read).
+  a known host the record is (re)wanted with the grant's data and owner `"machine:<host>"` when any of them changed (compare-and-set on the version read).
   Returns counts `%{wanted, same, skipped, errors}`; never raises.
   """
   @spec sync(term(), t()) :: map()
@@ -164,7 +161,6 @@ defmodule Polianka.EdgeLink.GrantFold do
 
   defp do_sync(store, c) do
     c = Map.merge(%__MODULE__{}, c)
-    modes = topic_modes(store, c)
     have = Map.new(Store.list(store, kind: Grants.kind(), half: "wanted"), &{&1.id, &1})
 
     Enum.reduce(c.grants, %{wanted: 0, same: 0, skipped: 0, errors: 0}, fn {gid, g}, acc ->
@@ -172,7 +168,7 @@ defmodule Polianka.EdgeLink.GrantFold do
       host = is_binary(topic) && c.machines[topic]
 
       if is_binary(host) do
-        to = %{topic: topic, owner: "machine:" <> host, mode: modes[topic] || "old"}
+        to = %{topic: topic, owner: "machine:" <> host}
         n = want_one(store, have[gid], gid, g, to)
         Map.update!(acc, n, &(&1 + 1))
       else
@@ -183,55 +179,38 @@ defmodule Polianka.EdgeLink.GrantFold do
 
   @doc """
   `advance/2` then `sync/2` in a task, handing the cache back as `{:grants_folded, cache}` (periodic hub tick).
-  Does nothing while no topic has a grant switch record (old mode everywhere: today's behaviour, no reads).
   """
   @spec sync_async(term(), t() | nil) :: {:ok, pid()} | {:error, term()}
   def sync_async(store, cache) do
     core = self()
 
     Polianka.Bg.start(:edge_link_grants_sync, fn ->
-      with true <- switched?(store), {:ok, c} <- advance(store, cache) do
+      with {:ok, c} <- advance(store, cache) do
         send(core, {:grants_folded, c})
         locked_sync(store, c)
       end
     end)
   end
 
-  # one sync at a time per node (a caller that finds one running skips: retries 0), only once a grant switch exists
-  defp locked_sync(store, c) do
-    if switched?(store),
-      do: :global.trans({{__MODULE__, :sync}, self()}, fn -> sync(store, c) end, [node()], 0),
-      else: :skipped
-  end
+  # one sync at a time per node (a caller that finds one running skips: retries 0)
+  defp locked_sync(store, c), do: :global.trans({{__MODULE__, :sync}, self()}, fn -> sync(store, c) end, [node()], 0)
 
-  # true when some topic has a grant switch record (any mode: a rollback to "old" still hands records back)
-  defp switched?(store) do
-    store |> Switch.table() |> Enum.any?(fn {_topic, kinds} -> Map.has_key?(kinds, Grants.kind()) end)
-  catch
-    kind, reason -> Polianka.Safe.fallback(:grant_fold_switched, kind, reason, false)
-  end
+  defp want_one(store, cur, gid, g, %{topic: topic, owner: owner}) do
+    data = Grants.record_data(g)
 
-  defp want_one(store, cur, gid, g, %{topic: topic, owner: owner, mode: mode}) do
-    data = Grants.record_data(g, mode)
+    if match?(%Record{owner: ^owner, topic: ^topic, data: ^data}, cur) do
+      :same
+    else
+      f = %{topic: topic, owner: owner, data: data, expect: (cur && cur.version) || 0}
 
-    cond do
-      cur == nil and mode == "old" ->
-        :skipped
+      case Store.want(store, "hub", Grants.kind(), gid, f) do
+        {:ok, _} ->
+          :wanted
 
-      match?(%Record{owner: ^owner, topic: ^topic, data: ^data}, cur) ->
-        :same
-
-      true ->
-        f = %{topic: topic, owner: owner, data: data, expect: (cur && cur.version) || 0}
-
-        case Store.want(store, "hub", Grants.kind(), gid, f) do
-          {:ok, _} ->
-            :wanted
-
-          e ->
-            Logger.warning("edge link: grant record #{gid} not written (#{inspect(e)})")
-            :errors
-        end
+        e ->
+          Logger.warning("edge link: grant record #{gid} not written (#{inspect(e)})")
+          :errors
+      end
     end
   rescue
     e ->
@@ -239,16 +218,10 @@ defmodule Polianka.EdgeLink.GrantFold do
       :errors
   end
 
-  # the grant switch mode of every topic the fold knows ("old" when the records store cannot say)
-  defp topic_modes(store, c, mode \\ nil) do
-    mode = mode || (&Switch.mode(store, Grants.kind(), &1))
-    topics = for({_, g} <- c.grants, is_binary(g["topic"]), do: g["topic"]) |> Enum.uniq()
-    Map.new(topics, &{&1, safe_mode(mode, &1)})
-  end
-
-  defp safe_mode(mode, topic) do
-    mode.(topic)
+  # the topics whose grants are wanted records (their grants leave the welcome)
+  defp recorded_topics(store) do
+    for(w <- Store.list(store, kind: Grants.kind(), half: "wanted"), is_binary(w.topic), do: w.topic) |> MapSet.new()
   catch
-    kind, reason -> Polianka.Safe.fallback(:grant_fold_safe_mode, kind, reason, "old")
+    kind, reason -> Polianka.Safe.fallback(:grant_fold_recorded, kind, reason, MapSet.new())
   end
 end
