@@ -9,6 +9,9 @@ defmodule Polianka.Records.Requests.Gate do
   bounded time in its own process (never inside a shared GenServer) and gets the old reply shape when the request
   is final, else an accepted ack carrying `Requests.reply/1`.
 
+  Lifecycle commands (`complete_session`, `kill`, `resume`, `pause`, `reopen_session`, `release`) on the topic node
+  are the session's `session_run` want, always (`Polianka.Records.Requests.RunGate`).
+
   Everything else runs the old path unchanged: other ops, a command the runner itself applies (marked
   `records_request`), `"old"`/`"shadow"`, a node without the topic store (the hub). A switch that cannot be read
   or a request that cannot be written is logged and runs the old path, so a records fault never blocks a command.
@@ -17,9 +20,10 @@ defmodule Polianka.Records.Requests.Gate do
   require Logger
 
   alias Polianka.Records.Requests
-  alias Polianka.Records.Requests.{Handoff, Spawn}
+  alias Polianka.Records.Requests.{Handoff, RunGate, Spawn}
 
   @ops %{"spawn" => "spawn", "handoff" => "handoff"}
+  @run_ops ~w(complete_session kill resume pause reopen_session release)
   @writer "hub"
   @wait_ms 5_000
 
@@ -43,6 +47,16 @@ defmodule Polianka.Records.Requests.Gate do
       answer(kind, req.sid, Requests.wait(store, kind, id, Keyword.get(opts, :wait_ms, @wait_ms)), id)
     else
       _ -> apply_fun.(cmd)
+    end
+  end
+
+  # lifecycle commands are the session's session_run want (RunGate); no switch: the record path always acts
+  def handle(%{"op" => op} = cmd, apply_fun, opts) when op in @run_ops and not is_map_key(cmd, "records_request") do
+    topic = cmd["topic"] || opts[:topic]
+
+    case Keyword.get_lazy(opts, :store, fn -> store_for(topic) end) do
+      nil -> apply_fun.(cmd)
+      store -> RunGate.handle(store, topic, cmd, apply_fun, opts)
     end
   end
 
@@ -96,7 +110,7 @@ defmodule Polianka.Records.Requests.Gate do
     do: "#{Handoff.id(sid)}:#{System.os_time(:millisecond)}-#{System.unique_integer([:positive])}"
 
   @doc "Ops this gate writes as requests."
-  def gated?(%{"op" => op}), do: is_map_key(@ops, op)
+  def gated?(%{"op" => op}), do: is_map_key(@ops, op) or op in @run_ops
   def gated?(_), do: false
 
   defp answer(kind, sid, %{state: "done"} = r, _id) do

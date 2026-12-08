@@ -102,6 +102,7 @@ defmodule Polianka.Records.Requests.GateTest do
   test "the hub link threads its command id into gated commands only" do
     assert %{"cmd_id" => "k1"} = Link.with_cmd_id(%{"op" => "handoff"}, "k1")
     assert %{"cmd_id" => "own"} = Link.with_cmd_id(%{"op" => "spawn", "cmd_id" => "own"}, "k1")
+    assert %{"cmd_id" => "k1"} = Link.with_cmd_id(%{"op" => "kill"}, "k1")
     assert %{"op" => "send"} == Link.with_cmd_id(%{"op" => "send"}, "k1")
   end
 
@@ -109,7 +110,7 @@ defmodule Polianka.Records.Requests.GateTest do
     assert %{"old" => true} = gate(@spawn, s)
     {:ok, _} = Switch.set(s, "lili", "spawn", @t, "new")
     assert %{"old" => true} = gate(Map.put(@spawn, "records_request", "k"), s)
-    assert %{"old" => true} = gate(%{"op" => "pause", "session" => "s9"}, s)
+    assert %{"old" => true} = gate(%{"op" => "send", "session" => "s9"}, s)
     assert reqs(s, "spawn") == []
   end
 

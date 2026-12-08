@@ -99,21 +99,36 @@ defmodule Polianka.Records.RequestsTest do
     def stop(sid, why), do: World.call({:stop, sid}) && World.put({:run, sid}, why) && :ok
   end
 
+  defmodule FakePrune do
+    @moduledoc false
+    alias Polianka.Records.RequestsTest.World
+    def gone?(d), do: d["name"] in World.get(:removed, [])
+
+    def remove(d) do
+      World.call({:remove, d["name"]})
+
+      if d["name"] in World.get(:dirty, []),
+        do: {:refused, "worktree has uncommitted files", %{"removed" => false, "dirty" => true, "files" => ["x"]}},
+        else: {:ok, %{"removed" => true}}
+    end
+  end
+
   defmodule FakeRun do
     @moduledoc false
     alias Polianka.Records.RequestsTest.World
     def status(sid), do: World.get({:run, sid}, "stopped")
-    def start(sid, _d), do: World.call({:start, sid}) && World.put({:run, sid}, "running") && :ok
 
-    def stop(sid, why) do
-      World.call({:stop, sid})
-      if World.get(:noop_stop), do: :ok, else: stop!(sid, why)
+    def apply(sid, run, cmd) do
+      World.call({:apply, sid, cmd["op"]})
+      World.put({:cmd, sid}, cmd)
+
+      case World.get({:refuse, cmd["op"]}) do
+        nil -> World.put({:run, sid}, run) && {:ok, %{"op" => cmd["op"]}}
+        why -> {:error, why}
+      end
     end
 
-    defp stop!(sid, why) do
-      World.put({:run, sid}, if(why == "ended", do: "stopped", else: why))
-      :ok
-    end
+    def stop(sid, _why), do: World.call({:stop, sid}) && World.put({:run, sid}, "stopped") && :ok
   end
 
   setup do
@@ -335,24 +350,43 @@ defmodule Polianka.Records.RequestsTest do
 
     test "prune of a removed tree is done once (OneRunEach, PruneDone)", %{store: s} do
       World.put(:removed, ["w1"])
-      new!(s, "prune")
-      runner(s, Prune, ["prune"], FakeSpawn)
+      runner(s, Prune, ["prune"], FakePrune)
       {:ok, _} = Prune.submit(s, "session:s1", @t, "w1", %{})
       assert await_request_state(s, "prune", Prune.id(@t, "w1"), "done").reason == "already removed"
+      assert World.calls({:remove, "w1"}) == 0
+    end
+
+    test "prune removes once per ask, with no switch record", %{store: s} do
+      %{runner: run} = runner(s, Prune, ["prune"], FakePrune)
+      {:ok, _} = Prune.submit(s, "session:s1", @t, "w2", %{}, id: "ask-1")
+      assert await_request_state(s, "prune", "ask-1", "done").data["result"] == %{"removed" => true}
+      {:ok, _} = Prune.submit(s, "session:s1", @t, "w2", %{}, id: "ask-1")
+      Runner.sweep(run)
+      assert Requests.get(s, "prune", "ask-1").state == "done"
+      assert World.calls({:remove, "w2"}) == 1
+    end
+
+    test "prune of a dirty tree fails with the files and is not retried", %{store: s} do
+      World.put(:dirty, ["w3"])
+      %{runner: run} = runner(s, Prune, ["prune"], FakePrune)
+      {:ok, _} = Prune.submit(s, "session:s1", @t, "w3", %{}, id: "ask-3")
+      r = await_request_state(s, "prune", "ask-3", "failed")
+      assert r.reason == "worktree has uncommitted files"
+      assert r.data["result"]["files"] == ["x"]
+      Runner.sweep(run)
+      assert World.calls({:remove, "w3"}) == 1
     end
   end
 
   describe "switch per kind: old waits, flip acts, rollback hands back (c13)" do
     @kinds [
       {"land", Land, ["land"], FakeLand},
-      {"prune", Prune, ["prune"], FakeSpawn},
       {"spawn", Spawn, ["spawn"], FakeSpawn},
       {"handoff", Handoff, ["handoff"], FakeSpawn},
       {"adhoc", Adhoc, ["adhoc"], FakeAdhoc}
     ]
 
     defp ask!(s, "land", n), do: ok_id(Land.submit(s, "session:s1", @t, n, %{"name" => n, "repo" => "r"}))
-    defp ask!(s, "prune", n), do: ok_id(Prune.submit(s, "session:s1", @t, n, %{}))
     defp ask!(s, "spawn", n), do: ok_id(Spawn.submit(s, "manager:m1", @t, n))
     defp ask!(s, "handoff", n), do: ok_id(Handoff.submit(s, "session:s1", @t, n, %{"when" => "never"}))
     defp ask!(s, "adhoc", n), do: ok_id(Adhoc.submit(s, "lili", @t, n, %{"action" => "push"}))
@@ -433,35 +467,78 @@ defmodule Polianka.Records.RequestsTest do
   end
 
   describe "session_run" do
-    test "old mode writes no seen; new mode starts and stops", %{store: s} do
+    test "each wanted version is applied once, with no switch", %{store: s} do
       %{runner: run} = runner(s, SessionRun, ["session_run"], FakeRun)
       {:ok, w} = SessionRun.want(s, "manager:m1", @t, "s1", "running")
-      Process.sleep(300)
-      assert Store.get(s, "session_run", "s1", "seen") == nil
-      assert World.calls({:start, "s1"}) == 0
-
-      new!(s, "session_run")
-      Runner.sweep(run)
       seen = await_seen(s, "session_run", "s1", w.version)
-      assert seen.state == "ok" and seen.data["run"] == "running"
+      assert seen.state == "ok" and seen.data["run"] == "running" and seen.data["reply"] == %{"op" => "resume"}
+      assert World.get({:cmd, "s1"})["records_request"] == "session_run:s1"
 
-      {:ok, w2} = SessionRun.want(s, "manager:m1", @t, "s1", "paused")
-      assert await_seen(s, "session_run", "s1", w2.version).data["run"] == "paused"
-      assert World.calls({:start, "s1"}) == 1 and World.calls({:stop, "s1"}) == 1
+      # something else stops it later: the applied version is not fought back
+      World.put({:run, "s1"}, "stopped")
+      Runner.sweep(run)
+
+      {:ok, w2} =
+        SessionRun.want(s, "hub", @t, "s1", "stopped", %{"cmd" => %{"op" => "kill", "reason" => "r"}, "cmd_id" => "c9"})
+
+      seen = await_seen(s, "session_run", "s1", w2.version)
+      assert seen.data["cmd_id"] == "c9" and World.get({:cmd, "s1"})["reason"] == "r"
+      assert World.calls({:apply, "s1", "resume"}) == 1 and World.calls({:apply, "s1", "kill"}) == 1
 
       {:ok, _} = Store.finish(s, "manager:m1", "session_run", "s1", "killed")
       assert await_seen(s, "session_run", "s1", w2.version + 1).state == "gone"
     end
 
-    test "a stop that returns ok but leaves the session running is not seen as paused", %{store: s} do
-      World.put({:run, "s2"}, "running")
-      World.put(:noop_stop, true)
-      new!(s, "session_run")
-      runner(s, SessionRun, ["session_run"], FakeRun)
+    test "a command the runtime refuses is seen refused and not retried", %{store: s} do
+      World.put({:refuse, "pause"}, "session is not live")
+      %{runner: run} = runner(s, SessionRun, ["session_run"], FakeRun)
       {:ok, w} = SessionRun.want(s, "manager:m1", @t, "s2", "paused")
       seen = await_seen(s, "session_run", "s2", w.version)
-      assert seen.state != "ok" and seen.data["run"] != "paused"
-      assert seen.reason =~ "session is running after the act"
+      assert seen.state == "refused" and seen.reason == "session is not live"
+      Runner.sweep(run)
+      {:ok, w3} = SessionRun.want(s, "manager:m1", @t, "s3", "running")
+      assert await_seen(s, "session_run", "s3", w3.version).state == "ok"
+      assert World.calls({:apply, "s2", "pause"}) == 1
+    end
+  end
+
+  describe "lifecycle commands through the gate (session_run want)" do
+    alias Polianka.Records.Requests.Gate
+
+    defp direct(cmd), do: World.call({:direct, cmd["op"]}) && %{"accepted" => true, "direct" => true}
+
+    test "a kill is the want, applied once by the runner, answered with its reply", %{store: s} do
+      runner(s, SessionRun, ["session_run"], FakeRun)
+      cmd = %{"op" => "kill", "session" => "g1", "topic" => @t, "cmd_id" => "hub-1", "reason" => "done"}
+      r = Gate.handle(cmd, &direct/1, store: s)
+      assert r["accepted"] == true and r["op"] == "kill" and r["cmd_id"] == "hub-1"
+      w = Store.get(s, "session_run", "g1", "wanted")
+      assert w.data["run"] == "stopped" and w.data["cmd_id"] == "hub-1" and w.data["cmd"]["reason"] == "done"
+
+      # the link resends the same command: same want, not applied again
+      assert Gate.handle(cmd, &direct/1, store: s)["accepted"] == true
+      assert Store.get(s, "session_run", "g1", "wanted").version == w.version
+      assert World.calls({:apply, "g1", "kill"}) == 1 and World.calls({:direct, "kill"}) == 0
+    end
+
+    test "a refused command answers its error", %{store: s} do
+      World.put({:refuse, "resume"}, "topic is closed")
+      runner(s, SessionRun, ["session_run"], FakeRun)
+      r = Gate.handle(%{"op" => "resume", "session" => "g2", "topic" => @t, "wait" => false}, &direct/1, store: s)
+      assert r["accepted"] == false and r["error"] == "topic is closed"
+    end
+
+    test "the runner's own command and a command with no store run directly", %{store: s} do
+      own = %{"op" => "pause", "session" => "g3", "records_request" => "session_run:g3"}
+      assert Gate.handle(own, &direct/1, store: s)["direct"]
+      assert Gate.handle(%{"op" => "pause", "session" => "g3"}, &direct/1, store: nil)["direct"]
+      assert Store.get(s, "session_run", "g3", "wanted") == nil
+    end
+
+    test "with no runner the caller gets a queued ack after its wait", %{store: s} do
+      r = Gate.handle(%{"op" => "pause", "session" => "g4", "topic" => @t}, &direct/1, store: s, wait_ms: 200)
+      assert r["accepted"] == true and r["queued"] == true
+      assert Store.get(s, "session_run", "g4", "wanted").data["run"] == "paused"
     end
   end
 
