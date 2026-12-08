@@ -171,7 +171,10 @@ defmodule Polianka.Watches.Reconciler do
   end
 
   defp act(hub, nil, w, _seen), do: arm(hub, w)
-  defp act(_hub, _pid, w, seen) when seen != nil and seen.seen_version == w.version, do: :unchanged
+  # only an ok seen at this version means applied: a crash error at the same version is retried
+  defp act(_hub, _pid, w, seen) when seen != nil and seen.seen_version == w.version and seen.state == "ok",
+    do: :unchanged
+
   defp act(hub, _pid, w, _seen), do: edit(hub, w)
 
   defp arm(hub, w) do
