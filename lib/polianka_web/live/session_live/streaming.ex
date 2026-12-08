@@ -87,16 +87,18 @@ defmodule PoliankaWeb.SessionLive.Streaming do
     if socket.assigns[:live] == :done, do: socket |> Transcript.load_latest() |> live_settle(n + 1), else: socket
   end
 
+  # a committed assistant entry landed past where the draft began (the page cursor applied it): the draft is a copy now
+  def live_landed(socket) do
+    if socket.assigns[:live] in [:on, :done] and landed?(socket), do: live_clear(socket), else: socket
+  end
+
   # the committed entry is in (the newest ord moved past where it was when the message ended): drop the copy
   def live_settle(socket, n) do
-    top0 = socket.assigns[:live_top]
-    atop = socket.assigns[:atop]
-
     cond do
       socket.assigns[:live] not in [:on, :done] ->
         socket
 
-      atop != nil and (top0 == nil or atop > top0) ->
+      landed?(socket) ->
         live_clear(socket)
 
       socket.assigns[:live] == :on ->
@@ -109,6 +111,12 @@ defmodule PoliankaWeb.SessionLive.Streaming do
         if connected?(socket), do: Process.send_after(self(), {:live_wait, socket.assigns.nid, n}, @wait_ms)
         socket
     end
+  end
+
+  defp landed?(socket) do
+    top0 = socket.assigns[:live_top]
+    atop = socket.assigns[:atop]
+    atop != nil and (top0 == nil or atop > top0)
   end
 
   def live_tick(socket) do
