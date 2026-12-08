@@ -219,7 +219,10 @@ defmodule Polianka.Actions.Runs do
         exec: d.exec,
         sleep: d.sleep,
         now: d.now_ms,
-        hub_req: Map.get(d, :hub_req)
+        hub_req: Map.get(d, :hub_req),
+        # a forwarded hub release filed while the link is down wakes the requester if core refuses it
+        manager: run["session"],
+        topic: st.topic
       }
     ])
   end

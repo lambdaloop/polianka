@@ -231,6 +231,8 @@ Read values with `Polianka.Config.get/2`.
 | `test_presence` | module | `PoliankaWeb.Presence` | test | test seam: presence module (default PoliankaWeb.Presence) |
 | `test_prune_records_store` | fun | `nil` | test | test seam: function giving the records store of a topic for worktree prune requests (default the node's topic store) |
 | `test_records_gate_store` | fun | `nil` | test | test seam: function giving the records store of a topic for spawn/handoff gates (default the node's topic store) |
+| `test_reload_records_store` | fun | `nil` | test | test seam: function giving the topic store a forwarded hub release files its reload request in (default the node's topic store) |
+| `test_reload_start` | fun | `nil` | test | test seam: function (topic, frame) starting a node-filed reload on the hub (default a task running HubRun.topic_res) |
 | `test_report_seen` | module | `nil` | test | test seam: backend recording seen reports (in memory in tests) |
 | `test_sandbox_build_caches` | module | `nil` | test | test seam: build cache names bound into the sandbox |
 | `test_selftest_notify` | any | `{Polianka.Edge.Runtime.HostDeps, :manager_line, []}` | test | mfa that reports sandbox self-test results |

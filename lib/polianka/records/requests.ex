@@ -169,6 +169,44 @@ defmodule Polianka.Records.Requests do
     end
   end
 
+  @doc """
+  Ask for a wake when request `{kind, id}` of `topic` ends: a `wake` request (id `req:<kind>:<id>`, owner the topic
+  node) that `Polianka.Records.D2.WakeReconciler` hands to `session` once the request is final (recs.qnt
+  `reqdone` -> `wake`). A submitter that stopped waiting before the end calls it, so the outcome still reaches the
+  session; a repeat writes nothing new. Returns `{:ok, record}` or the store's error.
+  """
+  def wake_when_final(store, writer, {kind, id}, topic, session) when is_binary(topic) and is_binary(session) do
+    data = %{"request" => kind <> ":" <> id, "session" => session, "effect_key" => "wake:" <> wake_id(kind, id)}
+
+    case Store.request(store, writer, "wake", wake_id(kind, id), topic: topic, owner: owner(topic), data: data) do
+      {:ok, %Record{} = r} -> {:ok, r}
+      {:ok, _} -> {:ok, Store.get(store, "wake", wake_id(kind, id), "request")}
+      {:error, {_i, why}} -> {:error, why}
+      {:error, why} -> {:error, why}
+    end
+  end
+
+  @doc """
+  The wake for the manager named in a final request's `data["manager"]` (spec issue 5, recs.qnt `reqdone`/`landed`/
+  `prunedone` -> `wake`): id `<kind>:<id>`, written by the owner `writer`, failure included. A request without a
+  manager writes nothing (its submitter waits, or asks with `wake_when_final/5`).
+  """
+  def wake_manager(store, writer, %Record{data: %{"manager" => m}} = r) when is_binary(m) and m != "" do
+    line = "#{r.kind} #{r.data["name"] || r.id}: #{r.state}#{if r.reason, do: " (#{r.reason})", else: ""}"
+    wid = r.kind <> ":" <> r.id
+
+    Store.request(store, writer, "wake", wid,
+      topic: r.topic,
+      owner: writer,
+      data: %{"ask" => wid, "session" => m, "line" => line, "attempts" => 0}
+    )
+  end
+
+  def wake_manager(_store, _writer, _r), do: :ok
+
+  @doc "Id of the wake that reports the end of request `{kind, id}`."
+  def wake_id(kind, id), do: "req:#{kind}:#{id}"
+
   @doc "Reconciler state for a `Polianka.Records.Runners` entry: the runner context (`store`, `owner`, `state`)."
   def runner_state(%{store: _} = ctx), do: ctx
 

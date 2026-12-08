@@ -127,7 +127,8 @@ defmodule Polianka.Records.Requests.Land do
 
     with {:ok, %Record{} = r} <- res, true <- Record.final?(r) do
       wake_next(ctx.store, ctx.writer, r)
-      wake_manager(ctx.store, ctx.writer, r)
+      # spec issue 5: the manager wakes on the result record, failure included (a D2 `wake` request)
+      Requests.wake_manager(ctx.store, ctx.writer, r)
     end
 
     res
@@ -144,19 +145,6 @@ defmodule Polianka.Records.Requests.Land do
     if next && blocker(store, next) == nil,
       do: Store.advance(store, writer, @kind, next.id, "running", %{reason: "merging", data: %{"step" => "merging"}})
   end
-
-  # Spec issue 5: the manager wakes on the result record, failure included (answers Q4: a D2 `wake` request).
-  defp wake_manager(store, writer, %Record{data: %{"manager" => m}} = r) when is_binary(m) and m != "" do
-    line = "land #{r.data["name"] || r.id}: #{r.state}#{if r.reason, do: " (#{r.reason})", else: ""}"
-
-    Store.request(store, writer, "wake", "land:" <> r.id,
-      topic: r.topic,
-      owner: writer,
-      data: %{"ask" => "land:" <> r.id, "session" => m, "line" => line, "attempts" => 0}
-    )
-  end
-
-  defp wake_manager(_store, _writer, _r), do: :ok
 end
 
 defmodule Polianka.Records.Requests.Land.World do

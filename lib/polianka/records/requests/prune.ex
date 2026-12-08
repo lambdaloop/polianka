@@ -9,14 +9,15 @@ defmodule Polianka.Records.Requests.Prune do
   with uncommitted files, or one whose delete failed, ends `failed` with the remove's result (never retried: the
   tool's old answer); an exception is `failed` too.
 
-  Data: `"name"`, `"topic"`, optional `"path"`, `"node"`, `"session"`, `"force"`, `"reason"` and `"ctx"` (the
+  Data: `"name"`, `"topic"`, optional `"path"`, `"node"`, `"session"`, `"manager"` (woken at the end, done or
+  failed), `"force"`, `"reason"` and `"ctx"` (the
   tool context's plain fields, `Polianka.Tools.Worktree.PruneRequest`). Result (`data["result"]`): the remove's
   map with string keys (`"removed"`, `"branch_deleted"`, `"dirty"`, `"files"`, `"delete_error"`).
   """
 
   use Polianka.Records.Reconciler
 
-  alias Polianka.Records.{Record, Requests}
+  alias Polianka.Records.{Reconciler, Record, Requests}
 
   @kind "prune"
 
@@ -46,6 +47,16 @@ defmodule Polianka.Records.Requests.Prune do
         {:error, why} -> {:error, "prune failed: " <> to_string(why)}
       end
     end
+  end
+
+  # recs.qnt pruneEnd: the end wakes the manager, failure included (`Requests.wake_manager/3`)
+  @impl true
+  def finish(item, result, ctx) do
+    res = Reconciler.write_result(item, result, ctx)
+
+    with {:ok, %Record{} = r} <- res, true <- Record.final?(r), do: Requests.wake_manager(ctx.store, ctx.writer, r)
+
+    res
   end
 end
 

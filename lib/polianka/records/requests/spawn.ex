@@ -152,14 +152,94 @@ defmodule Polianka.Records.Requests.Reload do
   Writer side of `reload` requests (home hub). relaunch_root, relaunch_stale and hub_run_approved write a request
   with the old request id; the owner (`machine:<host>` or `hub`, lane A) runs it. `dry_run` stays a pure read and
   writes nothing.
+
+  A topic node whose link to the hub is down files its forwarded hub release (`Polianka.Actions.HubRelease`) here
+  as well (recs.qnt `file` with REQ_RECORDS: filed whether or not the hub or the link is up): `file_on_node/6`
+  writes it in the node store, writer and owner `node:<topic>`, with a deadline. `Polianka.Records.Link` pushes it
+  when the link is up, and the hub (`arrived/3`) runs it as `_hub_run` under the same id, or refuses it once it is
+  past its deadline (`past_deadline/0`); the node then fails it and wakes its requester (`refused/4`).
   """
 
-  alias Polianka.Records.Requests
+  alias Polianka.Records.{Record, Requests}
+  require Logger
 
   @kind "reload"
+  @past "link down past the reload deadline"
 
   def kind, do: @kind
 
   def submit(store, writer, owner, id, data, opts \\ []),
     do: Requests.submit(store, writer, @kind, id, Keyword.merge([owner: owner, parent: false, data: data], opts))
+
+  @doc "The reason the hub gives for a node-filed reload that reached it after its deadline."
+  def past_deadline, do: @past
+
+  @doc """
+  File a forwarded hub release `id` (`args`: `action`, `sha`) in the topic node's store, writer and owner
+  `node:<topic>`, refused by the hub after `deadline_ms` (wall clock). `manager`, when given, is woken with the
+  outcome of a refusal. Idempotent per id.
+  """
+  def file_on_node(store, topic, id, args, deadline_ms, manager \\ nil) do
+    me = Requests.owner(topic)
+    data = if is_binary(manager), do: Map.put(args, "manager", manager), else: args
+    Requests.submit(store, me, @kind, id, topic: topic, owner: me, parent: false, deadline_ms: deadline_ms, data: data)
+  end
+
+  @doc "Whether `r` is a reload a node filed and nobody has run yet: the one `Polianka.Records.Link` pushes."
+  def node_filed?(%Record{kind: @kind, half: "request", state: "new", writer: "node:" <> _ = w, owner: w}), do: true
+  def node_filed?(_r), do: false
+
+  @doc """
+  Hub side: the node-filed reload `r` of `topic` arrived over the topic link. Past its deadline it is refused
+  (`{:error, past_deadline()}`); otherwise `start.(topic, frame)` runs it as `_hub_run` with the request id (core
+  runs a request id once), and `{:ok, :started}`.
+  """
+  def arrived(topic, %Record{} = r, start \\ nil) do
+    cond do
+      not node_filed?(r) ->
+        {:error, :not_node_filed}
+
+      is_integer(r.deadline_ms) and System.os_time(:millisecond) > r.deadline_ms ->
+        Logger.warning("reload #{r.id} of #{topic}: #{@past}, refused")
+        {:error, @past}
+
+      true ->
+        frame = %{"t" => "tool_req", "req_id" => r.id, "tool" => "_hub_run", "args" => Map.take(r.data, ~w(action sha))}
+        Logger.info("reload #{r.id} of #{topic}: filed on the node while the link was down, starting it")
+        (start || start_fun()).(topic, frame)
+        {:ok, :started}
+    end
+  end
+
+  defp start_fun do
+    case Polianka.Config.get(:test_reload_start) do
+      f when is_function(f, 2) ->
+        f
+
+      _ ->
+        fn topic, frame ->
+          Task.Supervisor.start_child(Polianka.Tasks, fn -> Polianka.EdgeLink.HubRun.topic_res(topic, frame) end)
+        end
+    end
+  end
+
+  @doc """
+  Node side: the hub refused the node-filed reload `id` with `error` (a past deadline, or a bad record). The
+  request is failed with the hub's reason and its manager woken, once.
+  """
+  def refused(store, topic, id, error) do
+    me = Requests.owner(topic)
+    reason = if error =~ @past, do: @past, else: "the hub refused the reload: " <> error
+
+    with %Record{state: "new"} <- Requests.get(store, @kind, id),
+         {:ok, %Record{} = r} <- Requests.result(store, me, {@kind, id}, "failed", nil, reason) do
+      Requests.wake_manager(store, me, r)
+    end
+  end
+
+  @doc "Node side: the hub's verdict `d` for the node-filed reload `id` ends it done or failed."
+  def settle(store, topic, id, d) do
+    state = if d["ok"] == true, do: "done", else: "failed"
+    Requests.result(store, Requests.owner(topic), {@kind, id}, state, Map.take(d, ~w(ok exit line)), d["line"])
+  end
 end

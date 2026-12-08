@@ -97,7 +97,14 @@ defmodule Polianka.Records.Kinds do
       owners: ~w(node hub),
       lane: "E"
     },
-    "reload" => %{home: :hub, shape: :request, deciders: ~w(lili manager hub), owners: ~w(machine hub), lane: "E"},
+    # node: a topic node files its forwarded hub release while its link is down (Requests.Reload.file_on_node/6)
+    "reload" => %{
+      home: :hub,
+      shape: :request,
+      deciders: ~w(lili manager hub node),
+      owners: ~w(machine hub node),
+      lane: "E"
+    },
     "adhoc" => %{
       home: :topic,
       shape: :request,

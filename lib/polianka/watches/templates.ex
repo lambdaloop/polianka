@@ -29,6 +29,9 @@ defmodule Polianka.Watches.Templates do
   # the default wake states plus the c11 final verdicts broken and unmatched
   @wake_on ~w(done failed broken unmatched stalled idle error near_limit expired)
 
+  @doc "The default wake states (c11: every final verdict wakes, broken and unmatched included)."
+  def wake_on, do: @wake_on
+
   @base ["job", "file", "timer", "check", nil, ""]
   @templates ~w(lsf_job training_run outputs download_copy local_run service_up wait_session)
 

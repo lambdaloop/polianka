@@ -199,11 +199,13 @@
       "deciders": [
         "lili",
         "manager",
-        "hub"
+        "hub",
+        "node"
       ],
       "owners": [
         "machine",
-        "hub"
+        "hub",
+        "node"
       ],
       "lane": "E"
     },
