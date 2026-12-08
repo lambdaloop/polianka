@@ -120,9 +120,6 @@ defmodule PoliankaWeb.MonitorsLive do
     ~H"""
     <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="mon-main" tab={nil}>
       <div class="mon" id="monitors">
-        <p :if={@x[:rollback]} class="banner small" id="rollback">
-          Rollback is on: every kind and topic runs the old path.
-        </p>
         <div class="mon-bar">
           <p class="mon-sum" id="summary">{summary(@result)}</p>
           <button type="button" class="pill" phx-click="run" id="run-now">run now</button>
@@ -132,7 +129,6 @@ defmodule PoliankaWeb.MonitorsLive do
         <.stores :if={@result} stores={@result.stores} />
         <.quarantined :if={@result && @result.quarantined != []} rows={@result.quarantined} />
         <.machines :if={@result && @result.machines != []} rows={@result.machines} />
-        <.switches :if={(@x[:switches] || []) != []} rows={@x[:switches]} />
         <.slow :if={(@x[:slow] || %{}) != %{}} slow={@x[:slow]} />
         <.history :if={@history != []} points={@history} />
       </div>
@@ -219,31 +215,6 @@ defmodule PoliankaWeb.MonitorsLive do
       <code>{m.owner}</code> <span class="mut">· {m.state} · {short(m.at)}</span>
       <span :for={{p, n} <- Enum.sort(m.counts)} :if={n > 0} class="mon-nonzero">{p} {n}</span>
     </div>
-    </section>
-    """
-  end
-
-  attr :rows, :list, required: true
-
-  defp switches(assigns) do
-    ~H"""
-    <section id="switches" class="mon-switches">
-    <h3>Switches</h3>
-    <table class="mon-table">
-      <thead>
-        <tr><th>topic</th><th>kind</th><th>mode</th><th>applied</th><th>shadow same / differ / explained</th></tr>
-      </thead>
-      <tbody>
-        <tr :for={s <- @rows} id={"switch-#{s.topic}-#{s.kind}"}>
-          <td>{s.topic}</td>
-          <td>{s.kind}</td>
-          <td>{s.mode}</td>
-          <td>{if s.applied, do: "yes", else: "not yet"}</td>
-          <td :if={s.shadow}>{s.shadow.same} / {s.shadow.differ} / {s.shadow.explained}</td>
-          <td :if={!s.shadow} class="mut">-</td>
-        </tr>
-      </tbody>
-    </table>
     </section>
     """
   end

@@ -22,7 +22,7 @@ defmodule Polianka.TopicNode.CliSocket do
       (`Polianka.Machine.Pages.Node`), answered `{"ok": true, "term": base64 ETF}`
     * `backup` `{"dest"?}`: a verified copy of this node's own store (`Polianka.EventStore.snapshot/3`), by default
       `<topic dir>/backups/records-<UTC stamp>.db`; a `dest` outside the topic dir is refused. Answers
-      `{"ok": true, "path", "events", "bytes"}` (the records migration's backup step, `Polianka.Records.Migrate`)
+      `{"ok": true, "path", "events", "bytes"}` (`Polianka.Records.Backup`)
 
   A stale socket (nothing accepts on it) is removed at start; a live one means another node owns the
   topic and this one does not start (`:ignore`).
@@ -204,7 +204,7 @@ defmodule Polianka.TopicNode.CliSocket do
   defp verb(%{"verb" => v}, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "unknown verb #{inspect(v)}"}
   defp verb(_req, _srv, _ctx, _snap), do: %{"ok" => false, "error" => "bad request"}
 
-  # the records migration's backup step: only this node can read topic.db (it holds the file's exclusive lock), so
+  # `Polianka.Records.Backup`: only this node can read topic.db (it holds the file's exclusive lock), so
   # the copy is taken here, with VACUUM INTO on a read connection while the writer keeps committing
   defp backup(req, ctx) do
     dir = Path.expand(Boot.paths(ctx.cfg).dir)

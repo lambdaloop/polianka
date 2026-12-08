@@ -32,7 +32,7 @@ defmodule PoliankaWeb.MonitorsLiveTest do
     st = {:conn, db}
     # the default name: "run now" on the page asks the node's server
     name = Server
-    opts = [name: name, stores: [st], log: false, first_ms: 3_600_000, switch_store: st, slow_dir: nil]
+    opts = [name: name, stores: [st], log: false, first_ms: 3_600_000, slow_dir: nil]
     pid = start_supervised!({Server, opts})
     conn = build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})
     %{store: st, db: db, server: name, pid: pid, conn: conn}
@@ -71,17 +71,13 @@ defmodule PoliankaWeb.MonitorsLiveTest do
     assert has_element?(view, "#samples-AtMostOnceToModel", "message:m1")
   end
 
-  test "switches with shadow counts, history and live push", %{store: st, server: srv, conn: conn} do
-    {:ok, _} = Store.want(st, "lili", "switch", "wake:t1", %{topic: "t1", owner: "hub", data: %{"mode" => "shadow"}})
-    Polianka.Records.Shadow.reset("wake", "t1")
+  test "history and live push", %{server: srv, conn: conn} do
     Server.run_now(srv)
-    {:ok, view, html} = live_isolated(conn, PoliankaWeb.MonitorsLive)
-    assert html =~ "Switches"
-    assert has_element?(view, "#switch-t1-wake", "shadow")
+    {:ok, view, _html} = live_isolated(conn, PoliankaWeb.MonitorsLive)
     assert has_element?(view, "#history", "with a nonzero monitor")
 
-    Polianka.PubSubSafe.broadcast(Server.topic(), {:monitors, %{Server.result() | rows: [], extras: %{rollback: true}}})
-    assert render(view) =~ "Rollback is on"
+    Polianka.PubSubSafe.broadcast(Server.topic(), {:monitors, %{Server.result() | rows: []}})
+    assert render(view) =~ "All monitors zero."
   end
 
   test "run now asks the server for a pass without blocking the page", %{conn: conn} do

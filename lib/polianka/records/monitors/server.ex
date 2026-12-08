@@ -4,18 +4,17 @@ defmodule Polianka.Records.Monitors.Server do
 
   Keeps the last result and a 24 h history (nonzero count per pass) in a public ETS table, so the page reads
   without a call, and broadcasts `{:monitors, result}` on `"records:monitors"` (the page also pulls on a timer).
-  Each result also carries the switch table of the hub store with shadow reports for kinds in shadow or new mode
-  (`extras.switches`), the rollback flag and the slow-read summary of `slow.log` (every 10 minutes).
+  Each result also carries the slow-read summary of `slow.log` (`extras.slow`, every 10 minutes).
 
   Options: `:name`, `:interval_ms`, `:stores` (list or 0-arity fun; default hub + open topic stores),
-  `:switch_store` (default `Polianka.EventStore` when running), `:log` (breach file, default
+  `:log` (breach file, default
   `<data_dir>/monitors.log`; `false` = memory only), `:keep_ms` (3 days), `:slow_dir` (default `:data_dir`),
   `:first_ms` (delay of the first pass, default 1 s).
   """
 
   use GenServer
 
-  alias Polianka.Records.{Monitors, Shadow, Switch}
+  alias Polianka.Records.Monitors
   alias Polianka.Records.Monitors.{Log, Slow}
 
   @table :polianka_records_monitors
@@ -90,7 +89,7 @@ defmodule Polianka.Records.Monitors.Server do
     result =
       r
       |> Map.delete(:memo)
-      |> Map.put(:extras, %{switches: switches(state.opts), rollback: rollback?(), slow: state.slow})
+      |> Map.put(:extras, %{slow: state.slow})
 
     point = {now, length(Monitors.nonzero(result)), Enum.sum(Enum.map(result.rows, & &1.count))}
     history = Enum.drop_while(state.history ++ [point], fn {at, _, _} -> at < now - @day end)
@@ -117,24 +116,6 @@ defmodule Polianka.Records.Monitors.Server do
     %{state | slow: Slow.summary(dir, @day, now), slow_at: now}
   end
 
-  defp hub_store, do: if(Process.whereis(Polianka.EventStore), do: Polianka.EventStore)
-
-  defp switches(opts) do
-    store = Keyword.get_lazy(opts, :switch_store, &hub_store/0)
-
-    if store do
-      for {topic, kinds} <- Switch.table(store), {kind, mode} <- kinds do
-        shadow = if mode in ["shadow", "new"], do: Shadow.report(kind, topic)
-        %{topic: topic, kind: kind, mode: mode, applied: Switch.applied?(store, kind, topic), shadow: shadow}
-      end
-      |> Enum.sort_by(&{&1.topic, &1.kind})
-    else
-      []
-    end
-  catch
-    kind, reason -> Polianka.Safe.fallback(:server_switches, kind, reason, [])
-  end
-
   defp stores_opt(opts) do
     case Keyword.get(opts, :stores) do
       nil -> []
@@ -152,8 +133,6 @@ defmodule Polianka.Records.Monitors.Server do
   end
 
   defp interval(opts), do: Keyword.get_lazy(opts, :interval_ms, fn -> config(:records_monitor_ms, 60_000) end)
-
-  defp rollback?, do: Switch.rollback?()
 
   defp config(key, default), do: Polianka.Config.get(key) || default
 end

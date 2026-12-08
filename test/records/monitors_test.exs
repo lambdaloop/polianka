@@ -190,7 +190,7 @@ defmodule Polianka.Records.MonitorsTest do
     assert Log.counts(86_400_000, System.system_time(:millisecond))["NoKillMidTool"] == 1
   end
 
-  test "allow? refuses a flip to shadow or new while a monitor of the kind is nonzero" do
+  test "blocking names the nonzero monitors of a kind" do
     nonzero = %{
       rows: [
         %{prop: "OnceEach", lane: "D2", status: :nonzero, kinds: ["wake"], samples: [%{kind: "wake", topic: "t1"}]}
@@ -198,9 +198,8 @@ defmodule Polianka.Records.MonitorsTest do
     }
 
     zero = %{rows: [%{prop: "OnceEach", lane: "D2", status: :zero, kinds: ["wake"], samples: []}]}
-    assert {:error, {:monitors, ["OnceEach"]}} = Monitors.allow?("wake", "t1", "new", nonzero)
-    assert :ok = Monitors.allow?("wake", "t1", "old", nonzero)
-    assert :ok = Monitors.allow?("wake", "t1", "new", zero)
+    assert Monitors.blocking("wake", "t1", nonzero) == ["OnceEach"]
+    assert Monitors.blocking("wake", "t1", zero) == []
     assert Monitors.blocking?("wake", nil, nonzero)
   end
 
@@ -286,7 +285,7 @@ defmodule Polianka.Records.MonitorsTest do
     assert Enum.find(r.rows, &(&1.prop == "SingleDaemon")).status == :no_data
   end
 
-  test "the flip gate sees every violating topic, not just the samples", %{store: {:conn, db} = st} do
+  test "blocking sees every violating topic, not just the samples", %{store: {:conn, db} = st} do
     for i <- 1..8 do
       raw!(
         db,
@@ -299,17 +298,8 @@ defmodule Polianka.Records.MonitorsTest do
     assert row.count == 8 and length(row.samples) == 5
     refute Enum.any?(row.samples, &(&1.topic == "t8"))
     assert Monitors.blocking?("message", "t8", r)
-    assert {:error, {:monitors, props}} = Monitors.allow?("message", "t8", "new", r)
-    assert "AtMostOnceToModel" in props
+    assert "AtMostOnceToModel" in Monitors.blocking("message", "t8", r)
     refute "AtMostOnceToModel" in Monitors.blocking("message", "t9", r)
-  end
-
-  test "a flip forward with no monitor result yet is refused, a rollback is not" do
-    if Monitors.current() == nil do
-      assert {:error, {:monitors, :no_result}} = Monitors.allow?("message", "t1", "new")
-    end
-
-    assert :ok = Monitors.allow?("message", "t1", "old")
   end
 
   test "Log.add never raises: no table, or a table whose owner died" do

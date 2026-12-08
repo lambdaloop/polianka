@@ -1,5 +1,5 @@
 defmodule Polianka.Records.MonitorsFlowTest do
-  @moduledoc "Lane I end to end: a real runner, the monitors server, and the flip gate over the real Switch."
+  @moduledoc "Lane I end to end: a real runner, the monitors server."
   use ExUnit.Case, async: false
 
   @moduletag :capture_log
@@ -7,7 +7,7 @@ defmodule Polianka.Records.MonitorsFlowTest do
   import Polianka.Records.ReconcilerKit
   import Polianka.Test.MonitorsFx
 
-  alias Polianka.Records.{Monitors, Record, Store, Switch}
+  alias Polianka.Records.{Monitors, Store}
   alias Polianka.Records.Monitors.Server
 
   setup do
@@ -18,7 +18,7 @@ defmodule Polianka.Records.MonitorsFlowTest do
   defp server(opts) do
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = Module.concat(__MODULE__, "S#{System.unique_integer([:positive])}")
-    opts = Keyword.merge([name: name, log: false, first_ms: 3_600_000, slow_dir: nil, switch_store: nil], opts)
+    opts = Keyword.merge([name: name, log: false, first_ms: 3_600_000, slow_dir: nil], opts)
     pid = start_supervised!({Server, opts}, id: name)
     {name, pid}
   end
@@ -110,44 +110,5 @@ defmodule Polianka.Records.MonitorsFlowTest do
     assert_receive {:DOWN, ^ref, _, _, _}
     assert eventually(fn -> is_pid(Process.whereis(name)) and Process.whereis(name) != pid end)
     assert %{rows: _} = Server.run_now(name)
-  end
-
-  test "flip old -> shadow -> new is gated by the monitors, rollback always goes through" do
-    {db, st} = conn_store()
-    clean = Monitors.run(stores: [st])
-    assert Switch.mode(st, "message", "t1") == "old"
-
-    assert {:ok, _} = Monitors.flip(st, "lili", "message", "t1", "shadow", clean)
-    assert Switch.mode(st, "message", "t1") == "shadow"
-    {:ok, _} = Switch.applied(st, "message", "t1", "shadow running")
-
-    # an open message on the records side, then a monitor of its kind goes nonzero
-    {:ok, open} = Store.request(st, "hub", "message", "m1", topic: "t1", owner: "node:t1", data: %{"effect_key" => "e"})
-    raw!(db, q("message", "m2", data: %{"model_got" => 2}, owner: "session:a", seq: 100, updated_ms: 1))
-    bad = Monitors.run(stores: [st])
-    assert "AtMostOnceToModel" in Monitors.nonzero(bad)
-
-    assert {:error, {:monitors, props}} = Monitors.flip(st, "lili", "message", "t1", "new", bad)
-    assert "AtMostOnceToModel" in props
-    assert Switch.stored_mode(st, "message", "t1") == "shadow"
-    # another kind on the topic is not held up
-    assert {:ok, _} = Monitors.flip(st, "lili", "session_settings", "t1", "shadow", bad)
-
-    # rollback: the flip back is not gated, the topic runs the old path and has to confirm it
-    assert {:ok, _} = Monitors.flip(st, "lili", "message", "t1", "old", bad)
-    assert Switch.mode(st, "message", "t1") == "old"
-    refute Switch.applied?(st, "message", "t1")
-    {:ok, _} = Switch.applied(st, "message", "t1", "old path again")
-    assert Switch.applied?(st, "message", "t1")
-    # the open record is untouched, for the old path to carry on with
-    assert %Record{state: "new", data: %{"effect_key" => "e"}} = Store.get(st, "message", "m1", "request")
-    assert open.id == "m1"
-
-    # once the monitor is clean again the flip forward goes through, and on to new
-    clean_again = Monitors.run(stores: [])
-    clean_again = %{clean_again | rows: Enum.map(clean_again.rows, &%{&1 | status: :zero, hits: []})}
-    assert {:ok, _} = Monitors.flip(st, "lili", "message", "t1", "shadow", clean_again)
-    assert {:ok, _} = Monitors.flip(st, "lili", "message", "t1", "new", clean_again)
-    assert Switch.mode(st, "message", "t1") == "new"
   end
 end

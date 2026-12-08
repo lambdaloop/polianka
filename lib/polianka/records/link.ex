@@ -13,11 +13,8 @@ defmodule Polianka.Records.Link do
       cancel copied from the hub goes back unchanged). A record the hub already has at the same version writes
       nothing, so copies going back and forth settle.
 
-  Both run every `every_ms` (default 2 s) and on `poke/1`. Every tick first pulls the topic's switch records and
-  applies them (`Polianka.Records.Migrate.sync_switches/3`, lane M): one extra `records_since` ask per tick, also
-  while every kind is `old`, so the first flip arrives. While every kind of the topic is switched `old`, or when the
-  hub lacks the `ask` cap (`:no_cap`), nothing else is carried. Under the records rollback flag the process idles
-  completely: switches do not sync either, so a topic flip made during a rollback is not caught up until it is off.
+  Both run every `every_ms` (default 2 s) and on `poke/1`. When the hub lacks the `ask` cap (`:no_cap`) nothing is
+  carried.
   Deleted records (forget) are not carried: each side forgets its own.
   A pulled request never replaces a local copy that is already final in another state (a sender's cancel at the
   hub does not undo a delivery the node finished).
@@ -90,27 +87,8 @@ defmodule Polianka.Records.Link do
 
   defp schedule(%{every: ms}), do: Process.send_after(self(), :tick, ms)
 
-  defp run(st) do
-    cond do
-      Switch.rollback?() -> {:error, :rollback}
-      # lane M: switch records come over first, even while every kind is old, and their seen goes back
-      not switched?(st) -> {:error, :old}
-      true -> sync_now(st)
-    end
-  end
-
-  # pulls and applies the topic's switches, then: is any kind of this topic off old?
-  defp switched?(st) do
-    with {:error, why} when why != :no_cap <- Polianka.Records.Migrate.sync_switches(st.store, st.topic, st.link),
-         do: Logger.debug("records link #{st.topic}: switches: #{inspect(why, limit: 5)}")
-
-    active?(st)
-  end
-
-  # old mode stays as it was: nothing is carried until a kind of this topic is switched off old
-  defp active?(st) do
-    st.store |> Switch.table(st.topic) |> Map.get(st.topic, %{}) |> Map.values() |> Enum.any?(&(&1 != "old"))
-  end
+  # every kind runs on records: the link always carries them
+  defp run(st), do: sync_now(st)
 
   defp sync_now(st) do
     with {:ok, pulled} <- pull(st, Store.cursor(st.store, @reader, "hub"), 0, @pages),

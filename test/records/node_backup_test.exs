@@ -1,10 +1,10 @@
 defmodule Polianka.Records.NodeBackupTest do
   # lane rec-nbak: a topic's store backed up by the node that holds its file lock (`backup` on cli.sock), from the
-  # hub (`Migrate.backup_topic/2`), and the backup a flip to new takes first
+  # hub (`Backup.backup_topic/2`)
   use ExUnit.Case, async: false
   alias Polianka.EventStore
   alias Polianka.MachineNodeFx
-  alias Polianka.Records.{Migrate, ReconcilerKit, Switch}
+  alias Polianka.Records.Backup
 
   @tid "nbak1"
 
@@ -91,16 +91,16 @@ defmodule Polianka.Records.NodeBackupTest do
   end
 
   test "backup_topic asks the owning node; a node that does not answer is node_down", c do
-    assert {:ok, path} = Migrate.backup_topic(@tid, topics_dir: c.dir)
+    assert {:ok, path} = Backup.backup_topic(@tid, topics_dir: c.dir)
     assert File.exists?(path) and String.starts_with?(path, Path.join([c.dir, @tid, "backups"]) <> "/")
 
     # a topic.db with no node, and a stale socket
     File.mkdir_p!(Path.join(c.dir, "nbak2"))
     File.write!(Path.join([c.dir, "nbak2", "topic.db"]), "")
-    assert {:error, :node_down} = Migrate.backup_topic("nbak2", topics_dir: c.dir)
+    assert {:error, :node_down} = Backup.backup_topic("nbak2", topics_dir: c.dir)
     File.write!(Path.join([c.dir, "nbak2", "cli.sock"]), "")
-    assert {:error, :node_down} = Migrate.backup_topic("nbak2", topics_dir: c.dir)
-    assert {:error, {:bad_topic, "../x"}} = Migrate.backup_topic("../x", topics_dir: c.dir)
+    assert {:error, :node_down} = Backup.backup_topic("nbak2", topics_dir: c.dir)
+    assert {:error, {:bad_topic, "../x"}} = Backup.backup_topic("../x", topics_dir: c.dir)
   end
 
   test "a hub-hosted topic is backed up from the hub-held store", c do
@@ -112,13 +112,13 @@ defmodule Polianka.Records.NodeBackupTest do
     bdir = Path.join(c.dir, "hub-backups")
     opts = [topics_dir: c.dir, backup_dir: bdir, topic_store: hub, catalog_store: hub, hub: :nbak_no_hub]
 
-    assert {:ok, path} = Migrate.backup_topic("hubonly", opts)
+    assert {:ok, path} = Backup.backup_topic("hubonly", opts)
     assert Path.dirname(path) == Path.join([bdir, "records", "hubonly"])
     assert File.exists?(path)
 
     # a topic the hub holds no event of, and one the catalog homes on a node whose link is down, are refused:
     # copying the hub store would "back up" nothing of them and let the flip go ahead
-    assert {:error, {:unknown_topic, "nosuch"}} = Migrate.backup_topic("nosuch", opts)
+    assert {:error, {:unknown_topic, "nosuch"}} = Backup.backup_topic("nosuch", opts)
     {:ok, _} = EventStore.append(hub, "away", [%{"type" => "a.x", "payload" => %{}}])
 
     assert :ok =
@@ -127,7 +127,7 @@ defmodule Polianka.Records.NodeBackupTest do
                "home" => "elsewhere"
              })
 
-    assert {:error, :node_not_local} = Migrate.backup_topic("away", opts)
+    assert {:error, :node_not_local} = Backup.backup_topic("away", opts)
     assert File.ls!(Path.join(bdir, "records")) == ["hubonly"]
   end
 
@@ -147,7 +147,7 @@ defmodule Polianka.Records.NodeBackupTest do
       fields = [owner: "node:away2", topic: "away2", data: row]
       assert {:ok, _} = Polianka.Records.Store.want(c.hub, "hub", "topic_home", "away2", fields)
 
-      assert {:error, :node_not_local} = Migrate.backup_topic("away2", c.opts)
+      assert {:error, :node_not_local} = Backup.backup_topic("away2", c.opts)
       assert EventStore.Reader.entity_get(c.hub, "topic_owner", "away2") == nil
     end
 
@@ -155,12 +155,12 @@ defmodule Polianka.Records.NodeBackupTest do
       {:ok, _} = EventStore.append(c.hub, "hub2", [%{"type" => "a.x", "payload" => %{}}])
 
       assert {:error, {:catalog, msg}} =
-               Migrate.backup_topic("hub2", Keyword.put(c.opts, :catalog_store, :nbak_no_catalog))
+               Backup.backup_topic("hub2", Keyword.put(c.opts, :catalog_store, :nbak_no_catalog))
 
       assert msg =~ "unreadable"
 
       assert {:error, {:store, _}} =
-               Migrate.backup_topic("hub2", Keyword.put(c.opts, :topic_store, :nbak_no_store))
+               Backup.backup_topic("hub2", Keyword.put(c.opts, :topic_store, :nbak_no_store))
 
       refute File.exists?(Path.join(c.dir, "hub-backups"))
     end
@@ -169,65 +169,11 @@ defmodule Polianka.Records.NodeBackupTest do
       {:ok, _} = EventStore.append(c.hub, "hub3", [%{"type" => "a.x", "payload" => %{}}])
       # a file where the backup dir should be: the snapshot cannot create its dest
       File.write!(Path.join(c.dir, "hub-backups"), "")
-      assert {:error, {:snapshot, _}} = Migrate.backup_topic("hub3", c.opts)
+      assert {:error, {:snapshot, _}} = Backup.backup_topic("hub3", c.opts)
     end
   end
 
-  describe "a flip to new" do
-    setup c do
-      hub = ReconcilerKit.start_store(:event_store)
-      {:ok, _} = Switch.set(hub, "hub", "presence", @tid, "shadow")
-      clean = %{same: 40, differ: 0, explained: 1, first_ms: 0, last_diff_ms: nil, last_diffs: []}
-
-      opts = [
-        store: hub,
-        monitors: %{rows: []},
-        wait_ms: 2_000,
-        poll_ms: 10,
-        backfill: false,
-        now_ms: 10 * 3_600_000,
-        shadow: fn _, _ -> clean end,
-        topics_dir: c.dir
-      ]
-
-      {:ok, hub: hub, fopts: opts}
-    end
-
-    test "takes a backup of the topic first", c do
-      backups = Path.join([c.dir, @tid, "backups"])
-      _ = Migrate.flip("presence", @tid, "new", c.fopts)
-      assert [f] = File.ls!(backups)
-      assert f =~ ~r/^records-.*\.db$/
-      assert Switch.stored_mode(c.hub, "presence", @tid) == "new"
-    end
-
-    test "is refused when the backup fails, and writes nothing", c do
-      {:ok, _} = Switch.set(c.hub, "hub", "presence", "nbak9", "shadow")
-
-      assert {:error, {:backup_failed, :node_down}} =
-               Migrate.flip("presence", "nbak9", "new", Keyword.put(c.fopts, :backup, fn _ -> {:error, :node_down} end))
-
-      assert Switch.stored_mode(c.hub, "presence", "nbak9") == "shadow"
-
-      out =
-        ExUnit.CaptureIO.capture_io(fn ->
-          Migrate.cli_flip("presence", "nbak9", "new", Keyword.put(c.fopts, :backup, fn _ -> {:error, :node_down} end))
-        end)
-
-      assert out =~ "records-flip: no flip: the backup before new failed (:node_down); --no-backup to skip it"
-    end
-
-    test "backup: false skips it, and shadow or old never back up", c do
-      fail = fn _ -> flunk("no backup expected") end
-      _ = Migrate.flip("presence", @tid, "old", Keyword.put(c.fopts, :backup, fail))
-      _ = Migrate.flip("presence", @tid, "shadow", Keyword.put(c.fopts, :backup, fail))
-      _ = Migrate.flip("presence", @tid, "new", Keyword.put(c.fopts, :backup, false))
-      assert Switch.stored_mode(c.hub, "presence", @tid) == "new"
-      refute File.exists?(Path.join([c.dir, @tid, "backups"]))
-    end
-  end
-
-  describe "scripts/records-flip.sh" do
+  describe "scripts/topic-backup.sh" do
     setup do
       dir = Path.join(System.tmp_dir!(), "nbak-rpc-#{System.unique_integer([:positive])}")
       File.mkdir_p!(dir)
@@ -238,33 +184,20 @@ defmodule Polianka.Records.NodeBackupTest do
       {:ok, rpc: rpc, calls: Path.join(dir, "calls")}
     end
 
-    defp script(c, args, out \\ "") do
-      System.cmd("bash", ["scripts/records-flip.sh" | args],
+    defp script(c, args, out) do
+      System.cmd("bash", ["scripts/topic-backup.sh" | args],
         env: [{"RECORDS_RPC", c.rpc}, {"RPC_OUT", out}],
         stderr_to_stdout: true
       )
     end
 
-    test "usage lists --backup and --no-backup", c do
-      {out, 2} = script(c, ["-h"])
-      assert out =~ "scripts/records-flip.sh --backup TOPIC"
-      assert out =~ "--no-backup"
-      assert out =~ "Machine kinds"
-    end
+    test "goes through the checked rpc", c do
+      assert {_, 0} = script(c, ["t1"], "topic-backup: /x/records-1.db")
+      assert {_, 1} = script(c, ["t1"], "topic-backup: no backup: :node_down")
+      assert {_, 2} = script(c, [], "")
 
-    test "--backup and a flip to new go through the checked rpc", c do
-      assert {_, 0} = script(c, ["--backup", "t1"], "records-flip: backup /x/records-1.db")
-      assert {_, 1} = script(c, ["--backup", "t1"], "records-flip: no backup: :node_down")
-      assert {out, 1} = script(c, ["presence", "t1", "new"], "records-flip: no flip: the backup before new failed")
-      assert out =~ "the backup before new failed"
-      assert {_, 0} = script(c, ["presence", "t1", "new", "--no-backup"], "{:ok, %{}}")
-
-      assert File.read!(c.calls) |> String.split("\n", trim: true) == [
-               ~s|Polianka.Records.Migrate.cli_backup("t1")|,
-               ~s|Polianka.Records.Migrate.cli_backup("t1")|,
-               ~s|Polianka.Records.Migrate.cli_flip("presence", "t1", "new", backup: true)|,
-               ~s|Polianka.Records.Migrate.cli_flip("presence", "t1", "new", backup: false)|
-             ]
+      assert File.read!(c.calls) |> String.split("\n", trim: true) ==
+               List.duplicate(~s|Polianka.Records.Backup.cli_backup("t1")|, 2)
     end
   end
 end

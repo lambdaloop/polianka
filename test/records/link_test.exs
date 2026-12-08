@@ -1,7 +1,7 @@
 defmodule Polianka.Records.LinkTest do
   # lane G (G6b): a topic node copies the hub records addressed to it and sends back the seen halves it writes
   use ExUnit.Case, async: false
-  alias Polianka.Records.{Link, ReconcilerKit, Record, Store, Switch}
+  alias Polianka.Records.{Link, ReconcilerKit, Record, Store}
   alias Polianka.TopicLink.RecordsLink
 
   defmodule FakeLink do
@@ -32,7 +32,6 @@ defmodule Polianka.Records.LinkTest do
     node = ReconcilerKit.start_store(:event_store)
     link = start_supervised!({FakeLink, hub: hub, topic: "t1"})
     rl = start_supervised!({Link, store: node, topic: "t1", link: link, every_ms: 3_600_000, name: nil})
-    {:ok, _} = Switch.set(node, "lili", "message", "t1", "shadow")
     {:ok, hub: hub, node: node, link: link, rl: rl}
   end
 
@@ -80,40 +79,18 @@ defmodule Polianka.Records.LinkTest do
     assert %{pulled: 1} = Link.sync(c.rl)
   end
 
-  test "link down or rollback: nothing moves, the cursor stays", c do
+  test "link down: nothing moves, the cursor stays", c do
     {:ok, _} = Store.want(c.hub, "hub", "grant", "g1", topic: "t1", owner: "node:t1", data: %{})
     :ok = GenServer.call(c.link, :down)
     assert {:error, :down} = Link.sync(c.rl)
     assert Store.cursor(c.node, "records_link", "hub") == 0
-
-    Polianka.Config.put_test(:records_rollback, true)
-    on_exit(fn -> Polianka.Config.put_test(:records_rollback, false) end)
-    assert {:error, :rollback} = Link.sync(c.rl)
   end
 
-  test "every kind of the topic old: the link idles", c do
-    {:ok, _} = Store.want(c.hub, "hub", "grant", "g1", topic: "t1", owner: "node:t1", data: %{})
-    {:ok, _} = Switch.set(c.node, "lili", "message", "t1", "old")
-    assert {:error, :old} = Link.sync(c.rl)
-    assert Store.get(c.node, "grant", "g1", "wanted") == nil
-
-    {:ok, _} = Switch.set(c.node, "lili", "message", "t1", "new")
-    assert %{pulled: 1} = Link.sync(c.rl)
-  end
-
-  test "every kind old: the hub's switch record still reaches the node, then the full pull starts", c do
-    # a fresh node: no switch record of its own, the topic's switches are stored at the hub
+  test "a fresh node pulls without any switch record", c do
     node = ReconcilerKit.start_store(:event_store)
     rl = start_supervised!({Link, store: node, topic: "t1", link: c.link, every_ms: 3_600_000, name: nil}, id: :rl3)
     {:ok, _} = Store.want(c.hub, "hub", "grant", "g1", topic: "t1", owner: "node:t1", data: %{})
-    {:ok, _} = Switch.set(c.hub, "lili", "message", "t1", "old")
-    assert {:error, :old} = Link.sync(rl)
-    assert Switch.old?(node, "message", "t1")
-    assert Store.get(node, "grant", "g1", "wanted") == nil
-
-    {:ok, _} = Switch.set(c.hub, "lili", "message", "t1", "shadow")
     assert %{pulled: _} = Link.sync(rl)
-    assert Switch.shadow?(node, "message", "t1")
     assert %{data: %{}} = Store.get(node, "grant", "g1", "wanted")
   end
 

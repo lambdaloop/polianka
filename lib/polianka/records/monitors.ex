@@ -20,12 +20,9 @@ defmodule Polianka.Records.Monitors do
   `sandbox` seen `fail_starts`; `session_run` seen `daemons`; `release` seen `installs` (version => count);
   `message` data `model_got`; `land` data `repo`; `watch` seen data `outcome`; `monitor` seen data `counts`
   (machine monitors run in lane A's agent and report with `report/3`).
-
-  Gate: `allow?/3` is the check the switch flip procedure calls before `Switch.set/5` (answers I Q4): a flip
-  to `shadow` or `new` is refused while a monitor touching the kind is nonzero; a flip back to `old` always passes.
   """
 
-  alias Polianka.Records.{Kinds, Monitors.Log, Record, Store, Switch}
+  alias Polianka.Records.{Kinds, Monitors.Log, Record, Store}
 
   @qmax 2
   @samples 5
@@ -379,7 +376,7 @@ defmodule Polianka.Records.Monitors do
       b = Map.get(breaches, c.prop, 0)
       count = length(vs) + b + Map.get(remote, c.prop, 0)
       status = status(c, count, kinds, all_unreadable, MapSet.member?(watched, c.prop))
-      # every {kind, topic} a violation touched, so the flip gate never depends on the truncated samples
+      # every {kind, topic} a violation touched, so blocking/3 never depends on the truncated samples
       hits = vs |> Enum.map(&{&1.kind, &1.topic}) |> Enum.uniq()
       Map.merge(c, %{status: status, count: count, breaches: b, samples: Enum.take(vs, @samples), hits: hits})
     end)
@@ -397,42 +394,13 @@ defmodule Polianka.Records.Monitors do
     blocking(kind, topic, result || current()) != []
   end
 
-  @doc "Names of the properties that block a flip of `kind` (see `blocking?/3`)."
+  @doc "Names of the nonzero properties touching `kind` (see `blocking?/3`)."
   def blocking(kind, topic, nil), do: blocking(kind, topic, %{rows: []})
 
   def blocking(kind, topic, result) do
     lane = (Kinds.get(kind) || %{})[:lane]
 
     for %{status: :nonzero} = row <- result.rows, touches?(row, kind, lane, topic), do: row.prop
-  end
-
-  @doc """
-  The check the flip procedure calls before `Switch.set/5`: `:ok`, or `{:error, {:monitors, props}}` when a flip
-  of `kind` on `topic` to `"shadow"`/`"new"` would pass a nonzero monitor, `{:error, {:monitors, :no_result}}` when
-  no pass has run yet (a flip forward never goes unchecked). A flip to `"old"` (rollback) always passes.
-  """
-  def allow?(kind, topic, mode, result \\ nil)
-  def allow?(_kind, _topic, "old", _result), do: :ok
-
-  def allow?(kind, topic, _mode, result) do
-    case result || current() do
-      nil ->
-        {:error, {:monitors, :no_result}}
-
-      r ->
-        case blocking(kind, topic, r) do
-          [] -> :ok
-          props -> {:error, {:monitors, props}}
-        end
-    end
-  end
-
-  @doc """
-  The flip procedure: `allow?/4`, then `Switch.set/5`. Returns what `Switch.set/5` returns, or the refusal.
-  A rollback (`mode` `"old"`) is never refused, so open records go back to the old path at once.
-  """
-  def flip(store, writer, kind, topic, mode, result \\ nil) do
-    with :ok <- allow?(kind, topic, mode, result), do: Switch.set(store, writer, kind, topic, mode)
   end
 
   @doc "The server's last result, or nil before the first pass."
