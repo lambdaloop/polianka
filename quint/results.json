@@ -1,0 +1,1660 @@
+[
+ {
+  "design": "proposed",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "close",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "bad_build",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "move",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "crash_points",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_one_writer",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered"
+  ]
+ },
+ {
+  "design": "no_one_writer",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered"
+  ]
+ },
+ {
+  "design": "no_one_writer",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_one_writer",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "DraftOnlyOnAccept"
+  ]
+ },
+ {
+  "design": "no_one_writer",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered"
+  ]
+ },
+ {
+  "design": "no_one_writer",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "DraftOnlyOnAccept"
+  ]
+ },
+ {
+  "design": "no_one_writer",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered"
+  ]
+ },
+ {
+  "design": "no_one_writer",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered"
+  ]
+ },
+ {
+  "design": "no_versioned_seen",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "NoWrongModelTurn"
+  ]
+ },
+ {
+  "design": "no_versioned_seen",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "NoWrongModelTurn"
+  ]
+ },
+ {
+  "design": "no_versioned_seen",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_versioned_seen",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "NoWrongModelTurn"
+  ]
+ },
+ {
+  "design": "no_versioned_seen",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "NoWrongModelTurn"
+  ]
+ },
+ {
+  "design": "no_versioned_seen",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "NoWrongModelTurn"
+  ]
+ },
+ {
+  "design": "no_versioned_seen",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "NoWrongModelTurn"
+  ]
+ },
+ {
+  "design": "no_versioned_seen",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "NoWrongModelTurn"
+  ]
+ },
+ {
+  "design": "no_seen_on_fail",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "LandsRecorded",
+   "RequestsResolve",
+   "ManagerSeesOutcome",
+   "PruneDone",
+   "CardResolves"
+  ]
+ },
+ {
+  "design": "no_seen_on_fail",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "LandsRecorded",
+   "ManagerSeesOutcome",
+   "RequestsResolve",
+   "PruneDone"
+  ]
+ },
+ {
+  "design": "no_seen_on_fail",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "LandsRecorded",
+   "ManagerSeesOutcome",
+   "CardResolves"
+  ]
+ },
+ {
+  "design": "no_seen_on_fail",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "LandsRecorded",
+   "RequestsResolve",
+   "PruneDone"
+  ]
+ },
+ {
+  "design": "no_seen_on_fail",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "LandsRecorded",
+   "RequestsResolve",
+   "ManagerSeesOutcome",
+   "PruneDone",
+   "CardResolves"
+  ]
+ },
+ {
+  "design": "no_seen_on_fail",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "LandsRecorded",
+   "RequestsResolve",
+   "CardResolves",
+   "PruneDone"
+  ]
+ },
+ {
+  "design": "no_seen_on_fail",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "TaskResolves",
+   "LandsRecorded",
+   "RequestsResolve",
+   "ManagerSeesOutcome",
+   "PruneDone",
+   "CardResolves"
+  ]
+ },
+ {
+  "design": "no_seen_on_fail",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "LandsRecorded",
+   "ManagerSeesOutcome",
+   "CardResolves",
+   "RequestsResolve",
+   "PruneDone",
+   "TaskResolves"
+  ]
+ },
+ {
+  "design": "no_expect",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "SingleDaemon",
+   "SessionRuns"
+  ]
+ },
+ {
+  "design": "no_expect",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "SingleDaemon",
+   "SessionRuns"
+  ]
+ },
+ {
+  "design": "no_expect",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "SingleDaemon",
+   "SessionRuns"
+  ]
+ },
+ {
+  "design": "no_expect",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "SingleDaemon"
+  ]
+ },
+ {
+  "design": "no_expect",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "SingleDaemon",
+   "SessionRuns"
+  ]
+ },
+ {
+  "design": "no_expect",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "SingleDaemon"
+  ]
+ },
+ {
+  "design": "no_expect",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "SingleDaemon",
+   "SessionRuns"
+  ]
+ },
+ {
+  "design": "no_expect",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "SingleDaemon"
+  ]
+ },
+ {
+  "design": "no_quarantine",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_quarantine",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_quarantine",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_quarantine",
+  "scen": "close",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_quarantine",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "CrashLoopBounded",
+   "SessionRuns",
+   "RequestsResolve",
+   "CardResolves",
+   "PruneDone"
+  ]
+ },
+ {
+  "design": "no_quarantine",
+  "scen": "move",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_quarantine",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_quarantine",
+  "scen": "crash_points",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_first",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_first",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_first",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_first",
+  "scen": "close",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_first",
+  "scen": "bad_build",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_first",
+  "scen": "move",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_first",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_first",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "AtMostOnceToModel",
+   "OneRunEach",
+   "SendsDelivered",
+   "NoDupRows",
+   "OnceEach",
+   "OneMergeEach",
+   "OneInstallEach"
+  ]
+ },
+ {
+  "design": "no_ending_state",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_ending_state",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_ending_state",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_ending_state",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "CloseStopsAll"
+  ]
+ },
+ {
+  "design": "no_ending_state",
+  "scen": "bad_build",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_ending_state",
+  "scen": "move",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_ending_state",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_ending_state",
+  "scen": "crash_points",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_pull_timer",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "DisplayCurrent"
+  ]
+ },
+ {
+  "design": "no_pull_timer",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "DisplayCurrent",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_pull_timer",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "DisplayCurrent"
+  ]
+ },
+ {
+  "design": "no_pull_timer",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "DisplayCurrent"
+  ]
+ },
+ {
+  "design": "no_pull_timer",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "DisplayCurrent"
+  ]
+ },
+ {
+  "design": "no_pull_timer",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "DisplayCurrent"
+  ]
+ },
+ {
+  "design": "no_pull_timer",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "DisplayCurrent"
+  ]
+ },
+ {
+  "design": "no_pull_timer",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "DisplayCurrent"
+  ]
+ },
+ {
+  "design": "no_static",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse"
+  ]
+ },
+ {
+  "design": "no_static",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse"
+  ]
+ },
+ {
+  "design": "no_static",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse"
+  ]
+ },
+ {
+  "design": "no_static",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse"
+  ]
+ },
+ {
+  "design": "no_static",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse"
+  ]
+ },
+ {
+  "design": "no_static",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse"
+  ]
+ },
+ {
+  "design": "no_static",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse"
+  ]
+ },
+ {
+  "design": "no_static",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse"
+  ]
+ },
+ {
+  "design": "no_copy_check",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_copy_check",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_copy_check",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_copy_check",
+  "scen": "close",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_copy_check",
+  "scen": "bad_build",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_copy_check",
+  "scen": "move",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_copy_check",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_copy_check",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "CopyConverges"
+  ]
+ },
+ {
+  "design": "no_req_records",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "NoBootRefusal"
+  ]
+ },
+ {
+  "design": "no_req_records",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "NoBootRefusal"
+  ]
+ },
+ {
+  "design": "no_req_records",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "NoBootRefusal"
+  ]
+ },
+ {
+  "design": "no_req_records",
+  "scen": "close",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_req_records",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "NoBootRefusal"
+  ]
+ },
+ {
+  "design": "no_req_records",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "NoBootRefusal",
+   "RequestsResolve",
+   "PruneDone"
+  ]
+ },
+ {
+  "design": "no_req_records",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "NoBootRefusal"
+  ]
+ },
+ {
+  "design": "no_req_records",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "NoBootRefusal"
+  ]
+ },
+ {
+  "design": "no_wake_record",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_wake_record",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_wake_record",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_wake_record",
+  "scen": "close",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_wake_record",
+  "scen": "bad_build",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_wake_record",
+  "scen": "move",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_wake_record",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_wake_record",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "ManagerSeesOutcome"
+  ]
+ },
+ {
+  "design": "no_send_record",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "PageSaysDelivered",
+   "NotSentMeansNotSent"
+  ]
+ },
+ {
+  "design": "no_send_record",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "PageSaysDelivered",
+   "NotSentMeansNotSent"
+  ]
+ },
+ {
+  "design": "no_send_record",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "PageSaysDelivered"
+  ]
+ },
+ {
+  "design": "no_send_record",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "NotSentMeansNotSent"
+  ]
+ },
+ {
+  "design": "no_send_record",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "PageSaysDelivered",
+   "NotSentMeansNotSent"
+  ]
+ },
+ {
+  "design": "no_send_record",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "NotSentMeansNotSent"
+  ]
+ },
+ {
+  "design": "no_send_record",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "PageSaysDelivered",
+   "NotSentMeansNotSent"
+  ]
+ },
+ {
+  "design": "no_send_record",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "PageSaysDelivered",
+   "NotSentMeansNotSent"
+  ]
+ },
+ {
+  "design": "no_declared",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "NoLiliForDeclared"
+  ]
+ },
+ {
+  "design": "no_declared",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "NoLiliForDeclared"
+  ]
+ },
+ {
+  "design": "no_declared",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_declared",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "NoLiliForDeclared"
+  ]
+ },
+ {
+  "design": "no_declared",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "NoLiliForDeclared"
+  ]
+ },
+ {
+  "design": "no_declared",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "NoLiliForDeclared"
+  ]
+ },
+ {
+  "design": "no_declared",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "NoLiliForDeclared"
+  ]
+ },
+ {
+  "design": "no_declared",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "NoLiliForDeclared"
+  ]
+ },
+ {
+  "design": "no_cursor_check",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "NoDupRows",
+   "CopyIsPrefix",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_cursor_check",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "NoDupRows",
+   "CopyIsPrefix",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_cursor_check",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_cursor_check",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "NoDupRows",
+   "CopyIsPrefix",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_cursor_check",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "NoDupRows",
+   "CopyIsPrefix",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_cursor_check",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "NoDupRows",
+   "CopyIsPrefix",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_cursor_check",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "NoDupRows",
+   "CopyIsPrefix",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_cursor_check",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "NoDupRows",
+   "CopyIsPrefix",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_hub_durable",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_hub_durable",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_hub_durable",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_hub_durable",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "DraftOnlyOnAccept",
+   "CloseStopsAll",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_hub_durable",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_hub_durable",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "GrantConverges",
+   "MovedRuns",
+   "DraftOnlyOnAccept"
+  ]
+ },
+ {
+  "design": "no_hub_durable",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_hub_durable",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "DraftOnlyOnAccept",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "GrantConverges"
+  ]
+ },
+ {
+  "design": "no_grant_at_call",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "NoWriteOutsideGrant",
+   "GrantAppliedByNextCall"
+  ]
+ },
+ {
+  "design": "no_grant_at_call",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "NoWriteOutsideGrant",
+   "GrantAppliedByNextCall"
+  ]
+ },
+ {
+  "design": "no_grant_at_call",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_grant_at_call",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "NoWriteOutsideGrant",
+   "GrantAppliedByNextCall"
+  ]
+ },
+ {
+  "design": "no_grant_at_call",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "NoWriteOutsideGrant",
+   "GrantAppliedByNextCall"
+  ]
+ },
+ {
+  "design": "no_grant_at_call",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "NoWriteOutsideGrant",
+   "GrantAppliedByNextCall"
+  ]
+ },
+ {
+  "design": "no_grant_at_call",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "NoWriteOutsideGrant",
+   "GrantAppliedByNextCall"
+  ]
+ },
+ {
+  "design": "no_grant_at_call",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "NoWriteOutsideGrant",
+   "GrantAppliedByNextCall"
+  ]
+ },
+ {
+  "design": "no_handoff_wait",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_handoff_wait",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_handoff_wait",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_handoff_wait",
+  "scen": "close",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_handoff_wait",
+  "scen": "bad_build",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_handoff_wait",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "OneHome"
+  ]
+ },
+ {
+  "design": "no_handoff_wait",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_handoff_wait",
+  "scen": "crash_points",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_watch_rules",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "NoFalseDone"
+  ]
+ },
+ {
+  "design": "no_watch_rules",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "NoFalseDone"
+  ]
+ },
+ {
+  "design": "no_watch_rules",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "NoFalseDone"
+  ]
+ },
+ {
+  "design": "no_watch_rules",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "NoFalseDone"
+  ]
+ },
+ {
+  "design": "no_watch_rules",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "NoFalseDone"
+  ]
+ },
+ {
+  "design": "no_watch_rules",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "NoFalseDone"
+  ]
+ },
+ {
+  "design": "no_watch_rules",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "WatchResolves",
+   "NoFalseDone"
+  ]
+ },
+ {
+  "design": "no_watch_rules",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "NoFalseDone"
+  ]
+ },
+ {
+  "design": "no_node_pages",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_node_pages",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_node_pages",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "NeverRefused",
+   "DisplayCurrent",
+   "PageSaysDelivered"
+  ]
+ },
+ {
+  "design": "no_node_pages",
+  "scen": "close",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_node_pages",
+  "scen": "bad_build",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_node_pages",
+  "scen": "move",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_node_pages",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_node_pages",
+  "scen": "crash_points",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "bug_manager_any",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "NoUnauthorizedRun"
+  ]
+ },
+ {
+  "design": "bug_manager_any",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "NoUnauthorizedRun"
+  ]
+ },
+ {
+  "design": "bug_manager_any",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "bug_manager_any",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "NoUnauthorizedRun"
+  ]
+ },
+ {
+  "design": "bug_manager_any",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "NoUnauthorizedRun"
+  ]
+ },
+ {
+  "design": "bug_manager_any",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "NoUnauthorizedRun"
+  ]
+ },
+ {
+  "design": "bug_manager_any",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "NoUnauthorizedRun"
+  ]
+ },
+ {
+  "design": "bug_manager_any",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "NoUnauthorizedRun"
+  ]
+ },
+ {
+  "design": "bug_parent_first",
+  "scen": "base",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "bug_parent_first",
+  "scen": "lili_away",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "bug_parent_first",
+  "scen": "hub_gone",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "bug_parent_first",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "ChildStopsFirst"
+  ]
+ },
+ {
+  "design": "bug_parent_first",
+  "scen": "bad_build",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "bug_parent_first",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "ChildStopsFirst"
+  ]
+ },
+ {
+  "design": "bug_parent_first",
+  "scen": "task_dies",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "bug_parent_first",
+  "scen": "crash_points",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "today_approx",
+  "scen": "base",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse",
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "NeverRefused",
+   "NoWrongModelTurn",
+   "CopyConverges",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "DisplayCurrent",
+   "LandsRecorded",
+   "RequestsResolve",
+   "ManagerSeesOutcome",
+   "CardResolves",
+   "NotSentMeansNotSent",
+   "NoLiliForDeclared",
+   "NoFalseDone",
+   "DraftOnlyOnAccept",
+   "PruneDone",
+   "GrantConverges",
+   "NoBootRefusal",
+   "OneLive"
+  ]
+ },
+ {
+  "design": "today_approx",
+  "scen": "lili_away",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse",
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "NeverRefused",
+   "NoWrongModelTurn",
+   "DisplayCurrent",
+   "PageSaysDelivered",
+   "NotSentMeansNotSent",
+   "NoLiliForDeclared",
+   "NoFalseDone",
+   "LandsRecorded",
+   "ManagerSeesOutcome",
+   "CopyConverges",
+   "SendsDelivered",
+   "DraftOnlyOnAccept",
+   "RequestsResolve"
+  ]
+ },
+ {
+  "design": "today_approx",
+  "scen": "hub_gone",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse",
+   "NeverRefused",
+   "NoBootRefusal",
+   "NoFalseDone",
+   "DisplayCurrent",
+   "PageSaysDelivered",
+   "LandsRecorded",
+   "ManagerSeesOutcome",
+   "CardResolves"
+  ]
+ },
+ {
+  "design": "today_approx",
+  "scen": "close",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse",
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "NeverRefused",
+   "CopyConverges",
+   "DisplayCurrent",
+   "NoFalseDone",
+   "NoLiliForDeclared",
+   "NotSentMeansNotSent",
+   "CloseStopsAll",
+   "LandsRecorded",
+   "DraftOnlyOnAccept",
+   "NoWrongModelTurn",
+   "RequestsResolve",
+   "PruneDone",
+   "NoBootRefusal"
+  ]
+ },
+ {
+  "design": "today_approx",
+  "scen": "bad_build",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse",
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "NeverRefused",
+   "NoWrongModelTurn",
+   "CopyConverges",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "DisplayCurrent",
+   "LandsRecorded",
+   "RequestsResolve",
+   "ManagerSeesOutcome",
+   "CardResolves",
+   "NotSentMeansNotSent",
+   "NoLiliForDeclared",
+   "CrashLoopBounded",
+   "SessionRuns",
+   "PruneDone",
+   "NoFalseDone",
+   "TuiCurrent",
+   "DraftOnlyOnAccept",
+   "NoBootRefusal"
+  ]
+ },
+ {
+  "design": "today_approx",
+  "scen": "move",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse",
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "NeverRefused",
+   "CopyConverges",
+   "DisplayCurrent",
+   "NotSentMeansNotSent",
+   "DraftOnlyOnAccept",
+   "MovedRuns",
+   "NoLiliForDeclared",
+   "LandsRecorded",
+   "NoFalseDone",
+   "NoWrongModelTurn",
+   "RequestsResolve",
+   "PruneDone",
+   "CardResolves",
+   "NoBootRefusal",
+   "PageSaysDelivered"
+  ]
+ },
+ {
+  "design": "today_approx",
+  "scen": "task_dies",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse",
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "NeverRefused",
+   "NoWrongModelTurn",
+   "CopyConverges",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "DisplayCurrent",
+   "TaskResolves",
+   "WatchResolves",
+   "LandsRecorded",
+   "RequestsResolve",
+   "CardResolves",
+   "NoLiliForDeclared",
+   "NotSentMeansNotSent",
+   "NoFalseDone",
+   "DraftOnlyOnAccept",
+   "ManagerSeesOutcome",
+   "PruneDone",
+   "GrantConverges",
+   "NoBootRefusal",
+   "OneLive"
+  ]
+ },
+ {
+  "design": "today_approx",
+  "scen": "crash_points",
+  "ok": false,
+  "violated": [
+   "GrantNoLapse",
+   "CopyFromHome",
+   "CopyIsPrefix",
+   "NeverRefused",
+   "NoWrongModelTurn",
+   "DraftOnlyOnAccept",
+   "CopyConverges",
+   "SendsDelivered",
+   "PageSaysDelivered",
+   "ManagerSeesOutcome",
+   "DisplayCurrent",
+   "NotSentMeansNotSent",
+   "NoLiliForDeclared",
+   "GrantConverges",
+   "LandsRecorded",
+   "RequestsResolve",
+   "NoFalseDone",
+   "CardResolves",
+   "TaskResolves",
+   "PruneDone",
+   "NoBootRefusal"
+  ]
+ }
+]
