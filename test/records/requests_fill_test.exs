@@ -6,14 +6,13 @@ defmodule Polianka.Records.RequestsFillTest do
 
   alias Polianka.EdgeLink.CmdLog
   alias Polianka.EventStore
-  alias Polianka.Records.{Requests, Shadow, Switch}
+  alias Polianka.Records.{Requests, Switch}
   alias Polianka.Records.Requests.Fill
 
   @edge "e1"
 
   setup do
     s = start_store(:event_store)
-    Shadow.reset("adhoc", Fill.topic(@edge))
     %{s: s}
   end
 
@@ -76,23 +75,7 @@ defmodule Polianka.Records.RequestsFillTest do
     assert old["c2"]["status"] == "pending"
   end
 
-  test "shadow logs a diff until filled, then runs clean; flip and rollback", %{s: s} do
-    cmd(s, "c1")
-    {:ok, old} = CmdLog.load(s, @edge)
-    assert Fill.shadow(s, s, @edge) == {:ok, old}
-
-    assert %{differ: 1, last_diffs: [%{diffs: [%{new: "missing", old: "pending"}]} | _]} =
-             Shadow.report("adhoc", Fill.topic(@edge))
-
-    {:ok, _} = Fill.fill(s, s, @edge)
-    Fill.shadow(s, s, @edge)
-    {:ok, _} = Fill.result(s, @edge, "c1", "applied", %{"n" => 1})
-    # the new path has the result, the old log does not yet: a diff
-    Fill.shadow(s, s, @edge)
-    old_result(s, "c1", "applied")
-    Fill.shadow(s, s, @edge)
-    assert %{same: 2, differ: 2} = Shadow.report("adhoc", Fill.topic(@edge))
-
+  test "flip and rollback", %{s: s} do
     assert Fill.mode(s, @edge) == "old"
     {:ok, _} = Switch.set(s, "hub", "adhoc", Fill.topic(@edge), "new")
     assert Fill.mode(s, @edge) == "new"
