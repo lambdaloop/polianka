@@ -1,19 +1,16 @@
 defmodule Polianka.EdgeLink.CoreRecords do
   @moduledoc """
-  Records path of `Polianka.EdgeLink.Core` commands (spec c13), split out of Core: with the `adhoc` switch on
-  `_cmd:<edge>` at `"new"`, each command is also an `adhoc` request with the same id and its result is recorded
-  on it (`Polianka.Records.Requests.Fill`); a failed record write is logged and the log alone carries on.
-  Rollback loads `Fill.old_queue/3`. Pure functions called from the Core process.
+  Records path of `Polianka.EdgeLink.Core` commands (spec c13), split out of Core: each command is also an
+  `adhoc` request with the same id and its result is recorded on it (`Polianka.Records.Requests.Fill`); a failed
+  record write is logged and the log alone carries on. Pure functions called from the Core process.
   """
   require Logger
   alias Polianka.EdgeLink.CmdLog
-  alias Polianka.Records.{Requests, Switch}
+  alias Polianka.Records.Requests
   alias Polianka.Records.Requests.Fill
 
-  @doc "A command just logged: also its `adhoc` request when the switch is new."
-  def created(store, edge, c) do
-    if cmd_mode(store, edge) == "new", do: records(edge, :ok, fn -> submit_record(store, edge, c) end)
-  end
+  @doc "A command just logged: also its `adhoc` request."
+  def created(store, edge, c), do: records(edge, :ok, fn -> submit_record(store, edge, c) end)
 
   # records path: the command as an `adhoc` request, same id; a failure leaves the log as the only copy
   def submit_record(store, edge, c) do
@@ -29,11 +26,8 @@ defmodule Polianka.EdgeLink.CoreRecords do
 
   # records path: the edge answer on the request (a command logged before the switch gets its request first);
   # a repeat of a final answer is `{:ok, :duplicate}` (issue 3), any error is logged and the old path goes on
-  def record_result(store, %{"edge" => edge} = c, p) when is_binary(edge) do
-    if cmd_mode(store, edge) == "new",
-      do: records(edge, :old, fn -> record_result_new(store, edge, c, p) end),
-      else: :old
-  end
+  def record_result(store, %{"edge" => edge} = c, p) when is_binary(edge),
+    do: records(edge, :old, fn -> record_result_new(store, edge, c, p) end)
 
   def record_result(_, _, _), do: :old
 
@@ -54,8 +48,6 @@ defmodule Polianka.EdgeLink.CoreRecords do
     end)
   end
 
-  def cmd_mode(store, edge), do: records(edge, "old", fn -> Fill.mode(store, edge) end)
-
   # records reads raise on a store error (`Polianka.Records.Store`): log it, the command log goes on alone
   def records(edge, fallback, fun) do
     fun.()
@@ -65,18 +57,9 @@ defmodule Polianka.EdgeLink.CoreRecords do
       if is_function(fallback, 0), do: fallback.(), else: fallback
   end
 
-  # by the `adhoc` switch on `_cmd:<edge>`: "old" the log; "new" (a stored "shadow" too) fill the records from the
-  # log once, then the log with final records applied; rollback the same
+  # fill the records from the log once, then the log with final records applied
   def load_cmds(store, edge),
-    do: records(edge, fn -> CmdLog.load(store, edge) end, fn -> load_cmds_by_mode(store, edge) end)
-
-  defp load_cmds_by_mode(store, edge) do
-    case {Switch.rollback?(), Switch.stored_mode(store, Fill.kind(), Fill.topic(edge))} do
-      {_, "old"} -> CmdLog.load(store, edge)
-      {true, _} -> Fill.old_queue(store, store, edge)
-      {false, _} -> fill_and_load(store, edge)
-    end
-  end
+    do: records(edge, fn -> CmdLog.load(store, edge) end, fn -> fill_and_load(store, edge) end)
 
   defp fill_and_load(store, edge) do
     case Fill.fill(store, store, edge) do

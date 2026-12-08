@@ -109,7 +109,9 @@ defmodule Polianka.Actions.Request do
         st
 
       other ->
-        Logger.warning("actions adhoc: request of #{sid} not written as a record, old card: #{inspect(other, limit: 8)}")
+        Logger.warning(
+          "actions adhoc: request of #{sid} not written as a record, old card: #{inspect(other, limit: 8)}"
+        )
 
         go_on(st, from, sid, Map.put(p, "__old_card", true), key)
     end

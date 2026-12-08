@@ -3,6 +3,7 @@ defmodule Polianka.Records.Backup do
   A verified copy of one topic's store, taken before risky operations (`scripts/topic-backup.sh TOPIC`).
   """
 
+  alias Polianka.Topic.Store, as: TopicStore
   alias Polianka.TopicLink.Hub
   alias Polianka.TopicNode.Paths
 
@@ -46,7 +47,7 @@ defmodule Polianka.Records.Backup do
   # (catalog owner `topic_node`) whose link is down, or a topic with no events at all, would otherwise "back up"
   # a store that holds no real copy of it.
   defp hub_hosted_backup(topic, opts, timeout) do
-    store = opts[:topic_store] || Polianka.Topic.Store.name(topic)
+    store = opts[:topic_store] || TopicStore.name(topic)
     catalog = opts[:catalog_store] || Polianka.EventStore
 
     case catalog_row(catalog, topic) do
@@ -82,7 +83,7 @@ defmodule Polianka.Records.Backup do
   end
 
   defp hub_backup(topic, opts, timeout) do
-    store = opts[:topic_store] || Polianka.Topic.Store.name(topic)
+    store = opts[:topic_store] || TopicStore.name(topic)
 
     case opts[:backup_dir] || Polianka.Config.get(:backup_dir) do
       root when is_binary(root) ->

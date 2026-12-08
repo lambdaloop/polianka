@@ -48,16 +48,16 @@ defmodule Polianka.Actions.Adhoc do
   def submit(store, topic, c) do
     run_io(fn ->
       data = %{
-          "action" => "hub_action",
-          "name" => c.name,
-          "args" => c.values,
-          "summary" => c.summary,
-          "why" => c.why,
-          "decl_hash" => Decl.decl_hash(c.decl),
-          "session" => c.sid,
-          "session_name" => c.w.name,
-          "mode" => c.w.mode
-        }
+        "action" => "hub_action",
+        "name" => c.name,
+        "args" => c.values,
+        "summary" => c.summary,
+        "why" => c.why,
+        "decl_hash" => Decl.decl_hash(c.decl),
+        "session" => c.sid,
+        "session_name" => c.w.name,
+        "mode" => c.w.mode
+      }
 
       Rec.submit(store, "session:" <> to_string(c.sid), topic, new_id("adh"), data)
     end)

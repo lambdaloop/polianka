@@ -6,16 +6,16 @@ defmodule Polianka.Records.Requests.Fill do
     * `fill/4` turns every open command (a `command.created` with no `command.result`) into an `adhoc` request
       with the same id, owned by `machine:<edge>`. It runs inside the owner (the hub writes the log), is
       idempotent (same writer, same id, same row) and can be rerun from the start of the log at any time.
-    * `old_queue/3` is the rollback: the old pending map rebuilt as stored minus delivered (a command whose
-      record is final carries its result, exactly as a `command.result` event would have).
+    * `old_queue/3`: the pending map rebuilt as stored minus delivered (a command whose record is final carries
+      its result, exactly as a `command.result` event would have).
     * `result/5` records an edge answer keyed by id: a repeated `command.result` is the same row (issue 3).
 
-  The switch is `adhoc` on the topic `"_cmd:<edge>"`; nothing here acts while it is `"old"`. These records are
+  These records live on the topic `"_cmd:<edge>"`. They are
   edge commands, not hub actions: they carry `data["via"] = "cmd_log"`, their owner is the edge's machine, and
   their result comes from the edge (`result/5`). `Polianka.Records.Requests.Adhoc` never runs or cards them.
   """
   alias Polianka.EdgeLink.CmdLog
-  alias Polianka.Records.{Record, Requests, Switch}
+  alias Polianka.Records.{Record, Requests}
 
   @kind "adhoc"
   @writer "hub"
@@ -23,7 +23,6 @@ defmodule Polianka.Records.Requests.Fill do
   def kind, do: @kind
   def owner(edge), do: "machine:" <> edge
   def topic(edge), do: CmdLog.topic(edge)
-  def mode(rstore, edge), do: Switch.mode(rstore, @kind, topic(edge))
 
   @doc "Open commands of the log of `edge`: `{:ok, [command]}` oldest first."
   def open_commands(cmd_store, edge) do

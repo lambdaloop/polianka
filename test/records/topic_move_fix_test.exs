@@ -18,8 +18,6 @@ defmodule Polianka.Records.TopicMoveFixTest do
     :ok
   end
 
-  # a topic of its own: Polianka.Records.Shadow counts per {kind, topic} in one global table and
-  # topic_home_test.exs (async too) asserts a clean shadow report for "t1"
   @topic "tfix"
   @node "node:tfix"
 

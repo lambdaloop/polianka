@@ -44,7 +44,6 @@ defmodule PoliankaWeb.PageBudgetTest do
       )
     )
 
-
     prev = Application.get_env(:polianka, PoliankaWeb.HomeEndpoint)
     Application.put_env(:polianka, PoliankaWeb.HomeEndpoint, secret_key_base: String.duplicate("k", 64))
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})

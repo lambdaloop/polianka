@@ -354,7 +354,6 @@ defmodule Polianka.Records.SettingsEdgeTest do
       assert_receive {^hub, {:topic_pause, false, "topic_archived"}}, 5_000
       refute_receive {^hub, _}, 300
     end
-
   end
 
   defp flush_sent do

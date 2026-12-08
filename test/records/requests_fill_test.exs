@@ -6,7 +6,7 @@ defmodule Polianka.Records.RequestsFillTest do
 
   alias Polianka.EdgeLink.CmdLog
   alias Polianka.EventStore
-  alias Polianka.Records.{Requests, Switch}
+  alias Polianka.Records.Requests
   alias Polianka.Records.Requests.Fill
 
   @edge "e1"
@@ -73,15 +73,5 @@ defmodule Polianka.Records.RequestsFillTest do
     {:ok, old} = Fill.old_queue(s, s, @edge)
     assert old["c1"]["status"] == "applied" and old["c1"]["result"] == %{"n" => 1}
     assert old["c2"]["status"] == "pending"
-  end
-
-  test "flip and rollback", %{s: s} do
-    assert Fill.mode(s, @edge) == "old"
-    {:ok, _} = Switch.set(s, "hub", "adhoc", Fill.topic(@edge), "new")
-    assert Fill.mode(s, @edge) == "new"
-
-    Application.put_env(:polianka, :records_rollback, true)
-    on_exit(fn -> Application.delete_env(:polianka, :records_rollback) end)
-    assert Fill.mode(s, @edge) == "old"
   end
 end

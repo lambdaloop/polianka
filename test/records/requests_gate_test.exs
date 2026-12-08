@@ -56,7 +56,6 @@ defmodule Polianka.Records.Requests.GateTest do
   @spawn %{"op" => "spawn", "session" => "s9", "name" => "w", "spawn" => %{"task" => "x"}, "role" => "worker"}
 
   test "new: spawn is a request, the runner starts it with the whole command", %{store: s} do
-
     assert %{"accepted" => true, "session" => "s9"} = gate(@spawn, s)
     assert_receive {:started, d}
     assert d["cmd"]["name"] == "w" and d["cmd"]["spawn"] == %{"task" => "x"}
@@ -65,7 +64,6 @@ defmodule Polianka.Records.Requests.GateTest do
   end
 
   test "new: a spawn the topic cannot start yet is queued, not refused", %{store: s} do
-
     assert %{"accepted" => true, "queued" => true, "reason" => "topic_not_running"} =
              gate(%{@spawn | "session" => "s-detached"}, s)
 

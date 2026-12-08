@@ -26,8 +26,7 @@ defmodule Polianka.EdgeLink.HubRun do
   verdict map as its result; a refused plan ends it `failed`. A repeated `_hub_run` or a `_hub_run_status` for a
   final request answers from the record, also when the file is gone; a file verdict the record has not seen yet
   (a restart that settled it) is copied into the record. The file stays the executor's verdict (the scripts write
-  it). If the request cannot be written, the run takes the old path (file only) and says so in the log. In
-  `"old"` and `"shadow"` nothing is written.
+  it). If the request cannot be written, the run takes the old path (file only) and says so in the log.
 
   Opts (tests): `:exec` (default `Polianka.Actions.Runner.default_exec/2`), `:checkout` (default the core's
   working directory: the unit's WorkingDirectory is the checkout), `:edges` and `:core` (as TopicCreate),

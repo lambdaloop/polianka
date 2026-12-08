@@ -1,5 +1,5 @@
 defmodule Polianka.Records.CoreCmdRecordsTest do
-  @moduledoc "Edge commands in `EdgeLink.Core` behind the `adhoc` switch on `_cmd:<edge>` (shared edit E, spec c13)."
+  @moduledoc "Edge commands in `EdgeLink.Core` as `adhoc` requests on `_cmd:<edge>` (shared edit E, spec c13)."
   use ExUnit.Case, async: false
   @moduletag :capture_log
 
@@ -7,7 +7,7 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
   import Polianka.TestWait, only: [until: 1]
 
   alias Polianka.EdgeLink.{CmdLog, Core}
-  alias Polianka.Records.{Requests, Switch}
+  alias Polianka.Records.Requests
   alias Polianka.Records.Requests.Fill
 
   @edge "e1"
@@ -45,28 +45,12 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
     name
   end
 
-  defp new!(s), do: {:ok, _} = Switch.set(s, "hub", "adhoc", Fill.topic(@edge), "new")
-
   defp result(core, id, status \\ "applied"),
     do: send(Process.whereis(core), {:cmd_results, [%{"cmd_id" => id, "status" => status, "result" => %{"n" => 1}}]})
 
   defp subscribe(id), do: Phoenix.PubSub.subscribe(Polianka.PubSub, "cmd:" <> id)
 
-  defp rollback! do
-    Application.put_env(:polianka, :records_rollback, true)
-    on_exit(fn -> Application.delete_env(:polianka, :records_rollback) end)
-  end
-
-  test "old: a command writes no request record", %{s: s} do
-    c = core(s)
-    {:ok, "pending"} = Core.command(@edge, "k1", %{"op" => "x"}, 60_000, c)
-    result(c, "k1")
-    until(fn -> Core.command_status("k1", c)["status"] == "applied" end)
-    assert Requests.get(s, "adhoc", "k1") == nil
-  end
-
-  test "new: a command is also a request, its edge result closes it once", %{s: s} do
-    new!(s)
+  test "a command is also a request, its edge result closes it once", %{s: s} do
     c = core(s)
     subscribe("k1")
     {:ok, "pending"} = Core.command(@edge, "k1", %{"op" => "x"}, 60_000, c)
@@ -79,8 +63,7 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
     assert %{state: "done", data: %{"result" => %{"n" => 1}}} = Requests.get(s, "adhoc", "k1")
   end
 
-  test "new: an answer the records already hold is not broadcast again (issue 3)", %{s: s} do
-    new!(s)
+  test "an answer the records already hold is not broadcast again (issue 3)", %{s: s} do
     c = core(s)
     {:ok, "pending"} = Core.command(@edge, "k1", %{"op" => "x"}, 60_000, c)
     {:ok, _} = Fill.result(s, @edge, "k1", "applied", %{"n" => 1})
@@ -90,7 +73,7 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
     refute_receive {:command_result, "k1", _}, 200
   end
 
-  test "new: the first load fills the open commands of the log", %{s: s} do
+  test "the first load fills the open commands of the log", %{s: s} do
     {:ok, _} =
       CmdLog.create(s, %{
         "edge" => @edge,
@@ -101,25 +84,22 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
         "status" => "pending"
       })
 
-    new!(s)
     c = core(s)
     {:ok, "pending"} = Core.command(@edge, "k2", %{"op" => "x"}, 60_000, c)
     assert %{state: "new", data: %{"cmd" => %{"op" => "y"}}} = Requests.get(s, "adhoc", "old1")
     assert Core.command_status("old1", c)["status"] == "pending"
   end
 
-  test "new: a switch flipped while loaded still records the result", %{s: s} do
+  test "a command made before its result still records the result", %{s: s} do
     c = core(s)
     {:ok, "pending"} = Core.command(@edge, "k1", %{"op" => "x"}, 60_000, c)
-    new!(s)
     subscribe("k1")
     result(c, "k1")
     assert_receive {:command_result, "k1", %{"status" => "applied"}}, 2_000
     assert %{state: "done"} = Requests.get(s, "adhoc", "k1")
   end
 
-  test "new: a failed record write falls back to the old path", %{s: s} do
-    new!(s)
+  test "a failed record write falls back to the old path", %{s: s} do
     {:ok, p} = FailRecords.start_link(s)
     :ok = FailRecords.fail(p, true)
     c = core(p)
@@ -131,7 +111,7 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
     assert_receive {:command_result, "k1", %{"status" => "applied"}}, 2_000
   end
 
-  test "a failed switch read is old: the command and its result go the log way", %{s: s} do
+  test "a failed records read: the command and its result go the log way", %{s: s} do
     {:ok, p} = FailRecords.start_link(s)
     c = core(p)
     :ok = FailRecords.fail(p, true)
@@ -140,19 +120,5 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
     result(c, "k1")
     assert_receive {:command_result, "k1", %{"status" => "applied"}}, 2_000
     assert Process.alive?(Process.whereis(c))
-  end
-
-  test "rollback: load takes the old queue with record results applied", %{s: s} do
-    new!(s)
-    c = core(s)
-    {:ok, "pending"} = Core.command(@edge, "k1", %{"op" => "x"}, 60_000, c)
-    {:ok, _} = Fill.result(s, @edge, "k1", "applied", %{"n" => 1})
-    stop_supervised!(c)
-
-    rollback!()
-    c2 = core(s)
-    {:ok, _} = Core.command(@edge, "k2", %{"op" => "x"}, 60_000, c2)
-    assert %{"status" => "applied", "result" => %{"n" => 1}} = Core.command_status("k1", c2)
-    assert Requests.get(s, "adhoc", "k2") == nil
   end
 end

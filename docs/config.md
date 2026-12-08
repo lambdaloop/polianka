@@ -196,7 +196,7 @@ Read values with `Polianka.Config.get/2`.
 | `latency_probe` | bool | `true` | global, user | stamp each event's trip through the pipeline for the latency probe |
 | `launch_bind_check` | bool | `true` | global, user | refuse to launch a session whose sandbox does not bind writable a folder its access record grants for writing |
 | `machine_agent` | bool | `false` | global, user | start the machine agent (releases, sandboxes) under the edge supervisor (never on a POLIANKA_ROLE=topic node) |
-| `machine_pages` | bool | `false` | global, user | the machine agent serves session pages of its homed topics (`Polianka.Machine.Pages`), off under :records_rollback |
+| `machine_pages` | bool | `false` | global, user | the machine agent serves session pages of its homed topics (`Polianka.Machine.Pages`) |
 | `require_child_sandbox` | bool | `false` | global, user | refuse to start a non-manager session without a sandbox |
 | `require_tool_gate` | bool | `false` | global, user | refuse to start an unsandboxed session on a daemon without the session tool gate |
 | `sandbox` | bool | `false` | global, user | default sandbox policy of a session daemon (access and worktree as repo) |
@@ -268,7 +268,6 @@ Read values with `Polianka.Config.get/2`.
 | `page_store` | module | `nil` | global | records store the topic-home pages read (default the topic store) |
 | `page_topic` | any | `nil` | global, user | topic this node is home of (default the topic node's id, nil on the hub) |
 | `records_monitor_ms` | ms | `60000` | global, user | records monitors (c15 s2): how often the hub runs every monitor check (the /monitors page) |
-| `records_rollback` | bool | `false` | global, user | records migration (c13 rule 4): force every kind and topic back to the old path |
 | `remote_edges` | bool | `false` | global, user | let a paired remote edge create topics over /ws/edge (POLIANKA_REMOTE_EDGES=1) |
 | `store_stop_strays` | bool | `true` | global, user | event store: at open, SIGTERM a stray of ours (agent ipython kernel, sqlite3, a scripts/ python) holding the file's lock |
 | `tailscale_whois` | any | `nil` | global | {module, function} taking the conn and returning the tailnet login (default the tailscale-user-login header) |
