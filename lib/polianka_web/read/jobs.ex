@@ -19,6 +19,8 @@ defmodule PoliankaWeb.Read.Jobs do
   @ended ~w(complete stopped)
   @alert_kinds ~w(failed stalled idle error)
   @tip_lines 8
+  # finished command rows (hub_run_approved requests) kept per node for the recent list
+  @recent_runs 10
   @fold_at 12
   @day 86_400
 
@@ -116,7 +118,7 @@ defmodule PoliankaWeb.Read.Jobs do
     # pi sub-agent rows are never reconciled by the host (bg:/swarm: rows are): one silent for a day is a
     # leftover of a restarted session, not a running job.
     lost =
-      st in @live and not String.starts_with?(s(g(r, :id)), ["bg:", "swarm:"]) and
+      st in @live and not String.starts_with?(s(g(r, :id)), ["bg:", "swarm:", "run:"]) and
         case unix(g(r, :last_activity_at)) || unix(g(r, :started_at)) do
           nil -> false
           t -> now - t > @day
@@ -162,9 +164,24 @@ defmodule PoliankaWeb.Read.Jobs do
     |> Enum.group_by(&s(g(&1, :node)))
     |> Map.new(fn {node, rs} ->
       on = online and not MapSet.member?(ended, node)
-      {node, Enum.map(rs, &(sub(&1, on, now) |> named()))}
+      {node, rs |> keep_recent_runs() |> Enum.map(&(sub(&1, on, now) |> named()))}
     end)
   end
+
+  # command rows: live ones always stay, finished ones only the newest @recent_runs per node
+  defp keep_recent_runs(rs) do
+    {runs, rest} = Enum.split_with(rs, &(g(&1, :kind) == "run"))
+    {finished, live} = Enum.split_with(runs, &(s(g(&1, :status)) == "done"))
+
+    recent =
+      finished
+      |> Enum.sort_by(&run_end/1, :desc)
+      |> Enum.take(@recent_runs)
+
+    rest ++ live ++ recent
+  end
+
+  defp run_end(r), do: s(g(r, :ended_at) || g(r, :at))
 
   @doc """
   THE live count of one session's decorated sub rows (TS live_counts). `tasks` counts the live bg tasks and the
@@ -172,7 +189,7 @@ defmodule PoliankaWeb.Read.Jobs do
   """
   def live_counts(rows) do
     agents = Enum.filter(rows, &(&1["kind"] == "agent" and &1["live"]))
-    tasks = Enum.filter(rows, &(&1["kind"] in ["task", "land"] and &1["live"]))
+    tasks = Enum.filter(rows, &(&1["kind"] in ["task", "land", "run"] and &1["live"]))
 
     waiting = Enum.count(agents, &(s(g(&1, :status)) == "idle"))
 
@@ -206,15 +223,16 @@ defmodule PoliankaWeb.Read.Jobs do
     a = live_kind(subs, "agent")
     t = live_kind(subs, "task")
     ld = live_kind(subs, "land")
-    head = badge_head(w, a, t, ld)
-    lines = badge_lines(head, w, a ++ t ++ ld)
+    rn = live_kind(subs, "run")
+    head = badge_head(w, a, t, ld, rn)
+    lines = badge_lines(head, w, a ++ t ++ ld ++ rn)
     %{n: n, text: "⧗", tip: Enum.join(lines, "\n"), head: head}
   end
 
   defp live_kind(subs, kind), do: Enum.filter(subs, &(&1["kind"] == kind and &1["live"]))
 
-  # "1 watch, 2 sub-agents running, 1 land running, 1 sub-agent idle"
-  defp badge_head(w, a, t, ld) do
+  # "1 watch, 2 sub-agents running, 1 land running, 1 command running, 1 sub-agent idle"
+  defp badge_head(w, a, t, ld, rn) do
     {ar, ai} = Enum.split_with(a, &(g(&1, :status) == "running"))
 
     run =
@@ -222,7 +240,8 @@ defmodule PoliankaWeb.Read.Jobs do
         {w, "watch", "watches"},
         {ar, "sub-agent", "sub-agents"},
         {t, "bg task", "bg tasks"},
-        {ld, "land", "lands"}
+        {ld, "land", "lands"},
+        {rn, "command", "commands"}
       ]
       |> Enum.reject(fn {l, _, _} -> l == [] end)
       |> Enum.map_join(", ", fn {l, one, many} -> plural(length(l), one, many) end)
@@ -247,10 +266,10 @@ defmodule PoliankaWeb.Read.Jobs do
       else: lines
   end
 
-  # a land row shows its stage (queued, lint, tests, merge) where a sub-agent shows its status
+  # a land row shows its stage (queued, lint, tests, merge), a command row its state, where a sub-agent shows its status
   defp row_status(r) do
     stage = s(g(r, :last_line))
-    if r["kind"] == "land" and stage != "", do: stage, else: s(g(r, :status))
+    if r["kind"] in ["land", "run"] and stage != "", do: stage, else: s(g(r, :status))
   end
 
   defp pct(w) do
@@ -518,6 +537,7 @@ defmodule PoliankaWeb.Read.Jobs do
 
   defp sub_kind(%{"kind" => "task"}, _id), do: "bg"
   defp sub_kind(%{"kind" => "land"}, _id), do: "land"
+  defp sub_kind(%{"kind" => "run"}, _id), do: "run"
   defp sub_kind(_r, id), do: if(String.starts_with?(id, "swarm:"), do: "worker", else: "agent")
 
   defp num(p) when is_number(p), do: p

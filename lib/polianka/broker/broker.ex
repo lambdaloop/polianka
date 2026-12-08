@@ -778,6 +778,7 @@ defmodule Polianka.Broker do
       {:error, e} -> Logger.error("broker request #{rec["id"]}: state write failed: #{inspect(e)}")
     end
 
+    Polianka.Broker.RunRow.emit(rec, st.emit, now())
     %{st | recs: Map.put(st.recs, rec["id"], rec)}
   end
 
