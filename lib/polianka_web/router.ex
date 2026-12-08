@@ -23,6 +23,20 @@ defmodule PoliankaWeb.Router do
     plug :put_secure_browser_headers
   end
 
+  # `/sw.js` is JavaScript fetched by the browser itself (registration and update checks), not from a page: the
+  # CSRF plug's cross-origin-JavaScript guard rejects every such GET, so it cannot go through `:browser`.
+  # Same gates as `:browser`, without the session-token and layout plugs.
+  pipeline :service_worker do
+    plug :accepts, ["html", "js"]
+    plug :fetch_session
+    plug PoliankaWeb.ViewOnly
+    plug PoliankaWeb.HomeRedirect
+    plug PoliankaWeb.HomeAuth
+    plug PoliankaWeb.HomeRole
+    plug PoliankaWeb.MachineGate
+    plug :put_secure_browser_headers
+  end
+
   pipeline :login_required do
     plug PoliankaWeb.RequireLogin
   end
@@ -81,9 +95,13 @@ defmodule PoliankaWeb.Router do
     get "/login", LoginController, :new
     post "/login", LoginController, :create
     post "/logout", LoginController, :delete
-    get "/sw.js", PwaController, :sw
     get "/manifest.webmanifest", PwaController, :manifest
     get "/offline", PwaController, :offline
+  end
+
+  scope "/", PoliankaWeb do
+    pipe_through :service_worker
+    get "/sw.js", PwaController, :sw
   end
 
   scope "/" do

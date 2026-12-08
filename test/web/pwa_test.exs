@@ -36,6 +36,12 @@ defmodule PoliankaWeb.PwaTest do
     end
   end
 
+  test "/sw.js is routed outside the CSRF-protected browser pipeline (a service worker fetch is a cross-origin-style script GET)" do
+    info = Phoenix.Router.route_info(PoliankaWeb.Router, "GET", "/sw.js", "localhost")
+    assert :service_worker in info.pipe_through
+    refute :browser in info.pipe_through
+  end
+
   test "row 124/125: layout links the manifest, apple meta and the scripts" do
     html = Phoenix.LiveViewTest.rendered_to_string(PoliankaWeb.Layouts.root(%{inner_content: "", page_title: "x"}))
     assert html =~ ~s(rel="manifest") and html =~ "apple-touch-icon" and html =~ "apple-mobile-web-app-capable"

@@ -323,7 +323,7 @@ defmodule PoliankaWeb.FullViewController do
         else: ""
 
     """
-    <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>#{esc(title)}</title><link rel="stylesheet" href="/assets/app.css"></head>
+    <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>#{esc(title)}</title><link rel="stylesheet" href="#{PoliankaWeb.Assets.url("core.css")}"></head>
     <body class="mdpage"><div class="mdpage-bar mdx-bar-flat noprint"><a class="mbtn" href="javascript:history.back()">← back</a> <a class="mbtn" href="/blob/#{sha}" download="#{String.slice(sha, 0, 12)}.md">↓ .md</a> <button type="button" class="mbtn" onclick="print()">Print</button> <span class="small muted">#{words} words</span></div>
     #{toc_html}<article class="md mdpage-body">#{body}</article></body></html>
     """
