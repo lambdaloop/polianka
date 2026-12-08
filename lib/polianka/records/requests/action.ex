@@ -15,8 +15,8 @@ defmodule Polianka.Records.Requests.Action do
       run host fails its ghosts at once. No output for `action_silent_min` minutes (default 10) writes one running
       step "no output since <iso time>" (monitor `NoSilentRun`).
 
-  Does nothing while the `action` switch for the topic is not `"new"`. In `"old"` and `"shadow"` the actions server
-  (`Polianka.Actions.Server`) runs the action and mirrors it here (`Polianka.Actions.Mirror`).
+  A run the actions server (`Polianka.Actions.Server`) started is mirrored here (`Polianka.Actions.Mirror`,
+  `host: "server"`) and already `running`, so the reconciler never starts it a second time.
   """
 
   use Polianka.Records.Reconciler
@@ -48,7 +48,7 @@ defmodule Polianka.Records.Requests.Action do
     fx = Requests.fx(state, __MODULE__.World)
 
     cond do
-      not Requests.acting?(state, @kind, r.topic) -> :unchanged
+      r.topic == nil -> :unchanged
       r.state in ~w(new accepted) -> queued(r, fx, state)
       r.state == "running" -> running(r, fx, state)
       true -> :unchanged

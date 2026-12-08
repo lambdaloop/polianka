@@ -5,8 +5,9 @@ defmodule Polianka.Records.ActionTest do
 
   import Polianka.Records.ReconcilerKit
 
-  alias Polianka.Records.{Monitors, Requests, Runner, Switch}
+  alias Polianka.Records.{Monitors, Requests, Runner}
   alias Polianka.Records.Requests.Action
+  alias Polianka.TestWait
 
   @t "t1"
 
@@ -48,26 +49,12 @@ defmodule Polianka.Records.ActionTest do
   defp runner(s, extra \\ []),
     do: start_runner(s, [reconciler: Action, kinds: ["action"], state: %{store: s, fx: W}] ++ extra)
 
-  defp mode!(s, m), do: {:ok, _} = Switch.set(s, "lili", "action", @t, m)
-
   defp ask!(s, id, name \\ "deploy", opts \\ []),
     do: {:ok, _} = Action.submit(s, "manager", @t, id, %{"name" => name}, opts)
 
   defp get(s, id), do: Requests.get(s, "action", id)
 
-  for m <- ~w(old shadow) do
-    test "#{m}: the reconciler does not act (the actions server runs the action)", %{store: s} do
-      mode!(s, unquote(m))
-      %{runner: run} = runner(s)
-      ask!(s, "a1")
-      Runner.sweep(run)
-      Process.sleep(200)
-      assert get(s, "a1").state == "new" and W.starts("a1") == 0
-    end
-  end
-
-  test "new: starts the head, queues the next of the same name, then runs it", %{store: s} do
-    mode!(s, "new")
+  test "starts the head, queues the next of the same name, then runs it", %{store: s} do
     %{runner: run} = runner(s)
     ask!(s, "a1")
     assert await_request_state(s, "action", "a1", "running").data["os_pid"] == 4242
@@ -85,8 +72,7 @@ defmodule Polianka.Records.ActionTest do
     assert W.starts("a1") == 1 and W.starts("a2") == 1
   end
 
-  test "new: a ghost head fails on the owner's restart and the queued one starts", %{store: s} do
-    mode!(s, "new")
+  test "a ghost head fails on the owner's restart and the queued one starts", %{store: s} do
     runner(s, id: :first)
     ask!(s, "a1")
     await_request_state(s, "action", "a1", "running")
@@ -108,16 +94,14 @@ defmodule Polianka.Records.ActionTest do
     assert W.starts("a1") == 1
   end
 
-  test "new: a queued request past its deadline fails with a reason", %{store: s} do
-    mode!(s, "new")
+  test "a queued request past its deadline fails with a reason", %{store: s} do
     runner(s)
     ask!(s, "a1", "deploy", deadline_ms: System.system_time(:millisecond) - 1)
     assert await_request_state(s, "action", "a1", "failed").reason =~ "deadline passed"
     assert W.starts("a1") == 0
   end
 
-  test "new: a silent run gets one 'no output since' step (NoSilentRun)", %{store: s} do
-    mode!(s, "new")
+  test "a silent run gets one 'no output since' step (NoSilentRun)", %{store: s} do
     %{runner: run} = runner(s)
     ask!(s, "a1")
     await_request_state(s, "action", "a1", "running")
@@ -128,7 +112,8 @@ defmodule Polianka.Records.ActionTest do
 
     W.output("a1", old)
     Runner.sweep(run)
-    r = eventually(fn -> (r = get(s, "a1")) && r.reason =~ "no output since" && r end)
+    :ok = TestWait.until(fn -> get(s, "a1").reason =~ "no output since" end)
+    r = get(s, "a1")
     assert r.state == "running" and r.data["silent_since"] == old
     assert Monitors.check("NoSilentRun", [r]) == []
     v = r.version
@@ -143,24 +128,19 @@ defmodule Polianka.Records.ActionTest do
     log = Path.join(dir, "a.log")
     {:ok, id} = Action.World.start("a", %{"argv" => ["sh", "-c", "echo hi; exit 3"], "log" => log})
     d = Map.merge(%{"name" => "x"}, id)
-    assert eventually(fn -> match?({:done, false, _}, Action.World.status(d)) end)
+    assert :ok == TestWait.until(fn -> match?({:done, false, _}, Action.World.status(d)) end)
     assert File.read!(log) =~ "hi"
 
     {:ok, id2} = Action.World.start("b", %{"argv" => ["sleep", "30"], "log" => log <> "2"})
     assert Action.World.status(id2) == :running
     System.cmd("kill", ["-9", to_string(id2["os_pid"])], env: [])
-    assert eventually(fn -> match?({:gone, _}, Action.World.status(id2)) end)
+    assert :ok == TestWait.until(fn -> match?({:gone, _}, Action.World.status(id2)) end)
   end
 
   describe "the actions server mirror" do
     alias Polianka.Actions.Mirror
-    alias Polianka.Records.Shadow
 
-    setup %{store: s} do
-      Shadow.reset("action", @t)
-      on_exit(fn -> Shadow.reset("action", @t) end)
-      %{st: %{topic: @t, deps: %{records_store: s}}}
-    end
+    setup %{store: s}, do: %{st: %{topic: @t, deps: %{records_store: s}}}
 
     defp run(id, extra \\ %{}),
       do:
@@ -169,32 +149,21 @@ defmodule Polianka.Records.ActionTest do
           extra
         )
 
-    test "old (and no store) writes nothing", %{store: s, st: st} do
-      mode!(s, "old")
-      Mirror.started(st, run("m1"))
-      Mirror.ended(st, run("m1", %{"outcome" => "ok"}))
+    test "no store writes nothing", %{store: s} do
       Mirror.started(%{topic: @t, deps: %{}}, run("m2"))
-      assert get(s, "m1") == nil and get(s, "m2") == nil
+      Mirror.ended(%{topic: @t, deps: %{}}, run("m2", %{"outcome" => "ok"}))
+      assert get(s, "m2") == nil
     end
 
-    test "shadow mirrors start and end, and the record tracked the run as open", %{store: s, st: st} do
-      mode!(s, "shadow")
+    test "mirrors start and end", %{store: s, st: st} do
       Mirror.started(st, run("m1"))
       r = get(s, "m1")
       assert r.state == "running" and r.data["os_pid"] == 7 and r.data["host"] == "server"
       Mirror.ended(st, run("m1", %{"outcome" => "ok", "line" => "deploy ok"}))
       assert get(s, "m1").state == "done"
-      assert %{same: 1, differ: 0} = Shadow.report("action", @t)
     end
 
-    test "shadow: an end with no open record is a diff", %{store: s, st: st} do
-      mode!(s, "shadow")
-      Mirror.ended(st, run("m9", %{"outcome" => "failed"}))
-      assert %{differ: 1} = Shadow.report("action", @t)
-    end
-
-    test "new: the first verdict wins, the server's later one is a no-op", %{store: s, st: st} do
-      mode!(s, "new")
+    test "the first verdict wins, the server's later one is a no-op", %{store: s, st: st} do
       Mirror.started(st, run("m1"))
       {:ok, _} = Requests.result(s, Action.owner(@t, "deploy"), {"action", "m1"}, "failed", %{}, "child gone")
       Mirror.ended(st, run("m1", %{"outcome" => "ok"}))
@@ -205,17 +174,6 @@ defmodule Polianka.Records.ActionTest do
       assert Mirror.verdict(%{"outcome" => "ok"}) == "done"
       assert Mirror.verdict(%{"outcome" => "cancelled"}) == "cancelled"
       assert Mirror.verdict(%{"outcome" => "timeout"}) == "failed"
-    end
-  end
-
-  defp eventually(f, n \\ 100) do
-    case f.() do
-      x when x in [nil, false] and n > 0 ->
-        Process.sleep(50)
-        eventually(f, n - 1)
-
-      x ->
-        x
     end
   end
 end
