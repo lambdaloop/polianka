@@ -10,7 +10,7 @@ defmodule Polianka.Records.Kit.ActionKitTest do
   alias Polianka.Records.Requests.Action
 
   defmodule W do
-    @moduledoc "Fake run host: every start is logged, a started child ends ok at its next status check."
+    @moduledoc "Fake run host: every start is logged, `find/2` sees it, a child ends ok at its next status check."
     def reset do
       if pid = Process.whereis(__MODULE__), do: Agent.stop(pid)
       {:ok, _} = Agent.start(fn -> %{starts: [], checks: %{}} end, name: __MODULE__)
@@ -21,7 +21,13 @@ defmodule Polianka.Records.Kit.ActionKitTest do
 
     def start(id, _d) do
       Agent.update(__MODULE__, &%{&1 | starts: [id | &1.starts]})
-      {:ok, %{"os_pid" => 4242, "boot_id" => "b0", "start_ticks" => 1, "run" => id}}
+      {:ok, ident(id)}
+    end
+
+    defp ident(id), do: %{"os_pid" => 4242, "boot_id" => "b0", "start_ticks" => 1, "run" => id}
+
+    def find(id, _d) do
+      if id in starts(), do: {:ok, ident(id)}, else: :none
     end
 
     def status(d) do
@@ -58,16 +64,8 @@ defmodule Polianka.Records.Kit.ActionKitTest do
     }
   end
 
-  # Known gap: a crash or kill between `fx.start` and the `running` write starts the run again on the next pass
-  # (`Action.queued/3` has no memory of the start, and `Action.World.start/2` spawns a new child each call). A
-  # stale read of the request (still `accepted` after the `running` write) starts it again the same way.
-  @tag :known_gap
+  # a crash, kill or stale read between `fx.start` and the `running` write must find the run, not start another
   property "action requests pass the reconciler kit" do
     check_reconciler(adapter())
-  end
-
-  property "action requests pass the kit without a crash between start and its write" do
-    adapter = Map.merge(adapter(), %{faults: ~w(crash_fetch crash_finish stale_fetch)a, kill_mid: false})
-    check_reconciler(adapter)
   end
 end

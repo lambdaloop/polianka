@@ -13,6 +13,7 @@
   "lib/polianka/broker/confine.ex" => [:env],
   "lib/polianka/build_slots/pool.ex" => [:marker],
   "lib/polianka/machine/pages.ex" => [:marker],
+  "lib/polianka/records/requests/action.ex" => [:marker],
   "lib/polianka/commands/parity.ex" => [:log],
   "lib/polianka/drill.ex" => [:eventlog],
   "lib/polianka/edge/effects/live.ex" => [:workfile],

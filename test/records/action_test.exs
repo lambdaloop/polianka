@@ -137,6 +137,22 @@ defmodule Polianka.Records.ActionTest do
     assert :ok == TestWait.until(fn -> match?({:gone, _}, Action.World.status(id2)) end)
   end
 
+  test "the real world starts a run once: a second start or a find returns the first child" do
+    dir = Path.join(System.tmp_dir!(), "action-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+    d = %{"argv" => ["sh", "-c", "echo once >>#{dir}/count; sleep 30"], "log" => Path.join(dir, "a.log")}
+    assert Action.World.find("a", d) == :none
+    {:ok, first} = Action.World.start("a", d)
+    # a retry comes a pass later: by then the child has written its pid
+    assert :ok == TestWait.until(fn -> File.exists?(d["log"] <> ".pid") end)
+    assert {:ok, again} = Action.World.start("a", d)
+    assert {:ok, found} = Action.World.find("a", d)
+    assert again["os_pid"] == first["os_pid"] and found["os_pid"] == first["os_pid"]
+    assert Action.World.status(first) == :running
+    assert :ok == TestWait.until(fn -> File.read(Path.join(dir, "count")) == {:ok, "once\n"} end)
+    System.cmd("kill", ["-9", to_string(first["os_pid"])], env: [])
+  end
+
   describe "the actions server mirror" do
     alias Polianka.Actions.Mirror
 

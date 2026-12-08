@@ -105,6 +105,11 @@ defmodule Polianka.Persist.Raw do
   @doc "Create an empty file or bump its mtime."
   def touch!(class, path) when is_class(class), do: File.touch!(path)
 
+  @doc "Create `path` empty only if it does not exist: `:ok`, or `{:error, :eexist}` when another created it first."
+  def create_new(class, path) when is_class(class) do
+    with {:ok, io} <- File.open(path, [:write, :exclusive]), do: File.close(io)
+  end
+
   @doc "Create a symlink at `link` pointing to `target`."
   def symlink(class, target, link) when is_class(class), do: File.ln_s(target, link)
 
