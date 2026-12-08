@@ -105,10 +105,30 @@ defmodule Polianka.Records.Requests.GateTest do
     assert reqs(s, "spawn") == []
   end
 
-  test "a store that cannot be written runs the command directly and logs it" do
-    dead = spawn(fn -> :ok end)
-    log = capture_log(fn -> assert %{"old" => true} = gate(@spawn, dead) end)
+  test "a store that refuses the write runs the command directly and logs it", %{store: s} do
+    proxy = lossy_store(s, :refuse)
+    log = capture_log(fn -> assert %{"old" => true} = gate(@spawn, proxy) end)
     assert log =~ "running the old command"
+  end
+
+  # no store process, or one that died mid-call: it may have committed before it went, so never run the command
+  test "a store that is gone is an unknown outcome, never runs the command" do
+    dead = spawn(fn -> :ok end)
+
+    assert %{"accepted" => false, "unknown" => true} =
+             Gate.handle(@spawn, &old/1, store: dead, topic: @t, wait_ms: 200)
+
+    refute_received {:old, _}
+  end
+
+  test "a store that crashes after the write follows the request, never runs the command", %{store: s} do
+    # registered: the store comes back under its name after the crash, as a supervised one does
+    name = :gate_crash_store
+    Process.register(lossy_store(s, :crash), name)
+    assert %{"accepted" => true, "session" => "s9"} = gate(@spawn, name)
+    assert_receive {:started, _}
+    refute_received {:old, _}
+    assert [%{id: "s9", state: "done"}] = reqs(s, "spawn")
   end
 
   # rule 7 under a lost reply: the write may have committed, so the gate never runs the command itself
@@ -130,23 +150,33 @@ defmodule Polianka.Records.Requests.GateTest do
     assert reqs(s, "spawn") == []
   end
 
-  # a store whose records writes time out for the caller: `:forward` still writes (a lost reply), `:drop` does not;
-  # reads pass through
+  # a store in front of `real` whose records writes go wrong for the caller: `:forward` writes and the reply times
+  # out (a lost reply), `:drop` times out without writing, `:crash` writes and dies before replying, `:refuse`
+  # answers a rules rejection without writing, `:pass` passes all; reads pass through
   defp lossy_store(real, mode) do
-    spawn_link(fn -> proxy_loop(real, mode) end)
+    spawn(fn -> proxy_loop(real, mode) end)
   end
 
   defp proxy_loop(real, mode) do
     receive do
-      {:"$gen_call", from, {:dl, _, {:records, _, _}} = msg} ->
-        if mode == :forward, do: GenServer.call(real, msg)
-        GenServer.reply(from, {:error, :timeout})
+      {:"$gen_call", from, {:dl, _, {:records, _, _}} = msg} when mode != :pass ->
+        if mode in [:forward, :crash], do: GenServer.call(real, msg)
+        if mode == :crash, do: restart_and_exit(real)
+        GenServer.reply(from, if(mode == :refuse, do: {:error, {0, :not_sender}}, else: {:error, :timeout}))
 
       {:"$gen_call", from, msg} ->
         GenServer.reply(from, GenServer.call(real, msg))
     end
 
     proxy_loop(real, mode)
+  end
+
+  # die before replying; a plain proxy takes over the registered name first
+  defp restart_and_exit(real) do
+    {:registered_name, name} = Process.info(self(), :registered_name)
+    Process.unregister(name)
+    Process.register(lossy_store(real, :pass), name)
+    exit(:crashed)
   end
 
   test "no topic store on this node (the hub) runs the old command" do

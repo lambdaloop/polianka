@@ -49,10 +49,11 @@ defmodule Polianka.Records.Requests do
       }
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
+    # a rules rejection names the op index; a store that went down (`{:down, why}`) stays as is: maybe written
     case Store.request(store, writer, kind, id, f) do
       {:ok, %Record{} = r} -> {:ok, r}
       {:ok, _} -> {:ok, get(store, kind, id)}
-      {:error, {_i, why}} -> {:error, why}
+      {:error, {i, why}} when is_integer(i) -> {:error, why}
       {:error, why} -> {:error, why}
     end
   end
@@ -82,7 +83,7 @@ defmodule Polianka.Records.Requests do
       {:ok, %Record{} = r} -> {:ok, r}
       {:ok, _} -> {:ok, :duplicate}
       {:error, {_i, {:final, _}}} -> {:ok, :duplicate}
-      {:error, {_i, why}} -> {:error, why}
+      {:error, {i, why}} when is_integer(i) -> {:error, why}
       {:error, why} -> {:error, why}
     end
   end
@@ -92,7 +93,7 @@ defmodule Polianka.Records.Requests do
     case Store.advance(store, writer, kind, id, "cancelled", %{reason: reason}) do
       {:ok, %Record{} = r} -> {:ok, tap(r, &closed(&1, opts))}
       {:ok, _} -> {:ok, get(store, kind, id)}
-      {:error, {_i, why}} -> {:error, why}
+      {:error, {i, why}} when is_integer(i) -> {:error, why}
       {:error, why} -> {:error, why}
     end
   end

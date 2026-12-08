@@ -126,11 +126,12 @@ defmodule Polianka.Records.Requests.Gate do
     end
   end
 
-  # false only when the store surely wrote nothing: the rules rejected the op, or no store process got it. A
-  # timeout may still commit; `:id_taken` means the request already exists: both are followed, never re-run.
+  # false only when the store answered that it wrote nothing (the rules rejected the op). Anything else may have
+  # committed and is followed, never re-run: a timeout (lost reply), `:id_taken` (the request already exists), a
+  # store that went down mid-call (`{:down, why}`, an exit, `:noproc`) or a raise.
   defp written?({:ok, {:error, why}}) when why in [:timeout, :id_taken], do: :unknown
+  defp written?({:ok, {:error, {:down, _why}}}), do: :unknown
   defp written?({:ok, {:error, _why}}), do: false
-  defp written?({:error, "exit: " <> why}), do: if(String.contains?(why, ":noproc"), do: false, else: :unknown)
   defp written?(_), do: :unknown
 
   # the write may have committed: never run the command here (the runner may already run it); follow the request
