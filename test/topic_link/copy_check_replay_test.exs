@@ -60,6 +60,38 @@ defmodule Polianka.TopicLink.CopyCheckReplayTest do
     end
   end
 
+  # c14 section 3 item 3: QUINT_TRACES=<dir of recs.qnt traces, or of scenario dirs>
+  @tag :replay
+  @tag timeout: :infinity
+  test "every trace in QUINT_TRACES replays", %{dir: dir} do
+    failures =
+      QuintReplay.corpus(__MODULE__, "QUINT_TRACES", fn f ->
+        Process.delete(:rebuilds)
+        sub = Path.join(dir, "t#{System.unique_integer([:positive])}")
+        File.mkdir_p!(sub)
+        hub = store(sub, "hub")
+        node = store(sub, "node")
+        ctx = %{store: hub, hub: hub, node: node}
+        apply_step = fn step -> replay_step(step, ctx) end
+
+        mapping = %{
+          actions: Map.new(~w(init step go fault), &{&1, apply_step}),
+          project: &project/1,
+          observe: &observe/1
+        }
+
+        try do
+          QuintReplay.run(f, mapping, ctx)
+        after
+          stop_supervised!(hub)
+          stop_supervised!(node)
+          File.rm_rf!(sub)
+        end
+      end)
+
+    assert failures == []
+  end
+
   # ----- mapping -----
 
   defp key(%{"k" => k, "id" => id, "v" => v}), do: "#{k}:#{id}:#{v}"
@@ -113,7 +145,8 @@ defmodule Polianka.TopicLink.CopyCheckReplayTest do
 
     cond do
       pv["copyHurt"] and not nx["copyHurt"] -> rebuild(ctx)
-      length(b) < length(a) -> lose(ctx, picks["i"])
+      # copy_loss picks the row, the crash point "copy" (recs.qnt crashAt) always loses row 0
+      length(b) < length(a) -> lose(ctx, picks["i"] || 0)
       length(b) == length(a) + 1 -> pull(ctx)
       a == b -> :ok
       true -> flunk("unmapped copy change #{inspect(a)} -> #{inspect(b)}")
