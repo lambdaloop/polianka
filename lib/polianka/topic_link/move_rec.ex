@@ -6,8 +6,8 @@ defmodule Polianka.TopicLink.MoveRec do
   A request (`request_move/5`, a fresh id `move:<topic>:<wanted version>:<token>` per call, parent
   `topic_home:<topic>`) carries `data: %{"topic", "from", "to"}`. The hub runner moves it:
 
-    * `new` -> `accepted`: the topic has a `topic_home` wanted on `from`, `to` differs, no other move of the topic is
-      open, and both kinds are switched `new` for the topic; otherwise `failed` with the reason.
+    * `new` -> `accepted`: the topic has a `topic_home` wanted on `from`, `to` differs and no other move of the topic
+      is open; otherwise `failed` with the reason.
     * `accepted` -> `running` step `"released"`: ONE store write holds the `topic_home` wanted
       `%{"home" => to, "from" => from}` (a compare-and-set on the version it read) and the advance that stores that
       version `"v"`. A request cancelled meanwhile makes the advance, and so the whole write, fail: a cancelled move
@@ -18,10 +18,6 @@ defmodule Polianka.TopicLink.MoveRec do
       back to (`Polianka.TopicLink.HomeBackfill.mirror/3`). Then a separate compare-and-set write drops `"from"` from
       the wanted (still at `v` and naming `to`), so the finished move no longer names the old home; the new home takes
       the new version up without stopping.
-    * leaving `new` mode (rollback flag, or either kind switched back to `old`/`shadow` through
-      `Polianka.Records.Switch`) hands an accepted or running move back to the old path: `failed` with the reason,
-      in one write with the home put back to `from` unless the new home already started (step `"started"`), then
-      the owner catalog row is mirrored from the resulting home, so the old path takes the topic from there.
     * a passed `deadline_ms` -> `failed`, with the step it stopped at. Once the wanted names `to` the reason says the
       move is still in progress (the homes keep handing over); Lili decides, and writing the home back undoes it.
 
@@ -30,9 +26,7 @@ defmodule Polianka.TopicLink.MoveRec do
   cancel that raced the hub's own `accepted -> running` write is finished by the hub: every sweep
   (`keys/1`) writes the home back for a cancelled move whose version is still the wanted one.
 
-  The sweep also runs the c13 pieces that belong to the hub: the `topic_home` backfill from the catalog
-  (`HomeBackfill.run/2`, rule 2) and, under the rollback flag, the catalog rebuild (`HomeBackfill.rollback/2`,
-  rule 4).
+  The sweep also runs the `topic_home` backfill from the catalog (`HomeBackfill.run/2`, c13 rule 2).
 
   Waiting steps answer `:unchanged`; the hub runner revisits open moves on its sweep (`sweep_ms`).
   State (runner `:state`): `%{store:, core:}` (defaults `Polianka.EventStore` and this host, the live node's).
@@ -41,7 +35,7 @@ defmodule Polianka.TopicLink.MoveRec do
 
   require Logger
 
-  alias Polianka.Records.{Reconciler, Record, Store, Switch}
+  alias Polianka.Records.{Reconciler, Record, Store}
   alias Polianka.TopicLink.HomeBackfill
 
   @kind "topic_move"
@@ -113,12 +107,12 @@ defmodule Polianka.TopicLink.MoveRec do
   end
 
   # the want that puts the home back, as long as the wanted is still the version this move wrote
-  defp back_ops(store, %Record{data: d}, why \\ "cancelled") do
+  defp back_ops(store, %Record{data: d}) do
     %{"topic" => topic, "from" => from, "to" => to} = d
 
     case {d["v"], Store.get(store, @home, topic, "wanted")} do
       {v, %Record{version: v, data: %{"home" => ^to}}} when is_integer(v) ->
-        [{:want, @home, topic, %{merge: %{"home" => from, "from" => to}, expect: v, reason: "move #{to} #{why}"}}]
+        [{:want, @home, topic, %{merge: %{"home" => from, "from" => to}, expect: v, reason: "move #{to} cancelled"}}]
 
       _ ->
         []
@@ -138,35 +132,15 @@ defmodule Polianka.TopicLink.MoveRec do
   def fetch({@kind, _id}, _state), do: {:ok, nil}
 
   @doc """
-  Sweep keys: every open move. On the way it finishes cancels that raced the hub (see the moduledoc), backfills
-  `topic_home` (c13 rule 2) and, the first sweep after the rollback flag goes on, rebuilds the owner catalog from
-  the wanted homes (c13 rule 4). The rebuild runs before the backfill and only once per flag (per runner process):
-  under the flag every mode reads `old`, so later sweeps let the backfill follow the old path's catalog moves
-  instead of undoing them. A failing piece is logged and never stops the sweep.
+  Sweep keys: every open move. On the way it finishes cancels that raced the hub (see the moduledoc) and backfills
+  `topic_home` (c13 rule 2). A failing piece is logged and never stops the sweep.
   """
   @impl true
   def keys(state) do
     store = store(state)
-    rollback_once(store, state)
     guarded("backfill", fn -> HomeBackfill.run(store, core: core(state)) end)
     guarded("cancel rollback", fn -> finish_cancels(store) end)
     for r <- Store.list(store, kind: @kind, states: @open), do: {@kind, r.id}
-  end
-
-  defp rollback_once(store, state) do
-    mark = {__MODULE__, :rolled_back, store}
-
-    cond do
-      not Switch.rollback?() ->
-        Process.delete(mark)
-
-      Process.get(mark) != true ->
-        guarded("catalog rollback", fn -> HomeBackfill.rollback(store, core: core(state)) end)
-        Process.put(mark, true)
-
-      true ->
-        :ok
-    end
   end
 
   defp finish_cancels(store) do
@@ -192,7 +166,6 @@ defmodule Polianka.TopicLink.MoveRec do
 
     cond do
       match?({:advance, "done", _, _}, done) -> done
-      st != "new" and not records_mode?(store, r.data["topic"]) -> :hand_back
       past_deadline?(r) -> {:error, deadline_text(store, r)}
       st == "new" -> accept(store, r)
       st == "accepted" -> want_home(store, r)
@@ -208,28 +181,6 @@ defmodule Polianka.TopicLink.MoveRec do
       {:ok, _} = ok -> ok
       {:error, {_i, {:final, _}}} -> {:ok, :unchanged}
       {:error, _} = e -> e
-    end
-  end
-
-  def finish(%Record{data: d} = r, :hand_back, ctx) do
-    undo = if d["step"] == "started", do: [], else: back_ops(ctx.store, r, "handed back to the old path")
-    reason = hand_back_text(r, undo != [])
-
-    # the catalog first: once the request is final no pass revisits it, so a crash between the two writes must not
-    # leave the old path's catalog behind. A write that then loses (a stale pass) re-mirrors the current home.
-    mirror_home(ctx.store, d["topic"], if(undo == [], do: nil, else: d["from"]))
-
-    case Store.write(ctx.store, ctx.writer, undo ++ [{:advance, @kind, r.id, "failed", %{reason: reason}}]) do
-      {:ok, _} = ok ->
-        ok
-
-      {:error, {_i, {:final, _}}} ->
-        mirror_home(ctx.store, d["topic"], nil)
-        {:ok, :unchanged}
-
-      {:error, _} = e ->
-        mirror_home(ctx.store, d["topic"], nil)
-        e
     end
   end
 
@@ -256,25 +207,6 @@ defmodule Polianka.TopicLink.MoveRec do
     end
   end
 
-  # mirror `home`, or with nil the current wanted home, into the owner catalog
-  defp mirror_home(store, topic, home) do
-    home = home || (Store.get(store, @home, topic, "wanted") || %{data: %{}}).data["home"]
-    if is_binary(home), do: guarded("catalog mirror", fn -> HomeBackfill.mirror(store, topic, to: home) end)
-  end
-
-  # both kinds must still read `new` (the real switch, rollback flag included) for the hub to keep moving the topic
-  defp records_mode?(store, topic),
-    do: Switch.mode(store, @kind, topic) == "new" and Switch.mode(store, @home, topic) == "new"
-
-  defp hand_back_text(%Record{data: d}, undone?) do
-    base =
-      "handed back to the old path: topic_move/topic_home for #{d["topic"]} no longer read new (rollback or switch)"
-
-    if undone?,
-      do: base <> "; nothing moved, the home went back to #{d["from"]}",
-      else: base <> "; #{d["to"]} had already started, #{d["topic"]} stays on #{d["to"]}"
-  end
-
   defp deadline_text(store, %Record{data: d} = r) do
     base = "deadline passed at step #{step(r)}"
     w = Store.get(store, @home, d["topic"], "wanted")
@@ -293,9 +225,6 @@ defmodule Polianka.TopicLink.MoveRec do
     w = Store.get(store, @home, topic, "wanted")
 
     cond do
-      Switch.mode(store, @kind, topic) != "new" or Switch.mode(store, @home, topic) != "new" ->
-        {:error, "topic_move and topic_home are not switched on for #{topic}"}
-
       w == nil or Record.ending?(w) ->
         {:error, "#{topic} has no home record"}
 
