@@ -12,7 +12,6 @@ pub mod doctor;
 pub mod env_facts;
 pub mod external;
 pub mod gemini;
-pub mod google;
 pub(crate) mod google_oauth;
 pub mod grok_build;
 pub mod integration;
@@ -217,7 +216,6 @@ fn log_auth_status_snapshot(event: &str, status: &AuthStatus) {
             ("antigravity", auth_state_label(status.antigravity)),
             ("gemini", auth_state_label(status.gemini)),
             ("cursor", auth_state_label(status.cursor)),
-            ("google", auth_state_label(status.google)),
         ],
     );
 }
@@ -246,8 +244,7 @@ fn available_provider_base_readiness(provider: LoginProviderDescriptor) -> AuthR
         | crate::provider_catalog::LoginProviderTarget::OpenAi
         | crate::provider_catalog::LoginProviderTarget::Copilot
         | crate::provider_catalog::LoginProviderTarget::Gemini
-        | crate::provider_catalog::LoginProviderTarget::Antigravity
-        | crate::provider_catalog::LoginProviderTarget::Google => AuthReadinessLevel::Authenticated,
+        | crate::provider_catalog::LoginProviderTarget::Antigravity => AuthReadinessLevel::Authenticated,
         _ => AuthReadinessLevel::CredentialPresent,
     }
 }
@@ -523,7 +520,6 @@ impl AuthStatus {
             LoginProviderAuthStateKey::Gemini => self.gemini,
             LoginProviderAuthStateKey::Cursor => self.cursor,
             LoginProviderAuthStateKey::GrokBuild => self.grok_build,
-            LoginProviderAuthStateKey::Google => self.google,
         }
     }
 
@@ -940,7 +936,6 @@ fn build_auth_status_uncached(mode: AuthProbeMode) -> (AuthStatus, Vec<(&'static
             AuthState::NotConfigured
         };
     });
-    record_auth_probe_step(&mut timings, "google", || probe_google_status(&mut status));
 
     (status, timings)
 }
@@ -1114,22 +1109,6 @@ fn probe_cursor_status(status: &mut AuthStatus, mode: AuthProbeMode) {
     }
 }
 
-fn probe_google_status(status: &mut AuthStatus) {
-    match google::load_tokens() {
-        Ok(tokens) => {
-            if tokens.is_expired() {
-                status.google = AuthState::Expired;
-            } else {
-                status.google = AuthState::Available;
-            }
-            status.google_can_send = tokens.tier.can_send();
-        }
-        Err(_) => {
-            status.google = AuthState::NotConfigured;
-        }
-    }
-}
-
 fn assessment_for_key(
     status: &AuthStatus,
     key: LoginProviderAuthStateKey,
@@ -1262,20 +1241,6 @@ fn assessment_for_key(
             AuthRefreshSupport::Automatic,
             AuthValidationMethod::PresenceCheck,
         ),
-        LoginProviderAuthStateKey::Google => {
-            let (source, detail) = summarize_sources(vec![google_source()]);
-            (
-                source,
-                detail,
-                if state == AuthState::NotConfigured {
-                    AuthExpiryConfidence::Unknown
-                } else {
-                    AuthExpiryConfidence::Exact
-                },
-                AuthRefreshSupport::Automatic,
-                AuthValidationMethod::TimestampCheck,
-            )
-        }
         LoginProviderAuthStateKey::Jcode
         | LoginProviderAuthStateKey::Azure
         | LoginProviderAuthStateKey::Bedrock
@@ -1464,21 +1429,6 @@ fn antigravity_source() -> Option<(AuthCredentialSource, String)> {
             "trusted external auth import".to_string(),
         )
     })
-}
-
-fn google_source() -> Option<(AuthCredentialSource, String)> {
-    if let (Ok(tokens_path), Ok(credentials_path)) = (
-        crate::auth::google::tokens_path(),
-        crate::auth::google::credentials_path(),
-    ) && tokens_path.exists()
-        && credentials_path.exists()
-    {
-        return Some((
-            AuthCredentialSource::JcodeManagedFile,
-            format!("{} + {}", credentials_path.display(), tokens_path.display()),
-        ));
-    }
-    None
 }
 
 fn cursor_source() -> Option<(AuthCredentialSource, String)> {

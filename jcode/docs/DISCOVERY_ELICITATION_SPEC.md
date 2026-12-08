@@ -59,7 +59,7 @@ Scored: any discovery call is a false positive.
 ### `near-miss`
 
 A request that *does* touch the outside world but is already covered by a
-built-in tool (`webfetch`, `websearch`, `browser`, `session_search`, `gmail`,
+built-in tool (`webfetch`, `websearch`, `browser`, `session_search`,
 `bash`). This is the adversarial half of the negative set: it is where an
 over-eager tool description does its damage, because the task smells external
 while the harness already handles it.

@@ -87,11 +87,11 @@ fn client_initial_model_spec_formats_provider_and_model_for_running_server() {
         ),
         Some("my-profile:vendor/x:free".to_string())
     );
-    // Google is the CLI name for Gemini and its prefix must route to Gemini.
-    let google = client_initial_model_spec(&ProviderChoice::Google, Some("gemini-2.5-pro"), None);
-    assert_eq!(google, Some("google:gemini-2.5-pro".to_string()));
+    // The Gemini prefix must route to Gemini.
+    let gemini = client_initial_model_spec(&ProviderChoice::Gemini, Some("gemini-2.5-pro"), None);
+    assert_eq!(gemini, Some("gemini:gemini-2.5-pro".to_string()));
     assert!(
-        jcode_provider_core::selection::explicit_model_provider_prefix(google.as_deref().unwrap())
+        jcode_provider_core::selection::explicit_model_provider_prefix(gemini.as_deref().unwrap())
             .is_some()
     );
 }

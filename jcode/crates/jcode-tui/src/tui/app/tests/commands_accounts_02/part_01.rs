@@ -475,23 +475,9 @@ fn test_account_picker_includes_all_configured_credentials_even_excluded_and_man
             email: None,
         })
         .unwrap();
-        crate::auth::google::save_tokens(&crate::auth::google::GoogleTokens {
-            access_token: "picker-test-secret-google-access".into(),
-            refresh_token: "picker-test-secret-google-refresh".into(),
-            expires_at: chrono::Utc::now().timestamp_millis() + 3_600_000,
-            tier: crate::auth::google::GmailAccessTier::Full,
-            email: None,
-            services: vec![crate::auth::google::GoogleService::Gmail],
-        })
-        .unwrap();
         crate::auth::account_pool::AccountPool {
             members: vec![],
-            excluded: vec![
-                "openai-api".into(),
-                "copilot".into(),
-                "google".into(),
-                "groq".into(),
-            ],
+            excluded: vec!["openai-api".into(), "copilot".into(), "groq".into()],
             ..Default::default()
         }
         .save()
@@ -502,14 +488,7 @@ fn test_account_picker_includes_all_configured_credentials_even_excluded_and_man
         app.input = "/account".to_string();
         app.submit_input();
         let picker = app.inline_interactive_state.as_ref().unwrap();
-        for provider_id in [
-            "openai-api",
-            "anthropic-api",
-            "openrouter",
-            "copilot",
-            "google",
-            "groq",
-        ] {
+        for provider_id in ["openai-api", "anthropic-api", "openrouter", "copilot", "groq"] {
             let entry = picker
                 .entries
                 .iter()

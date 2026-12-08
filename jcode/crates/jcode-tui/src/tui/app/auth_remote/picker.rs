@@ -5,13 +5,8 @@ use crate::tui::{InlineInteractiveState, PickerAction, PickerEntry, PickerKind, 
 
 fn remote_setup_detail(provider: LoginProviderDescriptor, host: &str) -> String {
     if super::PROVIDERS.contains(&provider.id) {
-        let prerequisite = if provider.id == "google" {
-            " Google OAuth client credentials must already be configured on the SSH host."
-        } else {
-            ""
-        };
         format!(
-            "Browser approval opens on this computer, credentials stay on the SSH host.{prerequisite} /login {}",
+            "Browser approval opens on this computer, credentials stay on the SSH host. /login {}",
             provider.id
         )
     } else if matches!(provider.target, LoginProviderTarget::AutoImport) {

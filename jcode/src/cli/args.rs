@@ -6,12 +6,9 @@ mod cloud_env;
 pub(crate) use cloud_env::CloudEnvCommand;
 mod cloud_ephemeral;
 mod cloud_runtime;
-mod google;
 mod mcp;
 pub(crate) use cloud_ephemeral::CloudEphemeralCommand;
 pub(crate) use cloud_runtime::CloudRuntimeCommand;
-#[allow(unused_imports)]
-pub(crate) use google::{GoogleAccessTierArg, GoogleLoginArgs};
 pub(crate) use mcp::McpCommand;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
@@ -277,9 +274,6 @@ pub(crate) enum Command {
         /// instead of a localhost callback. Suited to remote and cloud machines.
         #[arg(long, conflicts_with_all = ["callback_url", "auth_code"])]
         device_code: bool,
-
-        #[command(flatten)]
-        google: GoogleLoginArgs,
 
         /// OpenAI-compatible API base URL. Used with --provider openai-compatible/custom profiles.
         #[arg(long)]

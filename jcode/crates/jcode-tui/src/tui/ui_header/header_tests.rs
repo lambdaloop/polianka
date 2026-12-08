@@ -483,11 +483,10 @@ fn configured_auth_count_includes_non_model_auth_surfaces() {
             has_api_key: false,
         },
         azure: AuthState::Available,
-        google: AuthState::Available,
         ..AuthStatus::default()
     };
 
-    assert_eq!(configured_auth_count(&auth), 4);
+    assert_eq!(configured_auth_count(&auth), 3);
 }
 
 #[test]

@@ -343,7 +343,6 @@ async fn model_facing_definitions_advertise_canonical_names_only() {
         }
         let forbidden_enum_values: &[(&str, &str)] = match definition.name.as_str() {
             "bg" => &[("action", "watch"), ("action", "subscribe")],
-            "gmail" => &[("action", "list")],
             "mcp" => &[("transport", "streamable-http")],
             "desktop_selfdev" => &[("action", "build-reload")],
             _ => &[],

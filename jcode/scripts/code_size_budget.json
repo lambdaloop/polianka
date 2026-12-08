@@ -31,7 +31,6 @@
     "crates/jcode-base/src/background.rs": 1575,
     "crates/jcode-base/src/browser.rs": 1545,
     "crates/jcode-base/src/compaction.rs": 1755,
-    "crates/jcode-base/src/gmail.rs": 1503,
     "crates/jcode-base/src/import.rs": 1458,
     "crates/jcode-base/src/jev.rs": 1871,
     "crates/jcode-base/src/memory.rs": 1572,

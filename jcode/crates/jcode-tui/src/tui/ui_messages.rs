@@ -1,6 +1,3 @@
-#[path = "ui_messages/gmail_drafts.rs"]
-mod gmail_drafts;
-use gmail_drafts::*;
 #[path = "ui_messages_tool_rendering.rs"]
 mod tool_rendering;
 pub(crate) use tool_rendering::render_tool_message;

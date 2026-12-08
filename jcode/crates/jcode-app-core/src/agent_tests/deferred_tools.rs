@@ -379,7 +379,7 @@ async fn native_deferral_moves_rare_builtins_behind_the_loader() {
         .filter(|t| t.defer_loading && !t.name.starts_with("mcp__"))
         .map(|t| t.name.as_str())
         .collect();
-    for rare in ["gmail", "calendar", "session_search", "browser", "webfetch"] {
+    for rare in ["session_search", "browser", "webfetch"] {
         assert!(deferred.contains(&rare), "{rare} should be deferred");
     }
     let loader = tools
@@ -409,7 +409,7 @@ async fn providers_without_native_deferral_keep_every_builtin_eager() {
     let mut agent = Agent::new(provider, registry);
     let tools = agent.tool_definitions().await;
     assert!(tools.iter().all(|t| !t.defer_loading));
-    assert!(tools.iter().any(|t| t.name == "gmail"));
+    assert!(tools.iter().any(|t| t.name == "webfetch"));
     assert!(tools.iter().all(|t| t.name != "load_tools"));
 }
 
@@ -417,7 +417,7 @@ async fn providers_without_native_deferral_keep_every_builtin_eager() {
 async fn an_allowlist_without_the_loader_defers_nothing() {
     let _guard = crate::storage::lock_test_env();
     let mut agent = native_deferred_agent(crate::config::McpToolsMode::Auto).await;
-    agent.allowed_tools = Some(HashSet::from(["ipython".to_string(), "gmail".to_string()]));
+    agent.allowed_tools = Some(HashSet::from(["ipython".to_string(), "webfetch".to_string()]));
     let tools = agent.tool_definitions().await;
-    assert_eq!(eager_names(&tools), ["gmail", "ipython"]);
+    assert_eq!(eager_names(&tools), ["ipython", "webfetch"]);
 }

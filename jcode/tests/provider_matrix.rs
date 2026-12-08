@@ -297,7 +297,6 @@ fn non_compatible_login_providers(
                 provider.target,
                 LoginProviderTarget::OpenAiCompatible(_)
                     | LoginProviderTarget::AutoImport
-                    | LoginProviderTarget::Google
             )
         })
         .collect()

@@ -24,9 +24,7 @@ pub(crate) const LOAD_TOOLS_NAME: &str = "load_tools";
 /// whose output cap silently drops the tail of a large skill.
 pub(crate) const RARELY_USED_TOOLS: &[&str] = &[
     "browser",
-    "calendar",
     "conversation_search",
-    "gmail",
     "jcode_docs",
     "memory",
     "open",
@@ -188,39 +186,39 @@ mod tests {
 
     #[test]
     fn defers_rare_tools_and_names_them_in_the_loader() {
-        let mut tools = vec![def("bash"), def("gmail"), def("browser")];
+        let mut tools = vec![def("bash"), def("webfetch"), def("browser")];
         apply_deferral(&mut tools, true, true, |_| false);
-        assert_eq!(names(&tools, true), ["browser", "gmail"]);
+        assert_eq!(names(&tools, true), ["browser", "webfetch"]);
         assert_eq!(names(&tools, false), ["bash", LOAD_TOOLS_NAME]);
         let loader = tools.iter().find(|t| t.name == LOAD_TOOLS_NAME).unwrap();
         assert_eq!(
             loader.description,
-            "Load these tools before first use: browser, gmail."
+            "Load these tools before first use: browser, webfetch."
         );
         assert_eq!(loader.input_schema["required"], json!(["names", "intent"]));
     }
 
     #[test]
     fn without_native_support_everything_stays_eager_and_there_is_no_loader() {
-        let mut tools = vec![def("bash"), def("gmail")];
+        let mut tools = vec![def("bash"), def("webfetch")];
         apply_deferral(&mut tools, false, true, |_| false);
-        assert_eq!(names(&tools, false), ["bash", "gmail"]);
+        assert_eq!(names(&tools, false), ["bash", "webfetch"]);
         assert!(names(&tools, true).is_empty());
     }
 
     #[test]
     fn nothing_is_deferred_when_the_loader_is_not_allowed() {
         // An allowlist that omits the loader must not strand the tools it kept.
-        let mut tools = vec![def("bash"), def("gmail")];
+        let mut tools = vec![def("bash"), def("webfetch")];
         apply_deferral(&mut tools, true, false, |_| false);
-        assert_eq!(names(&tools, false), ["bash", "gmail"]);
+        assert_eq!(names(&tools, false), ["bash", "webfetch"]);
     }
 
     #[test]
     fn protected_names_stay_eager_and_an_unneeded_loader_is_not_added() {
-        let mut tools = vec![def("gmail")];
-        apply_deferral(&mut tools, true, true, |name| name == "gmail");
-        assert_eq!(names(&tools, false), ["gmail"]);
+        let mut tools = vec![def("webfetch")];
+        apply_deferral(&mut tools, true, true, |name| name == "webfetch");
+        assert_eq!(names(&tools, false), ["webfetch"]);
     }
 
     #[test]
@@ -228,9 +226,9 @@ mod tests {
         // A hidden skill loader pushes the model to `cat` SKILL.md, and bash
         // truncates output, so large skills lose their tail.
         assert!(!is_rarely_used("skill_manage"));
-        let mut tools = vec![def("skill_manage"), def("gmail")];
+        let mut tools = vec![def("skill_manage"), def("webfetch")];
         apply_deferral(&mut tools, true, true, |_| false);
-        assert_eq!(names(&tools, true), ["gmail"]);
+        assert_eq!(names(&tools, true), ["webfetch"]);
         assert!(names(&tools, false).contains(&"skill_manage"));
     }
 
@@ -258,12 +256,12 @@ mod tests {
             execution_mode: super::super::ToolExecutionMode::Direct,
         };
         let output = LoadToolsTool::new()
-            .execute(json!({"names": ["gmail", "bash", "gmail"]}), ctx.clone())
+            .execute(json!({"names": ["webfetch", "bash", "webfetch"]}), ctx.clone())
             .await
             .unwrap();
         assert_eq!(
             output.metadata.unwrap()["tool_references"],
-            json!(["gmail"])
+            json!(["webfetch"])
         );
         assert!(output.output.contains("Not loadable"));
         assert!(

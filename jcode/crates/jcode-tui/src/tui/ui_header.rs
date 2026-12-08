@@ -685,7 +685,6 @@ fn configured_auth_count(auth: &AuthStatus) -> usize {
         auth.copilot,
         auth.gemini,
         auth.antigravity,
-        auth.google,
     ]
     .into_iter()
     .filter(|state| *state != AuthState::NotConfigured)

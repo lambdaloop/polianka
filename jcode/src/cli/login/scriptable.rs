@@ -15,7 +15,6 @@ pub(super) fn auto_scriptable_flow_reason(
             | LoginProviderTarget::OpenAi
             | LoginProviderTarget::Gemini
             | LoginProviderTarget::Antigravity
-            | LoginProviderTarget::Google
             | LoginProviderTarget::Copilot
     ) || matches!(
         provider.target,
@@ -65,46 +64,6 @@ pub(super) async fn run_scriptable_login_provider(
         );
     }
     complete_scriptable_login(provider, account_label, options, input).await
-}
-
-/// Run the normal Google OAuth flow when the caller is noninteractive but a
-/// browser is available. The scriptable flow is normally used in that
-/// environment to avoid prompts, but Google needs a live localhost callback
-/// listener or the browser lands on a confusing connection error page.
-pub(super) async fn run_automatic_google_login(
-    provider_id: &str,
-    options: &LoginOptions,
-) -> Result<LoginFlowOutcome> {
-    let tier = options
-        .google_access_tier
-        .unwrap_or(auth::google::GmailAccessTier::Full);
-    let services = default_google_services(options);
-    let tokens = auth::google::login(&services, tier, options.no_browser).await?;
-    let credentials_path = auth::google::credentials_path()?;
-    let tokens_path = auth::google::tokens_path()?;
-
-    emit_scriptable_auth_success(
-        options.json,
-        ScriptableAuthSuccess {
-            status: "authenticated",
-            provider: provider_id.to_string(),
-            account_label: None,
-            credentials_path: Some(credentials_path.display().to_string()),
-            email: tokens.email.clone(),
-        },
-    )?;
-    if !options.json {
-        eprintln!("\nGoogle setup complete!");
-        if let Some(email) = tokens.email {
-            eprintln!("Account: {}", email);
-        }
-        eprintln!(
-            "Services: {}",
-            auth::google::describe_services(&tokens.services, tokens.tier)
-        );
-        eprintln!("Tokens saved to {}", tokens_path.display());
-    }
-    Ok(LoginFlowOutcome::Completed)
 }
 
 pub(super) async fn start_scriptable_login(
@@ -224,46 +183,6 @@ pub(super) async fn start_scriptable_login(
                 .default_expires_at_ms(),
             )
         }
-        LoginProviderTarget::Google => {
-            let creds = auth::google::load_credentials().context(
-                "Google/Gmail scriptable auth requires saved OAuth credentials first. Run `jcode login --provider google` once or save google credentials manually.",
-            )?;
-            let tier = options
-                .google_access_tier
-                .unwrap_or(auth::google::GmailAccessTier::Full);
-            let services = default_google_services(options);
-            let (verifier, challenge) = auth::oauth::generate_pkce_public();
-            let state = auth::oauth::generate_state_public();
-            let redirect_uri = format!("http://127.0.0.1:{}", auth::google::DEFAULT_PORT);
-            let auth_url = auth::google::build_auth_url(
-                &creds,
-                &services,
-                tier,
-                &redirect_uri,
-                &challenge,
-                &state,
-            );
-            (
-                PendingScriptableLogin::Google {
-                    verifier,
-                    state,
-                    redirect_uri,
-                    tier,
-                    services: services.clone(),
-                },
-                auth_url,
-                "callback_url",
-                None,
-                PendingScriptableLogin::Google {
-                    verifier: String::new(),
-                    state: String::new(),
-                    redirect_uri: String::new(),
-                    tier,
-                    services,
-                }
-                .default_expires_at_ms(),
-            )
-        }
         LoginProviderTarget::Copilot => {
             let client = crate::provider::shared_http_client();
             let device_resp = auth::copilot::initiate_device_flow(&client).await?;
@@ -310,7 +229,7 @@ pub(super) async fn start_scriptable_login(
         }
         _ => {
             anyhow::bail!(
-                "`--print-auth-url` is currently supported for: claude, openai, gemini, antigravity, google, copilot, muse-subscription."
+                "`--print-auth-url` is currently supported for: claude, openai, gemini, antigravity, copilot, muse-subscription."
             )
         }
     };
@@ -384,10 +303,6 @@ pub(super) async fn complete_scriptable_login(
             )
             .await
         }
-        LoginProviderTarget::Google => {
-            complete_scriptable_google_login(provider.id, options, require_scriptable_input(input)?)
-                .await
-        }
         LoginProviderTarget::Copilot => {
             if input.is_some() {
                 anyhow::bail!(
@@ -413,7 +328,7 @@ pub(super) async fn complete_scriptable_login(
             complete_scriptable_muse_subscription_login(provider.id, options).await
         }
         _ => anyhow::bail!(
-            "Scriptable completion is currently supported for: claude, openai, gemini, antigravity, google, copilot, muse-subscription."
+            "Scriptable completion is currently supported for: claude, openai, gemini, antigravity, copilot, muse-subscription."
         ),
     }
 }
@@ -655,67 +570,6 @@ pub(super) async fn complete_scriptable_antigravity_login(
     Ok(LoginFlowOutcome::Completed)
 }
 
-pub(super) async fn complete_scriptable_google_login(
-    provider_id: &str,
-    options: &LoginOptions,
-    input: ProvidedAuthInput,
-) -> Result<LoginFlowOutcome> {
-    let pending_path = pending_login_path("google", options.flow_id.as_deref())?;
-    let PendingScriptableLogin::Google {
-        verifier,
-        state,
-        redirect_uri,
-        tier,
-        services,
-    } = load_pending_login(&pending_path, "google")?
-    else {
-        anyhow::bail!("Pending Google login state is invalid.");
-    };
-
-    let callback_input = match input {
-        ProvidedAuthInput::CallbackUrl(value) => value,
-        ProvidedAuthInput::AuthCode(_) => {
-            anyhow::bail!("Google completion requires --callback-url.")
-        }
-    };
-    let creds = auth::google::load_credentials().context(
-        "Google/Gmail completion requires saved OAuth credentials first. Run `jcode login --provider google` once or save google credentials manually.",
-    )?;
-    let tokens = auth::google::exchange_callback_input(
-        &creds,
-        &verifier,
-        &callback_input,
-        &state,
-        &redirect_uri,
-        &services,
-        tier,
-    )
-    .await?;
-    clear_pending_login(&pending_path);
-    emit_scriptable_auth_success(
-        options.json,
-        ScriptableAuthSuccess {
-            status: "authenticated",
-            provider: provider_id.to_string(),
-            account_label: None,
-            credentials_path: Some(auth::google::tokens_path()?.display().to_string()),
-            email: tokens.email.clone(),
-        },
-    )?;
-    if !options.json {
-        eprintln!("Successfully logged in to Google!");
-        if let Some(email) = tokens.email.as_deref() {
-            eprintln!("Account: {}", email);
-        }
-        eprintln!(
-            "Services: {}",
-            auth::google::describe_services(&tokens.services, tokens.tier)
-        );
-        eprintln!("Tokens saved to {}", auth::google::tokens_path()?.display());
-    }
-    Ok(LoginFlowOutcome::Completed)
-}
-
 pub(super) async fn complete_scriptable_muse_subscription_login(
     provider_id: &str,
     options: &LoginOptions,
@@ -816,7 +670,6 @@ pub(super) fn pending_login_path_in(
                 | "openai"
                 | "gemini"
                 | "antigravity"
-                | "google"
                 | "copilot"
                 | "muse-subscription"
         ),
@@ -845,7 +698,6 @@ pub(super) fn cancel_scriptable_login(
         LoginProviderTarget::OpenAi => "openai",
         LoginProviderTarget::Gemini => "gemini",
         LoginProviderTarget::Antigravity => "antigravity",
-        LoginProviderTarget::Google => "google",
         LoginProviderTarget::Copilot => "copilot",
         LoginProviderTarget::OpenAiCompatible(profile)
             if profile.id == crate::provider_catalog::MUSE_SUBSCRIPTION_PROFILE.id =>

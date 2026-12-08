@@ -561,11 +561,6 @@
       "let_underscore": 0,
       "unwrap_or_default": 1
     },
-    "crates/jcode-app-core/src/tool/gmail.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 10
-    },
     "crates/jcode-app-core/src/tool/goal.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
@@ -741,16 +736,6 @@
       "let_underscore": 1,
       "unwrap_or_default": 0
     },
-    "crates/jcode-base/src/auth/google.rs": {
-      "dot_ok": 4,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
-    },
-    "crates/jcode-base/src/auth/google/setup.rs": {
-      "dot_ok": 6,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
-    },
     "crates/jcode-base/src/auth/grok_build.rs": {
       "dot_ok": 10,
       "let_underscore": 0,
@@ -911,25 +896,10 @@
       "let_underscore": 0,
       "unwrap_or_default": 0
     },
-    "crates/jcode-base/src/gmail.rs": {
-      "dot_ok": 9,
-      "let_underscore": 1,
-      "unwrap_or_default": 4
-    },
-    "crates/jcode-base/src/gmail/message_formatting.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
-    },
     "crates/jcode-base/src/goal.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
       "unwrap_or_default": 2
-    },
-    "crates/jcode-base/src/google_calendar.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
     },
     "crates/jcode-base/src/hooks.rs": {
       "dot_ok": 0,
@@ -2855,11 +2825,6 @@
       "dot_ok": 0,
       "let_underscore": 1,
       "unwrap_or_default": 1
-    },
-    "src/cli/login/google.rs": {
-      "dot_ok": 3,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
     },
     "src/cli/login/scriptable.rs": {
       "dot_ok": 0,
