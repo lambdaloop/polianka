@@ -14,7 +14,7 @@ defmodule Polianka.Broker.AutoRun do
     `--ff-only` makes git refuse anything but a fast-forward, so the merge itself cannot rewrite main.
 
   A request with a class (publish, data_delete, jobs, upload) never matches, and nor does any other argv. The broker
-  checks these after the hard floor (`Polianka.Broker.Check`), so a bound never overrides the floor.
+  checks these after the class checks (`Polianka.Broker.Check`), so a bound never overrides a refusal.
 
   A bounded run keeps its broker record: `approver` is `"auto: own_merge"`, `decided` is `"auto_bounded"` and
   `bound` is `"own_merge"`. It runs through the same path as a granted run (honest result, Jobs row).
