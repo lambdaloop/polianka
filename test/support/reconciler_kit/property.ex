@@ -320,7 +320,10 @@ defmodule Polianka.Records.ReconcilerKit.Property do
     settled? = Map.get(ctx.adapter, :settled?, &settled?/2)
     deadline = System.monotonic_time(:millisecond) + @settle_ms
 
-    Enum.each(ctx.keys, fn key ->
+    # every record of the kinds, also the ones a reconciler wrote itself (an adhoc decision request)
+    keys = MapSet.union(ctx.keys, MapSet.new(Store.list(ctx.store, kinds: ctx.adapter.kinds), &{&1.kind, &1.id}))
+
+    Enum.each(keys, fn key ->
       wait(fn -> settled?.(ctx, key) end, deadline, fn ->
         "#{inspect(key)} did not settle: #{inspect(view(ctx.store, key))}\nfaults hit: " <>
           inspect(Enum.reverse(Ctl.get(ctx.ctl, :hits)))
@@ -371,11 +374,16 @@ defmodule Polianka.Records.ReconcilerKit.Property do
     # nothing at all (the first may still reword a reason, e.g. "applied" -> "matches")
     before = snapshot(ctx, :states)
     repull(ctx)
-    assert snapshot(ctx, :states) == before, "repeated pulls changed a settled store or world"
+    after_ = snapshot(ctx, :states)
+    assert after_ == before, "repeated pulls changed a settled store or world: #{diff(before, after_)}"
     before = snapshot(ctx, :full)
     repull(ctx)
-    assert snapshot(ctx, :full) == before, "repeated pulls keep rewriting settled records"
+    after_ = snapshot(ctx, :full)
+    assert after_ == before, "repeated pulls keep rewriting settled records: #{diff(before, after_)}"
   end
+
+  defp diff({recs, fx}, {recs2, fx2}),
+    do: inspect(%{gone: recs -- recs2, new: recs2 -- recs, effects: if(fx == fx2, do: :same, else: {fx, fx2})})
 
   defp repull(ctx) do
     for _ <- 1..3, do: :ok = Runner.pull(ctx.runner)

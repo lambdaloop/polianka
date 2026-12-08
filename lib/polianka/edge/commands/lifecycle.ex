@@ -531,8 +531,18 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       a["when"] not in ~w(now after_task never) ->
         {err("handoff: when must be now, after_task or never"), st}
 
+      # a records request applied again (its pass crashed after this op) is answered, not handed off twice
+      is_binary(key = c["records_request"]) and row(st, node)["handoff_request"] == key ->
+        {ok(%{"session" => node, "handoff" => Handoff.get(row(st, node))["state"], "repeat" => true}), st}
+
       true ->
         st = Answers.handoff_step(st, node, &Handoff.decide(&1, a["when"]))
+
+        st =
+          if is_binary(c["records_request"]),
+            do: Runtime.update(st, node, %{"handoff_request" => c["records_request"]}),
+            else: st
+
         {ok(%{"session" => node, "handoff" => Handoff.get(row(st, node))["state"]}), st}
     end
   end

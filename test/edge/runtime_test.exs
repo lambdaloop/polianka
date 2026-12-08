@@ -4059,6 +4059,18 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "handoff", "session" => "ho1", "when" => "never"})
       assert_receive {:pub, "ho1", _, %{"type" => "session.handoff", "payload" => %{"outcome" => "rejected"}}}
     end
+
+    test "a records handoff request applied twice hands off once", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("ho2"))
+      assert_receive {:fake, {:send_message, "ho2", _}}
+      cmd = %{"op" => "handoff", "session" => "ho2", "when" => "now", "records_request" => "handoff:h1"}
+      assert %{"handoff" => "preparing"} = Runtime.handle(rt, cmd)
+      assert_receive {:fake, {:request, "ho2", %{req: "soft_interrupt"} = prep}}
+      assert %{"repeat" => true} = Runtime.handle(rt, cmd)
+      refute_receive {:fake, {:request, "ho2", ^prep}}, 100
+      refute Map.has_key?(Runtime.handle(rt, %{cmd | "records_request" => "handoff:h2"}), "repeat")
+    end
   end
 
   test "action logs go under dev/topics/<topic>, never the checkout root" do

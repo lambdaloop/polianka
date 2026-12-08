@@ -66,12 +66,27 @@ defmodule Polianka.Records.Requests.Action do
         if r.state == "new", do: {:advance, "accepted", "queued behind #{head}"}, else: :unchanged
 
       true ->
-        case fx.start(r.id, r.data) do
-          {:ok, ident} -> {:advance, "running", "started", Map.put(ident, "started_ms", now)}
-          {:error, cause} -> {:error, "start failed: #{cause}"}
-        end
+        start_once(r, fx, now)
     end
   end
+
+  # a pass that crashed (or read a stale request) after the start must find that run, never start a second one
+  defp start_once(r, fx, now) do
+    case find(fx, r) do
+      {:ok, ident} -> {:advance, "running", "found the run started before", Map.put(ident, "started_ms", now)}
+      {:error, cause} -> {:error, "start failed: #{cause}"}
+      :none -> start(r, fx, now)
+    end
+  end
+
+  defp start(r, fx, now) do
+    case fx.start(r.id, r.data) do
+      {:ok, ident} -> {:advance, "running", "started", Map.put(ident, "started_ms", now)}
+      {:error, cause} -> {:error, "start failed: #{cause}"}
+    end
+  end
+
+  defp find(fx, r), do: if(function_exported?(fx, :find, 2), do: fx.find(r.id, r.data), else: :none)
 
   defp running(%Record{data: d}, fx, _state) do
     case fx.status(d) do
@@ -119,31 +134,66 @@ defmodule Polianka.Records.Requests.Action.World do
   @moduledoc """
   Real effects of an action request: start a detached child (`sh -c`, own session, output to the log, exit code to
   `<log>.exit`), check it by os pid, boot id and start time, read the last output time from the log.
+
+  A start happens once per run: `start/2` first creates `<log>.launch` exclusively and the child writes its pid to
+  `<log>.pid` before anything else, so `find/2` (and a second `start/2`) finds the first run instead of starting
+  another one.
   """
 
   alias Polianka.Actions.Liveness
+  alias Polianka.Persist.Raw
+
+  @doc "The run started before for this id: `{:ok, ident}`, `:none` when none was launched, or `{:error, why}`."
+  def find(id, d) do
+    log = log(id, d)
+
+    # a later pass (a retry after a crash) asks this: the launch script wrote its pid long before
+    with true <- File.exists?(log <> ".launch"),
+         {:ok, s} <- File.read(log <> ".pid"),
+         {pid, _} <- Integer.parse(String.trim(s)) do
+      {:ok, Map.merge(Liveness.ident(pid), %{"log" => log})}
+    else
+      false -> :none
+      _ -> {:error, "a launch left no pid in #{log}.pid"}
+    end
+  end
 
   def start(id, d) do
-    log = d["log"] || Path.join(System.tmp_dir!(), "polianka-action-#{id}.log")
+    log = log(id, d)
     argv = d["argv"] || []
 
     if argv == [] do
       {:error, "no argv"}
     else
       File.mkdir_p!(Path.dirname(log))
-      File.rm(log <> ".exit")
-      cmd = Enum.map_join(argv, " ", &sq/1)
-      script = "(#{cmd}) >>#{sq(log)} 2>&1 </dev/null; echo $? >#{sq(log <> ".exit")}"
-      # setsid: the child outlives the reconciler's process; its pid comes back on stdout
-      {out, 0} =
-        System.cmd("sh", ["-c", "setsid sh -c #{sq(script)} >/dev/null 2>&1 & echo $!"], cd: d["cwd"] || ".", env: [])
 
-      pid = out |> String.trim() |> String.to_integer()
-      {:ok, Map.merge(Liveness.ident(pid), %{"log" => log})}
+      # the marker is created once: a second start finds the first run instead of launching another
+      case Raw.create_new(:marker, log <> ".launch") do
+        :ok -> launch(log, argv, d)
+        {:error, :eexist} -> find(id, d)
+      end
     end
   rescue
     e -> {:error, Exception.message(e)}
   end
+
+  defp launch(log, argv, d) do
+    File.rm(log <> ".exit")
+    File.rm(log <> ".pid")
+    cmd = Enum.map_join(argv, " ", &sq/1)
+
+    script =
+      "echo $$ >#{sq(log <> ".pid")}; (#{cmd}) >>#{sq(log)} 2>&1 </dev/null; echo $? >#{sq(log <> ".exit")}"
+
+    # setsid: the child outlives the reconciler's process; its pid comes back on stdout
+    {out, 0} =
+      System.cmd("sh", ["-c", "setsid sh -c #{sq(script)} >/dev/null 2>&1 & echo $!"], cd: d["cwd"] || ".", env: [])
+
+    pid = out |> String.trim() |> String.to_integer()
+    {:ok, Map.merge(Liveness.ident(pid), %{"log" => log})}
+  end
+
+  defp log(id, d), do: d["log"] || Path.join(System.tmp_dir!(), "polianka-action-#{id}.log")
 
   def status(d) do
     case d["log"] && File.read(d["log"] <> ".exit") do
