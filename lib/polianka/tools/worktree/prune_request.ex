@@ -44,7 +44,7 @@ defmodule Polianka.Tools.Worktree.PruneRequest do
     case Prune.submit(store, "session:#{ctx[:session_id]}", ctx.topic, w["name"], data, id: id) do
       {:ok, _rec} ->
         Logger.info("remove #{w["name"]}: request prune:#{id} written, waiting")
-        answer(ctx, w, node, id, Requests.wait(store, @kind, id, @wait_ms))
+        answer(ctx, store, w, node, id, Requests.wait(store, @kind, id, @wait_ms))
 
       other ->
         Logger.warning("remove #{w["name"]}: request prune:#{id} not written: #{inspect(other)}")
@@ -59,7 +59,7 @@ defmodule Polianka.Tools.Worktree.PruneRequest do
     end
   end
 
-  defp answer(ctx, w, node, id, %{state: st} = r) when st in ["done", "failed"] do
+  defp answer(ctx, _store, w, node, id, %{state: st} = r) when st in ["done", "failed"] do
     res = r.data["result"] || %{}
     Logger.info("remove #{w["name"]}: request prune:#{id} #{st}: #{r.reason}")
 
@@ -81,11 +81,17 @@ defmodule Polianka.Tools.Worktree.PruneRequest do
     end
   end
 
-  defp answer(_ctx, w, _node, id, %{state: "cancelled"} = r),
+  defp answer(_ctx, _store, w, _node, id, %{state: "cancelled"} = r),
     do: Util.fail("prune_failed", "remove #{w["name"]} cancelled: #{r.reason} (request prune:#{id})")
 
-  defp answer(_ctx, w, _node, id, r) do
-    Logger.warning("remove #{w["name"]}: request prune:#{id} not final after the wait")
+  # the tool stops waiting: the end still reaches the session as a wake (recs.qnt pruneEnd)
+  defp answer(ctx, store, w, _node, id, r) do
+    Logger.warning("remove #{w["name"]}: request prune:#{id} not final after the wait, waking the session at its end")
+    wake = Requests.wake_when_final(store, "session:#{ctx[:session_id]}", {@kind, id}, ctx.topic, ctx[:session_id])
+
+    if match?({:error, _}, wake),
+      do: Logger.warning("remove #{w["name"]}: wake for prune:#{id} not written: #{inspect(wake)}")
+
     {:pending, Requests.reply(r) || %{id: id, kind: @kind, state: "missing"}}
   end
 

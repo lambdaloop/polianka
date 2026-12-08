@@ -55,7 +55,7 @@ defmodule Polianka.Tools.Worktree.LandRequest do
     case safe(fn -> LandRec.submit(store, "session:" <> ctx.session_id, ctx.topic, id, data) end) do
       {:ok, {:ok, _rec}} ->
         Logger.info("land #{w["name"]}: request land:#{id} written, waiting")
-        answer(ctx, w, id, Requests.wait(store, @kind, id, @wait_ms))
+        answer(ctx, store, w, id, Requests.wait(store, @kind, id, @wait_ms))
 
       other ->
         Logger.warning("land #{w["name"]}: records write failed (#{inspect(other)}), landing on the old path")
@@ -63,7 +63,7 @@ defmodule Polianka.Tools.Worktree.LandRequest do
     end
   end
 
-  defp answer(ctx, w, id, %{state: "done"} = r) do
+  defp answer(ctx, _store, w, id, %{state: "done"} = r) do
     res = r.data["result"] || %{}
     Logger.info("land #{w["name"]}: request land:#{id} done at #{res["sha"]}")
 
@@ -84,13 +84,19 @@ defmodule Polianka.Tools.Worktree.LandRequest do
      }}
   end
 
-  defp answer(_ctx, w, id, %{state: st} = r) when st in ["failed", "cancelled"] do
+  defp answer(_ctx, _store, w, id, %{state: st} = r) when st in ["failed", "cancelled"] do
     Logger.warning("land #{w["name"]}: request land:#{id} #{st}: #{r.reason}")
     Util.fail("land_failed", "land #{w["name"]} #{st}: #{r.reason} (request land:#{id})")
   end
 
-  defp answer(_ctx, w, id, r) do
-    Logger.warning("land #{w["name"]}: request land:#{id} not final after the wait")
+  # the tool stops waiting: the end still reaches the session as a wake (recs.qnt landed/landfail)
+  defp answer(ctx, store, w, id, r) do
+    Logger.warning("land #{w["name"]}: request land:#{id} not final after the wait, waking the session at its end")
+    wake = Requests.wake_when_final(store, "session:" <> ctx.session_id, {@kind, id}, ctx.topic, ctx.session_id)
+
+    if match?({:error, _}, wake),
+      do: Logger.warning("land #{w["name"]}: wake for land:#{id} not written: #{inspect(wake)}")
+
     {:pending, Requests.reply(r) || %{id: id, kind: @kind, state: "missing"}}
   end
 
