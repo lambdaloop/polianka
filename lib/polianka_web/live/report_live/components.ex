@@ -717,8 +717,6 @@ defmodule PoliankaWeb.ReportLive.Components do
     """
   end
 
-  def st_label(s), do: Model.status_label(s)
-
   attr :f, :map, required: true
   attr :part, :string, default: "all"
 

@@ -339,13 +339,6 @@ defmodule PoliankaWeb.TopicLive do
     end
   end
 
-  @doc "Header counts: \"2 running · 1 waiting on you · 3 done\"."
-  def counts_line(sessions) do
-    order = ["Running", "Waiting on you", "Paused", "Idle", "Failed", "Done"]
-    f = Enum.frequencies_by(sessions, &state_word(g(&1, :status)))
-    order |> Enum.filter(&f[&1]) |> Enum.map_join(" · ", &"#{f[&1]} #{String.downcase(&1)}")
-  end
-
   @recent_s 2 * 86_400
 
   @doc "Threads shown open: any that runs or waits on Lili, else changed in the last two days (at most 12)."
@@ -369,25 +362,6 @@ defmodule PoliankaWeb.TopicLive do
 
   def active(ss), do: Enum.reject(ss, &(state_word(g(&1, :status)) == "Done"))
   def done(ss), do: Enum.filter(ss, &(state_word(g(&1, :status)) == "Done"))
-
-  @doc "Head line: \"3 threads moving · 2 wait on you · 4 sessions running\" (before the overview loads, the session counts)."
-  def state_line(nil, sessions), do: counts_line(sessions)
-
-  def state_line(ov, sessions) do
-    mv = Enum.count(ov.threads, &(&1.state != :quiet))
-    run = Enum.count(sessions, &(state_word(g(&1, :status)) == "Running"))
-    w = length(ov.waits)
-
-    Enum.join(
-      [
-        "#{mv} thread#{if mv != 1, do: "s"} moving",
-        w > 0 && "#{w} wait#{if w == 1, do: "s"} on you",
-        "#{run} session#{if run != 1, do: "s"} running"
-      ]
-      |> Enum.filter(& &1),
-      " · "
-    )
-  end
 
   attr :it, :map, required: true
   attr :open, :boolean, default: false

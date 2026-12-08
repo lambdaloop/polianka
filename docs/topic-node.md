@@ -62,8 +62,6 @@ All behind the config key `topic_link_enabled` (default off: `/ws/topic` passes 
   (idempotent) after a gap, e.g. for events replicated by a release without it.
 * `Inbox` queues commands for a topic node in the hub's store (the `_cmd` log shapes), sends the pending ones in
   `cmds` after `welcome`, records `cmd_result`, expires overdue ones, and pauses deadlines while a window is open.
-* `Banner.text(owner_row, link_view)` is the one-line banner: `offline since <time>` with no link, `replica N events
-  behind` when linked and behind, nothing for a live-owned topic. Rendering it in the web UI is B5.
 * Deferred to B6: `blob_get`/`blob` and `catalog` delta frames (the frames exist in `Proto`; the hub answers none
   yet).
 

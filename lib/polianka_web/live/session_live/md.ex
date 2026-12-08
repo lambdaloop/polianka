@@ -21,9 +21,6 @@ defmodule PoliankaWeb.SessionLive.Md do
     |> Enum.join("\n")
   end
 
-  @doc "One line of inline markdown (newlines flattened)."
-  def inline_html(text), do: {:safe, inline(text |> to_string() |> String.split() |> Enum.join(" "))}
-
   # ---- blocks ----
 
   defp blocks([], acc), do: acc

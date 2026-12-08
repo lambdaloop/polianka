@@ -685,16 +685,6 @@ defmodule PoliankaWeb.Read.Jobs do
 
   defp epoch_s(_), do: nil
 
-  @doc "Elapsed seconds as the TS hub shows them."
-  def fmt_elapsed(nil), do: ""
-  def fmt_elapsed(sec) when sec < 60, do: "#{sec}s"
-
-  def fmt_elapsed(sec) when sec < 3600,
-    do: "#{div(sec, 60)}m #{String.pad_leading("#{rem(sec, 60)}", 2, "0")}s"
-
-  def fmt_elapsed(sec),
-    do: "#{div(sec, 3600)}h #{String.pad_leading("#{div(rem(sec, 3600), 60)}", 2, "0")}m"
-
   @doc """
   Display name of a job row. jcode swarm workers (`swarm:session_<name>_<ms>_<hex>`) show their
   swarm name first, then the lane label: "rose · pi-sandbox".

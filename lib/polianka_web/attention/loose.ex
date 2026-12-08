@@ -82,9 +82,6 @@ defmodule PoliankaWeb.Attention.Loose do
   defp line(%{now: now}) when is_binary(now) and now != "", do: now
   defp line(_), do: nil
 
-  @doc "Add a status line from the report headline for rows without one (`headlines`: %{nid => text})."
-  def with_headlines(rows, headlines), do: Enum.map(rows, &%{&1 | line: &1.line || headlines[&1.id]})
-
   @doc "Time since `last` as a short phrase: `just now`, `3 h ago`, `2 d ago`."
   def age(nil, _), do: "never opened"
 

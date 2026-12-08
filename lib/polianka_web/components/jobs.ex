@@ -6,17 +6,6 @@ defmodule PoliankaWeb.Components.Jobs do
   use Phoenix.Component
   alias PoliankaWeb.Read.Jobs
 
-  @stat %{
-    "running" => "running",
-    "idle" => "waiting for its helpers",
-    "done" => "done",
-    "failed" => "failed",
-    "cancelled" => "stopped",
-    "stale" => "last seen running (workstation offline)"
-  }
-
-  def stat_label(r), do: Map.get(@stat, r["dot"] || "", r["dot"] || to_string(r["status"] || ""))
-
   @doc "The badge of a sidebar node: its `jb` (Read.Jobs badge) or, from an older model, one built from `jobs` count."
   def of(n) when is_map(n) do
     case n[:jb] do

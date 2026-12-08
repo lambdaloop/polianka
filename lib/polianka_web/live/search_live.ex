@@ -14,8 +14,6 @@ defmodule PoliankaWeb.SearchLive do
     {"tool", "Tools"}
   ]
 
-  def kind_filters, do: @kinds
-
   @impl true
   def mount(params, session, socket) do
     get = fn k -> (is_map(params) && params[k]) || session[k] end
