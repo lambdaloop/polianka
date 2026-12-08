@@ -34,6 +34,7 @@ Polianka.Janitor vsn=1 fields=root,worktrees
 Polianka.Jcode.Conn vsn=3 fields=buf,frames,next_id,owner,paused,skip,sock,vsn
 Polianka.Jcode.LaunchGate vsn=3 fields=held,q,relaunch_slots,rq,slots,vsn
 Polianka.Jobs vsn=2 fields=emit,env,home,jobs,jsid,live,msg_seen,msg_sent,node,now,on_rows,prints,reconciled_at,resolve,resync_ms,tail_ms,tmp
+Polianka.Machine.Daemon vsn=1 fields=-
 Polianka.Persist.Db vsn=2 fields=db,pending,tables,timer
 Polianka.Persist.Latest.Index vsn=1 fields=files
 Polianka.ReadTiming vsn=2 fields=file,flush_ms,hid,samples

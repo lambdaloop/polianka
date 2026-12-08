@@ -380,4 +380,26 @@ defmodule Polianka.Jcode.DaemonTest do
     assert Daemon.ensure(run: run, probe_fun: up, lease_wait_ms: 200) == {:ok, :reused}
     refute File.exists?(lease)
   end
+
+  test "launch_guard wraps a launch (finding 3), a reused daemon never calls it", %{run: run} do
+    me = self()
+
+    guard = fn launch ->
+      send(me, {:guarded, is_function(launch, 0)})
+      {:error, {:guard, :starting}}
+    end
+
+    down = fn _, _ -> :down end
+
+    assert Daemon.ensure(run: run, jcode_bin: "/bin/false", probe_fun: down, launch_guard: guard) ==
+             {:error, {:guard, :starting}}
+
+    assert_received {:guarded, true}
+    # the refused launch did not run: nothing was spawned in the run dir
+    refute File.exists?(Daemon.paths(run).pid)
+
+    up = fn _, _ -> :up end
+    assert Daemon.ensure(run: run, probe_fun: up, launch_guard: guard) == {:ok, :reused}
+    refute_received {:guarded, _}
+  end
 end

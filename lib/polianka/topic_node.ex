@@ -57,7 +57,8 @@ defmodule Polianka.TopicNode do
       repo: cfg[:repo],
       worktrees_dir: cfg[:worktrees_dir],
       boot: true,
-      publish: &__MODULE__.publish/3
+      publish: &__MODULE__.publish/3,
+      daemon: Keyword.get(cfg, :daemon, __MODULE__.Daemon)
     ]
     |> Keyword.merge(Keyword.take(cfg, [:name_runtime, :session_opts, :boot_opts]) |> rename_runtime())
     |> Enum.reject(fn {_, v} -> is_nil(v) end)
@@ -185,6 +186,7 @@ defmodule Polianka.TopicNode do
   defp node_children(cfg) do
     id = cfg[:id]
     rt = Keyword.get(cfg, :name_runtime, Runtime)
+    daemon = Keyword.get(cfg, :daemon, __MODULE__.Daemon)
 
     [
       {Polianka.PubSub, {Polianka.Core.Bus, []}},
@@ -196,6 +198,10 @@ defmodule Polianka.TopicNode do
       {Polianka.Egress.Supervisor, Polianka.Egress.Supervisor},
       {Polianka.Sessions,
        {DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}},
+      # the session start guard (records lane A) the runtime's launches go through: this node runs no Machine.Agent
+      # (its store, release and sandbox actions belong to the machine), only the guard, under its own name so the
+      # records request edge (default Machine.Daemon) keeps its current path here
+      {daemon, {Polianka.Machine.Daemon, name: daemon}},
       {nil, {Runtime, runtime_opts(cfg)}},
       {nil, {CliSocket, [cfg: cfg, runtime: rt, records_store: records_store(cfg)]}},
       {nil, {Holders, [cfg: cfg]}}
