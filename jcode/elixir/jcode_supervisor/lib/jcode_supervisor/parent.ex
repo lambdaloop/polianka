@@ -55,10 +55,10 @@ defmodule JcodeSupervisor.Parent do
   keeps its schedules.
 
   Records (lane F, `JcodeSupervisor.Records`, option `:records` = `Records.open/1` options, default `records.db`
-  next to the outbox): in `shadow` or `new` mode a started task, a created/cancelled/fired schedule, a task end and
-  an acked deliver are also written as `task`/`schedule`/`wake` records (a fire or task end together with its wake,
-  in one transaction, before the outbox). `shadow` compares the live tables with the records on every heartbeat and
-  logs differences that persist; `new` also recovers at start (lost tasks, unfired schedules, unacked wakes).
+  next to the outbox): tasks and schedules run from the `task`/`schedule` records jcode Rust writes, a task end or
+  fire is written with its `wake` record in one transaction before the outbox, and an acked deliver closes it. A
+  start recovers from records (lost tasks, unfired schedules, unacked wakes). The socket `task.start` and
+  `schedule.create` of an older jcode peer still run, writing the owner halves next to them.
   """
 
   use GenServer
@@ -110,7 +110,6 @@ defmodule JcodeSupervisor.Parent do
     missed: 0,
     next_id: 1,
     shutdown: false,
-    shadow_diffs: [],
     records_cursor: nil,
     records_pull_ref: nil,
     records_monitor: %{},
@@ -163,7 +162,7 @@ defmodule JcodeSupervisor.Parent do
       }
 
       Logger.info("jcode-supervisor #{server_id}: listening on #{socket_path}")
-      # No pull yet: `new` needs jcode Rust's records cap, so the first pull runs on its hello.
+      # No pull yet: the first pull runs on jcode Rust's hello.
       {:ok, recover(state), {:continue, {:launch, 1, nil}}}
     else
       {:error, reason} -> {:stop, {:setup_failed, reason}}
@@ -180,8 +179,7 @@ defmodule JcodeSupervisor.Parent do
     pid
   end
 
-  # Redo from records what a dead VM left half done (every mode with a store, so a rollback rebuilds the old
-  # path's timers too). Queued events go out after the first `hello`.
+  # Redo from records what a dead VM left half done. Queued events go out after the first `hello`.
   defp recover(state) do
     %{lost: lost, schedules: schedules, wakes: wakes} = Records.recover(state.records)
 
@@ -640,8 +638,7 @@ defmodule JcodeSupervisor.Parent do
         state = if state.conn != socket, do: drop_conn(state), else: state
         if state.hello_timer, do: Process.cancel_timer(state.hello_timer)
 
-        # The modes are reloaded with the hello's caps before the reply: `granted` is what this supervisor runs.
-        state = records_reload(state, body["caps"])
+        # The hello's `caps` are not read: records run whenever a store is open (`granted` says so to older peers).
         send_frame(socket, Frame.ok(id, hello_reply(state)))
         reconnect? = state.phase == :up
         sessions = hello_sessions(state.sessions, body["sessions"])
@@ -807,14 +804,14 @@ defmodule JcodeSupervisor.Parent do
 
   defp request_ok(state, "ping", _body), do: {&Frame.ok(&1, %{}), state}
 
-  # jcode Rust wrote a row (`new` mode): pull now rather than at the next timer.
+  # jcode Rust wrote a row: pull now rather than at the next timer.
   defp request_ok(state, "records.hint", _body), do: {&Frame.ok(&1, %{}), records_pull(state)}
 
   defp request_ok(state, "task.start", body) do
-    # jcode Rust writes its request row before it sends `task.start`; one it cancelled meanwhile does not start.
+    # An older jcode peer: it may have written its request row first; one it cancelled meanwhile does not start.
     with :ok <- Records.task_admit(state.records, body["task_id"]),
          {:ok, reply} <- Tasks.start(state.tasks, body) do
-      # The socket path is authoritative here (old or shadow): a failed shadow write is only logged.
+      # The socket reply is authoritative for this peer: a failed records write is only logged.
       _ = Records.task_started(state.records, body["task_id"], reply)
       {&Frame.ok(&1, reply), state}
     else
@@ -1042,7 +1039,7 @@ defmodule JcodeSupervisor.Parent do
   defp heartbeat(%{conn: nil} = state), do: {:noreply, %{state | heartbeat_ref: nil}}
 
   defp heartbeat(state) do
-    state = state |> expire_held() |> shadow_check() |> records_monitor()
+    state = state |> expire_held() |> records_monitor()
     missed = if state.pending_ping, do: state.missed + 1, else: 0
 
     if missed >= state.config.missed_pings do
@@ -1059,29 +1056,11 @@ defmodule JcodeSupervisor.Parent do
 
   ## Records (lane F)
 
-  # A hello is a (re)start or reload of jcode Rust: the modes are read again here and nowhere else (before the
-  # hello reply, which grants the `new` kinds). A kind that flips to `new` has its live old-path state backfilled,
-  # and the next pull rescans from the oldest unfinished row.
-  defp records_reload(state, caps) do
-    caps = caps || []
-    before = state.records
-    rec = Records.reload(before, caps)
-    flipped = for k <- ~w(task schedule), Records.new?(rec, k) and not Records.new?(before, k), do: k
-
-    if rec.modes != before.modes,
-      do: Logger.info("jcode-supervisor: records modes #{inspect(before.modes)} -> #{inspect(rec.modes)}")
-
-    if flipped != [] and state.tasks != nil and state.schedules != nil,
-      do: Records.backfill(rec, Tasks.list(state.tasks, %{}), Schedules.list(state.schedules, %{}))
-
-    %{state | records: rec, records_cursor: if(flipped != [], do: nil, else: state.records_cursor)}
-  end
-
-  # Pulls changed rows into the reconcilers (`new` kinds only) and re-arms the 5 s timer.
+  # Pulls changed rows into the reconcilers and re-arms the 5 s timer.
   defp records_pull(%{records: rec} = state) do
     if state.records_pull_ref, do: Process.cancel_timer(state.records_pull_ref)
 
-    if Records.any_new?(rec) and state.tasks != nil and state.schedules != nil do
+    if Records.store?(rec) and state.tasks != nil and state.schedules != nil do
       {cursor, results} =
         Records.Pull.run(rec, state.records_cursor, %{tasks: state.tasks, schedules: state.schedules})
 
@@ -1120,20 +1099,6 @@ defmodule JcodeSupervisor.Parent do
       state
     end
   end
-
-  # Shadow mode: live tables vs records; a difference seen on two heartbeats in a row is logged.
-  defp shadow_check(%{records: rec, tasks: t, schedules: s} = state) when t != nil and s != nil do
-    if "shadow" in [Records.mode(rec, "task"), Records.mode(rec, "schedule")] do
-      diffs = Records.shadow_diff(rec, Tasks.list(t, %{}), Schedules.list(s, %{}))
-      for d <- diffs, d in state.shadow_diffs, do: Logger.warning("jcode-supervisor: records shadow diff #{inspect(d)}")
-      notify(state, {:shadow_diffs, diffs})
-      %{state | shadow_diffs: diffs}
-    else
-      state
-    end
-  end
-
-  defp shadow_check(state), do: state
 
   defp notify(%{notify: nil}, _event), do: :ok
   defp notify(%{notify: pid}, event), do: send(pid, {:jcode_supervisor, event})

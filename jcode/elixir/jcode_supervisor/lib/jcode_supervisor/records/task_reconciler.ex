@@ -1,10 +1,10 @@
 defmodule JcodeSupervisor.Records.TaskReconciler do
   @moduledoc """
-  Runs `task` requests from the records (`new` mode, lane F). For each request the supervisor owns:
+  Runs `task` requests from the records (lane F). For each request the supervisor owns:
 
     * `new`: the row is checked (`JcodeSupervisor.Records.check_row/2`); an invalid one is `failed` with the
       reason, one whose parent was ending is `cancelled`. A valid one starts through `JcodeSupervisor.Tasks.start/2`
-      (idempotent by id and body, so a replay or the old path sending the same start does not run it twice) and
+      (idempotent by id and body, so a replay or an older jcode peer sending the same start over the socket does not run it twice) and
       moves to `running`, or `failed` with the start error. A supervisor that is stopping its tasks leaves it `new`
       for the next pull (`:pending`). When the `running` write fails the task is killed at once (`:write_failed`):
       a task runs only while its record says so, and the next pull, finding it ended, fails the request.

@@ -20,7 +20,7 @@ defmodule JcodeSupervisor.RecordsTest do
     %{root: root, db: Path.join(root, "records.db"), log: Path.join(root, "fake.log")}
   end
 
-  defp open(ctx, mode), do: Records.open(path: ctx.db, host: "box", mode: mode)
+  defp open(ctx), do: Records.open(path: ctx.db, host: "box")
 
   ## jcode Rust's halves, as supervisor_link_records.rs writes them
 
@@ -78,8 +78,6 @@ defmodule JcodeSupervisor.RecordsTest do
 
   defp fired(id), do: Schedules.deliver_body(%{"schedule_id" => id, "session_id" => "ses_a", "at" => "x"})
 
-  defp at(ms), do: DateTime.utc_now() |> DateTime.add(ms, :millisecond) |> DateTime.to_iso8601()
-
   defp shell(ctx, id, sh) do
     %{
       "command" => %{"shell" => sh, "cwd" => ctx.root, "env" => %{}},
@@ -87,18 +85,17 @@ defmodule JcodeSupervisor.RecordsTest do
     }
   end
 
-  defp wait_until(fun, ms \\ 5_000) do
-    cond do
-      fun.() -> :ok
-      ms <= 0 -> flunk("condition not met in time")
-      true -> Process.sleep(50) && wait_until(fun, ms - 50)
+  describe "the store (review 1)" do
+    test "a missing store is created at open", ctx do
+      rec = open(ctx)
+      assert Records.store?(rec) and File.exists?(ctx.db)
+      assert Records.granted(rec) == ["records:task", "records:schedule"]
     end
-  end
 
-  describe "old mode (review 1)" do
-    test "no store is made, nothing is written, nothing raises", ctx do
-      rec = open(ctx, "old")
-      assert rec.db == nil and not File.exists?(ctx.db)
+    test "a store that cannot open writes nothing, grants nothing and never raises", ctx do
+      File.write!(Path.join(ctx.root, "file"), "")
+      rec = Records.open(path: Path.join([ctx.root, "file", "records.db"]), host: "box")
+      assert rec.db == nil and not Records.store?(rec)
 
       assert Records.task_started(rec, "t1", %{}) == {:ok, []}
       assert ^rec = Records.schedule_created(rec, "s1")
@@ -106,31 +103,16 @@ defmodule JcodeSupervisor.RecordsTest do
       assert ^rec = Records.wake_settled(rec, "task_done-t1", "accepted")
       assert Records.recover(rec) == %{lost: [], schedules: [], wakes: []}
       assert Records.monitor(rec) == {[], %{}}
-      assert Records.granted(Records.reload(rec)) == []
+      assert Records.granted(rec) == []
     end
 
-    test "an existing store in old mode: open rows stay, wakes and starts write nothing", ctx do
-      rec = open(ctx, "new")
-      rust_task(rec, "t1")
-      Records.close(rec)
-
-      rec = open(ctx, "old")
-      seq = Records.last_seq(rec)
-      Records.task_started(rec, "t1", %{"os_pid" => 1})
-      Records.wake_settled(rec, "task_done-t1", "accepted")
-      Records.schedule_created(rec, "s1")
-      assert Records.last_seq(rec) == seq
-      assert Records.get(rec, "task", "t1", "request").state == "new"
-    end
-
-    test "a store that cannot open is old", ctx do
-      File.write!(Path.join(ctx.root, "file"), "")
-      rec = Records.open(path: Path.join([ctx.root, "file", "records.db"]), mode: "new")
-      assert rec.db == nil and Records.mode(rec, "task") == "old"
+    test "a stale mode option is ignored", ctx do
+      rec = Records.open(path: ctx.db, host: "box", mode: "old")
+      assert Records.store?(rec)
     end
 
     test "a store that breaks under the supervisor never raises", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       rust_task(rec, "t1")
       :ok = Sqlite3.close(rec.db)
 
@@ -142,19 +124,12 @@ defmodule JcodeSupervisor.RecordsTest do
       assert ^rec = Records.task_done(rec, done_event("t1", "completed"))
       assert Records.recover(rec) == %{lost: [], schedules: [], wakes: []}
       assert {[], _} = Records.monitor(rec)
-      assert Records.reload(rec).modes == %{"task" => "new", "schedule" => "new"}
-    end
-
-    test "a store with no switch row and no env is old; the file is still opened", ctx do
-      Records.close(open(ctx, "new"))
-      rec = Records.open(path: ctx.db, host: "box")
-      assert Records.store?(rec) and Records.mode(rec, "task") == "old"
     end
   end
 
   describe "one writer per half (review 2)" do
     test "the supervisor never writes a request or wanted row; it moves the ones jcode Rust wrote", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       Records.task_started(rec, "t0", %{"os_pid" => 1})
       Records.schedule_created(rec, "s0")
       assert Records.get(rec, "task", "t0", "request") == nil
@@ -180,7 +155,7 @@ defmodule JcodeSupervisor.RecordsTest do
 
   describe "cancel before accept (review 3)" do
     test "a request jcode Rust cancelled before the supervisor accepted it is refused", ctx do
-      rec = open(ctx, "shadow")
+      rec = open(ctx)
       rust_task(rec, "t1")
       rust_cancel(rec, "t1")
       assert {:error, :cancelled, msg} = Records.task_admit(rec, "t1")
@@ -196,7 +171,7 @@ defmodule JcodeSupervisor.RecordsTest do
 
   describe "tasks (TaskResolves)" do
     test "start then end: request running, then final with its wake in the same transaction", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       rust_task(rec, "t1")
       Records.task_started(rec, "t1", %{"os_pid" => 42, "started_at" => "now"})
       Records.task_started(rec, "t1", %{"os_pid" => 42})
@@ -214,7 +189,7 @@ defmodule JcodeSupervisor.RecordsTest do
     end
 
     test "final states; a task its sender cancelled only gets its wake", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
 
       for {id, st, want, reason} <- [
             {"a", "cancelled", "cancelled", "cancelled"},
@@ -236,13 +211,13 @@ defmodule JcodeSupervisor.RecordsTest do
     end
 
     test "a task running when the VM died is lost on recovery, with a wake; recovery is once", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       for id <- ~w(t1 t2), do: {rust_task(rec, id), Records.task_started(rec, id, %{})}
       Records.task_done(rec, done_event("t2", "completed"))
       Records.wake_settled(rec, "task_done-t2", "accepted")
       Records.close(rec)
 
-      rec = open(ctx, "new")
+      rec = open(ctx)
       assert %{lost: [ev], schedules: [], wakes: []} = Records.recover(rec)
       assert ev["event_id"] == "task_done-t1" and ev["payload"]["state"] == "failed" and ev["wake"] == true
       assert %Record{state: "failed", reason: "lost"} = Records.get(rec, "task", "t1", "request")
@@ -250,7 +225,7 @@ defmodule JcodeSupervisor.RecordsTest do
     end
 
     test "session close cancels the session's requests not yet running (ChildStopsFirst)", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       rust_task(rec, "t1")
       rust_task(rec, "t2")
       rust_task(rec, "t3", %{}, "jcode:ses_b")
@@ -264,7 +239,7 @@ defmodule JcodeSupervisor.RecordsTest do
 
   describe "schedules (ScheduleFires)" do
     test "armed once per version, fire with its wake in one transaction", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       rust_sched(rec, "s1", sched("s1", 1_000))
       Records.schedule_created(rec, "s1")
       seq = Records.get(rec, "schedule", "s1", "seen").seq
@@ -279,7 +254,7 @@ defmodule JcodeSupervisor.RecordsTest do
     end
 
     test "an ended schedule is seen gone", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       rust_sched(rec, "s1", sched("s1", 1_000))
       Records.schedule_created(rec, "s1")
       rust_unsched(rec, "s1")
@@ -290,14 +265,14 @@ defmodule JcodeSupervisor.RecordsTest do
     end
 
     test "recovery re-arms unfired schedules only and replays unacked fire wakes", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       for id <- ~w(s1 s2 s3), do: {rust_sched(rec, id, sched(id, 1_000)), Records.schedule_created(rec, id)}
       Records.schedule_fired(rec, fired("s2"))
       rust_unsched(rec, "s3")
       Records.schedule_cancelled(rec, "s3")
       Records.close(rec)
 
-      rec = open(ctx, "new")
+      rec = open(ctx)
 
       assert %{lost: [], schedules: [%{"schedule_id" => "s1"}], wakes: [%{"event_id" => "schedule_fired-s2"}]} =
                Records.recover(rec)
@@ -305,8 +280,8 @@ defmodule JcodeSupervisor.RecordsTest do
   end
 
   describe "fires and retention (review r2 5, 6)" do
-    test "a fire of a schedule no longer wanted active is dropped in new, kept in old", ctx do
-      rec = open(ctx, "new")
+    test "a fire of a schedule no longer wanted active is dropped", ctx do
+      rec = open(ctx)
       rust_sched(rec, "s1", sched("s1", 1_000))
       Records.schedule_created(rec, "s1")
       rust_unsched(rec, "s1")
@@ -316,11 +291,10 @@ defmodule JcodeSupervisor.RecordsTest do
       assert Records.get(rec, "wake", "schedule_fired-s1", "request") == nil
       assert %Record{state: "armed"} = Records.get(rec, "schedule", "s1", "seen")
       assert Records.fire_wanted?(rec, fired("nope"))
-      assert Records.fire_wanted?(open(ctx, "old"), fired("s1"))
     end
 
     test "prune removes finished rows past retention and forgets them in the monitor", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       rust_task(rec, "t1")
       Records.task_started(rec, "t1", %{})
       Records.task_done(rec, done_event("t1", "completed"))
@@ -340,13 +314,13 @@ defmodule JcodeSupervisor.RecordsTest do
       assert Records.get(rec, "schedule", "s1", "seen") == nil
       assert %Record{state: "running"} = Records.get(rec, "task", "t2", "request")
       assert {[], _} = Records.monitor(rec, m)
-      assert {0, %{}} = Records.prune(open(ctx, "old"), %{}, now + 31 * 86_400_000)
+      assert {0, %{}} = Records.prune(open(ctx), %{}, now + 31 * 86_400_000)
     end
   end
 
   describe "rows jcode Rust wrote are checked on pull" do
     test "check_row: the Rust writer must be the session, the owner the supervisor, a task needs a command", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       rust_task(rec, "ok")
       rust_task(rec, "nocmd", %{"command" => nil})
       rust_task(rec, "other", %{"session_id" => "ses_b"})
@@ -363,7 +337,7 @@ defmodule JcodeSupervisor.RecordsTest do
     end
 
     test "a request under an ending parent is cancelled", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
 
       {:ok, _} =
         Records.write(rec, "session:ses_a", [
@@ -390,7 +364,7 @@ defmodule JcodeSupervisor.RecordsTest do
         for p <- [tasks, schedules], Process.alive?(p), do: Process.exit(p, :kill)
       end)
 
-      Map.merge(ctx, %{servers: %{tasks: tasks, schedules: schedules}, rec: open(ctx, "new")})
+      Map.merge(ctx, %{servers: %{tasks: tasks, schedules: schedules}, rec: open(ctx)})
     end
 
     test "a pull starts requested tasks and arms wanted schedules; replay is idempotent", ctx do
@@ -491,16 +465,16 @@ defmodule JcodeSupervisor.RecordsTest do
       assert {_, [{"task", "t1", :started}]} = Pull.run(ctx.rec, past, ctx.servers, now + Pull.sweep_ms())
     end
 
-    test "nothing is pulled in shadow or old", ctx do
-      rec = open(ctx, "shadow")
-      rust_task(rec, "t1")
+    test "nothing is pulled without a store", ctx do
+      File.write!(Path.join(ctx.root, "file"), "")
+      rec = Records.open(path: Path.join([ctx.root, "file", "records.db"]), host: "box")
       assert Pull.run(rec, nil, ctx.servers) == {nil, []}
     end
   end
 
   describe "monitors (must stay at zero)" do
     test "a normal flow has none; each broken rule is reported", ctx do
-      rec = open(ctx, "new")
+      rec = open(ctx)
       rust_task(rec, "t1")
       Records.task_started(rec, "t1", %{})
       Records.task_done(rec, done_event("t1", "completed"))
@@ -531,83 +505,6 @@ defmodule JcodeSupervisor.RecordsTest do
                  {:effect_key_twice, "task:t1"},
                  {:past_deadline, "task", "t3"}
                ])
-    end
-  end
-
-  describe "shadow diff" do
-    test "live tables vs records", ctx do
-      rec = open(ctx, "shadow")
-      rust_task(rec, "t1")
-      Records.task_started(rec, "t1", %{})
-      rust_sched(rec, "s1", sched("s1", 1_000))
-      Records.schedule_created(rec, "s1")
-      assert Records.shadow_diff(rec, [%{"task_id" => "t1", "state" => "running"}], [%{"schedule_id" => "s1"}]) == []
-
-      assert Enum.sort(
-               Records.shadow_diff(rec, [%{"task_id" => "t9", "state" => "running"}], [%{"schedule_id" => "s9"}])
-             ) ==
-               Enum.sort([
-                 {:task_without_record, "t9"},
-                 {:record_without_task, "t1"},
-                 {:schedule_without_record, "s9"},
-                 {:record_without_timer, "s1"}
-               ])
-    end
-  end
-
-  describe "switch" do
-    test "modes are read at open and reload (not per write); rollback wins; new needs the records cap", ctx do
-      Records.close(open(ctx, "new"))
-      rec = open(ctx, nil)
-      assert Records.mode(rec, "task") == "old"
-
-      {:ok, _} = Records.set_mode(rec, "task", "new")
-      assert Records.mode(rec, "task") == "old"
-      rec = Records.reload(rec)
-      assert Records.new?(rec, "task") and Records.mode(rec, "schedule") == "old"
-      assert Records.mode(Records.reload(rec, []), "task") == "shadow"
-      # Granted per kind, only for the kinds this supervisor runs new.
-      assert Records.granted(rec) == ["records:task"]
-      assert Records.granted(Records.reload(rec, ["records", "records:schedule"])) == []
-      {:ok, _} = Records.set_mode(rec, "schedule", "new")
-      assert Records.granted(Records.reload(rec, ["records:schedule"])) == ["records:schedule"]
-      assert Records.granted(Records.reload(rec)) == ["records:task", "records:schedule"]
-      {:ok, _} = Records.set_mode(rec, "schedule", "old")
-
-      Application.put_env(:jcode_supervisor, :records_rollback, true)
-
-      try do
-        rec = Records.reload(rec)
-        assert Records.mode(rec, "task") == "old"
-        rust_task(rec, "t1")
-        Records.task_started(rec, "t1", %{})
-        assert Records.get(rec, "task", "t1", "request").state == "new"
-      after
-        Application.delete_env(:jcode_supervisor, :records_rollback)
-      end
-
-      assert Records.new?(Records.reload(rec), "task")
-    end
-
-    test "backfill at the flip writes the live tasks and schedules the old path holds", ctx do
-      rec = open(ctx, "new")
-      rust_task(rec, "t1")
-
-      tasks = [
-        %{"task_id" => "t1", "state" => "running"},
-        %{"task_id" => "t2", "state" => "running", "session_id" => "ses_a", "os_pid" => 5}
-      ]
-
-      assert Records.backfill(rec, tasks, [sched("s1", 1_000)]) == {1, 1}
-      assert Records.backfill(rec, tasks, [sched("s1", 1_000)]) == {0, 0}
-
-      assert %Record{state: "running", writer: @me, parent: "session_run:ses_a"} =
-               Records.get(rec, "task", "t2", "request")
-
-      assert Records.get(rec, "task", "t1", "request").state == "new"
-      # The wanted half is written as its decider (the session), so jcode Rust may update or end it.
-      assert %Record{state: "active", writer: "jcode:ses_a"} = Records.get(rec, "schedule", "s1", "wanted")
-      assert {[], _} = Records.monitor(rec)
     end
   end
 
@@ -647,12 +544,10 @@ defmodule JcodeSupervisor.RecordsTest do
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
   end
 
-  defp logged(ctx, fun), do: File.exists?(ctx.log) and Enum.any?(read_log(ctx.log), fun)
-
   defp responses(ctx, type), do: for(%{"event" => "res", "type" => ^type, "frame" => f} <- read_log(ctx.log), do: f)
 
-  test "new mode: rows jcode Rust wrote run from the start scan and from a hint; no socket task.start", ctx do
-    rec = open(ctx, "new")
+  test "rows jcode Rust wrote run from the start scan and from a hint; no socket task.start", ctx do
+    rec = open(ctx)
     rust_task(rec, "t1", shell(ctx, "t1", "true"))
     rust_sched(rec, "s1", sched("s1", System.system_time(:millisecond) + 500))
     hint = Path.join(ctx.root, "hint")
@@ -668,7 +563,7 @@ defmodule JcodeSupervisor.RecordsTest do
         ]
       })
 
-    {pid, ref} = start(ctx, args, mode: "new")
+    {pid, ref} = start(ctx, args, [])
     assert_receive {:jcode_supervisor, {:records_pulled, first}}, 5_000
     assert {"task", "t1", :started} in first and {"schedule", "s1", :armed} in first
     assert_receive {:jcode_supervisor, {:delivered, "task_done-t1", "accepted"}}, 5_000
@@ -692,12 +587,19 @@ defmodule JcodeSupervisor.RecordsTest do
         do: assert(Records.get(rec, "wake", id, "request").state == "done")
   end
 
-  test "new without the records cap runs shadow: the socket path runs, cancel-before-accept is refused", ctx do
-    rec = open(ctx, "new")
+  test "an older peer without the records caps: socket task.start still runs, cancel-before-accept is refused", ctx do
+    rec = open(ctx)
     rust_task(rec, "t1", shell(ctx, "t1", "true"))
     rust_cancel(rec, "t1")
-    rust_task(rec, "t2", shell(ctx, "t2", "true"))
     body = fn id -> Map.merge(Records.get(rec, "task", id, "request").data, %{"task_id" => id}) end
+
+    t2 =
+      Map.merge(shell(ctx, "t2", "true"), %{
+        "session_id" => "ses_a",
+        "task_id" => "t2",
+        "notify" => true,
+        "wake" => true
+      })
 
     args =
       script(
@@ -705,26 +607,27 @@ defmodule JcodeSupervisor.RecordsTest do
         %{
           "1" => [
             ["call", "task.start", body.("t1")],
-            ["call", "task.start", body.("t2")],
+            ["call", "task.start", t2],
             ["wait_deliver", 1] | shutdown()
           ]
         },
         []
       )
 
-    {pid, ref} = start(ctx, args, mode: "new")
+    {pid, ref} = start(ctx, args, [])
     assert_receive {:jcode_supervisor, {:delivered, "task_done-t2", "accepted"}}, 5_000
     stopped(pid, ref)
 
     assert [%{"ok" => false}, %{"ok" => true}] = responses(ctx, "task.start")
-    assert [%{"body" => %{"granted" => []}}] = responses(ctx, "hello")
+    # The grant follows the store, not the peer's caps: the peer ignores what it did not ask for.
+    assert [%{"body" => %{"granted" => ["records:task", "records:schedule"]}}] = responses(ctx, "hello")
     refute File.exists?(Path.join(ctx.root, "t1.json"))
     assert %Record{state: "cancelled", version: 2} = Records.get(rec, "task", "t1", "request")
-    assert Records.get(rec, "task", "t2", "request").state == "done"
+    assert Records.get(rec, "task", "t2", "request") == nil
   end
 
   test "session close: its tasks stop before it closes (ChildStopsFirst, CloseStopsAll)", ctx do
-    rec = open(ctx, "new")
+    rec = open(ctx)
     rust_task(rec, "t1", shell(ctx, "t1", "sleep 30"))
     go = Path.join(ctx.root, "go")
 
@@ -739,7 +642,7 @@ defmodule JcodeSupervisor.RecordsTest do
         ]
       })
 
-    {pid, ref} = start(ctx, args, mode: "new")
+    {pid, ref} = start(ctx, args, [])
     assert_receive {:jcode_supervisor, {:records_pulled, [{"task", "t1", :started}]}}, 5_000
     rust_task(rec, "t2", shell(ctx, "t2", "true"))
     File.write!(go, "")
@@ -759,68 +662,22 @@ defmodule JcodeSupervisor.RecordsTest do
 
   # issues.md research row "Nudge check now" (wake lost when a job dies) and issue 7 (lost wakes): a task that
   # dies with the supervisor VM never reports on the old path; the session waits until someone nudges it.
-  test "issues regression: a task lost with the VM is delivered as failed in new", ctx do
-    rec = open(ctx, "new")
+  test "issues regression: a task lost with the VM is delivered as failed", ctx do
+    rec = open(ctx)
     rust_task(rec, "gone")
     Records.task_started(rec, "gone", %{"os_pid" => 1})
     Records.close(rec)
 
-    {pid, ref} = start(ctx, script(ctx, %{"1" => [["wait_deliver", 1] | shutdown()]}), mode: "new")
+    {pid, ref} = start(ctx, script(ctx, %{"1" => [["wait_deliver", 1] | shutdown()]}), [])
     assert_receive {:jcode_supervisor, {:delivered, "task_done-gone", "accepted"}}, 5_000
     stopped(pid, ref)
 
     [deliver] = for %{"event" => "deliver", "frame" => f} <- read_log(ctx.log), do: f
     assert deliver["body"]["payload"]["state"] == "failed"
-    rec = open(ctx, "new")
+    rec = open(ctx)
     assert %Record{state: "failed", reason: "lost"} = Records.get(rec, "task", "gone", "request")
     assert Records.get(rec, "wake", "task_done-gone", "request").state == "done"
     assert Outbox.load(Path.join(ctx.root, "outbox.jsonl")).events == []
-  end
-
-  test "flip to new and roll back on live state: the running task and the armed schedule survive both", ctx do
-    Records.close(open(ctx, "new"))
-    flip = Path.join(ctx.root, "flip")
-    back = Path.join(ctx.root, "back")
-    done = Path.join(ctx.root, "done")
-    long = Map.merge(sched("s1", System.system_time(:millisecond) + 60_000), %{"at" => at(60_000)})
-    ids = fn id -> %{"session_id" => "ses_a", "task_id" => id, "notify" => true, "wake" => true} end
-    t1 = Map.merge(shell(ctx, "t1", "sleep 30"), ids.("t1"))
-    t2 = Map.merge(shell(ctx, "t2", "true"), ids.("t2"))
-
-    args =
-      script(ctx, %{
-        "1" => [["call", "task.start", t1], ["call", "schedule.create", long], ["wait_file", flip], ["reload"]],
-        "2" => [["wait_file", back], ["reload"]],
-        "3" => [["call", "task.start", t2], ["wait_file", done] | shutdown()]
-      })
-
-    {pid, ref} = start(ctx, args, [])
-    rec = Records.open(path: ctx.db, host: "box")
-    wait_until(fn -> logged(ctx, &match?(%{"event" => "step", "step" => ["wait_file", _]}, &1)) end)
-    assert Records.get(rec, "task", "t1", "request") == nil
-
-    # Flip: jcode Rust's next hello rereads the switch; what runs is backfilled and the pull adopts it.
-    for k <- ~w(task schedule), do: {:ok, _} = Records.set_mode(rec, k, "new")
-    File.write!(flip, "")
-    wait_until(fn -> match?(%Record{state: "armed"}, Records.get(rec, "schedule", "s1", "seen")) end)
-    assert %Record{state: "running", writer: @me} = Records.get(rec, "task", "t1", "request")
-    assert %Record{state: "active", writer: "jcode:ses_a"} = Records.get(rec, "schedule", "s1", "wanted")
-
-    # Roll back: the old paths still hold both, nothing was restarted.
-    for k <- ~w(task schedule), do: {:ok, _} = Records.set_mode(rec, k, "old")
-    File.write!(back, "")
-    wait_until(fn -> logged(ctx, &match?(%{"gen" => 3, "event" => "res", "type" => "task.start"}, &1)) end)
-
-    state = :sys.get_state(pid)
-    assert Records.mode(state.records, "task") == "old"
-    assert [%{"task_id" => "t1", "state" => "running"}] = Tasks.list(state.tasks, %{"state" => "running"})
-    assert [%{"schedule_id" => "s1"}] = Schedules.list(state.schedules, %{})
-    assert [_] = for(%{"event" => "start", "gen" => 1} <- read_log(ctx.log), do: 1)
-    assert Records.get(rec, "task", "t2", "request") == nil
-
-    File.write!(done, "")
-    stopped(pid, ref)
-    refute_received {:jcode_supervisor, {:records_monitor, _}}
   end
 
   describe "interop with jcode Rust" do
@@ -839,8 +696,7 @@ defmodule JcodeSupervisor.RecordsTest do
           File.cp!(src, ctx.db)
       end
 
-      rec = open(ctx, nil)
-      assert Records.mode(rec, "task") == "new" and Records.mode(rec, "schedule") == "new"
+      rec = open(ctx)
 
       for r <- Records.list(rec, []), do: assert({:ok, _} = Record.validate(r))
 
