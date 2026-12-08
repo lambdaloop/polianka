@@ -111,6 +111,44 @@ defmodule Polianka.Records.Requests.GateTest do
     assert log =~ "running the old command"
   end
 
+  # rule 7 under a lost reply: the write may have committed, so the gate never runs the command itself
+  test "a write whose reply is lost follows the request, never runs the command", %{store: s} do
+    proxy = lossy_store(s, :forward)
+    assert %{"accepted" => true, "session" => "s9"} = gate(@spawn, proxy)
+    assert_receive {:started, _}
+    refute_received {:old, _}
+    assert [%{id: "s9", state: "done"}] = reqs(s, "spawn")
+  end
+
+  test "a write with an unknown outcome and no request says so, never runs the command", %{store: s} do
+    proxy = lossy_store(s, :drop)
+
+    assert %{"accepted" => false, "unknown" => true, "error" => "spawn: " <> _} =
+             Gate.handle(@spawn, &old/1, store: proxy, topic: @t, wait_ms: 200)
+
+    refute_received {:old, _}
+    assert reqs(s, "spawn") == []
+  end
+
+  # a store whose records writes time out for the caller: `:forward` still writes (a lost reply), `:drop` does not;
+  # reads pass through
+  defp lossy_store(real, mode) do
+    spawn_link(fn -> proxy_loop(real, mode) end)
+  end
+
+  defp proxy_loop(real, mode) do
+    receive do
+      {:"$gen_call", from, {:dl, _, {:records, _, _}} = msg} ->
+        if mode == :forward, do: GenServer.call(real, msg)
+        GenServer.reply(from, {:error, :timeout})
+
+      {:"$gen_call", from, msg} ->
+        GenServer.reply(from, GenServer.call(real, msg))
+    end
+
+    proxy_loop(real, mode)
+  end
+
   test "no topic store on this node (the hub) runs the old command" do
     assert %{"old" => true} = Gate.handle(@spawn, &old/1, topic: @t)
   end
