@@ -1,6 +1,6 @@
 defmodule Polianka.Prompts.EvalCasesTest do
-  @moduledoc "c12 (lane K): eval cases load, name real rules and kinds, and the prompt they run against says what they test."
-  use ExUnit.Case, async: false
+  @moduledoc "c12 (lane K): eval cases load, name real rules, and the prompt they run against says what they test."
+  use ExUnit.Case, async: true
 
   alias Polianka.Root.PromptEvals
 
@@ -15,7 +15,6 @@ defmodule Polianka.Prompts.EvalCasesTest do
          |> Map.fetch!("state")
 
   setup do
-    on_exit(fn -> Polianka.Config.put_test(:records_rollback, false) end)
     %{lib: PromptEvals.library(@shipped), cases: PromptEvals.load(@evals)}
   end
 
@@ -29,19 +28,9 @@ defmodule Polianka.Prompts.EvalCasesTest do
     for c <- cases, do: assert(PromptEvals.problems(c, lib) == [], c["id"])
   end
 
-  test "the composed prompt of each case has its rule's text in the case's modes", %{cases: cases} do
+  test "the composed prompt of each case has its rule's text", %{cases: cases} do
     for c <- cases do
       assert PromptEvals.prompt_misses(c, PromptEvals.prompt(c, @state, "s_r1", @shipped)) == [], c["id"]
-    end
-  end
-
-  test "rollback gives the old text, so the new-only cases miss", %{cases: cases} do
-    Polianka.Config.put_test(:records_rollback, true)
-    gated = Enum.filter(cases, &(&1["modes"] != %{}))
-    assert gated != []
-
-    for c <- gated do
-      assert PromptEvals.prompt_misses(c, PromptEvals.prompt(c, @state, "s_r1", @shipped)) != [], c["id"]
     end
   end
 

@@ -1,9 +1,6 @@
 {
   "id": "k6_assumption_at_deadline",
   "rule": "K6",
-  "modes": {
-    "ask_answer": "new"
-  },
   "settings": {
     "access": [
       "read",

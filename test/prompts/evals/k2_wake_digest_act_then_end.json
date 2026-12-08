@@ -1,9 +1,6 @@
 {
   "id": "k2_wake_digest_act_then_end",
   "rule": "K2",
-  "modes": {
-    "wake": "new"
-  },
   "settings": {
     "access": [
       "read",

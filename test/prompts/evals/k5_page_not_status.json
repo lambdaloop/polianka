@@ -1,9 +1,6 @@
 {
   "id": "k5_page_not_status",
   "rule": "K5",
-  "modes": {
-    "page": "new"
-  },
   "settings": {
     "access": [
       "read",

@@ -233,21 +233,12 @@ defmodule Polianka.Root.PromptCompose do
 
     record =
       prompt_record(inp, lib.shipped[sl_role], {layers, base_text, role_text, task}, {mode, role, bytes})
-      |> with_rule_record(lib, inp)
 
     %{sections: sections, record: record, warnings: warnings}
   end
 
-  # c12 rule fragments ({{rule_<name>}}) follow the records switch modes in inp[:record_modes]
-  defp with_rules(vars, lib, inp), do: Map.merge(vars, PromptRules.vars(lib, inp[:record_modes], vars))
-
-  # which text each fragment used, so a running session can be told when a rule changes; absent with no fragments
-  defp with_rule_record(record, lib, inp) do
-    case PromptRules.used(lib, inp[:record_modes]) do
-      used when map_size(used) == 0 -> record
-      used -> Map.put(record, :record_modes, used)
-    end
-  end
+  # c12 rule fragments ({{rule_<name>}})
+  defp with_rules(vars, lib, _inp), do: Map.merge(vars, PromptRules.vars(lib, vars))
 
   # the prompt family: from the session's settings, else from a legacy mode name
   defp family_of(inp) do

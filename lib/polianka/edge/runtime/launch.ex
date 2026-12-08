@@ -17,7 +17,6 @@ defmodule Polianka.Edge.Runtime.Launch do
   require Logger
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Fs
-  alias Polianka.Records.{Kinds, Switch}
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
@@ -592,7 +591,7 @@ defmodule Polianka.Edge.Runtime.Launch do
     case mget(st.mirror, {:view, topic}) do
       {view, at} when is_map(view) ->
         if now() - at > @view_ttl, do: request_view(st, topic)
-        view |> with_autonomy(st, s) |> with_record_modes(st, s)
+        with_autonomy(view, st, s)
 
       _ ->
         request_view(st, topic)
@@ -611,7 +610,7 @@ defmodule Polianka.Edge.Runtime.Launch do
               :exit, _ -> nil
             end) do
       mput(st.mirror, {:view, s["topic"]}, {view, now()})
-      view |> with_autonomy(st, s) |> with_record_modes(st, s)
+      with_autonomy(view, st, s)
     end
   end
 
@@ -710,7 +709,7 @@ defmodule Polianka.Edge.Runtime.Launch do
          end,
          {:ok, text, _} <-
            (try do
-              Prompts.compose(view, s["id"], st.o |> List.wrap() |> Keyword.put(:read_task, read) |> records_store())
+              Prompts.compose(view, s["id"], st.o |> List.wrap() |> Keyword.put(:read_task, read))
             rescue
               e -> {:error, e}
             end) do
@@ -728,29 +727,7 @@ defmodule Polianka.Edge.Runtime.Launch do
     end
   end
 
-  # c12 K6 (lane K): the topic's switch modes ride in the view as "record_modes" (every kind, "old" unless its switch
-  # record says otherwise; all "old" under rollback), read at each use, so the per-turn sections
-  # (`PromptsRt.dynamic_for/2`, presence) follow a flip from the next turn. A store that cannot be read gives "old".
-  @doc false
-  def with_record_modes(view, st, s) when is_map(view) do
-    old = Map.new(Kinds.names(), &{&1, "old"})
-    Map.put(view, "record_modes", Map.merge(old, switch_modes(st, s["topic"])))
-  end
-
-  def with_record_modes(view, _st, _s), do: view
-
-  defp switch_modes(st, topic) do
-    store = st.o |> List.wrap() |> records_store() |> Keyword.get(:records_store)
-
-    if store && is_binary(topic) && not Switch.rollback?(),
-      do: Map.get(Switch.table(store, topic), topic, %{}),
-      else: %{}
-  catch
-    kind, reason -> Polianka.Safe.fallback(:launch_switch_modes, kind, reason, %{})
-  end
-
-  # c12 (lane K): the records store whose switch records pick the prompt rule texts; `:records_store` in the
-  # runtime opts wins, else this node's EventStore when running. No store: every rule stays "old".
+  # the records store: `:records_store` in the runtime opts wins, else this node's EventStore when running
   @doc false
   def records_store(o) do
     Keyword.put_new_lazy(o, :records_store, fn -> Process.whereis(Polianka.EventStore) && Polianka.EventStore end)

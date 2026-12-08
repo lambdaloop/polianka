@@ -9,8 +9,6 @@ defmodule Polianka.Edge.Runtime.Prompts do
   (modes, folder overrides, ledger card, presence) from `Polianka.Root`.
   """
 
-  alias Polianka.Root.PromptRules
-
   @builtin %{
     "manager" => """
     # Role: topic manager
@@ -62,7 +60,7 @@ defmodule Polianka.Edge.Runtime.Prompts do
 
     repo = if st["folder"] != false, do: opts[:repo] || st["repo"]
     lib = opts[:library] || PromptCompose.cached_library(shipped_dir: dir, repo: repo)
-    c = PromptsRt.compose_for(st, lib, sid, Keyword.take(rule_opts(opts, st, lib), [:read_task, :over, :record_modes]))
+    c = PromptsRt.compose_for(st, lib, sid, Keyword.take(opts, [:read_task, :over]))
 
     {:ok,
      c.sections
@@ -70,17 +68,6 @@ defmodule Polianka.Edge.Runtime.Prompts do
      |> Enum.map_join("\n\n", fn {k, v} -> "<#{k}>\n#{v}\n</#{k}>" end), c}
   rescue
     e in Polianka.Root.PromptError -> {:error, e}
-  end
-
-  # c12: `:record_modes` as given, else read from a `:records_store` for the topic (Switch.mode, rollback honoured)
-  defp rule_opts(opts, st, lib) do
-    case {opts[:record_modes], opts[:records_store], get_in(st, ["topic", "name"])} do
-      {nil, store, topic} when store != nil and is_binary(topic) ->
-        Keyword.put(opts, :record_modes, PromptRules.modes(store, topic, PromptRules.kinds(lib)))
-
-      _ ->
-        opts
-    end
   end
 
   @doc """

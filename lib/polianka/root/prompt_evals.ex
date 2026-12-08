@@ -6,7 +6,6 @@ defmodule Polianka.Root.PromptEvals do
         "id": "k4_access_at_call",
         "rule": "K4",
         "incident": "motobs 12-02 access allowed but not applied",
-        "modes": {"grant": "new"},
         "settings": {"access": ["read", "jobs"], "pace": "tending"},
         "prompt_has": ["applies at your next tool call"],
         "prompt_lacks": ["restarts"],
@@ -19,11 +18,10 @@ defmodule Polianka.Root.PromptEvals do
   """
 
   alias Polianka.Edge.Runtime.Prompts
-  alias Polianka.Records.Kinds
   alias Polianka.Root.{PromptCompose, PromptRules}
 
   @rigour ~w(K7 K8 K9)
-  @keys ~w(id rule modes required forbidden)
+  @keys ~w(id rule required forbidden)
 
   @doc "Cases in `dir`, sorted by id."
   def load(dir) do
@@ -34,27 +32,24 @@ defmodule Polianka.Root.PromptEvals do
     |> Enum.sort_by(& &1["id"])
   end
 
-  @doc "Problems with a case against `lib` (unknown rule, kind or mode, missing key, bad regex); `[]` when valid."
+  @doc "Problems with a case against `lib` (unknown rule, missing key, bad regex); `[]` when valid."
   def problems(c, lib) do
     rules = lib |> PromptRules.fragments() |> Map.values() |> Enum.map(&PromptRules.rule/1)
 
     missing = for k <- @keys, not Map.has_key?(c, k), do: "missing #{k}"
     rule = if c["rule"] in (rules ++ @rigour), do: [], else: ["unknown rule #{inspect(c["rule"])}"]
 
-    kinds =
-      for {k, m} <- c["modes"] || %{}, k not in Kinds.names() or m not in ~w(old shadow new), do: "bad mode #{k}=#{m}"
-
     regex =
       for r <- (c["required"] || []) ++ (c["forbidden"] || []),
           not match?({:ok, _}, Regex.compile(r)),
           do: "bad regex #{r}"
 
-    missing ++ rule ++ kinds ++ regex
+    missing ++ rule ++ regex
   end
 
   @doc """
   The prompt a case's session gets: the fixture child `sid` of `state` with the case's settings and jobs access,
-  composed from `prompts_dir` with the case's modes.
+  composed from `prompts_dir`.
   """
   def prompt(c, state, sid, prompts_dir) do
     settings = c["settings"] || %{}
@@ -67,7 +62,7 @@ defmodule Polianka.Root.PromptEvals do
       end)
 
     st = state |> Map.put("folder", false) |> Map.put("children", kids)
-    opts = [prompts_dir: prompts_dir, read_task: fn _ -> nil end, record_modes: c["modes"] || %{}]
+    opts = [prompts_dir: prompts_dir, read_task: fn _ -> nil end]
     {:ok, text, _} = Prompts.compose(st, sid, opts)
     text
   end

@@ -1,11 +1,6 @@
 {
   "id": "k1_request_held_call",
   "rule": "K1",
-  "modes": {
-    "adhoc": "new",
-    "land": "new",
-    "message": "new"
-  },
   "settings": {
     "access": [
       "read",

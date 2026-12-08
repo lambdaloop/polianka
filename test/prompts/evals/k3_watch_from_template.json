@@ -1,9 +1,6 @@
 {
   "id": "k3_watch_from_template",
   "rule": "K3",
-  "modes": {
-    "watch": "new"
-  },
   "settings": {
     "access": [
       "read",

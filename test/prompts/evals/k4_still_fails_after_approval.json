@@ -1,9 +1,6 @@
 {
   "id": "k4_still_fails_after_approval",
   "rule": "K4",
-  "modes": {
-    "grant": "new"
-  },
   "settings": {
     "access": [
       "read",
