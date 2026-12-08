@@ -592,7 +592,9 @@ defmodule Polianka.TopicNode.Link do
       "status" => "pending"
     }
 
-    append(st, [%{"id" => "cmd-" <> id, "type" => "command.created", "node" => st.o[:home], "payload" => rec}])
+    # the hub's command log keeps the same command as `cmd-<id>` in `_cmd:t:<topic>`, and event ids are unique in the
+    # core store: this copy needs its own id, or the replica refuses it and stalls (topic t_01M7XDFDD2 on 12-08)
+    append(st, [%{"id" => "node-cmd-" <> id, "type" => "command.created", "node" => st.o[:home], "payload" => rec}])
   end
 
   defp append(st, events) do

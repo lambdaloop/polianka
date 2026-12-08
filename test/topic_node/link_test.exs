@@ -460,6 +460,20 @@ defmodule Polianka.TopicNode.LinkTest do
       assert [%{"payload" => %{"id" => "c1", "status" => "pending"}}, %{"payload" => %{"cmd_id" => "c1"}}] = rows
     end
 
+    test "the node's command.created copy never shares an event id with the hub's command log of the same command", c do
+      me = self()
+      link = start_link!(c, apply_fun: fn cmd -> send(me, {:applied, cmd}) && {:ok, 1} end)
+      {conn, _} = hello!(link)
+      hub(link, conn, Proto.welcome(@topic))
+      cmds(link, conn, [%{"id" => "c1", "cmd" => %{"op" => "ping"}}])
+      assert_receive {:sent, ^conn, %{"t" => "cmd_result", "cmd_id" => "c1"}}, 1_000
+
+      {:ok, [created | _]} = EventStore.read(c.store, @topic, 0, 50)
+      hub_copy = Polianka.EdgeLink.CmdLog.created(%{"edge" => "t:" <> @topic, "id" => "c1"})
+      assert created["id"] == "node-cmd-c1"
+      refute created["id"] == hub_copy["id"]
+    end
+
     test "an expired command is answered expired and never applied", c do
       me = self()
       link = start_link!(c, apply_fun: fn cmd -> send(me, {:applied, cmd}) && {:ok, 1} end)
