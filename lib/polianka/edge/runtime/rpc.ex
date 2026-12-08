@@ -16,47 +16,101 @@ defmodule Polianka.Edge.Runtime.Rpc do
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Cmd
   alias Polianka.Edge.Runtime.Models
+  alias Polianka.Edge.Runtime.SyncRpc
   alias Polianka.Harness.H
 
   @doc false
   def sync(server, cmd, r) do
     case Router.call(server, cmd, {:live_session, cmd}, Runtime.call_ms()) do
-      {:error, e} ->
-        e
-
-      :record ->
-        Cmd.call_cmd(server, cmd)
-
-      {:ok, sid, m, s} ->
-        if function_exported?(m, :call, 3) do
-          req = fn body ->
-            call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms())
-          end
-
-          ctx = %{
-            sid: sid,
-            info: fn -> Answers.safe_info(m, sid) end,
-            stored: s,
-            store: fn choice, origin ->
-              Router.call(server, {:sid, sid}, {:stored_choice, sid, choice, origin}, Runtime.call_ms())
-            end,
-            clear: fn ->
-              if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported}
-            end
-          }
-
-          res =
-            if switch_type?(r) and connecting?(m, sid, s),
-              do: connecting_switch(server, m, sid, r, ctx),
-              else: Runtime.sync_rpc_result(r, req, ctx)
-
-          Map.put(res, "session", sid)
-        else
-          # a session module without request->reply: the old fire-and-forget path
-          Cmd.call_cmd(server, cmd)
-        end
+      {:error, e} -> e
+      :record -> Cmd.call_cmd(server, cmd)
+      {:record, live} -> record_sync(server, cmd, r, live)
+      {:ok, sid, m, s} -> live_sync(server, cmd, r, sid, m, s)
     end
   end
+
+  # a model switch for a running session is checked against its catalog and login first, in the caller: a
+  # refusal answers now and records nothing
+  defp record_sync(server, cmd, r, {:ok, sid, m, s}) do
+    case checked_model(m, sid, s, cmd, r) do
+      {:ok, cmd} -> Cmd.call_cmd(server, cmd)
+      {:error, why} -> why |> Polianka.Edge.Runtime.Util.err() |> Map.put("session", sid)
+    end
+  end
+
+  defp record_sync(server, cmd, _r, _live), do: Cmd.call_cmd(server, cmd)
+
+  defp live_sync(server, cmd, r, sid, m, s) do
+    if function_exported?(m, :call, 3) do
+      req = fn body ->
+        call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms())
+      end
+
+      ctx = %{
+        sid: sid,
+        info: fn -> Answers.safe_info(m, sid) end,
+        stored: s,
+        store: fn choice, origin ->
+          Router.call(server, {:sid, sid}, {:stored_choice, sid, choice, origin}, Runtime.call_ms())
+        end,
+        clear: fn ->
+          if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported}
+        end
+      }
+
+      res =
+        if switch_type?(r) and connecting?(m, sid, s),
+          do: connecting_switch(server, m, sid, r, ctx),
+          else: Runtime.sync_rpc_result(r, req, ctx)
+
+      Map.put(res, "session", sid)
+    else
+      # a session module without request->reply: the old fire-and-forget path
+      Cmd.call_cmd(server, cmd)
+    end
+  end
+
+  # A short name ("sonnet") is resolved against the session's live catalog and an unknown one refused with the
+  # valid list; a model whose provider has no login is refused after one auth refresh. A session still connecting
+  # is not asked (its catalog is not up): the pick is recorded as is.
+  @doc false
+  def checked_model(m, sid, s, cmd, %{"type" => "set_model"} = r) do
+    req = fn body ->
+      call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms())
+    end
+
+    if function_exported?(m, :call, 3) and not connecting?(m, sid, s) do
+      given = SyncRpc.model_of(r)
+
+      with {:ok, {p, id} = pair} <- SyncRpc.resolve_short(given, req),
+           nil <- id && H.unavailable_after_auth_refresh(req, p, id, wait_ms: Polianka.Config.get(:auth_refresh_ms)) do
+        {:ok, if(pair == given, do: cmd, else: put_model(cmd, "#{p}/#{id}"))}
+      else
+        {:error, why} -> {:error, why}
+        why when is_binary(why) -> {:error, why}
+      end
+    else
+      {:ok, cmd}
+    end
+  end
+
+  def checked_model(_m, _sid, _s, cmd, _r), do: {:ok, cmd}
+
+  # the command with its model replaced by the resolved "provider/id", wherever the command carries it
+  defp put_model(%{"rpc" => r} = c, spec) when is_map(r), do: %{c | "rpc" => model_body(r, spec)}
+
+  defp put_model(%{"args" => %{"rpc" => r}} = c, spec) when is_map(r),
+    do: put_in(c, ["args", "rpc"], model_body(r, spec))
+
+  defp put_model(%{"op" => op, "args" => a} = c, spec) when op in ["rpc", "send"] and is_map(a),
+    do: %{c | "args" => model_body(a, spec)}
+
+  defp put_model(%{"args" => a} = c, spec) when is_map(a),
+    do: %{model_body(c, spec) | "args" => Map.drop(a, ~w(provider modelId model))}
+
+  defp put_model(c, spec), do: model_body(c, spec)
+
+  defp model_body(r, spec), do: r |> Map.drop(~w(provider modelId)) |> Map.put("model", spec)
 
   # A switch picked while the session is still connecting (a fresh start takes seconds) waits for the
   # connection instead of answering "not applied": the choice is never lost to a session that was not up yet.

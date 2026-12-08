@@ -11,6 +11,7 @@ defmodule Polianka.Edge.RuntimeTest do
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Tick
   alias Polianka.Edge.TopicEdge
+  alias Polianka.Records.ReconcilerKit
 
   defmodule FakeSession do
     @moduledoc false
@@ -860,7 +861,7 @@ defmodule Polianka.Edge.RuntimeTest do
 
   describe "records lane A: session_run new starts through the machine daemon" do
     setup do
-      store = Polianka.Records.ReconcilerKit.start_store(:event_store)
+      store = ReconcilerKit.start_store(:event_store)
       daemon = :"daemon#{System.unique_integer([:positive])}"
       start_supervised!({Polianka.Machine.Daemon, name: daemon})
       %{store: store, daemon: daemon}
@@ -1723,6 +1724,98 @@ defmodule Polianka.Edge.RuntimeTest do
   test "send now maps to the session's send_now, a plain abort to cancel" do
     assert Polianka.Edge.Runtime.rpc_requests(%{"type" => "abort", "send_now" => true}) == [:send_now]
     assert Polianka.Edge.Runtime.rpc_requests(%{"type" => "abort"}) == [{:request, %{req: "cancel"}}]
+  end
+
+  describe "model checks before a pick is recorded" do
+    setup c do
+      :persistent_term.put({CallSession, :routes}, [
+        %{"provider" => "Claude", "model" => "claude-opus-4-7", "available" => true},
+        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true},
+        %{"provider" => "OpenAI", "model" => "gpt-5.5", "available" => false, "detail" => "no OpenAI login"}
+      ])
+
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "list_models"} ->
+          {:ok, %{"ev" => "models", "models" => ["claude-opus-4-7", "claude-sonnet-5-5", "gpt-5.5"]}}
+
+        %{req: "get_runtime_info"} ->
+          {:ok, %{"ev" => "runtime_info", "routes" => :persistent_term.get({CallSession, :routes})}}
+
+        _ ->
+          {:ok, %{"ev" => "ok"}}
+      end)
+
+      Application.put_env(:polianka, :auth_refresh_ms, 50)
+      on_exit(fn -> Application.delete_env(:polianka, :auth_refresh_ms) end)
+      {_, rt} = start(c, session: CallSession)
+      store = ReconcilerKit.start_store(:event_store)
+      Application.put_env(:polianka, Polianka.Records.Settings, store: store, edge: rt)
+      on_exit(fn -> Application.delete_env(:polianka, Polianka.Records.Settings) end)
+      Polianka.Test.SettingsEdge.runner(store)
+      Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+      assert_receive {:start, _}
+      {:ok, rt: rt, store: store}
+    end
+
+    defp wanted_model(store),
+      do: (Polianka.Records.Store.get(store, "session_settings", "s1", "wanted") || %{data: %{}}).data["model"]
+
+    test "set_model checks the login first and records nothing for a provider without one", %{rt: rt, store: store} do
+      assert %{"accepted" => false, "error" => err} =
+               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "provider" => "openai", "modelId" => "gpt-5.5"})
+
+      assert err =~ "gpt-5.5 is not available on openai: no OpenAI login" and err =~ "jcode login --provider openai"
+      assert_receive {:call, "s1", %{req: "notify_auth_changed", provider: "openai", session_id: nil}}
+      refute wanted_model(store) == "openai/gpt-5.5"
+
+      assert %{"accepted" => true, "model" => "anthropic/claude-opus-4-7"} =
+               Runtime.handle(rt, %{
+                 "op" => "set_model",
+                 "node" => "s1",
+                 "provider" => "anthropic",
+                 "modelId" => "claude-opus-4-7"
+               })
+
+      Polianka.TestWait.until(fn -> wanted_model(store) == "anthropic/claude-opus-4-7" end)
+
+      # a login that landed after the session started: auth reload makes it available
+      :persistent_term.put({CallSession, :routes}, [
+        %{"provider" => "OpenAI", "model" => "gpt-5.5", "available" => true}
+      ])
+
+      assert %{"accepted" => true, "model" => "openai/gpt-5.5"} =
+               Runtime.handle(rt, %{
+                 "op" => "rpc",
+                 "session" => "s1",
+                 "rpc" => %{"type" => "set_model", "model" => "openai/gpt-5.5"}
+               })
+    end
+
+    test "a short model name (sonnet) is resolved against the live catalog before it is recorded", %{
+      rt: rt,
+      store: store
+    } do
+      assert %{"accepted" => true, "model" => "anthropic/claude-sonnet-5-5", "level" => "high"} =
+               Runtime.handle(rt, %{
+                 "op" => "rpc",
+                 "session" => "s1",
+                 "rpc" => %{"type" => "set_model", "model" => "sonnet", "level" => "high"}
+               })
+
+      Polianka.TestWait.until(fn -> wanted_model(store) == "anthropic/claude-sonnet-5-5" end)
+    end
+
+    test "an unknown model is refused with the valid list, and nothing is recorded", %{rt: rt, store: store} do
+      assert %{"accepted" => false, "error" => err} =
+               Runtime.handle(rt, %{
+                 "op" => "rpc",
+                 "session" => "s1",
+                 "rpc" => %{"type" => "set_model", "model" => "nonesuch-model"}
+               })
+
+      assert err =~ ~s(unknown model "nonesuch-model") and err =~ "valid: "
+      assert wanted_model(store) == nil
+    end
   end
 
   describe "synchronous model rpcs (jcode answers)" do
