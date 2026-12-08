@@ -9,7 +9,9 @@ defmodule Polianka.Topic.CardWake do
   a "now" item for the manager. Every attempt uses the same delivery key, so a repeat is a duplicate at the edge.
   A card that is no longer wakeable, or that gets answered, ends the loop without a failure.
 
-  Runs in a `Polianka.Bg` task. A restart loses pending retries; the attempts and the failure stay in the topic.
+  Runs in a `Polianka.Bg` task, only as the fallback when the `wake` record could not be written
+  (`Polianka.Records.D2.card_wake/4`); after each try it hands over to a record once one can be written. A restart
+  loses pending retries; the attempts and the failure stay in the topic.
   """
 
   alias Polianka.EventStore.Reader
@@ -109,31 +111,6 @@ defmodule Polianka.Topic.CardWake do
       nil -> {:error, :not_wakeable}
       {:error, _} = e -> e
       other -> {:error, other}
-    end
-  end
-
-  @doc """
-  What the old loop did for ask `aid`, read from the topic's events (shadow compare, records build lane D2):
-  `:failed` (a `wake.failed`), `:not_wakeable`, `:ended` (taken or the card closed), or `:running`.
-  """
-  def old_outcome(topic, aid) do
-    key = card_key(aid)
-    mine = fn type -> Enum.filter(events(topic, type), &(get_in(&1, ["payload", "key"]) == key)) end
-    not_wakeable = label({:error, :not_wakeable})
-
-    cond do
-      mine.("wake.failed") != [] -> :failed
-      Enum.any?(mine.("wake.sent"), &(get_in(&1, ["payload", "result"]) == not_wakeable)) -> :not_wakeable
-      receipt?(topic, "msg:" <> key, 0) or not open?(topic, aid) -> :ended
-      true -> :running
-    end
-  end
-
-  defp events(topic, type) do
-    case Reader.of_type(Topic.store_name(), topic, type, 500) do
-      {:ok, evs} when is_list(evs) -> evs
-      evs when is_list(evs) -> evs
-      _ -> []
     end
   end
 

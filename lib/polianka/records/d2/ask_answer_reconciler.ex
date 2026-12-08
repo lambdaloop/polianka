@@ -7,17 +7,16 @@ defmodule Polianka.Records.D2.AskAnswerReconciler do
   carries that command's id. This reconciler follows the command until the edge took the answer:
 
     * command `ok` -> `done` (the manager wake `"answer:<ask>"` is not written yet, see `Polianka.Records.D2`);
-    * command `failed`, `dead` or `expired` -> in `"new"` mode it is sent again under the same id, up to
-      3 times, then the answer `failed`. In `"shadow"` mode the record only mirrors the command and ends
-      `failed` with reason `"shadow mirror: command <status>"`: the old path owns retries there;
+    * command `failed`, `dead` or `expired` -> it is sent again under the same id, up to 3 times, then the
+      answer `failed`;
     * command still queued or sent -> `running`; command unknown past the deadline -> `failed`.
 
-  In `"old"` mode nothing happens.
+  The old and shadow modes are retired.
   """
 
   use Polianka.Records.Reconciler
 
-  alias Polianka.Records.{D2, Record, Switch}
+  alias Polianka.Records.{D2, Record}
 
   @retries 3
   @dead ["failed", "dead", "expired"]
@@ -26,23 +25,16 @@ defmodule Polianka.Records.D2.AskAnswerReconciler do
   def fetch(_key, _state), do: {:ok, :read_in_reconcile}
 
   @impl true
-  def reconcile(%Record{half: "request"} = r, _actual, state) do
-    fx = D2.fx(state)
-
-    case Switch.mode(fx.store, "ask_answer", r.topic) do
-      "old" -> :unchanged
-      mode -> step(r, fx, mode == "new")
-    end
-  end
+  def reconcile(%Record{half: "request"} = r, _actual, state), do: step(r, D2.fx(state))
 
   def reconcile(_pair, _actual, _state), do: :unchanged
 
-  defp step(r, fx, live) do
+  defp step(r, fx) do
     d = r.data || %{}
 
     case fx.command.(r.topic, d["cmd"]) do
       {:ok, %{"status" => "ok"}} -> {:advance, "done", "delivered"}
-      {:ok, %{"status" => s}} when s in @dead -> dead(r, d, s, fx, live)
+      {:ok, %{"status" => s}} when s in @dead -> dead(r, d, s, fx)
       {:ok, %{"status" => s}} -> pending(r, fx, "command " <> to_string(s))
       {:error, :not_found} -> pending(r, fx, "command not found")
       # topic not up or busy: the next sweep reads again (an error result would fail the answer)
@@ -50,13 +42,10 @@ defmodule Polianka.Records.D2.AskAnswerReconciler do
     end
   end
 
-  defp dead(r, d, s, fx, live) do
+  defp dead(r, d, s, fx) do
     n = d["retries"] || 0
 
     cond do
-      not live ->
-        {:advance, "failed", "shadow mirror: command " <> s}
-
       n >= @retries ->
         {:advance, "failed", "command #{s} after #{n} retries"}
 

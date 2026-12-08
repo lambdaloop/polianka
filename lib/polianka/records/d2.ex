@@ -11,15 +11,14 @@ defmodule Polianka.Records.D2 do
       edge took it and retries a failed delivery. (The `"answer:<ask>"` wake for the manager is not written yet:
       it waits for the manager side of `Polianka.Records.D2.WakeFeed` with the wake budget.)
 
-  Every entry point checks `Polianka.Records.Switch.mode/3`: in `"old"` nothing here writes or acts, in
-  `"shadow"` records are written and followed without side effects, in `"new"` the records path acts.
+  The records path always acts: the old and shadow modes of both kinds are retired.
   """
 
   require Logger
 
   alias Polianka.Records.{Store, Switch}
   alias Polianka.Topic
-  alias Polianka.Topic.{CardWake, Write}
+  alias Polianka.Topic.CardWake
 
   @answer_deadline_ms 24 * 3_600_000
   @wake_deadline_ms 30 * 60_000
@@ -42,8 +41,8 @@ defmodule Polianka.Records.D2 do
 
   @doc """
   Write the card wake request for `ask` (sender and owner: the topic node). `head` is the topic's last event seq
-  before the next attempt: a receipt is looked for after it. `born` is the mode that wrote it (`"shadow"`, `"new"`
-  or `"handover"` from a running old loop); `attempts` the tries already made. A repeat for the same ask is a no-op.
+  before the next attempt: a receipt is looked for after it. `born` says who wrote it (`"new"`, or `"handover"` from
+  a running fallback loop); `attempts` the tries already made. A repeat for the same ask is a no-op.
   The parent is the card's answer (spec Q3); the reconciler also checks the card is still open.
   """
   def request_card_wake(store, topic, ask, head, opts \\ []) do
@@ -68,40 +67,27 @@ defmodule Polianka.Records.D2 do
 
   @doc """
   A new delegated card on `topic` (called from the topic server, `Polianka.Topic.Effects.wake_delegated/2`).
-  `old_start` starts the old wake loop. Mode `"old"`: only the old loop. `"shadow"`: the old loop, unchanged, plus
-  the wake record, followed without sending and compared with the old loop's events when it ends. `"new"`: only
-  the record. A failed record write in new mode falls back to the old loop, so a card is never left without a wake.
+  The wake is the record. `old_start` starts the Bg wake loop (`Polianka.Topic.CardWake.run/5`) only when the
+  record write fails, so a card is never left without a wake; that loop hands over to a record once one is written.
   """
   def card_wake(store, topic, ask, old_start) do
-    case safe_mode(store, "wake", topic) do
-      "old" ->
+    case request_card_wake(store, topic, ask, head(topic), born: "new") do
+      {:ok, _} ->
+        :ok
+
+      e ->
+        Logger.warning("card wake record for #{ask["id"]} on #{topic} not written (#{inspect(e)}): old loop")
         old_start.()
-
-      "shadow" ->
-        _ = request_card_wake(store, topic, ask, head(topic), born: "shadow")
-        old_start.()
-
-      "new" ->
-        case request_card_wake(store, topic, ask, head(topic), born: "new") do
-          {:ok, _} ->
-            :ok
-
-          e ->
-            Logger.warning("card wake record for #{ask["id"]} on #{topic} not written (#{inspect(e)}): old loop")
-            old_start.()
-        end
     end
   end
 
   @doc """
-  Flip backfill (spec c13), called by a running old wake loop after `n` tries: when the `wake` switch is `"new"`,
-  the loop hands its wake over as a record (same id, `attempts` = `n`, receipt looked for after `after_seq`) and
-  stops. True only when an open record now carries the wake; a record that already ended (handed back by a
-  rollback) leaves the loop running.
+  Called by a running fallback wake loop after `n` tries: the loop hands its wake over as a record (same id,
+  `attempts` = `n`, receipt looked for after `after_seq`) and stops. True only when an open record now carries the
+  wake; a record that already ended leaves the loop running.
   """
   def handover(topic, ask, n, after_seq, store \\ Topic.store_name()) do
-    safe_mode(store, "wake", topic) == "new" and
-      match?({:ok, _}, request_card_wake(store, topic, ask, after_seq, attempts: n, born: "handover")) and
+    match?({:ok, _}, request_card_wake(store, topic, ask, after_seq, attempts: n, born: "handover")) and
       match?(%{state: s} when s in @open, Store.get(store, "wake", card_wake_id(ask["id"]), "request"))
   catch
     kind, reason -> Polianka.Safe.fallback(:d2_handover, kind, reason, false)
@@ -115,43 +101,33 @@ defmodule Polianka.Records.D2 do
     kind, reason -> Polianka.Safe.fallback(:d2_head, kind, reason, 0)
   end
 
-  defp safe_mode(store, kind, topic) do
-    Switch.mode(store, kind, topic)
-  catch
-    k, r -> Polianka.Safe.fallback(:d2_safe_mode, k, r, "old")
-  end
-
   @doc """
   Write the `ask_answer` request for a recorded answer (`ans` as in `ask.answered`) whose delivery is command
-  `cmd`. Only in shadow and new mode; never fails the caller (a write error is logged).
+  `cmd`. Never fails the caller (a write error is logged).
   """
   def record_answer(store, topic, aid, ans, cmd, now_ms \\ now_ms()) do
-    if Switch.old?(store, "ask_answer", topic) do
-      :old
-    else
-      fields = %{
-        topic: topic,
-        owner: Switch.owner(topic),
-        deadline_ms: now_ms + @answer_deadline_ms,
-        data: %{
-          "cmd" => cmd["id"],
-          "option" => ans["option"],
-          "text" => ans["text"],
-          "via" => ans["via"],
-          "by" => ans["actor"],
-          "withdraw" => get_in(cmd, ["args", "withdraw"]) == true,
-          "effect_key" => "ask_answer:" <> to_string(aid)
-        }
+    fields = %{
+      topic: topic,
+      owner: Switch.owner(topic),
+      deadline_ms: now_ms + @answer_deadline_ms,
+      data: %{
+        "cmd" => cmd["id"],
+        "option" => ans["option"],
+        "text" => ans["text"],
+        "via" => ans["via"],
+        "by" => ans["actor"],
+        "withdraw" => get_in(cmd, ["args", "withdraw"]) == true,
+        "effect_key" => "ask_answer:" <> to_string(aid)
       }
+    }
 
-      case Store.request(store, answer_writer(cmd), "ask_answer", to_string(aid), fields) do
-        {:ok, _} = ok ->
-          ok
+    case Store.request(store, answer_writer(cmd), "ask_answer", to_string(aid), fields) do
+      {:ok, _} = ok ->
+        ok
 
-        {:error, why} = e ->
-          Logger.warning("ask_answer record for #{aid} on #{topic} not written: #{inspect(why)}")
-          e
-      end
+      {:error, why} = e ->
+        Logger.warning("ask_answer record for #{aid} on #{topic} not written: #{inspect(why)}")
+        e
     end
   rescue
     e ->
@@ -168,21 +144,6 @@ defmodule Polianka.Records.D2 do
       owner: node,
       data: Map.merge(%{"ask" => to_string(aid), "effect_key" => "wake:answer:" <> to_string(aid)}, data)
     })
-  end
-
-  @doc """
-  Start the old wake loop for ask `aid` on `topic` again (rollback hand-back, spec c13: the wake reconciler calls
-  it for an open record the old loop does not run, then cancels the record). The loop uses the same delivery key,
-  so a wake already delivered is a duplicate at the edge. `:no_ask` when the card is gone.
-  """
-  def start_old_wake(topic, aid) do
-    with {:ok, proj} <- Topic.projection_state(topic),
-         {:ok, rows} <- Topic.rows(topic, "asks"),
-         %{} = ask <- Enum.find(rows, &(to_string(&1["id"]) == to_string(aid))) do
-      Polianka.Bg.start("topic #{topic} card wake", {CardWake, :run, [proj, topic, ask, Write.now_iso()]})
-    else
-      _ -> :no_ask
-    end
   end
 
   @doc """
@@ -206,8 +167,7 @@ defmodule Polianka.Records.D2 do
   @doc """
   The effects a D2 reconciler uses, from its runner `state`: a map may replace any of them (tests). Keys: `store`,
   `now_ms`, `window_ms`, `open` (topic, aid), `receipt` (topic, cmd_id, after_seq), `attempt` (topic, aid),
-  `record` (topic, type, payload), `escalate` (topic, item), `head` (topic), `start_old` (topic, aid), `old_outcome`
-  (topic, aid), `command` (topic, cmd_id), `retry` (topic, cmd_id).
+  `record` (topic, type, payload), `escalate` (topic, item), `head` (topic), `command` (topic, cmd_id), `retry` (topic, cmd_id).
   """
   def fx(state) do
     o = if is_map(state), do: state, else: %{}
@@ -223,8 +183,6 @@ defmodule Polianka.Records.D2 do
         record: &CardWake.record/3,
         escalate: &CardWake.escalate/2,
         head: &head/1,
-        start_old: &start_old_wake/2,
-        old_outcome: &CardWake.old_outcome/2,
         command: &Topic.get_command/2,
         retry: &Topic.retry_command/2
       },
