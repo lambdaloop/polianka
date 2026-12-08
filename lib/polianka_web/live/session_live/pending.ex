@@ -179,6 +179,10 @@ defmodule PoliankaWeb.SessionLive.Pending do
         do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem_key: idem),
         else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem_key: idem]])
 
+    sent_result(socket, sent, %{text: text, idem: idem, mode: mode, at: at, images?: images?})
+  end
+
+  defp sent_result(socket, sent, %{text: text, idem: idem, mode: mode, at: at, images?: images?}) do
     case sent do
       {:ok, cid} ->
         if connected?(socket), do: Process.send_after(self(), {:pend_check, socket.assigns.nid, idem}, Model.pend_ms())
