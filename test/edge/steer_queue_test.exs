@@ -41,6 +41,10 @@ defmodule Polianka.Edge.SteerQueueTest do
     on_exit(fn -> Polianka.Config.delete_test(:runtime_call_ms) end)
     rt = :"rt_sq_#{System.unique_integer([:positive])}"
     me = self()
+    # model and thinking picks are settings records: the store and the runner that applies them
+    store = Polianka.Records.ReconcilerKit.start_store(:event_store)
+    Application.put_env(:polianka, Polianka.Records.Settings, store: store, edge: rt)
+    on_exit(fn -> Application.delete_env(:polianka, Polianka.Records.Settings) end)
 
     {:ok, _} =
       Runtime.start_link(
@@ -58,6 +62,7 @@ defmodule Polianka.Edge.SteerQueueTest do
       )
 
     Polianka.TestLease.hold(rt, ["t1"])
+    Polianka.Test.SettingsEdge.runner(store)
 
     Runtime.handle(rt, %{
       "op" => "spawn",
@@ -69,7 +74,7 @@ defmodule Polianka.Edge.SteerQueueTest do
     })
 
     assert_receive {:fake, {:send_message, "q1", _}}, 5_000
-    {:ok, rt: rt}
+    {:ok, rt: rt, store: store}
   end
 
   defp web_send(rt, id, text, extra \\ %{}) do
@@ -165,7 +170,7 @@ defmodule Polianka.Edge.SteerQueueTest do
       assert_receive {:fake, {:steer, "q1", "m3"}}, 2_000
     end
 
-    test "a model switch is queued and applied when the runtime is free", %{rt: rt} do
+    test "a model switch is queued and recorded when the runtime is free", %{rt: rt, store: store} do
       Polianka.Config.put_test(:runtime_call_ms, 150)
       :sys.suspend(edge(rt))
 
@@ -193,9 +198,13 @@ defmodule Polianka.Edge.SteerQueueTest do
 
       assert %{"accepted" => true, "queued" => true} = r2
       :sys.resume(edge(rt))
-      s = Runtime.sessions(rt)["q1"]
-      assert s["model"] == "p/m-x"
-      assert s["thinking"] == "high"
+      # both picks are recorded as the session's wanted settings, the runner applies them
+      Polianka.TestWait.until(fn ->
+        match?(
+          %{data: %{"model" => "p/m-x", "thinking" => "high"}},
+          Polianka.Records.Store.get(store, "session_settings", "q1", "wanted")
+        )
+      end)
     end
 
     test "a read-only query that times out says so, it is not a message" do
