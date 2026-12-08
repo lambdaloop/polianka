@@ -57,10 +57,7 @@ defmodule Polianka.Records.Presence do
 
   @impl true
   def reconcile(%{wanted: %Record{} = w}, _actual, st) do
-    cond do
-      Record.ending?(w) -> {:seen, "gone", "presence cleared", %{}}
-      true -> apply_wanted(w, st)
-    end
+    if Record.ending?(w), do: {:seen, "gone", "presence cleared", %{}}, else: apply_wanted(w, st)
   end
 
   defp apply_wanted(w, st) do
