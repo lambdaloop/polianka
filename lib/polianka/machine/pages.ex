@@ -17,9 +17,8 @@ defmodule Polianka.Machine.Pages do
       `Polianka.Pages.Reconciler` takes it as the address of its `page` seen record only while it is fresh
       (`published/1`), so a killed machine agent stops being named within `address_ttl_ms/0`.
 
-  Off unless `config :polianka, :machine_pages, true` (and never under `:records_rollback`); even when on, a topic
-  is served here only while its `page` switch is `"new"` (`serves?/1`), so in old and shadow mode the hub serves
-  its pages as before and this endpoint sends every request back to the hub. Only session pages (`/n/:nid`) and
+  Off unless `config :polianka, :machine_pages, true`; even when on, a topic is served here only while it has not
+  moved away (`serves?/1`), else this endpoint sends every request back to the hub. Only session pages (`/n/:nid`) and
   `/machine` are served here: topic pages (`/t/:tid...`) stay on the hub (the seen record says so: `scope`).
   """
   use Supervisor
@@ -27,12 +26,12 @@ defmodule Polianka.Machine.Pages do
   require Logger
 
   alias Polianka.Machine.Pages.Readers
-  alias Polianka.Records.{Store, Switch}
+  alias Polianka.Records.Store
 
   @table Readers.table()
 
   @doc "Whether the machine agent starts the pages endpoint."
-  def on?, do: Polianka.Config.get(:machine_pages) == true and not Switch.rollback?()
+  def on?, do: Polianka.Config.get(:machine_pages) == true
 
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -210,8 +209,7 @@ defmodule Polianka.Machine.Pages do
   end
 
   @doc "`serves/1` on a store of the topic, for this machine `host` (run in the topic node, uncached)."
-  def serves_in?(st, tid, host \\ host()),
-    do: Switch.mode(st, "page", tid) == "new" and not moved?(st, tid, host)
+  def serves_in?(st, tid, host \\ host()), do: not moved?(st, tid, host)
 
   @doc "How long a `serves?/1` answer is kept (`config :machine_pages_serves_ms`)."
   def serves_ms, do: Polianka.Config.get(:machine_pages_serves_ms)

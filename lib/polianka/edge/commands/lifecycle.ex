@@ -452,12 +452,11 @@ defmodule Polianka.Edge.Commands.Lifecycle do
     end
   end
 
-  # shared-edits J: with watch and topic_settings both new, an archive pause is a topic_settings record
+  # shared-edits J: with watch new, an archive pause is a topic_settings record
   # (watches_paused) the settings runner applies; any other reason (topic_close) keeps the direct path, since the
   # record carries no reason and a resume lifts only what its own reason paused
   defp record_pause?(topic, "topic_archived") do
-    alias Polianka.Records.Settings, as: RS
-    RS.mode("watch", topic) == "new" and RS.mode("topic_settings", topic) == "new"
+    Polianka.Records.Switch.mode(Polianka.Records.Settings.store(topic), "watch", topic) == "new"
   end
 
   defp record_pause?(_topic, _why), do: false

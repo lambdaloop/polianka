@@ -5,7 +5,7 @@ defmodule Polianka.Records.SettingsPropertyTest do
   # (NoWrongModelTurn). At the end: seen ok at the last wanted version and the harness runs it (CfgConverges).
   use ExUnit.Case, async: false
 
-  import Polianka.Test.SettingsEdge, only: [mode!: 2, wait_until: 2]
+  import Polianka.Test.SettingsEdge, only: [wait_until: 2]
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.HostDeps
   alias Polianka.Records.{ReconcilerKit, Settings, Store}
@@ -26,7 +26,6 @@ defmodule Polianka.Records.SettingsPropertyTest do
 
   defp run(seed, hints) do
     %{rt: rt, store: store} = SettingsEdge.start()
-    mode!(store, "new")
     filter = if hints == :no_hints, do: [hint_filter: ReconcilerKit.drop_hints(:all)], else: []
     %{runner: _} = start(store, filter)
     live!()

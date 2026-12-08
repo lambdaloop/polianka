@@ -12,7 +12,7 @@ defmodule Polianka.Records.SettingsReplayTest do
   # More traces: set QUINT_TRACES=<dir of itf.json> (tag :replay; see test "every trace in QUINT_TRACES").
   use ExUnit.Case, async: false
 
-  import Polianka.Test.SettingsEdge, only: [mode!: 2, status!: 1, pick: 2, wait_until: 1]
+  import Polianka.Test.SettingsEdge, only: [status!: 1, pick: 2, wait_until: 1]
   alias Polianka.Edge.Runtime.HostDeps
   alias Polianka.Records.{Monitors, Settings, Store, Switch}
   alias Polianka.Records.Monitors.Log
@@ -28,7 +28,6 @@ defmodule Polianka.Records.SettingsReplayTest do
 
   setup do
     ctx = Polianka.Test.SettingsEdge.start()
-    mode!(ctx.store, "new")
     # stands in for the runner: on_connected needs it alive; the passes run inline below, one per applyCfg step
     sink = spawn(fn -> Process.sleep(:infinity) end)
     Process.register(sink, Settings.runner())

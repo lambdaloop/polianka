@@ -16,7 +16,7 @@ defmodule Polianka.Records.SettingsGateTest do
   setup do
     store = ReconcilerKit.start_store(:event_store)
     prev = Application.get_env(:polianka, Settings, [])
-    Application.put_env(:polianka, Settings, Keyword.merge(prev, store: store, mode_ttl_ms: 0))
+    Application.put_env(:polianka, Settings, Keyword.merge(prev, store: store))
     on_exit(fn -> Application.put_env(:polianka, Settings, prev) end)
     # stands in for the settings runner: the gate holds only while one is up
     Process.register(self(), Settings.runner())

@@ -7,7 +7,7 @@ defmodule Polianka.Records.SettingsEdgeTest do
 
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.HostDeps
-  alias Polianka.Records.{Monitors, ReconcilerKit, Settings, Shadow, Store}
+  alias Polianka.Records.{Monitors, ReconcilerKit, Settings, Store}
   alias Polianka.Records.Monitors.Log
   alias Polianka.Session.Server
   alias Polianka.Test.FakeHarness
@@ -15,14 +15,12 @@ defmodule Polianka.Records.SettingsEdgeTest do
   @kind "session_settings"
 
   import Polianka.Test.SettingsEdge,
-    only: [runner: 1, mode!: 2, mode!: 3, row: 0, status!: 1, status!: 3, pick: 2, pick: 3, wait_until: 1]
+    only: [runner: 1, mode!: 3, row: 0, status!: 1, status!: 3, pick: 2, pick: 3, wait_until: 1]
 
   alias Polianka.Test.SettingsEdge.Harness
 
   setup do
-    ctx = Polianka.Test.SettingsEdge.start()
-    Shadow.reset(@kind, "t1")
-    ctx
+    Polianka.Test.SettingsEdge.start()
   end
 
   defp seen_at(store, v), do: ReconcilerKit.await_seen(store, @kind, "s1", v)
@@ -90,9 +88,8 @@ defmodule Polianka.Records.SettingsEdgeTest do
     pid
   end
 
-  describe "picks in new mode go through the record, every pick path" do
+  describe "picks go through the record, every pick path" do
     setup %{store: store} do
-      mode!(store, "new")
       runner(store)
       status!("live")
       :ok
@@ -275,21 +272,8 @@ defmodule Polianka.Records.SettingsEdgeTest do
     # the real connect path: HostDeps.connected -> the edge -> Models.on_connected; the session's prompts wait for
     # {:model_hold_done, ref}. The harness came back on haiku; the pick is opus.
 
-    test "old path: a connect of a starting session releases before the pick is set (the wrong-model window)",
-         %{rt: rt} do
-      status!("live")
-      pick(rt, "claude-opus-4-7")
-      Harness.put(model: "claude-haiku-5-5")
-      flush_sent()
-      HostDeps.adopt("s1", %{"status" => "starting"})
-      wait_until(fn -> row()["status"] == "starting" end)
-      ref = HostDeps.connected("s1", :launched)
-      assert hd(order(ref)) == :released
-    end
-
-    test "new mode: the same connect holds until the harness runs the pick and seen names this connect",
+    test "a connect of a starting session holds until the harness runs the pick and seen names this connect",
          %{rt: rt, store: store} do
-      mode!(store, "new")
       runner(store)
       status!("live")
       %{"record_version" => v} = pick(rt, "claude-opus-4-7")
@@ -304,9 +288,8 @@ defmodule Polianka.Records.SettingsEdgeTest do
       assert Store.caught_up?(pair) and pair.seen.state == "ok" and pair.seen.data["epoch"] == inspect(ref)
     end
 
-    test "new mode: a refusing harness keeps the prompts held (no wrong-model turn), the hold timer keeps it",
+    test "a refusing harness keeps the prompts held (no wrong-model turn), the hold timer keeps it",
          %{rt: rt, store: store} do
-      mode!(store, "new")
       runner(store)
       status!("live")
       %{"record_version" => v} = pick(rt, "claude-opus-4-7")
@@ -324,8 +307,7 @@ defmodule Polianka.Records.SettingsEdgeTest do
       assert Harness.state().model == "claude-opus-4-7"
     end
 
-    test "new mode: a session with no record is backfilled from its row at connect", %{store: store} do
-      mode!(store, "new")
+    test "a session with no record is backfilled from its row at connect", %{store: store} do
       runner(store)
       status!("live", "anthropic/claude-opus-4-7", "low")
       ref = HostDeps.connected("s1", :reused)
@@ -335,75 +317,8 @@ defmodule Polianka.Records.SettingsEdgeTest do
     end
   end
 
-  describe "flips" do
-    test "old -> shadow -> new -> old -> new keeps every pick", %{rt: rt, store: store} do
-      runner(store)
-      status!("live")
-
-      # old: jcode takes it, its change report writes the row, no record
-      assert %{"accepted" => true} = old_pick(rt, "claude-opus-4-7")
-      assert Store.get(store, @kind, "s1", "wanted") == nil
-
-      # shadow: still the old path, compared, no record
-      mode!(store, "shadow")
-      old_pick(rt, "claude-sonnet-5-5")
-      # a live pick runs as a sync rpc in the caller (not through Commands.run): nothing to compare, nothing differs
-      assert %{differ: 0} = Shadow.report(@kind, "t1")
-      assert Store.get(store, @kind, "s1", "wanted") == nil
-
-      # new: the connect backfills the old path's pick, a later pick is a version
-      mode!(store, "new")
-      ref = HostDeps.connected("s1", :reused)
-      assert_receive {:model_hold_done, ^ref}, 5_000
-      assert Store.get(store, @kind, "s1", "wanted").data["model"] =~ "claude-sonnet-5-5"
-      %{"record_version" => v} = pick(rt, "claude-haiku-5-5")
-      assert seen_at(store, v).state == "ok"
-      assert Harness.state().model == "claude-haiku-5-5"
-
-      # old again: the old path picks; a pass hands nothing stale back over it
-      mode!(store, "old")
-      assert %{"accepted" => true} = old_pick(rt, "claude-opus-4-7")
-      assert Store.get(store, @kind, "s1", "wanted").version == v
-      send(Settings.runner(), {:enqueue, {@kind, "s1"}})
-      Process.sleep(200)
-      assert row()["model"] =~ "claude-opus-4-7"
-
-      # new again: the old path's pick is the next version (resync), not the stale record
-      mode!(store, "new")
-      HostDeps.adopt("s1", %{"status" => "live"})
-      Harness.put(model: "claude-haiku-5-5")
-      ref = HostDeps.connected("s1", :reused)
-      assert_receive {:model_hold_done, ^ref}, 5_000
-      assert Harness.state().model == "claude-opus-4-7"
-    end
-
-    test "switch back to old while a connect is held hands it to the old check, the open record goes back to the row",
-         %{rt: rt, store: store} do
-      mode!(store, "new")
-      runner(store)
-      status!("live")
-      Harness.put(refuse: true)
-      %{"record_version" => v} = pick(rt, "claude-opus-4-7")
-      assert seen_at(store, v).state == "error"
-      ref = HostDeps.connected("s1", :reused)
-      refute_receive {:model_hold_done, ^ref}, 500
-
-      # rollback through the real switch
-      mode!(store, "old")
-      Harness.put(refuse: false)
-      send(Settings.runner(), {:enqueue, {@kind, "s1"}})
-
-      # the old check (reassert from the row) runs and releases
-      assert_receive {:model_hold_done, ^ref}, 5_000
-      assert Store.get(store, @kind, "s1", "seen").reason == "handed back to the old path"
-      assert row()["model"] =~ "claude-opus-4-7"
-      assert Settings.live("s1") == nil
-    end
-  end
-
   describe "topic settings" do
-    test "new mode: the op is recorded, watches_paused is applied by the runner", %{rt: rt, store: store} do
-      mode!(store, "new", "topic_settings")
+    test "the op is recorded, watches_paused is applied by the runner", %{rt: rt, store: store} do
       runner(store)
 
       reply =
@@ -425,9 +340,8 @@ defmodule Polianka.Records.SettingsEdgeTest do
     end
 
     # shared-edits J: with watch and topic_settings new, archive records watches_paused and the runner pauses the hub
-    test "new mode: topic_watches writes watches_paused, the runner pauses and resumes the watch hub",
+    test "topic_watches writes watches_paused, the runner pauses and resumes the watch hub",
          %{rt: rt, store: store} do
-      mode!(store, "new", "topic_settings")
       mode!(store, "new", "watch")
       runner(store)
       hub = fake_watch_hub("t1")
@@ -443,7 +357,6 @@ defmodule Polianka.Records.SettingsEdgeTest do
     end
 
     test "watch old: topic_watches pauses the hub directly and writes no record", %{rt: rt, store: store} do
-      mode!(store, "new", "topic_settings")
       runner(store)
       hub = fake_watch_hub("t1")
 
@@ -452,16 +365,6 @@ defmodule Polianka.Records.SettingsEdgeTest do
       assert_receive {^hub, {:topic_pause, true, "topic_archived"}}, 5_000
       assert Store.get(store, "topic_settings", "t1", "wanted") == nil
     end
-  end
-
-  # an old-path pick to a live session: the row takes jcode's model from its change report (pe_model), which the
-  # fake harness does not send, so the test writes that report
-  defp old_pick(rt, model) do
-    reply = pick(rt, model)
-    wait_until(fn -> Harness.state().model == model end)
-    HostDeps.adopt("s1", %{"model" => "anthropic/" <> model})
-    wait_until(fn -> row()["model"] =~ model end)
-    reply
   end
 
   defp flush_sent do

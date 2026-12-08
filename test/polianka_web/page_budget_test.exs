@@ -18,7 +18,6 @@ defmodule PoliankaWeb.PageBudgetTest do
   alias Polianka.EventStore.Sql
   alias Polianka.Machine.Pages
   alias Polianka.MachineNodeFx, as: Fx
-  alias Polianka.Records.Switch
 
   @moduletag :budget
   @endpoint PoliankaWeb.HomeEndpoint
@@ -45,7 +44,6 @@ defmodule PoliankaWeb.PageBudgetTest do
       )
     )
 
-    {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
 
     prev = Application.get_env(:polianka, PoliankaWeb.HomeEndpoint)
     Application.put_env(:polianka, PoliankaWeb.HomeEndpoint, secret_key_base: String.duplicate("k", 64))

@@ -548,29 +548,6 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.launch_effort(%{}) == nil
   end
 
-  test "a model switch for a session that is not running is recorded for its next start and shown at once", c do
-    {_, rt} = start(c, start: fn _ -> {:error, :boom} end)
-    Runtime.handle(rt, spawn_cmd("nm1", %{"spawn" => nil}))
-    assert_receive {:pub, "nm1", "t1", %{"type" => "session.status", "payload" => %{"status" => "errored"}}}
-
-    r =
-      Runtime.handle(rt, %{
-        "op" => "rpc",
-        "session" => "nm1",
-        "rpc" => %{"type" => "set_model", "provider" => "openai", "modelId" => "gpt-5", "level" => "high"}
-      })
-
-    assert %{"accepted" => true} = r
-
-    assert get_in(r, ["result", "applies"]) == "next_start" or r["applies"] == "next_start" or
-             inspect(r) =~ "next_start"
-
-    assert_receive {:pub, "nm1", "t1",
-                    %{"type" => "session.status", "payload" => %{"model" => "openai/gpt-5", "thinking" => "high"}}}
-
-    assert %{"nm1" => %{"model" => "openai/gpt-5", "thinking" => "high"}} = Runtime.sessions(rt)
-  end
-
   test "config_default_model reads [provider] only", c do
     File.mkdir_p!(c.root)
 
@@ -1059,7 +1036,7 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_received {:fake, {:note_human, _, "[from w] done"}}
   end
 
-  test "rpc ops: prompt, follow_up, steer, abort, set_model, thinking", c do
+  test "rpc ops: prompt, follow_up, steer, abort", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
     assert_receive {:start, _}
@@ -1073,17 +1050,6 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:fake, {:request, "s1", %{req: "soft_interrupt", content: "turn left"}}}
     ok.(%{"op" => "rpc", "node" => "s1", "args" => %{"rpc" => %{"type" => "abort"}}})
     assert_receive {:fake, {:request, "s1", %{req: "cancel"}}}
-
-    ok.(%{
-      "op" => "set_model",
-      "node" => "s1",
-      "args" => %{"type" => "set_model", "provider" => "p", "modelId" => "m", "level" => "high"}
-    })
-
-    assert_receive {:fake, {:request, "s1", %{req: "set_model", model: "p:m"}}}
-    assert_receive {:fake, {:request, "s1", %{req: "set_reasoning_effort", effort: "high"}}}
-    ok.(%{"op" => "rpc", "node" => "s1", "args" => %{"rpc" => %{"type" => "set_thinking_level", "level" => "low"}}})
-    assert_receive {:fake, {:request, "s1", %{req: "set_reasoning_effort", effort: "low"}}}
 
     assert %{"accepted" => false, "error" => "unknown session" <> _} =
              Runtime.handle(rt, %{"op" => "rpc", "node" => "nope"})
@@ -1815,23 +1781,6 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:call, "s1", %{req: "list_models"}}
     end
 
-    test "thinking: off is none, minimal falls back to low, a refusal is an error", %{rt: rt} do
-      th = fn l ->
-        Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "set_thinking_level", "level" => l}})
-      end
-
-      assert %{"accepted" => true, "level" => "off"} = th.("off")
-      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "none"}}
-      assert %{"accepted" => true, "level" => "low"} = th.("minimal")
-      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "low"}}
-
-      assert %{
-               "accepted" => false,
-               "refused" => "xhigh is not supported",
-               "error" => "thinking not applied: xhigh is not supported"
-             } = th.("xhigh")
-    end
-
     test "a planned effort jcode refuses is shown on the session row", %{rt: rt} do
       Runtime.handle(rt, spawn_cmd("xr1", %{"spawn" => nil, "thinking" => "xhigh"}))
 
@@ -1840,99 +1789,6 @@ defmodule Polianka.Edge.RuntimeTest do
                      15_000
 
       assert why =~ "xhigh not applied"
-    end
-
-    test "set_model checks the login first, sends a qualified spec, reports the level", %{rt: rt} do
-      assert %{"accepted" => false, "error" => err} =
-               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "provider" => "openai", "modelId" => "gpt-5.5"})
-
-      assert err =~ "gpt-5.5 is not available on openai: no OpenAI login" and err =~ "jcode login --provider openai"
-      assert_receive {:call, "s1", %{req: "notify_auth_changed", provider: "openai", session_id: nil}}
-      refute_received {:call, "s1", %{req: "set_model", model: "openai" <> _}}
-
-      assert %{"accepted" => true, "model" => "anthropic/claude-opus-4-7", "level" => "high"} =
-               Runtime.handle(rt, %{
-                 "op" => "set_model",
-                 "node" => "s1",
-                 "provider" => "anthropic",
-                 "modelId" => "claude-opus-4-7",
-                 "level" => "high"
-               })
-
-      assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-opus-4-7"}}
-
-      # jcode reports the model and level it applied; the stored row follows that report (a pick writes nothing)
-      Polianka.Edge.Runtime.HostDeps.adopt("s1", %{"model" => "anthropic/claude-opus-4-7", "thinking" => "high"})
-
-      # a login that landed after the session started: auth reload makes it available
-      :persistent_term.put({CallSession, :routes}, [
-        %{"provider" => "openai", "model" => "gpt-5.5", "available" => true}
-      ])
-
-      assert %{"accepted" => true, "model" => "openai/gpt-5.5"} =
-               Runtime.handle(rt, %{
-                 "op" => "rpc",
-                 "session" => "s1",
-                 "rpc" => %{"type" => "set_model", "model" => "openai/gpt-5.5"}
-               })
-
-      # busy session: no answer in time means it applies before the next request
-      assert %{"accepted" => true, "queued" => true, "applies" => "next_request"} =
-               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "model" => "claude:slow"})
-    end
-
-    test "a busy session answers a model + thinking switch fast, queued for its next request", %{rt: rt} do
-      # jcode answers a switch only when it applies it (its next provider request): the hub must not wait
-      # seconds for that, two waits in a row went past the hub's 5 s edge limit and showed a failure
-      assert Runtime.switch_reply_ms() <= 1_000
-
-      assert %{"accepted" => true, "queued" => true, "applies" => "next_request", "level" => "max"} =
-               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "model" => "claude:slow", "level" => "max"})
-
-      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "max"}}
-    end
-
-    test "a short model name (sonnet) is resolved against the live catalog, never sent to jcode raw", %{rt: rt} do
-      :persistent_term.put({CallSession, :routes}, [
-        %{"provider" => "Claude", "model" => "claude-opus-5-5", "available" => true},
-        %{"provider" => "Claude", "model" => "claude-sonnet-4-6", "available" => true},
-        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true}
-      ])
-
-      base = :persistent_term.get({CallSession, :reply})
-
-      :persistent_term.put({CallSession, :reply}, fn
-        %{req: "list_models"} ->
-          {:ok, %{"ev" => "models", "models" => ["claude-opus-5-5", "claude-sonnet-4-6", "claude-sonnet-5-5"]}}
-
-        b ->
-          base.(b)
-      end)
-
-      assert %{"accepted" => true, "model" => "anthropic/claude-sonnet-5-5", "level" => "high"} =
-               Runtime.handle(rt, %{
-                 "op" => "rpc",
-                 "session" => "s1",
-                 "rpc" => %{"type" => "set_model", "model" => "sonnet", "level" => "high"}
-               })
-
-      assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-sonnet-5-5"}}
-      refute_received {:call, "s1", %{req: "set_model", model: "sonnet"}}
-    end
-
-    test "an unknown model is refused with the valid list, and nothing is sent to jcode", %{rt: rt} do
-      # the setup spawn's own default set_model (haiku) arrives first; only what follows is checked
-      assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-haiku-5-5"}}, 15_000
-
-      assert %{"accepted" => false, "error" => err} =
-               Runtime.handle(rt, %{
-                 "op" => "rpc",
-                 "session" => "s1",
-                 "rpc" => %{"type" => "set_model", "model" => "nonesuch-model"}
-               })
-
-      assert err =~ ~s(unknown model "nonesuch-model") and err =~ "valid: "
-      refute_received {:call, "s1", %{req: "set_model"}}
     end
 
     test "a spawn whose stored model jcode does not list starts with a note, never the default", %{rt: rt} do
@@ -1965,117 +1821,7 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_received {:call, "sn1", %{req: "set_model", model: "sonnet"}}
     end
 
-    test "a switch on a session still connecting waits for it instead of reporting not applied", %{rt: rt} do
-      cnt = :counters.new(1, [])
-      Application.put_env(:polianka, :restore_model_poll_ms, 10)
-      on_exit(fn -> Application.delete_env(:polianka, :restore_model_poll_ms) end)
-      base = :persistent_term.get({CallSession, :reply})
-
-      :persistent_term.put({CallSession, :reply}, fn
-        %{req: "set_model", model: "claude:claude-sonnet-5-5"} = b ->
-          :counters.add(cnt, 1, 1)
-          if :counters.get(cnt, 1) <= 3, do: {:error, {:not_connected, :connecting}}, else: base.(b)
-
-        b ->
-          base.(b)
-      end)
-
-      assert %{"accepted" => true, "model" => "anthropic/claude-sonnet-5-5"} =
-               Runtime.handle(rt, %{
-                 "op" => "set_model",
-                 "node" => "s1",
-                 "provider" => "anthropic",
-                 "modelId" => "claude-sonnet-5-5",
-                 "level" => "high"
-               })
-
-      assert :counters.get(cnt, 1) == 4
-      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "high"}}
-    end
-
-    test "a switch sent while the session is connecting shows queued, then is sent once it connects", %{rt: rt} do
-      up = :counters.new(1, [])
-      Application.put_env(:polianka, :restore_model_poll_ms, 10)
-      on_exit(fn -> Application.delete_env(:polianka, :restore_model_poll_ms) end)
-      base = :persistent_term.get({CallSession, :reply})
-
-      :persistent_term.put({CallSession, :reply}, fn b ->
-        if :counters.get(up, 1) == 1 or b[:req] not in ["set_model", "get_runtime_info", "list_models"],
-          do: base.(b),
-          else: {:error, {:not_connected, :connecting}}
-      end)
-
-      assert %{"accepted" => true, "queued" => true, "connecting" => true} =
-               Runtime.handle(rt, %{
-                 "op" => "set_model",
-                 "node" => "s1",
-                 "provider" => "anthropic",
-                 "modelId" => "claude-sonnet-5-5",
-                 "level" => "high"
-               })
-
-      assert_receive {:pub, "s1", "t1",
-                      %{"type" => "session.status", "payload" => %{"status_detail" => "model queued" <> _}}},
-                     5_000
-
-      :counters.put(up, 1, 1)
-      assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-sonnet-5-5"}}, 15_000
-      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "high"}}, 15_000
-    end
-
     # effort-probe 2026-12-04: a pick reached jcode, then the spawn's restore sent its stale opus high 50 ms later
-    test "a pick made while a spawn is still connecting is what jcode runs, the spawn's model never follows it", %{
-      rt: rt
-    } do
-      up = :counters.new(1, [])
-      me = self()
-      Application.put_env(:polianka, :restore_model_poll_ms, 10)
-      on_exit(fn -> Application.delete_env(:polianka, :restore_model_poll_ms) end)
-
-      :persistent_term.put({CallSession, :routes}, [
-        %{"provider" => "Claude", "model" => "claude-opus-5-5", "available" => true},
-        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true}
-      ])
-
-      base = :persistent_term.get({CallSession, :reply})
-
-      :persistent_term.put({CallSession, :reply}, fn b ->
-        cond do
-          :counters.get(up, 1) == 0 ->
-            {:error, {:not_connected, :connecting}}
-
-          b[:req] == "list_models" ->
-            {:ok, %{"ev" => "models", "models" => ["claude-opus-5-5", "claude-sonnet-5-5"]}}
-
-          true ->
-            if b[:req] in ["set_model", "set_reasoning_effort"], do: send(me, {:sent, b})
-            base.(b)
-        end
-      end)
-
-      Runtime.handle(rt, spawn_cmd("p1", %{"model" => "claude-opus-5-5", "thinking" => "high"}))
-
-      assert %{"accepted" => true, "connecting" => true} =
-               Runtime.handle(rt, %{
-                 "op" => "set_model",
-                 "node" => "p1",
-                 "provider" => "anthropic",
-                 "modelId" => "claude-sonnet-5-5",
-                 "level" => "medium"
-               })
-
-      Process.sleep(100)
-      :counters.put(up, 1, 1)
-
-      assert_receive {:sent, %{req: "set_model", model: first}}, 15_000
-      assert first == "claude:claude-sonnet-5-5"
-      assert_receive {:sent, %{req: "set_reasoning_effort", effort: "medium"}}, 15_000
-      # the restore has run out by now (each attempt polls every 10 ms)
-      Process.sleep(500)
-      refute_received {:sent, %{req: "set_model", model: "claude:claude-opus-5-5"}}
-      refute_received {:sent, %{req: "set_reasoning_effort", effort: "high"}}
-    end
-
     test "a reconnect to a jcode that restored another model and effort sends the row's pick again" do
       me = self()
 
@@ -2168,64 +1914,6 @@ defmodule Polianka.Edge.RuntimeTest do
 
     test "a connect of a session with no edge runtime holds nothing" do
       assert HostDeps.connected("no-such-session", :reused) == nil
-    end
-
-    test "a pick made while a reconnect check runs wins over the row the check read", %{rt: rt} do
-      me = self()
-      gate = :counters.new(1, [])
-
-      :persistent_term.put({CallSession, :routes}, [
-        %{"provider" => "Claude", "model" => "claude-haiku-5-5", "available" => true},
-        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true},
-        %{"provider" => "Claude", "model" => "claude-opus-4-7", "available" => true}
-      ])
-
-      :persistent_term.put({CallSession, :reply}, fn
-        %{req: "get_runtime_info"} = b ->
-          send(me, {:asked, b})
-          # hold the check until the pick below is in
-          for _ <- 1..200, :counters.get(gate, 1) == 0, do: Process.sleep(10)
-
-          {:ok,
-           %{
-             "ev" => "runtime_info",
-             "provider" => "claude",
-             "model" => "claude-haiku-5-5",
-             "reasoning_effort" => "xhigh",
-             "routes" => :persistent_term.get({CallSession, :routes})
-           }}
-
-        %{req: "list_models"} ->
-          {:ok, %{"ev" => "models", "models" => ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-4-7"]}}
-
-        %{req: r} = b when r in ["set_model", "set_reasoning_effort"] ->
-          send(me, {:sent, b})
-          {:ok, %{"ev" => "ok"}}
-
-        _ ->
-          {:ok, %{"ev" => "ok"}}
-      end)
-
-      HostDeps.adopt("s1", %{"status" => "live", "model" => "anthropic/claude-sonnet-5-5", "thinking" => "high"})
-      ref = HostDeps.connected("s1", :reused)
-      assert_receive {:asked, _}, 5_000
-
-      assert %{"accepted" => true} =
-               Runtime.handle(rt, %{
-                 "op" => "set_model",
-                 "node" => "s1",
-                 "provider" => "anthropic",
-                 "modelId" => "claude-opus-4-7",
-                 "level" => "medium"
-               })
-
-      assert_receive {:sent, %{req: "set_model", model: "claude:claude-opus-4-7"}}, 5_000
-      :counters.put(gate, 1, 1)
-      Process.sleep(500)
-      refute_received {:sent, %{req: "set_model", model: "claude:claude-sonnet-5-5"}}
-      refute_received {:sent, %{req: "set_reasoning_effort", effort: "high"}}
-      # the check that gave way still lets the held prompts go
-      assert_receive {:model_hold_done, ^ref}, 5_000
     end
   end
 

@@ -12,8 +12,7 @@ defmodule Polianka.Pages.Views do
   (a dropped file, an older build) is recreated and refilled from `entities` by `migrate!/2` at store open, never
   from a cache. A read never folds the event log.
 
-  The tables cost one index row per transcript entry; they are built in every mode (the switch only decides who
-  serves the page), so `shadow` and a flip to `new` find them ready.
+  The tables cost one index row per transcript entry.
   """
   alias Polianka.EventStore
   alias Polianka.EventStore.Sql

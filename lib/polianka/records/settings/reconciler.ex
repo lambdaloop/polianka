@@ -1,11 +1,6 @@
 defmodule Polianka.Records.Settings.Reconciler do
   @moduledoc """
-  Owner (`"node:<topic>"`) of `session_settings` and `topic_settings` (lane B, spec issue row 6). Runs only while
-  the kind's switch is `"new"`; otherwise a pass writes nothing (`:skip`) and releases any connect hold it finds.
-
-  Rollback (the switch leaves `"new"`): an open record is handed back once (its values written to the row or the
-  topic's settings, seen `"ok"` "handed back to the old path") and a held connect runs the old check
-  (`Polianka.Records.Settings.hand_over/2`).
+  Owner (`"node:<topic>"`) of `session_settings` and `topic_settings` (lane B, spec issue row 6).
 
   `session_settings`: the pass reads the session row in the topic edge (`Polianka.Records.Settings.in_edge/2`).
 
@@ -32,7 +27,6 @@ defmodule Polianka.Records.Settings.Reconciler do
   alias Polianka.Records.{Reconciler, Settings, Store}
 
   @row_keys ~w(access settings autonomy)
-  @handed "handed back to the old path"
 
   @impl true
   def fetch({"session_settings", sid}, _state), do: {:ok, %{live: Settings.live(sid)}}
@@ -44,7 +38,6 @@ defmodule Polianka.Records.Settings.Reconciler do
 
   def reconcile(%{wanted: w} = pair, {:ok, %{live: live}}, _state) do
     cond do
-      Settings.mode(w.kind, w.topic) != "new" -> :skip
       w.kind == "session_settings" -> session(pair, live)
       w.kind == "topic_settings" -> topic(pair)
       true -> :unchanged
@@ -63,8 +56,7 @@ defmodule Polianka.Records.Settings.Reconciler do
     end
   end
 
-  defp session_row(%{seen: s} = pair, row, m, st, live) do
-    {w, pair} = resync(pair, Map.take(row, Settings.session_keys()))
+  defp session_row(%{wanted: w, seen: s} = pair, row, m, st, live) do
     sid = w.id
     data = w.data || %{}
     fix_row(w.topic, sid, Map.take(data, @row_keys), row)
@@ -84,39 +76,6 @@ defmodule Polianka.Records.Settings.Reconciler do
   defp epoch(%{epoch: e}, _connected?, _seen), do: e
   defp epoch(nil, true, seen), do: seen_epoch(seen)
   defp epoch(nil, false, _seen), do: nil
-
-  # The last pass handed the record back to the old path: what was changed there since (a pick, a topic patch) is
-  # the newest wanted value, so it is written as the next version before anything is applied (writer "hub").
-  defp resync(%{wanted: w, seen: %{reason: @handed}} = pair, now) do
-    diff =
-      for {k, v} <- Map.take(now, Map.keys(w.data || %{}) ++ resync_keys(w.kind)),
-          (w.data || %{})[k] != v,
-          into: %{},
-          do: {k, v}
-
-    with true <- diff != %{},
-         {:ok, rec} <- Settings.record(w.kind, w.id, w.topic, "hub", diff, "resync after old mode") do
-      {rec, %{pair | wanted: rec}}
-    else
-      _ -> {w, pair}
-    end
-  end
-
-  # a pick made on the old path after this record (its picked_at is newer) wins too, even without a hand-back pass
-  defp resync(%{wanted: %{kind: "session_settings"} = w} = pair, %{"picked_at" => at} = now) when is_integer(at) do
-    if newer?(at, (w.data || %{})["picked_at"]),
-      do: resync(%{pair | seen: %{reason: @handed}}, Map.take(now, ~w(model thinking picked_at))),
-      else: {w, pair}
-  end
-
-  defp resync(%{wanted: w} = pair, _now), do: {w, pair}
-
-  defp newer?(at, nil), do: at > 0
-  defp newer?(at, was) when is_integer(was), do: at > was
-  defp newer?(_at, _was), do: false
-
-  defp resync_keys("session_settings"), do: ~w(model thinking picked_at)
-  defp resync_keys(_), do: []
 
   defp snapshot(topic, sid),
     do: Settings.in_edge(topic, fn st -> {{Mirror.row(st, sid), Ops.mod(st), st}, st} end)
@@ -210,13 +169,7 @@ defmodule Polianka.Records.Settings.Reconciler do
 
   # ---- topic_settings -----------------------------------------------------------------------------------------
 
-  defp topic(%{wanted: w0} = pair0) do
-    {w, _pair} =
-      case Settings.in_edge(w0.topic, fn st -> {Map.get(Map.get(st, :topic_settings, %{}), w0.id, %{}), st} end) do
-        {:ok, cur} -> resync(pair0, Map.take(cur, Settings.topic_keys()))
-        _ -> {w0, pair0}
-      end
-
+  defp topic(%{wanted: w}) do
     case apply_topic(w) do
       {:ok, now} ->
         seen = Map.take(now, Map.keys(w.data || %{}))
@@ -263,64 +216,11 @@ defmodule Polianka.Records.Settings.Reconciler do
 
   defp pause_hub(_t, _diff), do: :ok
 
-  # ---- rollback: the old path takes over ----------------------------------------------------------------------
-
-  # The switch left "new" with a record not yet applied: its values go where the old path reads them (the row, the
-  # topic's settings) once, and seen says so, so later passes in old mode write nothing.
-  defp hand_back(%{wanted: %{kind: "session_settings"} = w} = pair, ctx) do
-    attrs = Map.take(w.data || %{}, Settings.session_keys())
-
-    attrs =
-      case Settings.in_edge(w.topic, fn st -> {Mirror.row(st, w.id), st} end) do
-        # the old path picked since (a later picked_at): its pick stays
-        {:ok, %{"picked_at" => p}} when is_integer(p) ->
-          if p > (attrs["picked_at"] || 0), do: Map.drop(attrs, ~w(model thinking picked_at)), else: attrs
-
-        _ ->
-          attrs
-      end
-
-    row = if attrs != %{}, do: write_row(w.topic, w.id, attrs)
-    Reconciler.write_result(pair, {:seen, "ok", @handed, observed(row, w.data)}, ctx)
-  end
-
-  defp hand_back(%{wanted: %{kind: "topic_settings"} = w} = pair, ctx) do
-    case apply_topic(w) do
-      {:ok, now} ->
-        seen = Map.take(now, Map.keys(w.data || %{}))
-        Reconciler.write_result(pair, {:seen, "ok", @handed, seen}, ctx)
-
-      _ ->
-        {:ok, :unchanged}
-    end
-  end
-
-  defp hand_back(_pair, _ctx), do: {:ok, :unchanged}
-
-  defp handed(pair, ctx, data), do: Reconciler.write_result(pair, {:seen, "ok", @handed, data}, ctx)
-
   # ---- results ------------------------------------------------------------------------------------------------
 
-  # The hold of a connect is released only once seen names the wanted version for that connect's epoch (or the
-  # switch left "new": the old path's behaviour). A connect queued after this pass read is kept.
+  # The hold of a connect is released only once seen names the wanted version for that connect's epoch. A connect
+  # queued after this pass read is kept.
   @impl true
-  def finish(%{wanted: w} = pair, :skip, ctx) do
-    res =
-      cond do
-        w.state == "ending" or (pair.seen && pair.seen.reason == @handed) -> {:ok, :unchanged}
-        # caught up: nothing to write back, only mark it handed over so the next new pass resyncs from the row
-        Store.caught_up?(pair) and pair.seen.state == "ok" -> handed(pair, ctx, pair.seen.data || %{})
-        true -> hand_back(pair, ctx)
-      end
-
-    with %{kind: "session_settings", id: sid} <- w do
-      Settings.ungate(sid, :all)
-      if live = Settings.live(sid), do: Settings.hand_over(sid, live)
-    end
-
-    res
-  end
-
   def finish(%{wanted: w} = pair, result, ctx) do
     res = Reconciler.write_result(pair, result, ctx)
 

@@ -18,7 +18,7 @@ defmodule Polianka.Machine.ReplayTest do
   import Polianka.Records.ReconcilerKit
 
   alias Polianka.Machine.{FakeSteps, Release, Sandbox}
-  alias Polianka.Records.{Shadow, Store, Switch}
+  alias Polianka.Records.Store
   alias Polianka.Test.QuintReplay
 
   @owner "machine:h1"
@@ -81,8 +81,6 @@ defmodule Polianka.Machine.ReplayTest do
     {:conn, db} = store = start_store(:conn)
     fake = FakeSteps.new(%{current: "v1", running: "v1", installed: MapSet.new(["v1"])})
     st = %{store: store, host: @host, owner: @owner, steps: FakeSteps, fake: fake, expect_ms: 60_000}
-    Shadow.reset("release", @host)
-    Shadow.reset("sandbox", @t)
 
     try do
       file
@@ -112,7 +110,6 @@ defmodule Polianka.Machine.ReplayTest do
 
   # Model -> machine actions, chosen by what changed between two model states.
   defp drive(%{prev: nil, next: n}, st) do
-    for kind <- ~w(release sandbox), do: {:ok, _} = Switch.set(st.store, "lili", kind, topic(kind), "new")
     want_release(st, n)
     want_sandbox(st, n)
     FakeSteps.node(st.fake, @t, lease: n["tuiOn"], busy: n["busy"], up: n["daemons"] > 0)
@@ -195,8 +192,6 @@ defmodule Polianka.Machine.ReplayTest do
 
   # The model's want without quarantine: quarantine is the machine's own seen state, not the hub's wish.
   defp want?(m), do: m["tuiOn"] and not m["ending"] and not m["closed"] and m["knows"] and m["aHome"] == 1
-  defp topic("release"), do: @host
-  defp topic("sandbox"), do: @t
 
   # One synchronous reconcile pass, as the runner does it.
   defp pass(mod, st) do
