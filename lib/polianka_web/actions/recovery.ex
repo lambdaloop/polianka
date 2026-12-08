@@ -99,7 +99,7 @@ defmodule PoliankaWeb.Actions.Recovery do
     with {:ok, id} <- sent do
       case Cmd.safe(fn -> Polianka.Commands.await(tid, id, t) end) do
         {:ok, %{"status" => s} = c} when s in ["ok", "applied"] ->
-          {:ok, Sessions.catalog_of(c["data"]) || Sessions.catalog_of(c["result"]) || []}
+          answer_models(c)
 
         {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] ->
           {:error, c["error"] || :no_answer}
@@ -115,4 +115,25 @@ defmodule PoliankaWeb.Actions.Recovery do
       end
     end
   end
+
+  @doc false
+  # the node's answer to get_available_models: its model list, or a refusal with the reason (accepted false). An
+  # answer with no models, or no list at all, is an error too, so an empty picker always says why
+  def answer_models(c) do
+    reply = c["data"] || c["result"]
+
+    case Sessions.catalog_of(c["data"]) || Sessions.catalog_of(c["result"]) do
+      [_ | _] = models ->
+        {:ok, models}
+
+      [] ->
+        {:error, "jcode listed no models"}
+
+      nil ->
+        refusal(reply)
+    end
+  end
+
+  defp refusal(%{"accepted" => false} = reply), do: {:error, reply["error"] || "jcode refused the model list"}
+  defp refusal(_), do: {:error, "jcode's answer had no model list"}
 end
