@@ -39,7 +39,9 @@ defmodule Polianka.Machine.Release do
   # A failed read is transient: keep the seen record as it is (step note included) and look again.
   def reconcile(%{seen: s}, {:error, why}, _st), do: {:pending, "cannot read releases: #{why}", (s && s.data) || %{}}
 
-  def reconcile(%{wanted: %{state: "ending"}}, {:ok, _actual}, _st), do: {:seen, "gone", "release no longer wanted", %{}}
+  def reconcile(%{wanted: %{state: "ending"}}, {:ok, _actual}, _st),
+    do: {:seen, "gone", "release no longer wanted", %{}}
+
   def reconcile(pair, {:ok, actual}, st), do: step(pair, actual, st)
 
   # A final error writes nothing more: :unchanged must not become seen "ok unchanged".
