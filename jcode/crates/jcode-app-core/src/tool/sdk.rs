@@ -48,8 +48,7 @@ static DAEMON_EPOCH: LazyLock<String> = LazyLock::new(|| {
     out.iter().rev().collect()
 });
 
-/// Default and maximum callback timeouts for custom tools.
-const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Maximum callback timeout for custom tools.
 const MAX_TOOL_TIMEOUT: Duration = Duration::from_secs(3600);
 
 const DEFAULT_OWNER_GRACE: Duration = Duration::from_secs(60);
