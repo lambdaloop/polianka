@@ -7,7 +7,7 @@ defmodule Polianka.Records.D2.QuintReplayTest do
 
   import Polianka.Records.ReconcilerKit, only: [start_store: 1]
 
-  alias Polianka.Records.{D2, Store, Switch}
+  alias Polianka.Records.{D2, Store}
   alias Polianka.Records.D2.{AskAnswerReconciler, WakeFeed, WakeReconciler}
   alias Polianka.Test.QuintReplay, as: R
 
@@ -16,7 +16,6 @@ defmodule Polianka.Records.D2.QuintReplayTest do
 
   setup do
     store = start_store(:event_store)
-    for kind <- ["wake", "ask_answer"], do: Switch.set(store, "lili", kind, @topic, "new")
     {:ok, cmd} = Agent.start(fn -> "sent" end)
     on_exit(fn -> if Process.alive?(cmd), do: Agent.stop(cmd) end)
     %{store: store, cmd: cmd}

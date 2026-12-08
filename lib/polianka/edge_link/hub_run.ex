@@ -20,7 +20,7 @@ defmodule Polianka.EdgeLink.HubRun do
   scope unit a previous core started is not active) is settled as failed, `child gone`, before answering
   (`live_or_gone/3`), so a core restart never leaves a topic waiting on a run that cannot finish.
 
-  Records (switch `reload` on the asking topic, or on the edge's `_cmd:<edge>` topic, `"new"`): the run is also a
+  Records (an asking topic, or the edge's `_cmd:<edge>` topic, with a records store): the run is also a
   `reload` request in the hub store (`Polianka.Topic.store/0`), id the request id, written by and owned by `hub`,
   before anything runs (c10 rule 7). It goes `running` when the script starts and ends `done` or `failed` with the
   verdict map as its result; a refused plan ends it `failed`. A repeated `_hub_run` or a `_hub_run_status` for a
@@ -35,7 +35,7 @@ defmodule Polianka.EdgeLink.HubRun do
   """
 
   alias Polianka.Actions.{Liveness, Runner}
-  alias Polianka.Records.{Record, Requests, Store, Switch}
+  alias Polianka.Records.{Record, Requests, Store}
   alias Polianka.Tools
   require Logger
 
@@ -165,10 +165,7 @@ defmodule Polianka.EdgeLink.HubRun do
     store = Keyword.get_lazy(opts, :records_store, &Polianka.Topic.store/0)
     topic = opts[:rec_topic]
 
-    if is_binary(topic) and store != nil and
-         Polianka.Safe.run(:hub_run_record, fn -> Switch.mode(store, "reload", topic) end, "old") == "new",
-       do: {store, topic},
-       else: nil
+    if is_binary(topic) and store != nil, do: {store, topic}, else: nil
   end
 
   defp rec_answer(id, %Record{} = r) do

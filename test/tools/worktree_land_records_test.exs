@@ -1,8 +1,8 @@
 defmodule Polianka.Tools.WorktreeLandRecordsTest do
   @moduledoc """
-  With the topic's `land` switch "new" (shared-edits entry E), hub_worktree land writes a `land` request and the
-  topic's land runner merges it; the tool waits and answers from the record. "old" lands in the tool as before, and
-  a records store that cannot be written falls back to the old path.
+  On a topic node (shared-edits entry E), hub_worktree land writes a `land` request and the topic's land runner
+  merges it; the tool waits and answers from the record. A records store that cannot be written falls back to
+  landing in the tool.
   """
   use ExUnit.Case, async: false
   @moduletag :capture_log
@@ -10,7 +10,7 @@ defmodule Polianka.Tools.WorktreeLandRecordsTest do
 
   import Polianka.Records.ReconcilerKit
 
-  alias Polianka.Records.{Store, Switch}
+  alias Polianka.Records.Store
   alias Polianka.Tools
   alias Polianka.Tools.Ctx
   alias Polianka.Worktrees
@@ -72,7 +72,6 @@ defmodule Polianka.Tools.WorktreeLandRecordsTest do
 
   test "new: the land goes through a land request, the runner merges and removes, the tool answers from it",
        %{ctx: ctx, repo: repo, store: s} do
-    {:ok, _} = Switch.set(s, "lili", "land", @t, "new")
     path = tree_commit(ctx, repo, "nr1")
 
     assert {:ok, %{"text" => text}} = land(ctx, "nr1")
@@ -87,7 +86,6 @@ defmodule Polianka.Tools.WorktreeLandRecordsTest do
   end
 
   test "new: a failed land is a failed request and a tool error", %{ctx: ctx, repo: repo, store: s} do
-    {:ok, _} = Switch.set(s, "lili", "land", @t, "new")
     tree_commit(ctx, repo, "nr2")
     before = git!(repo, ~w(rev-parse main))
 
@@ -97,15 +95,7 @@ defmodule Polianka.Tools.WorktreeLandRecordsTest do
     assert [%{state: "failed"}] = lands(s)
   end
 
-  test "old: lands in the tool and writes no request", %{ctx: ctx, repo: repo, store: s} do
-    tree_commit(ctx, repo, "or1")
-
-    assert {:ok, _} = land(ctx, "or1")
-    assert lands(s) == []
-    assert git!(repo, ~w(log -1 --format=%s main)) == "add or1"
-  end
-
-  test "new, but the records store cannot be read: logs and lands on the old path", %{ctx: ctx, repo: repo} do
+  test "the records store cannot be written: logs and lands in the tool", %{ctx: ctx, repo: repo} do
     Application.put_env(:polianka, :test_land_records_store, fn _ -> :no_such_store end)
     tree_commit(ctx, repo, "fb1")
 

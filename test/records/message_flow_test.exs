@@ -55,7 +55,6 @@ defmodule Polianka.Records.MessageFlowTest do
     hub = start_store(:conn)
     node = start_store(:event_store)
     # Records.Link still syncs a topic only once some kind's switch is not old (lib/polianka/records/link.ex:97)
-    {:ok, _} = Switch.set(hub, "lili", @k, "t1", "new")
     {:ok, _} = Message.store_command(hub, "t1", "topic:c1", frame("hi"), 30_000)
 
     link = start_supervised!({HubLink, hub: hub, topic: "t1"})

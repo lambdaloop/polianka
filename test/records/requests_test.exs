@@ -5,7 +5,7 @@ defmodule Polianka.Records.RequestsTest do
 
   import Polianka.Records.ReconcilerKit
 
-  alias Polianka.Records.{Record, Requests, Runner, Store, Switch}
+  alias Polianka.Records.{Record, Requests, Runner, Store}
   alias Polianka.Records.Requests.{Adhoc, Edge, Handoff, Land, Prune, SessionRun, Spawn}
 
   @t "t1"
@@ -125,11 +125,8 @@ defmodule Polianka.Records.RequestsTest do
   defp runner(store, mod, kinds, fx, extra \\ []),
     do: start_runner(store, [reconciler: mod, kinds: kinds, state: %{store: store, fx: fx}] ++ extra)
 
-  defp new!(store, kind), do: {:ok, _} = Switch.set(store, "lili", kind, @t, "new")
-
   describe "land (issue 5)" do
     test "runs the step machine once, records the result and wakes the manager", %{store: s} do
-      new!(s, "land")
       runner(s, Land, ["land"], FakeLand)
       {:ok, r} = Land.submit(s, "session:s1", @t, "L1", %{"name" => "a", "repo" => "r", "manager" => "m1"})
       assert r.state == "new" and r.data["effect_key"] == "land:L1" and r.parent == "topic_home:t1"
@@ -144,7 +141,6 @@ defmodule Polianka.Records.RequestsTest do
     end
 
     test "a failed check is a failed record, and the manager still wakes", %{store: s} do
-      new!(s, "land")
       runner(s, Land, ["land"], FakeLand)
       Land.submit(s, "session:s1", @t, "L2", %{"name" => "b", "repo" => "r", "bad" => "dirty", "manager" => "m1"})
       failed = await_request_state(s, "land", "L2", "failed")
@@ -156,7 +152,6 @@ defmodule Polianka.Records.RequestsTest do
     for point <- [:after_merge, :after_remove] do
       test "a crash #{point} resumes from the stored step and merges once", %{store: s} do
         World.put(:crash, %{unquote(point) => true})
-        new!(s, "land")
         runner(s, Land, ["land"], FakeLand)
         Land.submit(s, "session:s1", @t, "L3", %{"name" => "c", "repo" => "r"})
         done = await_request_state(s, "land", "L3", "done")
@@ -168,7 +163,6 @@ defmodule Polianka.Records.RequestsTest do
 
     test "one live land per repo; the next waits and is woken (OneLive, OneMergeEach)", %{store: s} do
       World.put(:hold, self())
-      new!(s, "land")
       runner(s, Land, ["land"], FakeLand)
       Land.submit(s, "session:s1", @t, "A", %{"name" => "a", "repo" => "r"})
       assert_receive {:merging, "a", pid}, 5_000
@@ -183,19 +177,10 @@ defmodule Polianka.Records.RequestsTest do
       await_request_state(s, "land", "B", "done")
       assert World.calls({:merge, "a"}) == 1 and World.calls({:merge, "b"}) == 1
     end
-
-    test "old mode: the record waits, nothing acts", %{store: s} do
-      runner(s, Land, ["land"], FakeLand)
-      Land.submit(s, "session:s1", @t, "L4", %{"name" => "d", "repo" => "r"})
-      Process.sleep(300)
-      assert Store.get(s, "land", "L4", "request").state == "new"
-      assert World.calls({:check, "d"}) == 0
-    end
   end
 
   describe "adhoc (issue 11)" do
     setup %{store: s} do
-      new!(s, "adhoc")
       runner(s, Adhoc, ["adhoc"], FakeAdhoc)
       :ok
     end
@@ -299,7 +284,6 @@ defmodule Polianka.Records.RequestsTest do
 
   describe "spawn, handoff, prune (issue 4)" do
     test "spawn waits while the topic boots, starts once it is attached", %{store: s} do
-      new!(s, "spawn")
       %{runner: run} = runner(s, Spawn, ["spawn"], FakeSpawn)
       {:ok, _} = Spawn.submit(s, "manager:m1", @t, "s9")
       assert await_request_state(s, "spawn", "s9", "accepted").reason == "topic_not_running"
@@ -312,7 +296,6 @@ defmodule Polianka.Records.RequestsTest do
 
     test "spawn of a live session is done without a start", %{store: s} do
       World.put(:live, ["s8"])
-      new!(s, "spawn")
       runner(s, Spawn, ["spawn"], FakeSpawn)
       Spawn.submit(s, "manager:m1", @t, "s8")
       assert await_request_state(s, "spawn", "s8", "done").reason == "already live"
@@ -321,7 +304,6 @@ defmodule Polianka.Records.RequestsTest do
 
     test "handoff after_task waits while busy; never is done at once", %{store: s} do
       World.put(:busy, true)
-      new!(s, "handoff")
       %{runner: run} = runner(s, Handoff, ["handoff"], FakeSpawn)
       Handoff.submit(s, "session:s1", @t, "s1", %{"when" => "after_task"})
       Handoff.submit(s, "session:s2", @t, "s2", %{"when" => "never"})
@@ -335,14 +317,13 @@ defmodule Polianka.Records.RequestsTest do
 
     test "prune of a removed tree is done once (OneRunEach, PruneDone)", %{store: s} do
       World.put(:removed, ["w1"])
-      new!(s, "prune")
       runner(s, Prune, ["prune"], FakeSpawn)
       {:ok, _} = Prune.submit(s, "session:s1", @t, "w1", %{})
       assert await_request_state(s, "prune", Prune.id(@t, "w1"), "done").reason == "already removed"
     end
   end
 
-  describe "switch per kind: old waits, flip acts, rollback hands back (c13)" do
+  describe "each kind acts on its request" do
     @kinds [
       {"land", Land, ["land"], FakeLand},
       {"prune", Prune, ["prune"], FakeSpawn},
@@ -359,46 +340,20 @@ defmodule Polianka.Records.RequestsTest do
 
     defp ok_id({:ok, r}), do: r.id
 
-    defp rollback(on) do
-      if on,
-        do: Application.put_env(:polianka, :records_rollback, true),
-        else: Application.delete_env(:polianka, :records_rollback)
-    end
-
     for {kind, mod, kinds, fx} <- @kinds do
       test "#{kind}", %{store: s} do
-        on_exit(fn -> rollback(false) end)
-        World.put(:live, ["a", "b"])
-        World.put(:removed, ["a", "b"])
+        World.put(:live, ["a"])
+        World.put(:removed, ["a"])
         kind = unquote(kind)
         %{runner: run} = runner(s, unquote(mod), unquote(kinds), unquote(fx))
 
         a = ask!(s, kind, "a")
-        Process.sleep(200)
-        assert Requests.get(s, kind, a).state == "new"
-
-        new!(s, kind)
         Runner.sweep(run)
         assert await_request_state(s, kind, a, "done")
-
-        rollback(true)
-        assert Requests.mode(s, kind, @t) == "old"
-        b = ask!(s, kind, "b")
-        Runner.sweep(run)
-        Process.sleep(200)
-        # nothing acts on b; it is an open request the old path takes back
-        assert Requests.get(s, kind, b).state == "new"
-        assert [^b] = for(r <- Requests.open(s, kinds: [kind]), do: r.id)
-
-        rollback(false)
-        Runner.sweep(run)
-        assert await_request_state(s, kind, b, "done")
-        assert Requests.get(s, kind, a).state == "done"
       end
     end
 
     test "hints dropped: the poll still finishes the land", %{store: s} do
-      new!(s, "land")
       runner(s, Land, ["land"], FakeLand, hint_filter: drop_hints(:all))
       Land.submit(s, "session:s1", @t, "H1", %{"name" => "h", "repo" => "r"})
       assert await_request_state(s, "land", "H1", "done").reason == "landed"
@@ -433,15 +388,9 @@ defmodule Polianka.Records.RequestsTest do
   end
 
   describe "session_run" do
-    test "old mode writes no seen; new mode starts and stops", %{store: s} do
-      %{runner: run} = runner(s, SessionRun, ["session_run"], FakeRun)
+    test "a want starts and stops the session", %{store: s} do
+      runner(s, SessionRun, ["session_run"], FakeRun)
       {:ok, w} = SessionRun.want(s, "manager:m1", @t, "s1", "running")
-      Process.sleep(300)
-      assert Store.get(s, "session_run", "s1", "seen") == nil
-      assert World.calls({:start, "s1"}) == 0
-
-      new!(s, "session_run")
-      Runner.sweep(run)
       seen = await_seen(s, "session_run", "s1", w.version)
       assert seen.state == "ok" and seen.data["run"] == "running"
 
@@ -456,7 +405,6 @@ defmodule Polianka.Records.RequestsTest do
     test "a stop that returns ok but leaves the session running is not seen as paused", %{store: s} do
       World.put({:run, "s2"}, "running")
       World.put(:noop_stop, true)
-      new!(s, "session_run")
       runner(s, SessionRun, ["session_run"], FakeRun)
       {:ok, w} = SessionRun.want(s, "manager:m1", @t, "s2", "paused")
       seen = await_seen(s, "session_run", "s2", w.version)

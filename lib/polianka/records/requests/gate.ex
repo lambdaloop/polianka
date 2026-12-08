@@ -3,15 +3,15 @@ defmodule Polianka.Records.Requests.Gate do
   Request before action for the old `spawn` and `handoff` edge commands (shared-edits entry E, rule 7).
 
   Callers of `Polianka.Edge.Runtime.handle/2` that take commands from outside (the topic node's hub link, the
-  node's own hub tools, the CLI socket) pass them through `handle/3`. When the topic's switch for the kind is
-  `"new"` and this node holds the topic's store (a topic node: its runners own `spawn`/`handoff`), the command is
+  node's own hub tools, the CLI socket) pass them through `handle/3`. When this node holds the topic's store (a
+  topic node: its runners own `spawn`/`handoff`), the command is
   written as a request (`Spawn.submit/6`, `Handoff.submit/6`) and the runner applies it. The caller waits a short,
   bounded time in its own process (never inside a shared GenServer) and gets the old reply shape when the request
   is final, else an accepted ack carrying `Requests.reply/1`.
 
-  Everything else runs the old path unchanged: other ops, a command the runner itself applies (marked
-  `records_request`), `"old"`/`"shadow"`, a node without the topic store (the hub). A switch that cannot be read
-  or a request that cannot be written is logged and runs the old path, so a records fault never blocks a command.
+  Everything else is applied directly: other ops, a command the runner itself applies (marked `records_request`),
+  a node without the topic store (the hub). A request that cannot be written is logged and applied directly, so a
+  records fault never blocks a command.
   """
 
   require Logger
@@ -36,7 +36,6 @@ defmodule Polianka.Records.Requests.Gate do
     topic = cmd["topic"] || opts[:topic]
 
     with store when store != nil <- Keyword.get_lazy(opts, :store, fn -> store_for(topic) end),
-         {:ok, "new"} <- safe_mode(store, kind, topic),
          {:ok, req} <- request(kind, cmd, topic),
          {:ok, id} <- write(store, kind, topic, req) do
       Logger.info("#{kind} #{req.sid}: request #{kind}:#{id} written")
@@ -135,17 +134,6 @@ defmodule Polianka.Records.Requests.Gate do
        do: Polianka.Topic.Stores.via(topic)
   rescue
     ArgumentError -> nil
-  end
-
-  defp safe_mode(store, kind, topic) do
-    case safe(fn -> Requests.mode(store, kind, topic) end) do
-      {:ok, mode} ->
-        {:ok, mode}
-
-      {:error, why} ->
-        Logger.warning("#{kind}: records switch unreadable on #{topic} (#{why}), running the old command")
-        :error
-    end
   end
 
   defp safe(f) do

@@ -7,7 +7,7 @@ defmodule Polianka.Records.TopicMoveReplayTest do
   """
   use ExUnit.Case, async: true
 
-  alias Polianka.Records.{Store, Switch}
+  alias Polianka.Records.Store
   alias Polianka.Test.QuintReplay
   alias Polianka.TopicLink.HomeRec
 
@@ -20,7 +20,6 @@ defmodule Polianka.Records.TopicMoveReplayTest do
     {:ok, db} = Exqlite.Sqlite3.open(":memory:")
     Polianka.Records.Sql.create!(db)
     store = {:conn, db}
-    {:ok, _} = Switch.set(store, "lili", @kind, @topic, "new")
     Process.put(:running, %{"a" => false, "b" => false})
     %{store: store}
   end

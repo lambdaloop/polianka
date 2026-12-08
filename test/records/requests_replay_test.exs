@@ -8,7 +8,7 @@ defmodule Polianka.Records.RequestsReplayTest do
   @moduletag :capture_log
 
   import Polianka.Records.ReconcilerKit
-  alias Polianka.Records.{Record, Store, Switch}
+  alias Polianka.Records.{Record, Store}
   alias Polianka.Records.Requests.Land
   alias Polianka.Test.QuintReplay
 
@@ -113,7 +113,6 @@ defmodule Polianka.Records.RequestsReplayTest do
   for name <- ~w(lane_e_land_done lane_e_land_failed) do
     test "replays #{name} through the Land reconciler" do
       store = start_store(:event_store)
-      {:ok, _} = Switch.set(store, "lili", "land", "t1", "new")
       m = %{mapping() | actions: Map.new(~w(init go step fault), &{&1, fn st -> reconciler_ops(st) end})}
       assert :ok = QuintReplay.run(Path.join(@fixtures, unquote(name) <> ".itf.json"), m, %{store: store})
     end

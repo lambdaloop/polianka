@@ -88,8 +88,8 @@ defmodule Polianka.Actions.Request do
     end
   end
 
-  # records mode "new": the request was written as an `adhoc` record (in its own process), or not: `:old` (mode
-  # old/shadow) or a failed write go on with the old card, the failure logged (Entry E)
+  # the request was written as an `adhoc` record (in its own process), or not: a failed write goes on with the
+  # direct card, the failure logged (Entry E)
   def recorded(st, from, sid, p, key, res) do
     case res do
       {:ok, %Polianka.Records.Record{} = r} ->
@@ -109,11 +109,7 @@ defmodule Polianka.Actions.Request do
         st
 
       other ->
-        if other != :old,
-          do:
-            Logger.warning(
-              "actions adhoc: request of #{sid} not written as a record, old card: #{inspect(other, limit: 8)}"
-            )
+        Logger.warning("actions adhoc: request of #{sid} not written as a record, old card: #{inspect(other, limit: 8)}")
 
         go_on(st, from, sid, Map.put(p, "__old_card", true), key)
     end

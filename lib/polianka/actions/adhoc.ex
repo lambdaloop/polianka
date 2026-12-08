@@ -42,13 +42,12 @@ defmodule Polianka.Actions.Adhoc do
   end
 
   @doc """
-  Write the ask as a request record when the topic's `adhoc` mode is `"new"`, from a task (store calls never run
-  in the server). Returns `{:ok, record}`, `:old` (mode old or shadow, or no store) or `{:error, reason}`.
+  Write the ask as a request record, from a task (store calls never run in the server). Returns `{:ok, record}`
+  or `{:error, reason}`.
   """
   def submit(store, topic, c) do
     run_io(fn ->
-      if Requests.mode(store, @kind, topic) == "new" do
-        data = %{
+      data = %{
           "action" => "hub_action",
           "name" => c.name,
           "args" => c.values,
@@ -60,10 +59,7 @@ defmodule Polianka.Actions.Adhoc do
           "mode" => c.w.mode
         }
 
-        Rec.submit(store, "session:" <> to_string(c.sid), topic, new_id("adh"), data)
-      else
-        :old
-      end
+      Rec.submit(store, "session:" <> to_string(c.sid), topic, new_id("adh"), data)
     end)
   end
 

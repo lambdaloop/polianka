@@ -9,7 +9,7 @@ defmodule Polianka.Records.TopicHomePropertyTest do
 
   @moduletag :capture_log
 
-  alias Polianka.Records.{ReconcilerKit, Store, Switch}
+  alias Polianka.Records.{ReconcilerKit, Store}
   alias Polianka.TopicLink.{HomeRec, MoveRec}
 
   # the runner finds keys/1 with function_exported?, which is false while the module is not loaded yet
@@ -66,7 +66,6 @@ defmodule Polianka.Records.TopicHomePropertyTest do
 
   defp setup_run(seed, hints) do
     s = ReconcilerKit.start_store(:event_store)
-    for kind <- ~w(topic_home topic_move), do: {:ok, _} = Switch.set(s, "lili", kind, @topic, "new")
     {:ok, _} = Store.want(s, "lili", "topic_home", @topic, topic: @topic, owner: @node, data: %{"home" => "a"})
 
     filter = if hints == :no_hints, do: [hint_filter: ReconcilerKit.drop_hints(:all)], else: []

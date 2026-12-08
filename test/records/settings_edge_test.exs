@@ -356,15 +356,6 @@ defmodule Polianka.Records.SettingsEdgeTest do
       refute_receive {^hub, _}, 300
     end
 
-    test "watch old: topic_watches pauses the hub directly and writes no record", %{rt: rt, store: store} do
-      runner(store)
-      hub = fake_watch_hub("t1")
-
-      reply = Runtime.handle(rt, topic_watches("t1", true))
-      assert reply["paused"] == true and reply["recorded"] == nil
-      assert_receive {^hub, {:topic_pause, true, "topic_archived"}}, 5_000
-      assert Store.get(store, "topic_settings", "t1", "wanted") == nil
-    end
   end
 
   defp flush_sent do

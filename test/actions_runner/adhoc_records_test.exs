@@ -8,7 +8,7 @@ defmodule Polianka.Actions.AdhocRecordsTest do
 
   alias Polianka.Actions.Server
   alias Polianka.Edge.Runtime.Hosts
-  alias Polianka.Records.{Requests, Store, Switch}
+  alias Polianka.Records.{Requests, Store}
   alias Polianka.Records.Requests.Adhoc
 
   @deploy %{"deploy" => %{"run" => "echo deploying {target}", "args" => %{"target" => %{"enum" => ["ext", "hub"]}}}}
@@ -21,8 +21,6 @@ defmodule Polianka.Actions.AdhocRecordsTest do
     File.write!(Path.join(dir, ".pi/hub.json"), JSON.encode!(%{"actions" => @deploy}))
     %{topic: topic, store: store, dir: dir}
   end
-
-  defp new!(store, topic), do: {:ok, _} = Switch.set(store, "lili", "adhoc", topic, "new")
 
   defp runner(store, topic),
     do: start_runner(store, reconciler: Adhoc, kinds: ["adhoc"], owner: Requests.owner(topic), state: %{store: store})
@@ -73,7 +71,6 @@ defmodule Polianka.Actions.AdhocRecordsTest do
 
   test "new mode: the ask is a request record, Lili's card decides it, it runs once, the result lands", ctx do
     %{dir: dir, topic: t, store: s} = ctx
-    new!(s, t)
     runner(s, t)
     srv = start(dir, t, s)
 
@@ -97,7 +94,6 @@ defmodule Polianka.Actions.AdhocRecordsTest do
 
   test "new mode: Lili rejects, the request is cancelled and the requester is told", ctx do
     %{dir: dir, topic: t, store: s} = ctx
-    new!(s, t)
     runner(s, t)
     srv = start(dir, t, s)
 
@@ -112,24 +108,12 @@ defmodule Polianka.Actions.AdhocRecordsTest do
 
   test "new mode: a grant option is refused on a request card", ctx do
     %{dir: dir, topic: t, store: s} = ctx
-    new!(s, t)
     runner(s, t)
     srv = start(dir, t, s)
 
     {:ok, %{details: %{"id" => rid}}} = Server.request(srv, "s1", @req)
     card = card_for(rid)
     assert {:error, :unknown_option} = Server.answer(srv, card["id"], %{"by" => "human", "option" => "grant_topic"})
-  end
-
-  test "old mode is unchanged: a plain card, no request record", ctx do
-    %{dir: dir, topic: t, store: s} = ctx
-    srv = start(dir, t, s)
-    assert {:ok, %{details: %{"ask" => a}}} = Server.request(srv, "s1", @req)
-    assert_receive {:ev, "ask.created", "s1", ask, _}
-    refute Map.has_key?(ask, "request")
-    :ok = Server.answer(srv, a, %{"by" => "human", "option" => "approve"})
-    wait_note("s1", ~r/deploy ext ✓ done/)
-    assert Store.list(s, kinds: ["adhoc"]) == []
   end
 
   test "a records store that cannot be reached falls back to the old card", ctx do

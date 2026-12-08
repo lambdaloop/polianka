@@ -6,7 +6,7 @@ defmodule Polianka.Topic.WakeDelegatedMovedTest do
 
   import Polianka.Records.ReconcilerKit, only: [start_store: 1]
 
-  alias Polianka.Records.{Store, Switch}
+  alias Polianka.Records.Store
   alias Polianka.Topic.{Effects, Owner}
 
   defmodule Proj do
@@ -16,7 +16,6 @@ defmodule Polianka.Topic.WakeDelegatedMovedTest do
   setup do
     topic = "t_wake_moved_#{System.unique_integer([:positive])}"
     store = start_store(:event_store)
-    {:ok, _} = Switch.set(store, "lili", "wake", topic, "new")
     on_exit(fn -> Owner.unmark(topic) end)
     %{store: store, topic: topic}
   end

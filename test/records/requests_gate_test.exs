@@ -1,8 +1,8 @@
 defmodule Polianka.Records.Requests.GateTest do
   @moduledoc """
-  Shared-edits entry E: with the topic's switch "new", a `spawn` or `handoff` command from outside the runner is
-  written as a request and the topic's runner applies it; "old", the runner's own marked command and a records
-  fault run the old command unchanged.
+  Shared-edits entry E: a `spawn` or `handoff` command from outside the runner is written as a request and the
+  topic's runner applies it; the runner's own marked command, other ops and a records fault run the command
+  directly.
   """
   use ExUnit.Case, async: false
   @moduletag :capture_log
@@ -12,7 +12,6 @@ defmodule Polianka.Records.Requests.GateTest do
 
   alias Polianka.Records.Requests.{Gate, Handoff, Spawn}
   alias Polianka.Records.Store
-  alias Polianka.Records.Switch
   alias Polianka.TopicNode.Link
 
   @t "t1"
@@ -57,7 +56,6 @@ defmodule Polianka.Records.Requests.GateTest do
   @spawn %{"op" => "spawn", "session" => "s9", "name" => "w", "spawn" => %{"task" => "x"}, "role" => "worker"}
 
   test "new: spawn is a request, the runner starts it with the whole command", %{store: s} do
-    {:ok, _} = Switch.set(s, "lili", "spawn", @t, "new")
 
     assert %{"accepted" => true, "session" => "s9"} = gate(@spawn, s)
     assert_receive {:started, d}
@@ -67,7 +65,6 @@ defmodule Polianka.Records.Requests.GateTest do
   end
 
   test "new: a spawn the topic cannot start yet is queued, not refused", %{store: s} do
-    {:ok, _} = Switch.set(s, "lili", "spawn", @t, "new")
 
     assert %{"accepted" => true, "queued" => true, "reason" => "topic_not_running"} =
              gate(%{@spawn | "session" => "s-detached"}, s)
@@ -76,7 +73,6 @@ defmodule Polianka.Records.Requests.GateTest do
   end
 
   test "new: every handoff command is its own request", %{store: s} do
-    {:ok, _} = Switch.set(s, "lili", "handoff", @t, "new")
     cmd = %{"op" => "handoff", "args" => %{"node" => "s9", "when" => "now"}}
 
     assert %{"accepted" => true, "session" => "s9", "handoff" => "now"} = gate(cmd, s)
@@ -88,7 +84,6 @@ defmodule Polianka.Records.Requests.GateTest do
   end
 
   test "new: a resent handoff command (same command id) is one request", %{store: s} do
-    {:ok, _} = Switch.set(s, "lili", "handoff", @t, "new")
     cmd = %{"op" => "handoff", "cmd_id" => "c-1", "args" => %{"node" => "s9", "when" => "now"}}
 
     assert %{"accepted" => true, "handoff" => "now"} = gate(cmd, s)
@@ -105,15 +100,13 @@ defmodule Polianka.Records.Requests.GateTest do
     assert %{"op" => "send"} == Link.with_cmd_id(%{"op" => "send"}, "k1")
   end
 
-  test "old, other ops and the runner's own marked command run the old command", %{store: s} do
-    assert %{"old" => true} = gate(@spawn, s)
-    {:ok, _} = Switch.set(s, "lili", "spawn", @t, "new")
+  test "other ops and the runner's own marked command run the command directly", %{store: s} do
     assert %{"old" => true} = gate(Map.put(@spawn, "records_request", "k"), s)
     assert %{"old" => true} = gate(%{"op" => "pause", "session" => "s9"}, s)
     assert reqs(s, "spawn") == []
   end
 
-  test "a store that cannot be read runs the old command and logs it" do
+  test "a store that cannot be written runs the command directly and logs it" do
     dead = spawn(fn -> :ok end)
     log = capture_log(fn -> assert %{"old" => true} = gate(@spawn, dead) end)
     assert log =~ "running the old command"

@@ -15,7 +15,7 @@ defmodule Polianka.Records.Requests do
   `"topic_home:<topic>"` so a topic that ends cancels its open requests (rule 8).
   """
 
-  alias Polianka.Records.{Record, Store, Switch}
+  alias Polianka.Records.{Record, Store}
 
   @kinds ~w(land prune adhoc reload spawn handoff action)
   @poll_ms 100
@@ -27,9 +27,6 @@ defmodule Polianka.Records.Requests do
 
   @doc "Parent ref that ties a request to its topic's life (rule 8)."
   def parent(topic), do: "topic_home:" <> topic
-
-  @doc "Switch mode for `kind` on `topic` (`\"old\"` unless switched)."
-  def mode(store, kind, topic), do: Switch.mode(store, kind, topic)
 
   @doc """
   Write a request (rule 7). `fields`: `:topic` (required for topic kinds), `:owner` (default `node:<topic>`),
@@ -171,8 +168,8 @@ defmodule Polianka.Records.Requests do
   def fx(state, default) when is_list(state), do: Keyword.get(state, :fx, default)
   def fx(_state, default), do: default
 
-  @doc "True when the records path acts for `kind` on `topic` (switch `\"new\"`)."
-  def acting?(state, kind, topic), do: topic != nil and mode(store_of(state), kind, topic) == "new"
+  @doc "True when the records path acts on the request: it names a topic."
+  def acting?(_state, _kind, topic), do: topic != nil
 
   defp stringify(map) when is_map(map),
     do: Map.new(map, fn {k, v} -> {to_string(k), if(is_map(v) and not is_struct(v), do: stringify(v), else: v)} end)

@@ -432,7 +432,10 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       not is_binary(topic) ->
         {err("topic_watches: topic required"), st}
 
-      record_pause?(topic, why) ->
+      # shared-edits J: an archive pause is a topic_settings record (watches_paused) the settings runner applies;
+      # any other reason (topic_close) keeps the direct path, since the record carries no reason and a resume lifts
+      # only what its own reason paused
+      why == "topic_archived" ->
         case record_pause(c, topic, on?) do
           {:ok, w} ->
             {ok(%{"topic" => topic, "paused" => on?, "recorded" => true, "record_version" => w.version}), st}
@@ -451,15 +454,6 @@ defmodule Polianka.Edge.Commands.Lifecycle do
         {ok(%{"topic" => topic, "paused" => on?}), st}
     end
   end
-
-  # shared-edits J: with watch new, an archive pause is a topic_settings record
-  # (watches_paused) the settings runner applies; any other reason (topic_close) keeps the direct path, since the
-  # record carries no reason and a resume lifts only what its own reason paused
-  defp record_pause?(topic, "topic_archived") do
-    Polianka.Records.Switch.mode(Polianka.Records.Settings.store(topic), "watch", topic) == "new"
-  end
-
-  defp record_pause?(_topic, _why), do: false
 
   defp record_pause(c, topic, on?) do
     Polianka.Records.Settings.pause_watches(topic, Polianka.Records.Settings.writer(c), on?)
