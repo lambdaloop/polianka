@@ -1,7 +1,7 @@
 defmodule Polianka.Commands.ShadowTest do
   use ExUnit.Case, async: false
 
-  alias Polianka.Commands.{Dispatch, Parity, Shadow}
+  alias Polianka.Commands.{Dispatch, Shadow}
   alias Polianka.Topic
 
   setup_all do
@@ -192,7 +192,7 @@ defmodule Polianka.Commands.ShadowTest do
 
     assert is_binary(exp)
     # one that has not passed yet stays queued across a tick
-    send(pid, :parity_tick)
+    send(pid, :command_tick)
     assert {:ok, %{"status" => "queued"}} = Topic.get_command(t, id)
 
     past = DateTime.utc_now() |> DateTime.add(-5) |> DateTime.to_iso8601()
@@ -201,7 +201,7 @@ defmodule Polianka.Commands.ShadowTest do
       %{st | commands: Map.update!(st.commands, id, &Map.put(&1, "expires_at", past))}
     end)
 
-    send(pid, :parity_tick)
+    send(pid, :command_tick)
     assert {:ok, %{"status" => "expired", "error" => err}} = Topic.await_command(t, id, 2000)
     assert err =~ "expired"
     Process.sleep(100)
@@ -225,103 +225,27 @@ defmodule Polianka.Commands.ShadowTest do
     assert %{"c1" => %{"attempt" => 2}} = Shadow.fold(cmds, ev.(%{"id" => "c1", "status" => "sent"}))
   end
 
-  test "dead and expired commands are final for parity and shadow results" do
+  test "dead and expired commands are final for shadow results" do
     assert %{"state" => "dead"} = Shadow.result(%{"id" => "c", "status" => "dead", "error" => "x"})
     assert %{"state" => "expired"} = Shadow.result(%{"id" => "c", "status" => "expired"})
     assert %{"final" => "dead", "ok" => false} = Dispatch.to_result(nil, {:error, :dead, "x", 2})
     assert %{"final" => "expired"} = Dispatch.to_result(nil, {:error, :expired, "x", 2})
     refute Map.has_key?(Dispatch.to_result(nil, {:error, "boom"}), "final")
-    assert Parity.legacy_state(%{"status" => "dead"}) == :failed
   end
 
-  test "the parity tick logs a projection that disagrees with a final hub command" do
-    dir = Path.join(System.tmp_dir!(), "pe_parity_#{System.unique_integer([:positive])}")
-    Application.put_env(:polianka, :parity_dir, dir)
-    on_exit(fn -> Application.delete_env(:polianka, :parity_dir) end)
-    r = Parity.report(Polianka.Projection.new(), %{"c9" => %{"status" => "ok"}})
-    Parity.log("t1", r)
-    assert File.read!(Path.join(dir, "commands.jsonl")) =~ ~s("id":"c9")
-  end
-
-  test "a parity tick that cannot write its log does not take the topic server down" do
-    dir = Path.join(System.tmp_dir!(), "pe_parity_ro_#{System.unique_integer([:positive])}")
-    File.write!(dir, "a file where the log directory should be")
+  test "a command tick does not write a commands log and does not take the topic server down" do
+    dir = Path.join(System.tmp_dir!(), "pe_tick_#{System.unique_integer([:positive])}")
     Application.put_env(:polianka, :parity_dir, dir)
     on_exit(fn -> Application.delete_env(:polianka, :parity_dir) end)
     %{topic: t} = create("tick #{System.unique_integer([:positive])}")
     pid = Topic.whereis(t)
     :sys.replace_state(pid, fn st -> %{st | commands: Map.put(st.commands, "c9", %{"status" => "ok"})} end)
     ref = Process.monitor(pid)
-    send(pid, :parity_tick)
+    send(pid, :command_tick)
     # a message served after the tick: a crashed server would not answer
     assert %{topic: ^t} = :sys.get_state(pid)
     refute_receive {:DOWN, ^ref, _, _, _}, 200
     assert Topic.whereis(t) == pid
-  end
-
-  test "parity lists a hub command the projection does not know and a state mismatch" do
-    proj = Polianka.Projection.new()
-    r = Parity.report(proj, %{"c1" => %{"status" => "ok"}})
-    assert r.checked == 1
-    assert [%{"id" => "c1", "why" => "missing in projection"}] = r.diffs
-  end
-
-  defp ev(type, p, sec),
-    do: %{
-      "id" => "p#{sec}#{type}",
-      "topic" => "t1",
-      "seq" => sec,
-      "type" => type,
-      "class" => "control",
-      "origin" => "core",
-      "ts" => "2026-11-25T00:00:0#{sec}Z",
-      "payload" => p
-    }
-
-  defp fold(evs), do: Enum.reduce(evs, Polianka.Projection.new(), &Polianka.Projection.apply(&2, &1))
-  @now_ms 1_764_000_000_000
-
-  test "bubble parity: the row and the old derivation from the hub command agree on every scenario" do
-    c = fn id, extra -> {id, Map.merge(%{"status" => "ok", "created_at" => "2025-11-24T15:19:00Z"}, extra)} end
-    created = fn id -> ev("command.created", %{"cmd_id" => id, "target" => "s1"}, 1) end
-    deliv = fn id, how -> ev("input.delivered", %{"node" => "s1", "cmd" => id, "how" => how}, 2) end
-
-    proj =
-      fold([
-        created.("a"),
-        deliv.("a", "prompt"),
-        created.("b"),
-        deliv.("b", "restarting"),
-        created.("c"),
-        ev("command.result", %{"cmd_id" => "c", "state" => "failed"}, 2),
-        created.("d"),
-        ev("command.expired", %{"cmd_id" => "d"}, 2),
-        created.("e"),
-        deliv.("e", "queued"),
-        deliv.("e", "injected")
-      ])
-
-    cmds =
-      Map.new([
-        c.("a", %{"delivered" => %{"how" => "prompt"}}),
-        c.("b", %{
-          "delivered" => %{"how" => "restarting"},
-          "created_at" => DateTime.to_iso8601(DateTime.from_unix!(@now_ms, :millisecond))
-        }),
-        c.("c", %{"status" => "failed"}),
-        c.("d", %{"status" => "expired"}),
-        c.("e", %{"delivered" => %{"how" => "injected"}})
-      ])
-
-    assert %{checked: 5, diffs: []} = Parity.report(:bubble, proj, cmds, @now_ms)
-  end
-
-  test "bubble parity lists a row that lags the hub command and a missing row" do
-    proj = fold([ev("command.created", %{"cmd_id" => "a", "target" => "s1"}, 1)])
-    cmds = %{"a" => %{"status" => "ok", "delivered" => %{"how" => "prompt"}}, "z" => %{"status" => "failed"}}
-    r = Parity.report(:bubble, proj, cmds, @now_ms)
-
-    assert [%{"id" => "a", "hub" => :delivered, "projection" => :sending}, %{"id" => "z", "projection" => :sending}] =
-             Enum.sort_by(r.diffs, & &1["id"])
+    refute File.exists?(Path.join(dir, "commands.jsonl"))
   end
 end

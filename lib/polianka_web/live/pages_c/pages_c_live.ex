@@ -135,7 +135,7 @@ defmodule PoliankaWeb.AdminLive do
       <h3>Store</h3>
       <table class="tbl" id="store"><tr :for={{k, v} <- Enum.sort(Map.to_list(@admin.store))}><td>{k}</td><td>{inspect(v)}</td></tr></table>
       <button id="backup" phx-click="backup">Backup now</button>
-      <p class="sub small">Global hold, setup codes, passwords and rebuild are not ported (see docs/parity-checklist.md).</p>
+      <p class="sub small">Global hold, setup codes, passwords and rebuild are not ported.</p>
     </div>
     </PoliankaWeb.Layouts.app>
     """

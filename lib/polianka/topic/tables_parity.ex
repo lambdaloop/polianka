@@ -4,7 +4,7 @@ defmodule Polianka.Topic.TablesParity do
   in-memory fold of every stored event of the topic. A table whose canonical JSON differs is a mismatch, logged to
   `<parity_dir>/tables.jsonl` and counted under `:tables_parity_mismatch`.
 
-  The replay costs a whole topic read, so `sample/1` (the periodic hook in `Polianka.Commands.Parity.tick/1`) runs it
+  The replay costs a whole topic read, so `sample/1` (the periodic hook in `Polianka.Commands.Tick.tick/1`) runs it
   one tick in 20, in its own supervised task (`Polianka.Tasks`), and only for topics up to 20000 events.
   """
   alias Polianka.{Counters, Projection, Topic}

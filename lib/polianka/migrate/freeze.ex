@@ -1,6 +1,6 @@
 defmodule Polianka.Migrate.Freeze do
   @moduledoc """
-  The global server-side freeze of the migration window. While frozen the hub node refuses every start path
+  The global server-side freeze of a past migration window (only `restore/1` still runs, at boot). While frozen the hub node refuses every start path
   (`Owner.local?/1` is false for all topics) but still lets stops and closes run and still takes the events those
   closes write. `seal/1` (after the drain) makes the topic writer refuse writes too.
 

@@ -18,10 +18,6 @@ roles =
 
 config :polianka, roles: roles
 
-if config_env() != :test do
-  config :polianka, migration_fault: System.get_env("POLIANKA_MIGRATION_FAULT", "")
-end
-
 if config_env() != :test or System.get_env("POLIANKA_DATA") do
   config :polianka, data_dir: System.get_env("POLIANKA_DATA", Path.expand("var/data"))
 end

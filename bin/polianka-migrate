@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# polianka-migrate window|rollback|status|node-setup [flags]: the migration window of the hub (docs/migration-window.md).
-# It runs in the live node through rpc (Polianka.Migrate.CLI.main) and streams the journal lines as they happen.
-# Refused from inside a topic (exit 2). The node's config key migration_window_enabled must be on for window and
-# rollback; status and `window --dry-run` always work and change nothing. `node-setup` (once, before the window)
-# turns the hub's topic link on, mints this machine's host token and writes topics/node.env for the nodes. Never run it from a topic's session.
+# polianka-migrate node-setup [--dry-run]: turns the hub's topic link on, mints this machine's host token and writes
+# topics/node.env for the topic nodes. It runs in the live node through rpc (Polianka.Migrate.CLI.main). Refused from
+# inside a topic (exit 2). --dry-run changes nothing. Never run it from a topic's session.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
@@ -25,17 +23,8 @@ if [[ -z "${RELEASE_COOKIE:-}" ]]; then
   export RELEASE_COOKIE="$(cat "$data/cookie")"
 fi
 
-# the release this script runs is the one the node pins (shared flock on its .in-use, taken by the preflight in the
-# node) and the checkout's pjcode is the one whose version the preflight reads
-rel_dir="$(dirname "$(dirname "$(readlink -f "$REL")")")"
-[[ -d "$rel_dir" ]] || rel_dir=""
-pjcode="$ROOT/bin/pjcode"
-[[ -x "$pjcode" ]] || pjcode=""
-node_bin="$ROOT/bin/polianka-node"
-[[ -x "$node_bin" ]] || node_bin=""
-
 # the caller's markers and pid travel with the request: the node refuses a run that comes from inside a topic
-b64=$(printf '%s\n' "$@" | REL_DIR="$rel_dir" PJCODE="$pjcode" NODE_BIN="$node_bin" python3 -c 'import json,os,sys;k=("POLIANKA_TOPIC","POLIANKA_SESSION","POLIANKA_JCODE_MANAGER_TOPIC","JCODE_SESSION_ID");print(json.dumps({"argv":sys.stdin.read().splitlines(),"env":{x:os.environ[x] for x in k if os.environ.get(x)},"pid":os.getppid(),"release_dir":os.environ["REL_DIR"],"pjcode":os.environ["PJCODE"],"node_bin":os.environ["NODE_BIN"]}))' | base64 -w0)
+b64=$(printf '%s\n' "$@" | python3 -c 'import json,os,sys;k=("POLIANKA_TOPIC","POLIANKA_SESSION","POLIANKA_JCODE_MANAGER_TOPIC","JCODE_SESSION_ID");print(json.dumps({"argv":sys.stdin.read().splitlines(),"env":{x:os.environ[x] for x in k if os.environ.get(x)},"pid":os.getppid()}))' | base64 -w0)
 
 code=1
 # lines stream through; the node's last line is the exit marker

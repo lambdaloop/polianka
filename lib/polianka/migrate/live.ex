@@ -1,7 +1,7 @@
 defmodule Polianka.Migrate.Live do
   @moduledoc """
-  What the migration window asks of the running node, behind a behaviour so the window and the preflight run
-  against a fake in tests. The default implementation reads the live edge runtime and the hub store and changes
+  What the hub asks of the running node (count and stop a topic's sessions, the node's runtime), behind a behaviour
+  so the home logic runs against a fake in tests. The default implementation reads the live edge runtime and the hub store and changes
   nothing except the one close command.
   """
   alias Polianka.Edge.Node.Env

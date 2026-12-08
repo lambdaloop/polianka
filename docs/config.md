@@ -46,7 +46,6 @@ Read values with `Polianka.Config.get/2`.
 | `machine_pages_call_ms` | ms | `2000` | global, user | how long one machine pages call into a topic node (its cli.sock) may take |
 | `model_hold_ms` | ms | `15000` | global, user | how long a session's prompts wait after a connect for jcode to run the row's model and effort |
 | `outbox_deadline_ms` | ms | `600000` | global, user, topic | how long an outbox delivery to the edge may take before it is reported failed |
-| `parity_stale_ms` | ms | `600000` | global, user | parity run age after which it counts as stale |
 | `pend_confirm_ms` | ms | `8000` | global, user | how long a pending message waits for confirmation before the session page flags it |
 | `pend_row_slack_ms` | ms | `10000` | global, user | how long before a send's acknowledgement a stored row may still be taken for that send (jcode writes the row while it acknowledges) |
 | `pick_hold_ms` | ms | `120000` | global, user | how long a prompt waits for an unconfirmed model or effort pick (records mode new) before it fails as not sent |
@@ -99,11 +98,11 @@ Read values with `Polianka.Config.get/2`.
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
 | `cmd_sweep_ms` | ms | `30000` | global, test | command queue expiry sweep |
+| `command_tick_ms` | ms | `10000` | global, test | command log tick |
 | `hibernate_after_ms` | ms | `60000` | global, test | idle time before a topic or session server hibernates |
 | `machine_pages_hint_ms` | ms | `100` | global, user | how often the machine pages readers check homed topics for change hints |
 | `machine_pages_serves_ms` | ms | `1000` | global, user | how long a machine pages `serves?/1` answer is cached |
 | `page_pull_ms` | ms | `2000` | global, user | how often a page cursor pulls its views |
-| `parity_ms` | ms | `10000` | global, test | command log parity tick |
 | `topic_catch_up_s` | seconds | `15` | global, user | seconds between a topic server's checks of the store head for events whose pubsub copy it missed |
 | `topic_idle_stop_ms` | ms | `1800000` | global, test | idle time before a holderless topic stops |
 | `topic_idle_tick_ms` | ms | `5000` | global, test | topic cell idle check tick |
@@ -260,8 +259,6 @@ Read values with `Polianka.Config.get/2`.
 | `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |
 | `locality` | any | `:auto` | global, user | whether this node is :local to the hub or :remote |
 | `machine_pages_port` | int | `4410` | global, user | port the machine pages endpoint listens on |
-| `migration_fault` | string | `""` | global | fault injection for the migration window rehearsal: point=action list, e.g. after:close=exit (blank: none) |
-| `migration_window_enabled` | bool | `false` | global | allow `polianka migrate window|rollback` to run (off: both refuse, status and --dry-run still work) |
 | `page_address` | any | `nil` | global, user | address a topic node's pages reconciler publishes (default the machine agent's, else this endpoint's url) |
 | `page_allowed_logins` | list | `[]` | global, user | tailnet logins allowed on the machine pages |
 | `page_hub_store` | module | `Polianka.EventStore` | global | store the home redirect reads switches from (default the event store) |
@@ -291,7 +288,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_tool_prep_delay_ms` | any | `nil` | test | test seam: ms a tool call's attachment reads stall for (a slow disk) |
 | `test_topic_folder_delay_ms` | any | `nil` | test | test seam: ms a tool context's topic folder lookup sleeps (a slow disk) |
 | `test_unread_baseline` | any | `nil` | test | test seam: fixed unread baseline timestamp |
-| `topic_link_enabled` | bool | `false` | global | serve /ws/topic: topic nodes link here and the hub keeps their replica (off until the migration window) |
+| `topic_link_enabled` | bool | `false` | global | serve /ws/topic: topic nodes link here and the hub keeps their replica (off until `polianka migrate node-setup` turns it on) |
 | `topic_node` | any | `nil` | deploy | topic node settings (id, edge, hub url) from config/runtime.exs |
 | `user_jcode_home` | any | `nil` | global, user | the user's own jcode home, read for models and auth (default ~/.jcode) |
 | `view_base_url` | string | `"http://127.0.0.1:8442"` | global, user | base URL used in view-only links |

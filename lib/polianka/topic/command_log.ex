@@ -7,7 +7,7 @@ defmodule Polianka.Topic.CommandLog do
   require Logger
 
   alias Polianka.Backoff
-  alias Polianka.Commands.{Native, Parity, Queue, Shadow}
+  alias Polianka.Commands.{Native, Queue, Shadow, Tick}
   alias Polianka.Topic.{NativeAnswer, Restore, Transcript, Write}
 
   @doc "`{:command, attrs}` call: record a command and hand it to the edge; replies with the stored command."
@@ -295,7 +295,7 @@ defmodule Polianka.Topic.CommandLog do
 
   # the command log: created is appended before the command goes anywhere, so a command that exists is on disk
   defp record_created(st, c) do
-    Parity.arm()
+    Tick.arm()
 
     case Write.do_append(st, [
            Write.build(st, %{type: "command.created", node: c["node"], payload: Shadow.created(c)}, "hub")

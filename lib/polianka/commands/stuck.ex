@@ -1,7 +1,7 @@
 defmodule Polianka.Commands.Stuck do
   @moduledoc """
   Commands that stay non-terminal longer than five minutes, counted by waiting reason (the projection state).
-  The topic server feeds `note/2` from its parity tick; `Polianka.Health` shows `report/0` and a warning
+  The topic server feeds `note/2` from its command tick; `Polianka.Health` shows `report/0` and a warning
   per reason, and `[:polianka, :commands, :stuck]` telemetry carries the counts.
   """
   alias Polianka.Projection

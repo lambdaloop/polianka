@@ -10,7 +10,7 @@ defmodule Polianka.Topic.Server do
   use GenServer, restart: :transient
   require Logger
 
-  alias Polianka.Commands.Parity
+  alias Polianka.Commands.Tick
   alias Polianka.Topic
   alias Polianka.Topic.{CommandLog, Effects, Ingest, NativeAnswer, Restore, Tables, Tools, Write}
 
@@ -315,7 +315,7 @@ defmodule Polianka.Topic.Server do
   def handle_info({:persist_finished, done, attempt}, st), do: {:noreply, CommandLog.finish_persist(st, done, attempt)}
   def handle_info({:dev_committed, r}, st), do: Write.dev_committed(st, r)
 
-  def handle_info(:parity_tick, st), do: {:noreply, st |> tap(&Parity.tick/1) |> CommandLog.resume_open()}
+  def handle_info(:command_tick, st), do: {:noreply, st |> tap(&Tick.tick/1) |> CommandLog.resume_open()}
 
   # folds foreign appends whose pubsub copy this server missed (topic_catch_up_s), then re-arms itself
   def handle_info(:catch_up_tick, st), do: {:noreply, st |> Write.catch_up_tick() |> Write.arm_catch_up()}

@@ -36,10 +36,16 @@ defmodule Polianka.Migrate.NodeSetup do
     end
   end
 
+  @doc "Where the topic dirs go: `topics_dir`, else POLIANKA_TOPICS_DIR, else `<data dir>/topics`."
+  def topics_dir(opts) do
+    opts[:topics_dir] || System.get_env("POLIANKA_TOPICS_DIR") ||
+      Path.join(opts[:data_dir] || Polianka.Config.get(:data_dir), "topics")
+  end
+
   @doc "Do it (or, with `dry_run: true`, describe it)."
   @spec run(keyword) :: {[String.t()], non_neg_integer}
   def run(opts \\ []) do
-    topics_dir = opts[:topics_dir] || Polianka.Migrate.Preflight.topics_dir(opts)
+    topics_dir = topics_dir(opts)
     host = opts[:host] || Flip.host()
     old = read(topics_dir)
     keep? = old["POLIANKA_NODE_HOST"] == host and token_ok?(opts, old["POLIANKA_HUB_TOKEN"], host)

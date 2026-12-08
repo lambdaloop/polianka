@@ -194,7 +194,7 @@ editing the shared checkout.
 
 - The hub ran `core,edge` long after every session had moved to topic nodes: the edge half hosted nothing but
   kept the in-node link, the host link and the host node alive, about 3 900 lines with their own bug classes.
-  B9 set the unit to `POLIANKA_ROLE=core` (back out: one drop-in, `docs/migration-window.md`), B10 deleted
+  B9 set the unit to `POLIANKA_ROLE=core` (back out: one drop-in), B10 deleted
   `EdgeLink.Local`, `Polianka.Host.*`, `bin/polianka-host` and the `local_edge`/`host_link`/`host_node` config.
 - A config block guarded by the role mix hid a second setting: `remote_edges` was set inside the
   `local_edge` block, so going core-only would have silently refused `topic.create` from remote edges.

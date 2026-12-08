@@ -45,35 +45,15 @@ defmodule Polianka.Scripts.PoliankaMigrateTest do
 
   test "the node's lines stream through and the exit code comes from its marker", c do
     assert {"line one\nline two\n", 0} = run(c, ["status"])
-    assert {_, 3} = run(c, ["window"], [{"FAKE_EXIT", "3"}])
+    assert {_, 3} = run(c, ["node-setup"], [{"FAKE_EXIT", "3"}])
   end
 
   test "the request carries argv, the caller pid and the topic markers", c do
-    assert {_, 0} = run(c, ["window", "--dry-run", "--wait", "5m"], [{"POLIANKA_TOPIC", "t_x"}])
+    assert {_, 0} = run(c, ["node-setup", "--dry-run"], [{"POLIANKA_TOPIC", "t_x"}])
     req = request(c)
-    assert req["argv"] == ["window", "--dry-run", "--wait", "5m"]
+    assert req["argv"] == ["node-setup", "--dry-run"]
     assert req["env"] == %{"POLIANKA_TOPIC" => "t_x"}
     assert is_integer(req["pid"])
-  end
-
-  test "the request names the release it runs from and the checkout's pjcode", c do
-    rel = Path.join(c.base, "relroot")
-    File.mkdir_p!(Path.join(rel, "bin"))
-
-    File.write!(Path.join(rel, "bin/polianka"), """
-    #!/usr/bin/env bash
-    printf '%s\\n' "$*" >"$FAKE_LOG"
-    echo "@@exit 0"
-    """)
-
-    File.chmod!(Path.join(rel, "bin/polianka"), 0o755)
-    File.write!(Path.join(c.base, "bin/pjcode"), "#!/usr/bin/env bash\necho pjcode 2\n")
-    File.chmod!(Path.join(c.base, "bin/pjcode"), 0o755)
-    env = [{"POLIANKA_RELEASE", Path.join(rel, "bin/polianka")}, {"RELEASE_COOKIE", "x"}, {"FAKE_LOG", c.log}]
-    assert {_, 0} = System.cmd(c.bin, ["window", "--dry-run"], env: env, stderr_to_stdout: true)
-    req = request(c)
-    assert req["release_dir"] == rel
-    assert req["pjcode"] == Path.join(c.base, "bin/pjcode")
   end
 
   test "no release at the given path is an error", c do
