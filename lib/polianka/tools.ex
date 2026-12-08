@@ -244,7 +244,8 @@ defmodule Polianka.Tools do
 
   # --- routing ---------------------------------------------------------------------------
 
-  defp route(ctx, "hub_worktree", args, _req), do: via(ctx, :worktree, args, "hub_worktree")
+  # the model's tool call id rides along so a retried remove is the same prune request (one identity)
+  defp route(ctx, "hub_worktree", args, _req), do: via(ctx, :worktree, with_call_id(args, ctx), "hub_worktree")
   defp route(ctx, "hub_git", args, _req), do: via(ctx, :worktree, Map.put(args, "git", true), "hub_git")
   defp route(ctx, "hub_spawn", args, req), do: route_spawn(ctx, args, req)
   defp route(%{watches: hub} = ctx, "hub_watch", args, req) when hub != nil, do: route_watch_hub(hub, ctx, args, req)
@@ -423,6 +424,9 @@ defmodule Polianka.Tools do
 
   defp stringify(m) when is_map(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
   defp stringify(m), do: %{"data" => m}
+
+  defp with_call_id(args, %{call_id: c}) when is_binary(c) and c != "", do: Map.put(args, "_call_id", c)
+  defp with_call_id(args, _ctx), do: args
 
   defp via(ctx, key, args, name) do
     case ctx[key] do
