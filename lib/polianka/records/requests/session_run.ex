@@ -18,7 +18,8 @@ defmodule Polianka.Records.Requests.SessionRun do
   An ending record (the topic or the session ended, rule 8) stops the session and is seen `gone`.
 
   Effects (`state.fx`, default `World`): `status/1` (-> "running" | "paused" | "stopped" | "unknown"),
-  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, why}`), `stop/2`.
+  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, why}`), `stop/2`, optional `daemons/1` (seen
+  `data["daemons"]` after an apply, the SingleDaemon monitor's field).
   """
 
   use Polianka.Records.Reconciler
@@ -63,15 +64,24 @@ defmodule Polianka.Records.Requests.SessionRun do
 
   defp stale?(%Record{updated_ms: t}), do: is_integer(t) and t > 0 and System.os_time(:millisecond) - t > @stale_ms
 
+  # by construction: the apply goes through `Polianka.Machine.Daemon`, whose start refuses without the
+  # session's lease (StartOnlyLeased) and whose stop refuses while a tool runs (NoKillMidTool)
   defp act(%Record{data: d} = w, fx) do
+    Polianka.Records.Monitors.watch(["NoKillMidTool", "StartOnlyLeased"])
     run = run_of(d)
     cmd = command(w, run)
     Logger.info("session_run #{w.id}: #{cmd["op"]} (cmd #{d["cmd_id"]}, v#{w.version})")
 
     case fx.apply(w.id, run, cmd) do
-      {:ok, reply} -> {:ok, "applied " <> cmd["op"], Map.put(base(w), "reply", reply)}
+      {:ok, reply} -> {:ok, "applied " <> cmd["op"], base(w) |> Map.put("reply", reply) |> daemons(fx, w.id)}
       {:error, why} -> {:seen, "refused", to_string(why), base(w)}
     end
+  end
+
+  # daemons: how many daemons this machine runs for the session after the apply, the SingleDaemon monitor's field
+  # (`Polianka.Machine.Daemon` reserves one per session, so at most one by construction)
+  defp daemons(data, fx, sid) do
+    if function_exported?(fx, :daemons, 1), do: Map.put(data, "daemons", fx.daemons(sid)), else: data
   end
 
   defp run_of(d), do: if(d["run"] in @runs, do: d["run"], else: "running")
@@ -121,6 +131,22 @@ defmodule Polianka.Records.Requests.SessionRun.World do
       "paused" -> "paused"
       _ -> "stopped"
     end
+  end
+
+  @doc "Daemons running `sid` here: lane A's daemon entry when it is up, else the runtime row (0 or 1)."
+  def daemons(sid) do
+    daemon = Module.safe_concat(["Polianka", "Machine", "Daemon"])
+
+    cond do
+      is_pid(Process.whereis(daemon)) and daemon.running?(sid) -> 1
+      is_pid(Process.whereis(daemon)) -> 0
+      status(sid) == "running" -> 1
+      true -> 0
+    end
+  rescue
+    ArgumentError -> if status(sid) == "running", do: 1, else: 0
+  catch
+    :exit, _ -> 0
   end
 
   def apply(sid, "running", cmd),

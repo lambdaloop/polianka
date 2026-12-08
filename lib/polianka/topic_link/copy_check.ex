@@ -282,7 +282,7 @@ defmodule Polianka.TopicLink.CopyCheck do
         fill(env, Enum.take(missing, @max_fill), kept ++ expl)
 
       {:ok, seq, _, _} ->
-        heal(env, seq)
+        heal(env, seq, upto)
 
       e ->
         e
@@ -338,14 +338,38 @@ defmodule Polianka.TopicLink.CopyCheck do
     {:ok, wrong && hd(wrong), missing}
   end
 
-  # `repair: false` (shadow mode): report what a repair would do, change nothing
-  defp heal(%{repair: false}, seq), do: {:ok, %{"state" => "diverged", "from_seq" => seq}}
+  # `repair: false` (shadow mode): report what a repair would do, change nothing. `extra`: the hub rows from the
+  # first wrong one, rows the home lacks at their seq (CopyFromHome), counted before the heal sets them aside
+  defp heal(%{repair: false} = env, seq, upto),
+    do: {:ok, %{"state" => "diverged", "from_seq" => seq, "extra" => extra(env, seq, upto)}}
 
-  defp heal(%{heal: heal}, seq) do
+  defp heal(%{heal: heal} = env, seq, upto) do
+    extra = extra(env, seq, upto)
+
     case heal.(seq) do
-      :ok -> {:ok, %{"state" => "healed", "from_seq" => seq}}
-      {:ok, _} -> {:ok, %{"state" => "healed", "from_seq" => seq}}
+      :ok -> {:ok, %{"state" => "healed", "from_seq" => seq, "extra" => extra}}
+      {:ok, _} -> {:ok, %{"state" => "healed", "from_seq" => seq, "extra" => extra}}
       e -> {:error, "heal from #{seq} failed: #{inspect(e)}"}
+    end
+  end
+
+  defp extra(%{store: store, topic: topic}, seq, upto) do
+    case rows(store, topic, seq - 1, upto) do
+      {:ok, rows} -> length(rows)
+      e -> raise "copy check: extra rows read failed: #{inspect(e)}"
+    end
+  end
+
+  @doc """
+  Rows of the hub copy of `topic` that repeat a seq or an id (NoDupRows): 0 by construction (the events table's
+  UNIQUE(topic, seq) and UNIQUE(id)), counted so the monitor reads a checked zero.
+  """
+  def dups(store, topic) do
+    sql = "SELECT COUNT(*) - COUNT(DISTINCT seq), COUNT(*) - COUNT(DISTINCT id) FROM events WHERE topic = ?1"
+
+    case EventStore.pool_read(store, sql, [topic], @timeout) do
+      {:ok, [[a, b]]} -> {:ok, a + b}
+      e -> {:error, e}
     end
   end
 

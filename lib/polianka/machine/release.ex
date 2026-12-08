@@ -49,7 +49,11 @@ defmodule Polianka.Machine.Release do
   def finish(_item, :unchanged, _ctx), do: {:ok, :unchanged}
   def finish(item, result, ctx), do: Polianka.Records.Reconciler.write_result(item, result, ctx)
 
-  defp step(%{wanted: w, seen: s}, actual, st) do
+  defp step(%{wanted: w, seen: s} = pair, actual, st) do
+    pair |> step_(actual, st) |> keep_installs(installs(s, version(w)))
+  end
+
+  defp step_(%{wanted: w, seen: s}, actual, st) do
     v = version(w)
 
     cond do
@@ -72,7 +76,8 @@ defmodule Polianka.Machine.Release do
 
       not m.installed?(st, v) ->
         then_(m.install(st, v, w.data || %{}), "install #{v} failed", fn ->
-          pending(v, "installed", "installed #{v}")
+          {:pending, r, d} = pending(v, "installed", "installed #{v}")
+          {:pending, r, Map.put(d, "installs", Map.update(installs_of(note), v, 1, &(&1 + 1)))}
         end)
 
       note["step"] != "trialed" ->
@@ -115,6 +120,21 @@ defmodule Polianka.Machine.Release do
 
   defp restart(:restarting, v, follows), do: {:pending, "restarting onto #{v}", note(v, "follow", follows + 1)}
   defp restart({:error, why}, v, _follows), do: {:error, "follow #{v} failed: #{why}"}
+
+  # installs: how many times this machine installed each version for the wanted release, the OneInstallEach
+  # monitor's field; carried on every seen write for the version (one install by construction: the step is stored)
+  defp installs(s, v) when is_binary(v),
+    do: if(s && (s.data["target"] == v or s.data["version"] == v), do: installs_of(s.data), else: %{})
+
+  defp installs(_s, _v), do: %{}
+
+  defp installs_of(%{"installs" => %{} = i}), do: i
+  defp installs_of(_), do: %{}
+
+  defp keep_installs({tag, r, %{} = d}, inst) when tag in [:ok, :pending] and inst != %{},
+    do: {tag, r, Map.put_new(d, "installs", inst)}
+
+  defp keep_installs(result, _inst), do: result
 
   defp note(v, step, follows), do: %{"target" => v, "step" => step, "at_ms" => now(), "follows" => follows}
 

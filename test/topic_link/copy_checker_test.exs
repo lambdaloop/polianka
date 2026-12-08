@@ -186,7 +186,6 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
 
   # c14 s3 item 5: the CopyFromHome monitor must read nonzero when the hub copy holds rows the home lacks.
   # The checker's seen data carries no "extra"/"prefix"/"dups", so the monitor never fires (verify-coverage.md).
-  @tag :known_gap
   test "a hub copy with rows the home lacks makes the CopyFromHome monitor nonzero", %{hub: h, node: n, st: st} do
     put(n, Enum.map(1..3, &ev/1))
     put(h, Enum.map(1..5, &ev/1))
