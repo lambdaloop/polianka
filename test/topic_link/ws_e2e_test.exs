@@ -112,7 +112,8 @@ defmodule Polianka.TopicLink.WsE2eTest do
     }
 
     assert {:ok, %{"state" => "same", "count" => 300, "home_seq" => 300}} = Polianka.TopicLink.CopyCheck.check(env)
-    assert {:ok, {[], _cursor}} = Polianka.TopicLink.RecordsLink.since(link, @topic, 0)
+    # the hub's take wrote the topic's home record, the node reads it back
+    assert {:ok, {[%{kind: "topic_home", id: @topic}], _cursor}} = Polianka.TopicLink.RecordsLink.since(link, @topic, 0)
   end
 
   # records-build STATE 7.1: the hub copy misses rows of the node (one of them an echo whose id the hub holds in

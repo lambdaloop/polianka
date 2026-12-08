@@ -8,19 +8,9 @@ defmodule Polianka.TopicLink.Catalog do
 
   `decide/3` is the whole rule for what a topic node's `hello` means (S3), `reconcile/4` applies its verdict.
 
-  Records (switch kind `topic_home`, per topic): in `"old"` mode (the default, and under rollback) only the entity
-  rows exist. In `"shadow"` a write also writes the `topic_home` wanted record (data = the row, writer `hub`, owner
-  `node:<topic>`), and a read returns the entity row while comparing it with the record (`Records.Shadow`). In
-  `"new"` a write writes only the record and a read returns the record's row (the entity row when no record was
-  written yet). `version/1` and `since/3` give the node a cursor over the records. The migration window stays an
-  entity.
-
-  Hand-back: a `topic_owner_handback` entity per topic (`%{"seq" => records seq}`) holds the seq of the record the
-  entity row last matched. Back in old mode (a switch set to old, or the rollback flag), a read of a topic whose
-  record is newer than that writes the record's row into the entity (and the marker) and returns it, so picks made
-  in new mode are not lost. An old-mode write moves the marker to the record's seq, and a new-mode read of a
-  record not newer than the marker whose entity row differs takes the entity row (old-mode picks win going back
-  to new). Topics that never had a record read and write exactly as before.
+  Records: a write writes the `topic_home` wanted record (writer `hub`, owner `node:<topic>`) and a read returns the
+  record's row (the entity row when no record was written yet, a topic not touched since the records path took
+  over). `version/1` and `since/3` give the node a cursor over the records. The migration window stays an entity.
 
   ## The `topic_home` wanted data (one shape for lane G, this adapter, and lane H)
 
@@ -40,9 +30,7 @@ defmodule Polianka.TopicLink.Catalog do
       reads back as a live row, and a move back to the stamped home reads that home's last catalog row.
 
   Older records are read too: data with an `"owner"` and no `"row"` (this adapter's first shape) is the row itself;
-  data with neither (lane H's first shape) is derived from `"home"`. `backfill/1` rewrites both into this shape
-  (in shadow mode only topics with an entity row: an older record without one is left as is and reads through
-  `home_row/2`).
+  data with neither (lane H's first shape) is derived from `"home"`. `backfill/1` rewrites both into this shape.
   Every record write here is a compare-and-set on the version it was computed from (`expect:`), retried on a
   conflict.
   """
@@ -50,7 +38,7 @@ defmodule Polianka.TopicLink.Catalog do
 
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
-  alias Polianka.Records.{Record, Shadow, Store, Switch}
+  alias Polianka.Records.{Record, Store, Switch}
   alias Polianka.TopicLink.Forward
 
   @kind "topic_owner"
@@ -59,7 +47,6 @@ defmodule Polianka.TopicLink.Catalog do
   @states ~w(idle preflight frozen closing draining exporting flipped smoke done rolling_back rolled_back aborted)
   @live %{"owner" => "live", "window_epoch" => 0}
   @rec "topic_home"
-  @handback "topic_owner_handback"
   # the row keys of this adapter's first record shape (data = the row)
   @row_keys ~w(owner home window_epoch node_epoch head_seq moved_at slug cwd)
   @cas_tries 3
@@ -85,51 +72,16 @@ defmodule Polianka.TopicLink.Catalog do
         e -> raise "owner catalog unreadable: #{inspect(e, limit: 5)}"
       end
 
-    read(store, topic, row, mode(store, topic))
+    read!(store, topic, row)
   end
 
-  @doc """
-  Like `get!/2` but writes nothing: the row a read would hand back (old mode) or take back (new mode) is returned
-  without writing it, and shadow mode reads the entity row without a shadow compare. A records side that fails
-  raises too.
-  """
-  def peek!(store, topic) do
-    row =
-      case Reader.entity_get(store, @kind, topic) do
-        %{} = row -> row
-        nil -> nil
-        e -> raise "owner catalog unreadable: #{inspect(e, limit: 5)}"
-      end
-
-    peek(store, topic, row, mode(store, topic)) || @live
-  end
-
-  defp peek(store, topic, row, "old") do
-    with %Record{seq: s} = r <- Store.get(store, @rec, topic, "wanted"),
-         %{} = rrow <- catalog_record_row(r),
-         true <- s > marker(store, topic) do
-      rrow
-    else
-      _ -> row
-    end
-  end
-
-  defp peek(_store, _topic, row, "shadow"), do: row
-
-  defp peek(store, topic, row, "new") do
-    case Store.get(store, @rec, topic, "wanted") do
-      %Record{seq: s} = r ->
-        if is_map(row) and s <= marker(store, topic), do: row, else: record_row(r) || row
-
-      nil ->
-        row
-    end
-  end
+  @doc "Like `get!/2`: kept for callers that must not write (a read writes nothing now). A records side that fails raises."
+  def peek!(store, topic), do: get!(store, topic)
 
   @doc "Like `all/1` but a store that fails raises."
   def all!(store) do
     case Reader.entities(store, @kind, @bucket) do
-      rows when is_list(rows) -> read_all(store, Map.new(rows), modes(store))
+      rows when is_list(rows) -> read_all(Map.new(rows), records!(store))
       e -> raise "owner catalog unreadable: #{inspect(e, limit: 5)}"
     end
   end
@@ -179,24 +131,18 @@ defmodule Polianka.TopicLink.Catalog do
     end
   end
 
-  @doc "Write many owner rows (`%{topic => row}`) plus, optionally, the window row in ONE store transaction."
+  @doc "Write many owner rows (`%{topic => row}`, their records first) plus, optionally, the window row."
   @spec put_many(term, %{String.t() => map}, map | nil) :: :ok | {:error, term}
   def put_many(store, rows, window \\ nil), do: write_rows(store, rows, window, 120_000)
 
+  # the rows live in their records only; the window row stays an entity
   defp write_rows(store, rows, window, timeout, recs \\ nil) do
-    modes = safe_modes(store)
+    with :ok <- put_records(store, rows, recs || records(store)) do
+      res =
+        if window,
+          do: EventStore.entity_put_many(store, [{@window_kind, "window", @bucket, window}], timeout),
+          else: :ok
 
-    recs = if modes == %{}, do: %{}, else: recs || records(store)
-
-    with :ok <- put_records(store, rows, modes, recs) do
-      # new-mode topics live in their record only; the others keep their entity row (and its hand-back marker)
-      old = Map.reject(rows, fn {t, _} -> Map.get(modes, t) == "new" end)
-      seqs = if old == %{}, do: %{}, else: record_seqs(store)
-      ents = for {t, r} <- old, do: {@kind, t, @bucket, r}
-      marks = for {t, _} <- old, s = seqs[t], do: {@handback, t, @bucket, %{"seq" => s}}
-      ents = ents ++ marks ++ if(window, do: [{@window_kind, "window", @bucket, window}], else: [])
-
-      res = if ents == [], do: :ok, else: EventStore.entity_put_many(store, ents, timeout)
       Forward.invalidate()
 
       case res do
@@ -211,7 +157,7 @@ defmodule Polianka.TopicLink.Catalog do
   @spec all(term) :: %{String.t() => map}
   def all(store) do
     case Reader.entities(store, @kind, @bucket) do
-      rows when is_list(rows) -> read_all(store, Map.new(rows), safe_modes(store))
+      rows when is_list(rows) -> read_all(Map.new(rows), records(store))
       _ -> %{}
     end
   end
@@ -290,138 +236,57 @@ defmodule Polianka.TopicLink.Catalog do
   defp row_home(%{"owner" => "topic_node"} = row, _core), do: row["home"]
   defp row_home(_row, core), do: core
 
-  @doc "Every stored owner entity row as `%{topic => row}` (the old path's rows, whatever the mode)."
-  @spec entities(term) :: %{String.t() => map}
-  def entities(store) do
-    case Reader.entities(store, @kind, @bucket) do
-      rows when is_list(rows) -> Map.new(rows)
-      _ -> %{}
-    end
-  end
-
   @doc """
-  Write owner entity rows (`%{topic => row}`) whatever the topics' mode: the old path's rows only, no record and no
-  hand-back marker (the records stay the newer pick). For a rebuild of the old path from the records.
-  """
-  @spec put_entities(term, %{String.t() => map}) :: :ok | {:error, term}
-  def put_entities(store, rows) do
-    res = EventStore.entity_put_many(store, for({t, r} <- rows, do: {@kind, t, @bucket, r}), 120_000)
-    Forward.invalidate()
-
-    case res do
-      :ok -> :ok
-      {:ok, _} -> :ok
-      e -> {:error, e}
-    end
-  end
-
-  @doc """
-  Bring the `topic_home` record of every topic in shadow or new mode to the one data shape (moduledoc) of the row the
-  topic reads as: in shadow the entity row (rows written while the topic was old), in new the record's own row
-  (any older shape, lane G's or lane H's), or the entity row where a new-mode read would take it back. Only records
-  missing or not already that data are written, so a second run writes nothing. Returns the topics written.
+  Bring the `topic_home` record of every topic to the one data shape (moduledoc) of the row the topic reads as: the
+  record's own row (any older shape, lane G's or lane H's), or the entity row of a topic with no record yet. Only
+  records missing or not already that data are written, so a second run writes nothing. Returns the topics written.
   """
   @spec backfill(term) :: {:ok, [String.t()]} | {:error, term}
   def backfill(store) do
-    rows = entities(store)
-    modes = modes(store)
-    recs = records(store)
-    marks = if recs == %{}, do: %{}, else: markers(store)
+    recs = records!(store)
     core = core_host()
 
     todo =
-      for {t, m} <- modes,
-          m != "old",
-          row = backfill_row(m, rows[t], recs[t], Map.get(marks, t, 0), core),
+      for {t, row} <- read_all(entity_rows(store), recs, core),
           recs[t] == nil or recs[t].data != home_data(row, recs[t].data, core),
           into: %{},
           do: {t, row}
 
-    case put_records(store, todo, modes, recs) do
+    case put_records(store, todo, recs) do
       :ok -> {:ok, todo |> Map.keys() |> Enum.sort()}
       e -> e
     end
   end
 
-  defp backfill_row("shadow", row, _rec, _mark, _core), do: row
-
-  defp backfill_row("new", row, %Record{} = rec, mark, core) do
-    case record_row(rec, core) do
-      nil -> nil
-      rrow -> if(is_map(row) and rec.seq <= mark and row != rrow, do: row, else: rrow)
+  defp entity_rows(store) do
+    case Reader.entities(store, @kind, @bucket) do
+      rows when is_list(rows) -> Map.new(rows)
+      e -> raise "owner catalog unreadable: #{inspect(e, limit: 5)}"
     end
   end
 
-  defp backfill_row("new", row, nil, _mark, _core), do: row
-
-  @doc "The `topic_home` mode of `topic` (`\"old\"` under rollback or with no switch record)."
-  @spec mode(term, String.t()) :: String.t()
-  def mode(store, topic), do: Switch.mode(store, @rec, topic)
-
-  # `get/2` never raises: a records side it cannot read is the old path
+  # `get/2` never raises: a records side it cannot read leaves the entity row
   defp read(store, topic, row) do
-    mode =
-      try do
-        mode(store, topic)
-      rescue
-        e ->
-          Logger.warning("owner catalog: switch unreadable, reading entities: #{Exception.message(e)}")
-          "old"
-      end
-
-    read(store, topic, row, mode)
+    read!(store, topic, row)
+  rescue
+    e ->
+      Logger.warning("owner catalog: records unreadable, reading entities: #{Exception.message(e)}")
+      row || @live
   end
 
-  defp read(store, topic, row, "old"), do: hand_back(store, topic, row) || @live
+  defp read!(store, topic, row), do: record_row(Store.get(store, @rec, topic, "wanted")) || row || @live
 
-  defp read(store, topic, row, "shadow"),
-    do: Shadow.run(@rec, topic, row || @live, fn -> stored_row(store, topic) || row || @live end)
+  # the record's row, else the entity row (a topic with no record yet)
+  defp read_all(rows, recs, core \\ core_host()) do
+    topics = Enum.uniq(Map.keys(rows) ++ Map.keys(recs))
 
-  defp read(store, topic, row, "new") do
-    case Store.get(store, @rec, topic, "wanted") do
-      %Record{} = r -> read_record(store, topic, r, row)
-      nil -> row || @live
-    end
-  end
-
-  defp read_all(store, rows, modes) do
-    recs = records(store)
-    marks = if recs == %{}, do: %{}, else: markers(store)
-
-    # record-only topics: written in new mode (read there, or handed back in old)
-    topics = Enum.uniq(Map.keys(rows) ++ for({t, r} <- recs, Map.get(modes, t) != "shadow", record_row(r), do: t))
-
-    Map.new(topics, fn t ->
-      old = rows[t]
-      rec = recs[t]
-      mark = Map.get(marks, t, 0)
-
-      case Map.get(modes, t, "old") do
-        "old" -> {t, if(rec, do: give_back(store, rec, old, mark), else: old)}
-        "shadow" -> {t, Shadow.run(@rec, t, old || @live, fn -> record_row(rec) || old || @live end)}
-        "new" -> {t, take_back_row(store, rec, old, mark)}
-      end
-    end)
+    Map.new(topics, fn t -> {t, record_row(recs[t], core) || rows[t]} end)
     |> Map.reject(fn {_, r} -> r == nil end)
   end
-
-  defp take_back_row(store, %Record{} = rec, old, mark), do: take_back(store, rec, old, mark) || old
-
-  defp take_back_row(_store, nil, old, _mark), do: old
 
   defp record_row(r, core \\ core_host())
   defp record_row(%Record{state: "active", data: %{} = d}, core), do: home_row(d, core)
   defp record_row(_, _core), do: nil
-
-  defp read_record(store, topic, r, row), do: take_back(store, r, row, marker(store, topic)) || row || @live
-
-  defp catalog_record_row(%Record{state: "active", data: %{"row" => %{"home" => h}, "home" => h}} = r),
-    do: record_row(r)
-
-  defp catalog_record_row(%Record{state: "active", data: %{"owner" => _} = d} = r) when not is_map_key(d, "row"),
-    do: record_row(r)
-
-  defp catalog_record_row(_), do: nil
 
   defp stored_row(store, topic) do
     record_row(Store.get(store, @rec, topic, "wanted"))
@@ -431,139 +296,38 @@ defmodule Polianka.TopicLink.Catalog do
 
   # every topic_home wanted record, `%{topic => record}` (none when the records side cannot be read)
   defp records(store) do
-    Map.new(Store.list(store, kinds: [@rec], half: "wanted"), &{&1.id, &1})
+    records!(store)
   rescue
     e ->
-      Logger.warning("owner catalog: records unreadable, entity rows only: #{Exception.message(e)}")
+      Logger.warning("owner catalog: records unreadable: #{Exception.message(e)}")
       %{}
   end
 
-  defp record_seqs(store), do: Map.new(records(store), fn {t, r} -> {t, r.seq} end)
+  defp records!(store), do: Map.new(Store.list(store, kinds: [@rec], half: "wanted"), &{&1.id, &1})
 
-  defp marker(store, topic) do
-    case Reader.entity_get(store, @handback, topic) do
-      %{"seq" => s} when is_integer(s) -> s
-      _ -> 0
-    end
-  end
-
-  defp markers(store) do
-    case Reader.entities(store, @handback, @bucket) do
-      rows when is_list(rows) -> for {t, %{"seq" => s}} <- rows, is_integer(s), into: %{}, do: {t, s}
-      _ -> %{}
-    end
-  end
-
-  # old mode: the record (written in new mode) is newer than the entity row, which takes it
-  defp hand_back(store, topic, row) do
-    case Store.get(store, @rec, topic, "wanted") do
-      %Record{} = r -> give_back(store, r, row, marker(store, topic))
-      nil -> row
-    end
-  rescue
-    e ->
-      Logger.warning("owner catalog: records unreadable, entity row as is: #{Exception.message(e)}")
-      row
-  end
-
-  # Only a record that is a catalog row (its row stamp current, or this adapter's first shape) is handed back: a lane H
-  # home decision the catalog was not written from (a move, Lili) decides nothing in old mode, where the catalog is
-  # the truth (`Polianka.TopicLink.HomeBackfill` brings such a record back in step, rule 4 rebuilds the catalog).
-  defp give_back(store, %Record{seq: s} = r, row, mark) do
-    case catalog_record_row(r) do
-      %{} = rrow when s > mark ->
-        ents = [{@kind, r.id, @bucket, rrow}, {@handback, r.id, @bucket, %{"seq" => s}}]
-
-        case EventStore.entity_put_many(store, ents, 120_000) do
-          :ok ->
-            Forward.invalidate()
-
-          {:ok, _} ->
-            Forward.invalidate()
-
-          e ->
-            Logger.warning("owner catalog: hand-back of #{r.id} not written: #{inspect(e, limit: 5)}")
-        end
-
-        rrow
-
-      _ ->
-        row
-    end
-  end
-
-  # new mode: an entity row written in old mode after the record was handed back is newer, the record takes it
-  defp take_back(store, %Record{seq: s} = r, row, mark) do
-    rrow = record_row(r)
-
-    if is_map(row) and s <= mark and row != rrow do
-      fields = [owner: Switch.owner(r.id), topic: r.id, data: home_data(row, r.data), expect: r.version]
-
-      case Store.want(store, "hub", @rec, r.id, fields) do
-        {:ok, _} -> :ok
-        e -> Logger.warning("owner catalog: take-back of #{r.id} not written: #{inspect(e, limit: 5)}")
-      end
-
-      row
-    else
-      rrow
-    end
-  end
-
-  # `%{topic => mode}` for every topic with a topic_home switch record (none under rollback)
-  defp modes(store) do
-    if Switch.rollback?() do
-      %{}
-    else
-      for %Record{id: @rec <> ":" <> t} <- Store.list(store, kind: "switch", half: "wanted"),
-          into: %{},
-          do: {t, Switch.mode(store, @rec, t)}
-    end
-  end
-
-  defp safe_modes(store) do
-    modes(store)
-  rescue
-    e ->
-      Logger.warning("owner catalog: switch unreadable, entity rows only: #{Exception.message(e)}")
-      %{}
-  end
-
-  # the want of topic `t`'s record for row `r`: none in old mode or when the record already is that data
-  defp record_op(_t, _r, "old", _rec, _core), do: []
-
-  defp record_op(t, r, _mode, nil, core),
+  # the want of topic `t`'s record for row `r`: none when the record already is that data
+  defp record_op(t, r, nil, core),
     do: [{:want, @rec, t, %{owner: Switch.owner(t), topic: t, data: home_data(r, nil, core), expect: 0}}]
 
-  defp record_op(t, r, _mode, %Record{} = rec, core) do
+  defp record_op(t, r, %Record{} = rec, core) do
     case home_data(r, rec.data, core) do
       same when same == rec.data -> []
       data -> [{:want, @rec, t, %{owner: Switch.owner(t), topic: t, data: data, expect: rec.version}}]
     end
   end
 
-  # records first, then the entity: a failed record write in new mode fails the put, in shadow it is logged. Each
-  # want is a compare-and-set on the version its data was computed from; a conflict (a lane H write in between)
-  # recomputes from the records as they are now and tries again.
-  defp put_records(store, rows, modes, recs, tries \\ @cas_tries) do
+  # a failed record write fails the put. Each want is a compare-and-set on the version its data was computed from;
+  # a conflict (a lane H write in between) recomputes from the records as they are now and tries again.
+  defp put_records(store, rows, recs, tries \\ @cas_tries) do
     core = core_host()
-
-    ops = Enum.flat_map(rows, fn {t, r} -> record_op(t, r, Map.get(modes, t, "old"), recs[t], core) end)
-
-    new? = Enum.any?(rows, fn {t, _} -> Map.get(modes, t) == "new" end)
+    ops = Enum.flat_map(rows, fn {t, r} -> record_op(t, r, recs[t], core) end)
 
     case ops == [] or Store.write(store, "hub", ops) do
       true -> :ok
       {:ok, _} -> :ok
-      {:error, {_i, {:conflict, _}}} when tries > 1 -> put_records(store, rows, modes, records(store), tries - 1)
-      e when new? -> {:error, {:records, e}}
-      e -> shadow_failed(e)
+      {:error, {_i, {:conflict, _}}} when tries > 1 -> put_records(store, rows, records(store), tries - 1)
+      e -> {:error, {:records, e}}
     end
-  end
-
-  defp shadow_failed(e) do
-    Logger.warning("owner catalog: shadow record write failed: #{inspect(e, limit: 5)}")
-    :ok
   end
 
   @doc """

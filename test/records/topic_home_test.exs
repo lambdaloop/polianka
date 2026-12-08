@@ -6,9 +6,7 @@ defmodule Polianka.Records.TopicHomeTest do
 
   import Polianka.Records.ReconcilerKit
 
-  alias Polianka.Config
-  alias Polianka.Migrate.Flip
-  alias Polianka.Records.{Record, Runner, Shadow, Store, Switch}
+  alias Polianka.Records.{Record, Store}
   alias Polianka.TopicLink.{HomeRec, MoveRec}
 
   # the runner finds keys/1 with function_exported?, which is false while the module is not loaded yet
@@ -44,11 +42,6 @@ defmodule Polianka.Records.TopicHomeTest do
 
   setup do
     {:ok, store: start_store(:event_store)}
-  end
-
-  defp switch(s, mode) do
-    {:ok, _} = Switch.set(s, "lili", "topic_home", @topic, mode)
-    {:ok, _} = Switch.set(s, "lili", "topic_move", @topic, mode)
   end
 
   defp home(s, host),
@@ -152,7 +145,6 @@ defmodule Polianka.Records.TopicHomeTest do
   end
 
   test "a move releases on A before B may start, and ends done", %{store: s} do
-    switch(s, "new")
     home(s, "a")
     wa = World.new(1)
     wb = World.new(0)
@@ -184,7 +176,6 @@ defmodule Polianka.Records.TopicHomeTest do
   test "on a topic node the gate reads the topic's own store without a store: option", %{store: s} do
     # a topic node runs no Polianka.EventStore; Topic.Store routes its topic to topic.db
     t = "t_gate_#{System.unique_integer([:positive])}"
-    {:ok, _} = Switch.set(s, "lili", "topic_home", t, "new")
     {:ok, _} = Store.want(s, "lili", "topic_home", t, topic: t, owner: "node:" <> t, data: %{"home" => "b"})
     :ok = Polianka.Topic.Store.put_file(t, s)
     on_exit(fn -> Polianka.Topic.Store.put_core(t) end)
@@ -195,10 +186,6 @@ defmodule Polianka.Records.TopicHomeTest do
   test "the hub refuses moves it cannot make", %{store: s} do
     home(s, "a")
     hub_runner(s)
-    {:ok, %{id: off}} = MoveRec.request_move(s, "lili", @topic, "b")
-    assert %{reason: "topic_move and topic_home" <> _} = await_request_state(s, "topic_move", off, "failed")
-
-    switch(s, "new")
     {:ok, _} = Store.want(s, "lili", "topic_home", @topic, merge: %{"x" => 1})
     {:ok, %{id: same}} = MoveRec.request_move(s, "lili", @topic, "a")
     assert %{reason: reason} = await_request_state(s, "topic_move", same, "failed")
@@ -209,7 +196,6 @@ defmodule Polianka.Records.TopicHomeTest do
   end
 
   test "a second open move of the topic is refused", %{store: s} do
-    switch(s, "new")
     home(s, "a")
     {:ok, %{id: one}} = MoveRec.request_move(s, "lili", @topic, "b")
 
@@ -229,7 +215,6 @@ defmodule Polianka.Records.TopicHomeTest do
   end
 
   test "the want step and the running step land in one write", %{store: s} do
-    switch(s, "new")
     home(s, "a")
     {:ok, %{id: id}} = MoveRec.request_move(s, "lili", @topic, "b")
     {:ok, r} = Store.advance(s, "hub", "topic_move", id, "accepted", %{reason: "test"})
@@ -245,7 +230,6 @@ defmodule Polianka.Records.TopicHomeTest do
   end
 
   test "a stored home survives a restart of the node: the old home stays shut", %{store: s} do
-    switch(s, "new")
     home(s, "a")
     {:ok, _} = Store.want(s, "hub", "topic_home", @topic, merge: %{"home" => "b", "from" => "a"})
     # the in-memory :moved mark is gone after a restart; the gate reads the record
@@ -259,7 +243,6 @@ defmodule Polianka.Records.TopicHomeTest do
   end
 
   test "cancel before the new home started brings the topic back", %{store: s} do
-    switch(s, "new")
     home(s, "a")
     wa = World.new(1, sticky: true)
     node_runner(s, "a", wa)
@@ -281,15 +264,6 @@ defmodule Polianka.Records.TopicHomeTest do
   test "regression: B never starts while A still runs", %{store: s} do
     home(s, "a")
     wa = World.new(2, sticky: true)
-    # old: the record gate says yes everywhere (today's marks and catalog decide), so while A still runs two
-    # sessions the same OneHome monitor that reads zero below counts B as a second starter: the old path fails it
-    assert HomeRec.may_start?(@topic, store: s, host: "a") and HomeRec.may_start?(@topic, store: s, host: "b")
-    old = watch(s, ["a", "b"])
-    Process.sleep(50)
-    assert watched(old) > 0
-    assert World.get(wa).daemons == 2
-
-    switch(s, "new")
     node_runner(s, "a", wa)
     node_runner(s, "b", World.new(0))
     eventually(fn -> match?(%{state: "running"}, seen(s)) end)
@@ -312,7 +286,6 @@ defmodule Polianka.Records.TopicHomeTest do
   end
 
   test "an ended topic is shut everywhere and seen gone", %{store: s} do
-    switch(s, "new")
     home(s, "a")
     wa = World.new(1)
     node_runner(s, "a", wa)
@@ -323,40 +296,8 @@ defmodule Polianka.Records.TopicHomeTest do
     refute HomeRec.may_start?(@topic, store: s, host: "a")
   end
 
-  describe "switch" do
-    test "old: nothing is written and the gate is today's", %{store: s} do
-      home(s, "a")
-      %{runner: r} = node_runner(s, "a", World.new(0))
-      :ok = Runner.pull(r)
-      Process.sleep(100)
-      assert seen(s) == nil
-      assert HomeRec.may_start?(@topic, store: s, host: "z")
-      assert HomeRec.home(s, @topic) == nil
-    end
-
-    test "shadow compares with today's gate and acts on nothing, then flips and rolls back", %{store: s} do
-      Shadow.reset("topic_home", @topic)
-      {:ok, _} = Switch.set(s, "lili", "topic_home", @topic, "shadow")
-      home(s, Flip.host())
-      wa = World.new(0)
-      node_runner(s, Flip.host(), wa)
-      eventually(fn -> Shadow.report("topic_home", @topic).same > 0 end)
-      assert Shadow.report("topic_home", @topic).differ == 0
-      assert seen(s) == nil and not World.get(wa).blocked
-
-      {:ok, _} = Switch.set(s, "lili", "topic_home", @topic, "new")
-      eventually(fn -> match?(%{state: "running"}, seen(s)) end)
-      assert HomeRec.home(s, @topic) == Flip.host()
-
-      Config.put_test(:records_rollback, true)
-      assert HomeRec.home(s, @topic) == nil
-      assert HomeRec.may_start?(@topic, store: s, host: "elsewhere")
-    end
-  end
-
   describe "close_topic" do
     test "close stops the home once and refuses starts, the next attach reopens it", %{store: s} do
-      switch(s, "new")
       home(s, "a")
       wa = World.new(0)
       node_runner(s, "a", wa)
@@ -380,7 +321,6 @@ defmodule Polianka.Records.TopicHomeTest do
     end
 
     test "close fails an open move and the old home only stops", %{store: s} do
-      switch(s, "new")
       home(s, "a")
       wa = World.new(0)
       wb = World.new(0)
@@ -398,13 +338,6 @@ defmodule Polianka.Records.TopicHomeTest do
       eventually(fn -> match?(%{state: "closed", data: %{"home" => "b"}}, seen(s)) end)
       refute HomeRec.may_start?(@topic, store: s, host: "a")
       refute HomeRec.may_start?(@topic, store: s, host: "b")
-    end
-
-    test "close and open are no-ops in mode old", %{store: s} do
-      home(s, "a")
-      assert :ok = HomeRec.close(s, "hub", @topic)
-      assert Store.get(s, "topic_home", @topic, "wanted").version == 1
-      assert HomeRec.may_start?(@topic, store: s, host: "a")
     end
   end
 end

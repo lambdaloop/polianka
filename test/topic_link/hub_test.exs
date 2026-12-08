@@ -326,8 +326,11 @@ defmodule Polianka.TopicLink.HubTest do
       link!(c, %{"caps" => ["append", "ask"]})
       Hub.asked(c.hub, @topic, self(), Proto.ask("q1", "records_since", %{"cursor" => 0, "owner" => "node:#{@topic}"}))
 
-      assert_receive {:topic_push, %{"t" => "answer", "id" => "q1", "result" => %{"records" => [], "cursor" => _}}},
+      assert_receive {:topic_push, %{"t" => "answer", "id" => "q1", "result" => %{"records" => recs, "cursor" => _}}},
                      1_000
+
+      # the take on hello wrote the topic's home record, and only the node's own records come back
+      assert Enum.all?(recs, &(&1["owner"] == "node:#{@topic}"))
 
       Hub.asked(c.hub, @topic, self(), Proto.ask("q2", "records_since", %{"cursor" => 0, "owner" => "hub"}))
       assert_receive {:topic_push, %{"t" => "answer", "id" => "q2", "error" => "not yours" <> _}}, 1_000

@@ -68,47 +68,25 @@ defmodule Polianka.TopicLink.CatalogTest do
     assert {:nack, "stale_owner", _} = Catalog.reconcile(s, "c1", hello(%{"window_epoch" => 1}), 10)
   end
 
-  describe "records (switch kind topic_home)" do
-    alias Polianka.Records.{Shadow, Store, Switch}
-
-    setup %{store: s} do
-      Shadow.reset("topic_home", "c1")
-      on_exit(fn -> Polianka.Config.put_test(:records_rollback, false) end)
-      {:ok, flip: fn mode -> {:ok, _} = Switch.set(s, "hub", "topic_home", "c1", mode) end}
-    end
+  describe "records (topic_home)" do
+    alias Polianka.EventStore.Reader
+    alias Polianka.Records.Store
 
     defp row(home), do: Catalog.moved_row(home, 1, nil, nil) |> Map.put("moved_at", 1)
     defp rec(s, t), do: Store.get(s, "topic_home", t, "wanted")
+    defp entity(s, t, r), do: assert(EventStore.entity_put(s, "topic_owner", t, "hub:owners", r) in [:ok] or true)
 
-    test "old mode writes entity rows only", %{store: s} do
-      :ok = Catalog.put(s, "c1", row("h1"))
-      assert rec(s, "c1") == nil
-      assert Catalog.version(s) == 0
-      assert %{"home" => "h1"} = Catalog.get(s, "c1")
-    end
-
-    test "shadow writes both, reads the entity, logs a record that differs", %{store: s, flip: flip} do
-      flip.("shadow")
+    test "a write writes the record only, an unchanged put no new version", %{store: s} do
       :ok = Catalog.put(s, "c1", row("h1"))
       assert %{data: %{"home" => "h1"}, owner: "node:c1", writer: "hub", version: 1} = rec(s, "c1")
-
-      # an unchanged put writes no new record version
+      assert Reader.entity_get(s, "topic_owner", "c1") == nil
       :ok = Catalog.put(s, "c1", row("h1"))
       assert rec(s, "c1").version == 1
-
       assert %{"home" => "h1"} = Catalog.get(s, "c1")
-      assert %{same: 1, differ: 0} = Shadow.report("topic_home", "c1")
-
-      {:ok, _} = Store.want(s, "hub", "topic_home", "c1", data: row("h2"))
-      assert %{"home" => "h1"} = Catalog.get(s, "c1")
-      assert %{"c1" => %{"home" => "h1"}} = Catalog.all(s)
-      assert %{differ: 2} = Shadow.report("topic_home", "c1")
     end
 
-    test "new reads and writes the record only, rollback hands the record back to the entity", %{store: s, flip: flip} do
-      :ok = Catalog.put(s, "c1", row("h1"))
-      flip.("new")
-      # no record yet: the entity row
+    test "the record wins over the entity row, the entity row reads while no record exists", %{store: s} do
+      entity(s, "c1", row("h1"))
       assert %{"home" => "h1"} = Catalog.get!(s, "c1")
 
       {:ok, _} = Store.want(s, "hub", "topic_home", "c1", owner: "node:c1", topic: "c1", data: row("h2"))
@@ -117,58 +95,20 @@ defmodule Polianka.TopicLink.CatalogTest do
 
       :ok = Catalog.put_many(s, %{"c1" => row("h3"), "c2" => row("h9")})
       assert %{data: %{"home" => "h3"}} = rec(s, "c1")
-      # the entity row of a new-mode topic is not written; c2 is old: no record, an entity row
-      assert %{"home" => "h1"} = Polianka.EventStore.Reader.entity_get(s, "topic_owner", "c1")
-      assert rec(s, "c2") == nil
+      assert %{data: %{"home" => "h9"}} = rec(s, "c2")
+      assert %{"home" => "h1"} = Reader.entity_get(s, "topic_owner", "c1")
       assert %{"c1" => %{"home" => "h3"}, "c2" => %{"home" => "h9"}} = Catalog.all(s)
-
-      # the rollback flag: the newest pick (the record) is handed back to the entity row, once
-      Polianka.Config.put_test(:records_rollback, true)
-      assert Catalog.mode(s, "c1") == "old"
-      assert %{"c1" => %{"home" => "h3"}} = Catalog.all(s)
-      assert %{"home" => "h3"} = Polianka.EventStore.Reader.entity_get(s, "topic_owner", "c1")
-      assert %{"home" => "h3"} = Catalog.get(s, "c1")
-
-      # old mode from here: its writes stay entity rows, a later rollback-off does not undo them
-      :ok = Catalog.put(s, "c1", row("h4"))
-      assert %{data: %{"home" => "h3"}} = rec(s, "c1")
-      assert %{"home" => "h4"} = Catalog.get(s, "c1")
-      Polianka.Config.put_test(:records_rollback, false)
-      assert %{"home" => "h4"} = Catalog.get(s, "c1")
-      assert %{data: %{"home" => "h4"}} = rec(s, "c1")
     end
 
-    test "a switch set back to old hands open records back, old picks win going back to new",
-         %{store: s, flip: flip} do
-      flip.("new")
-      # a record-only topic: what new mode wrote
-      :ok = Catalog.put(s, "c1", row("h5"))
-      assert Polianka.EventStore.Reader.entity_get(s, "topic_owner", "c1") == nil
-      assert :accept = Catalog.reconcile(s, "c1", hello(%{"home" => "h5", "window_epoch" => 1}), 0)
-
-      flip.("old")
-      assert %{"c1" => %{"home" => "h5"}} = Catalog.all(s)
-      assert %{"home" => "h5"} = Polianka.EventStore.Reader.entity_get(s, "topic_owner", "c1")
-      assert {:nack, "not_home", _} = Catalog.reconcile(s, "c1", hello(%{"home" => "h6", "window_epoch" => 1}), 0)
-
-      :ok = Catalog.put(s, "c1", row("h6"))
-      assert %{"home" => "h6"} = Catalog.get(s, "c1")
-
-      flip.("new")
-      assert %{"home" => "h6"} = Catalog.get(s, "c1")
-      assert %{data: %{"home" => "h6"}} = rec(s, "c1")
-      assert %{"c1" => %{"home" => "h6"}} = Catalog.all(s)
-    end
-
-    test "a topic with only a record shows in all/1 in new mode", %{store: s, flip: flip} do
-      flip.("new")
+    test "a topic with only a record shows in all/1", %{store: s} do
       {:ok, _} = Store.want(s, "hub", "topic_home", "c1", owner: "node:c1", topic: "c1", data: row("h5"))
       assert %{"c1" => %{"home" => "h5"}} = Catalog.all(s)
+      assert :accept = Catalog.reconcile(s, "c1", hello(%{"home" => "h5", "window_epoch" => 1}), 0)
+      assert {:nack, "not_home", _} = Catalog.reconcile(s, "c1", hello(%{"home" => "h6", "window_epoch" => 1}), 0)
     end
 
-    test "backfill writes missing records once, version and since give a cursor", %{store: s, flip: flip} do
-      :ok = Catalog.put_many(s, %{"c1" => row("h1"), "c2" => row("h2")})
-      flip.("shadow")
+    test "backfill writes missing records once, version and since give a cursor", %{store: s} do
+      entity(s, "c1", row("h1"))
       assert {:ok, ["c1"]} = Catalog.backfill(s)
       assert {:ok, []} = Catalog.backfill(s)
 

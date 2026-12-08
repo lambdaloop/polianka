@@ -15,12 +15,9 @@ defmodule Polianka.TopicLink.HomeRec do
     * any other machine: block starts and stop anything that still runs there; write nothing.
     * wanted `"ending"`: the home stops everything and writes seen `"gone"`.
 
-  `may_start?/2` is the start gate (`Polianka.Topic.Owner.start_allowed?/1`): in mode `new` a machine may start the
+  `may_start?/2` is the start gate (`Polianka.Topic.Owner.start_allowed?/1`): a machine may start the
   topic only while the stored seen says it runs here at the current wanted version. It reads the local store, so it
   works with the hub down and survives a restart that dropped the node-local marks.
-
-  Modes (`Polianka.Records.Switch`, kind `topic_home`): `old` does nothing, `shadow` decides and records what it
-  would do against today's gate (`Polianka.Records.Shadow`) without acting or writing, `new` acts and writes.
 
   State (runner `:state`): `%{host:, world:, store:}`; `world` is a `Polianka.TopicLink.HomeWorld` module or
   `{module, arg}` (then every callback gets `arg` first); defaults: this host, `HomeWorld`, `Polianka.EventStore`.
@@ -30,7 +27,7 @@ defmodule Polianka.TopicLink.HomeRec do
   require Logger
 
   alias Polianka.Migrate.Flip
-  alias Polianka.Records.{Reconciler, Record, Shadow, Store, Switch}
+  alias Polianka.Records.{Reconciler, Record, Store}
   alias Polianka.TopicLink.{Catalog, HomeBackfill, HomeWorld}
 
   @kind "topic_home"
@@ -45,13 +42,7 @@ defmodule Polianka.TopicLink.HomeRec do
   def reconcile(%{wanted: nil}, _actual, _state), do: :skip
   def reconcile(_pair, {:error, why}, _state), do: {:error, "cannot read sessions: " <> why}
 
-  def reconcile(%{wanted: w} = pair, {:ok, facts}, state) do
-    case mode(state, w.id) do
-      "new" -> act(pair, facts, state)
-      "shadow" -> shadow(pair, facts, state)
-      _old -> :skip
-    end
-  end
+  def reconcile(pair, {:ok, facts}, state), do: act(pair, facts, state)
 
   @impl true
   def finish(_item, :skip, _ctx), do: {:ok, :unchanged}
@@ -156,20 +147,10 @@ defmodule Polianka.TopicLink.HomeRec do
     world(state, :stop, [topic])
   end
 
-  # shadow: decide, compare "may start here" with today's gate, act on nothing, write nothing
-  defp shadow(pair, facts, state) do
-    {action, _result} = decide(pair, facts, host(state))
-    topic = pair.wanted.id
-    old = %{start_allowed: Polianka.Topic.Owner.local?(topic)}
-    Shadow.compare(@kind, topic, old, %{start_allowed: action == :allow})
-    :skip
-  end
-
   @doc """
-  The start gate for `topic` on `host` (default this machine) in mode `new`: true only while the seen half says the
-  topic runs here at the current wanted version. Modes `old` and `shadow`, or no wanted record: true (today's
-  rules decide). A store that cannot be read: true (today's behaviour; the marks still gate). A store that is not up
-  yet (`:noproc`, a node starting before its event store registers) is not ready: true, the old path, logged once
+  The start gate for `topic` on `host` (default this machine): true only while the seen half says the
+  topic runs here at the current wanted version. No wanted record: true (the marks decide). A store that cannot be read: true (today's behaviour; the marks still gate). A store that is not up
+  yet (`:noproc`, a node starting before its event store registers) is not ready: true (the marks gate), logged once
   at debug rather than as a failed read.
   """
   def may_start?(topic, opts \\ []) do
@@ -178,13 +159,9 @@ defmodule Polianka.TopicLink.HomeRec do
     store = Keyword.get_lazy(opts, :store, fn -> Polianka.Topic.Store.name(topic) end)
     me = Keyword.get(opts, :host) || Flip.host()
 
-    if Switch.mode(store, @kind, topic) == "new" do
-      case Store.pair(store, @kind, topic) do
-        %{wanted: nil} -> true
-        %{wanted: w, seen: s} -> gate?(w, s, me)
-      end
-    else
-      true
+    case Store.pair(store, @kind, topic) do
+      %{wanted: nil} -> true
+      %{wanted: w, seen: s} -> gate?(w, s, me)
     end
   rescue
     e ->
@@ -201,13 +178,13 @@ defmodule Polianka.TopicLink.HomeRec do
       true
   end
 
-  # the store is not up yet: the gate falls back to the old path; said once per node (debug), not per call
+  # the store is not up yet: the gate falls back to the marks; said once per node (debug), not per call
   defp store_not_ready(topic, why) do
     key = {__MODULE__, :store_not_ready_logged}
 
     unless :persistent_term.get(key, false) do
       :persistent_term.put(key, true)
-      Logger.debug("topic_home gate for #{topic}: store not ready (#{why}), old path")
+      Logger.debug("topic_home gate for #{topic}: store not ready (#{why}), the marks gate")
     end
 
     :ok
@@ -226,10 +203,10 @@ defmodule Polianka.TopicLink.HomeRec do
   defp reopened?(s, me), do: s != nil and s.state in ["closed", "running"] and (s.data || %{})["home"] == me
 
   @doc """
-  `close_topic` in mode `new`: a new wanted version with `"open" => false` (an unfinished move fails; its old
+  `close_topic`: a new wanted version with `"open" => false` (an unfinished move fails; its old
   home still releases before the home counts as closed). `"from"` is dropped once the home passed its handoff.
   The home stops the topic and writes seen `"closed"`; `may_start?/2` is false until `open/3`. Not `Polianka.Records.Store.finish/5`: ending cannot be undone and a topic reopens. No-op (`:ok`)
-  in modes `old` and `shadow`, with no record, an ending record or an already closed one, and when no records
+  with no record, an ending record or an already closed one, and when no records
   store runs (`:noproc`).
   """
   def close(store, writer, topic), do: set_open(store, writer, topic, false)
@@ -238,8 +215,7 @@ defmodule Polianka.TopicLink.HomeRec do
   def open(store, writer, topic), do: set_open(store, writer, topic, true)
 
   defp set_open(store, writer, topic, open?) do
-    with "new" <- Switch.mode(store, @kind, topic),
-         %{wanted: %Record{} = w, seen: s} <- Store.pair(store, @kind, topic),
+    with %{wanted: %Record{} = w, seen: s} <- Store.pair(store, @kind, topic),
          false <- Record.ending?(w),
          true <- closed?(w) == open? do
       home = (w.data || %{})["home"]
@@ -264,12 +240,10 @@ defmodule Polianka.TopicLink.HomeRec do
   defp no_store?(text), do: String.contains?(text, ":noproc")
 
   @doc """
-  The stored home of `topic` once `topic_home` is switched `new` for it: the wanted `"home"`, or nil (mode `old` or
-  `shadow`, no record, an ending record, or a store that cannot be read; callers keep today's answer).
+  The stored home of `topic`: the wanted `"home"`, or nil (no record, an ending record, or a store that cannot be read; callers keep today's answer).
   """
   def home(store, topic) do
-    with "new" <- Switch.mode(store, @kind, topic),
-         %Record{} = w <- Store.get(store, @kind, topic, "wanted"),
+    with %Record{} = w <- Store.get(store, @kind, topic, "wanted"),
          false <- Record.ending?(w) do
       (w.data || %{})["home"]
     else
@@ -280,37 +254,33 @@ defmodule Polianka.TopicLink.HomeRec do
   end
 
   @doc """
-  The hub's verdict on a topic node's `hello` (`Polianka.TopicLink.Hub`), c13 rule 5: the link mode comes from
-  `Polianka.Records.Switch.link_mode/4` with the hello's caps, so a node that cannot read `topic_home` stays `old`.
-
-    * `old`: today's `Polianka.TopicLink.Catalog.reconcile/4`.
-    * `shadow`: today's verdict, and a difference with the records' verdict is logged (`Polianka.Records.Shadow`).
-    * `new`: accept iff the hello's home is the wanted home (or the old home of a handoff the new home has not
-      finished: it must still reach the hub to report `"released"`); any other home is `not_home`. An accepted
-      home is mirrored into the owner catalog so a rollback finds it current (the old home of a handoff is not: the
-      catalog moves when the move is done). No wanted record (a topic created on
-      a node, not backfilled yet): today's verdict.
+  The hub's verdict on a topic node's `hello` (`Polianka.TopicLink.Hub`): accept iff the hello's home is the wanted
+  home (or the old home of a handoff the new home has not finished: it must still reach the hub to report
+  `"released"`); any other home is `not_home`, a window epoch below the catalog row's `stale_owner`. An accepted home is mirrored into the owner catalog (the old home of
+  a handoff is not: the catalog moves when the move is done). No wanted record (a topic created on a node, not
+  backfilled yet): `Polianka.TopicLink.Catalog.reconcile/4`.
 
   Returns `:accept` or `{:nack, reason, text}`.
   """
   def hello_verdict(store, topic, hello, last_seq) do
-    case Switch.link_mode(store, @kind, topic, hello["caps"]) do
-      "new" ->
-        case records_verdict(store, topic, hello) do
-          :none -> Catalog.reconcile(store, topic, hello, last_seq)
-          :accept -> mirror(store, topic, hello["home"])
-          :handing_over -> :accept
-          nack -> nack
-        end
+    case records_verdict(store, topic, hello) do
+      :none -> Catalog.reconcile(store, topic, hello, last_seq)
+      :accept -> with :accept <- window_check(store, topic, hello), do: mirror(store, topic, hello["home"])
+      :handing_over -> :accept
+      nack -> nack
+    end
+  end
 
-      "shadow" ->
-        old = Catalog.reconcile(store, topic, hello, last_seq)
-        new = records_verdict(store, topic, hello)
-        if new != :none, do: Shadow.compare(@kind, topic, %{hello: verdict_tag(old)}, %{hello: verdict_tag(new)})
-        old
+  # S3: a node behind the topic's migration window is the stale side, even on the wanted home
+  defp window_check(store, topic, hello) do
+    case Catalog.get(store, topic) do
+      %{"owner" => "topic_node", "window_epoch" => we} when is_integer(we) ->
+        if (hello["window_epoch"] || 0) < we,
+          do: {:nack, "stale_owner", "this node is behind the migration window"},
+          else: :accept
 
       _ ->
-        Catalog.reconcile(store, topic, hello, last_seq)
+        :accept
     end
   end
 
@@ -335,10 +305,6 @@ defmodule Polianka.TopicLink.HomeRec do
     end
   end
 
-  defp verdict_tag({:nack, reason, _}), do: reason
-  defp verdict_tag(:handing_over), do: :accept
-  defp verdict_tag(v), do: v
-
   defp mirror(store, topic, host) do
     case HomeBackfill.mirror(store, topic, to: host) do
       {:ok, _} -> :accept
@@ -346,9 +312,6 @@ defmodule Polianka.TopicLink.HomeRec do
     end
   end
 
-  defp mode(state, topic), do: Switch.mode(store(state), @kind, topic)
-
-  defp store(state), do: (is_map(state) && state[:store]) || Polianka.EventStore
   defp host(state), do: (is_map(state) && state[:host]) || Flip.host()
 
   defp world(state, fun, args) do
