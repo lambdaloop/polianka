@@ -1227,7 +1227,6 @@ fn expand_paste_placeholders_with(pasted_contents: &[String], input: &str) -> St
 /// as soon as one starts a turn; the rest wait for that turn to end.
 pub(super) fn run_queued_commands_local(app: &mut App) {
     while !app.is_processing
-        && !app.cloud_handoff_blocks_work()
         && !app.pending_turn
         && !app.should_quit
         && !app.queued_commands.is_empty()
@@ -1294,11 +1293,6 @@ pub(super) fn retrieve_pending_message_for_edit(app: &mut App) -> bool {
 }
 
 pub(super) fn send_action(app: &App, alternate_shortcut: bool) -> SendAction {
-    // Route through the submission guard rather than consuming this draft
-    // into an interleave slot that turn completion would clear.
-    if app.cloud_handoff_blocks_work() {
-        return SendAction::Submit;
-    }
     if app.pending_login.is_some() {
         return SendAction::Submit;
     }
@@ -1326,7 +1320,6 @@ impl App {
         self.interleave_message.is_some()
             || !self.queued_messages.is_empty()
             || !self.hidden_queued_system_messages.is_empty()
-            || self.has_pending_cloud_recovery()
     }
 
     /// True when the user typed a follow-up prompt while this turn ran, and
@@ -1438,12 +1431,6 @@ impl App {
         }
         if self.guardrail_stops_exhausted_at_turn_end() {
             self.stop_auto_continuation_after_guardrail();
-            return false;
-        }
-        // A handoff owns this idle boundary. Queuing a local continuation here
-        // makes its dispatch safety check see new unsent work and cancel the
-        // transfer, even though the user did not submit anything else.
-        if self.cloud_handoff_blocks_work() {
             return false;
         }
         // The user's own next prompt goes first. A poke queued now would be
@@ -3697,20 +3684,6 @@ impl App {
 
     /// Submit input - just sets up message and flags, processing happens in next loop iteration
     pub(super) fn submit_input(&mut self) {
-        let command = expand_paste_placeholders(self, &self.input)
-            .trim()
-            .to_string();
-        if !super::commands_cloud::check_cloud_handoff_input(self, &command) {
-            return;
-        }
-        if self.cloud_handoff_blocks_work()
-            && super::commands_cloud::parse_cloud_command(self.input.trim()).is_none()
-        {
-            self.set_status_notice(
-                "Cloud handoff pending. Use /cloud cancel before submitting more work.",
-            );
-            return;
-        }
         // Connected SSH input is dispatched through the wire client, never the
         // local submit fallback (which reads skills and persists prompts).
         if crate::tui::is_ssh_remote() {
@@ -3947,10 +3920,7 @@ impl App {
             });
             self.session.add_message(Role::User, blocks);
         }
-        let reminder = merge_turn_reminders(
-            mission_turn_reminder(&self.session.id),
-            self.take_cloud_recovery_reminder(),
-        );
+        let reminder = mission_turn_reminder(&self.session.id);
         self.append_turn_system_reminder(reminder);
         self.session_save_pending = true;
 
@@ -3997,11 +3967,7 @@ impl App {
         terminal: &mut DefaultTerminal,
         event_stream: &mut EventStream,
     ) {
-        while !self.cloud_handoff_blocks_work()
-            && (!self.queued_messages.is_empty()
-                || !self.hidden_queued_system_messages.is_empty()
-                || self.has_pending_cloud_recovery())
-        {
+        while !self.queued_messages.is_empty() || !self.hidden_queued_system_messages.is_empty() {
             // Combine all currently queued messages into one, treating [SYSTEM: ...]
             // startup continuations as system reminders rather than user turns.
             let queued_messages = std::mem::take(&mut self.queued_messages);
@@ -4030,8 +3996,6 @@ impl App {
 
             let turn_reminder =
                 merge_turn_reminders(reminder, mission_turn_reminder(&self.session.id));
-            let turn_reminder =
-                merge_turn_reminders(turn_reminder, self.take_cloud_recovery_reminder());
 
             if has_combined {
                 let combined = crate::prompt::with_swarm_user_message_reminder(

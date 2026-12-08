@@ -29,7 +29,6 @@ pub(crate) fn initial_title(args: &Args) -> String {
         Some(Command::Provider(_)) => "jcode provider".to_string(),
         Some(Command::Memory(_)) => "jcode memory".to_string(),
         Some(Command::Session(_)) => "jcode session".to_string(),
-        Some(Command::Cloud(_)) => "jcode cloud".to_string(),
         Some(Command::Transcript { .. }) => "jcode transcript".to_string(),
         Some(Command::SetupHotkey {
             listen_macos_hotkey,
@@ -52,7 +51,6 @@ pub(crate) fn initial_title(args: &Args) -> String {
         Some(Command::ProviderDoctor { .. }) => "jcode provider-doctor".to_string(),
         Some(Command::AuthTest { .. }) => "jcode auth-test".to_string(),
         Some(Command::Restart { .. }) => "jcode restart".to_string(),
-        Some(Command::Menubar { .. }) => "jcode menubar".to_string(),
         Some(Command::SetupLauncher) => "jcode setup-launcher".to_string(),
         None => {
             if let Some(resume) = args.resume.as_deref().filter(|resume| !resume.is_empty()) {

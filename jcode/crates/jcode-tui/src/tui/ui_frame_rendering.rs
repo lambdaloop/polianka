@@ -148,9 +148,6 @@ pub fn draw(frame: &mut Frame, app: &dyn TuiState) {
     // Classic Kitty placements must follow all text writes. Unlike Unicode
     // placeholders they survive scrolling, so finalize even an image-free frame.
     crate::tui::mermaid::finish_terminal_image_frame(frame.buffer_mut());
-    if !secondary_render_active() {
-        crate::tui::cloud_latency::rendered();
-    }
 }
 
 /// Resolve styled markdown labels against their owning source before falling

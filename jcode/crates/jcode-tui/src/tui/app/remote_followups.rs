@@ -13,13 +13,6 @@ pub(in super::super) async fn process_remote_followups(
         return;
     }
     app.remote_queue_retry_not_before = None;
-    if app.prepare_cloud_environment(remote).await.is_err() {
-        app.revoke_cloud_environment();
-        return;
-    }
-    if app.cloud_handoff_blocks_work() {
-        return;
-    }
     if app.pending_provider_failover.is_some()
         || app.pending_automatic_failover_route.is_some()
         || app.pending_automatic_failover_request_id.is_some()
@@ -380,7 +373,7 @@ pub(in super::super) async fn process_remote_followups(
                 app.queued_images = images;
             }
         }
-    } else if !app.hidden_queued_system_messages.is_empty() || app.has_pending_cloud_recovery() {
+    } else if !app.hidden_queued_system_messages.is_empty() {
         let reminders = std::mem::take(&mut app.hidden_queued_system_messages);
         app.reload_recovery_dispatch_pending = false;
         let combined = reminders.join("\n\n");

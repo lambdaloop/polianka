@@ -40,8 +40,6 @@ mod benchmark_io;
 #[cfg(test)]
 mod benchmark_matrix;
 mod canvas;
-mod cloud_presence;
-mod cloud_preview;
 mod filter;
 mod identity_search;
 mod latency;
@@ -372,8 +370,6 @@ pub struct SessionPicker {
     recent_window_closures: HashMap<String, chrono::DateTime<chrono::Utc>>,
     /// When `live_presence` was last snapshotted (throttles periodic refresh).
     live_presence_refreshed_at: Option<std::time::Instant>,
-    /// Running turns on cloud hosts, polled off the render thread.
-    cloud_presence: cloud_presence::CloudPresence,
     /// ID of the session the picker was opened from, labeled "current" in the
     /// list so the user can orient themselves in the Active view.
     current_session_id: Option<String>,
@@ -445,7 +441,6 @@ impl SessionPicker {
             live_presence: std::collections::HashMap::new(),
             recent_window_closures: HashMap::new(),
             live_presence_refreshed_at: None,
-            cloud_presence: Default::default(),
             current_session_id: None,
             pending_claude_takeover: None,
         };
@@ -509,7 +504,6 @@ impl SessionPicker {
             live_presence: std::collections::HashMap::new(),
             recent_window_closures: HashMap::new(),
             live_presence_refreshed_at: None,
-            cloud_presence: Default::default(),
             current_session_id: None,
             pending_claude_takeover: None,
         }
@@ -605,7 +599,6 @@ impl SessionPicker {
             live_presence: std::collections::HashMap::new(),
             recent_window_closures: HashMap::new(),
             live_presence_refreshed_at: None,
-            cloud_presence: Default::default(),
             current_session_id: None,
             pending_claude_takeover: None,
         };
@@ -1063,19 +1056,8 @@ impl SessionPicker {
         external_path: Option<String>,
     ) -> Option<LoadedSessionPreview> {
         if let ResumeTarget::JcodeSession { session_id } = &resume_target {
-            let cloud_host = crate::storage::read_session_lease(session_id)
-                .and_then(|lease| lease.away_host)
-                .filter(|host| !host.trim().is_empty());
-            let (session, remote_snapshot) = if let Some(host) = cloud_host.as_deref() {
-                cloud_preview::load(session_id, host)?
-            } else {
-                (Session::load(session_id).ok()?, None)
-            };
-            let info_data = if cloud_host.is_some() {
-                preview_chrome::persisted_info_from_snapshot(&session, remote_snapshot)
-            } else {
-                preview_chrome::persisted_info(&session)
-            };
+            let session = Session::load(session_id).ok()?;
+            let info_data = preview_chrome::persisted_info(&session);
             let (messages, hidden_prompts) = build_messages_preview_with_offset(&session);
             return Some(LoadedSessionPreview {
                 messages,
@@ -1218,14 +1200,13 @@ impl SessionPicker {
         let Some(session_ref) = self.selected_session_ref() else {
             return;
         };
-        let Some((cache_session_id, resume_target, external_path, working_dir, is_cloud)) =
+        let Some((cache_session_id, resume_target, external_path, working_dir)) =
             self.session_by_ref(session_ref).map(|s| {
                 (
                     s.id.clone(),
                     s.resume_target.clone(),
                     s.external_path.clone(),
                     s.working_dir.clone(),
-                    s.server_icon.as_deref() == Some("☁"),
                 )
             })
         else {
@@ -1266,17 +1247,9 @@ impl SessionPicker {
         let worker = std::thread::Builder::new()
             .name("jcode-session-preview-loader".to_string())
             .spawn(move || {
-                let session_id = match &resume_target {
-                    ResumeTarget::JcodeSession { session_id } => Some(session_id.clone()),
-                    _ => None,
-                };
                 let preview = Self::load_preview_for_target(resume_target, external_path);
                 progressive_preview::publish_then_hydrate(preview, tx, workspace_tx, |data| {
-                    let target = preview_metadata::WorkspaceTarget::for_identity(
-                        session_id.as_deref(),
-                        working_dir,
-                        is_cloud,
-                    );
+                    let target = preview_metadata::WorkspaceTarget::for_dir(working_dir);
                     preview_metadata::hydrate_workspace(data, &target);
                 });
             });
@@ -1862,10 +1835,6 @@ impl SessionPicker {
             return Default::default();
         };
         let extras = self.preview_extras.get(&session.id);
-        let host = (session.server_icon.as_deref() == Some("☁"))
-            .then(|| session.server_name.as_deref()?.strip_prefix("cloud: "))
-            .flatten()
-            .map(str::to_string);
         let view = session_view::SessionView {
             messages: &cache.messages,
             version: session_view::preview_messages_version(cache.key.content_hash),
@@ -1879,8 +1848,8 @@ impl SessionPicker {
             server_icon: session.server_icon.clone(),
             is_canary: session.is_canary,
             working_dir: session.working_dir.clone(),
-            local_auth: host.is_none(),
-            machine: host,
+            local_auth: true,
+            machine: None,
             scroll,
             live: self
                 .live_presence

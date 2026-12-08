@@ -157,7 +157,6 @@ fn compact_overview_height(data: &InfoWidgetData) -> u16 {
         + compact_background_height(data)
         + compact_usage_height(data)
         + changes_section_height(data)
-        + u16::from(data.cloud_info.is_some())
 }
 
 fn expanded_memory_height(data: &InfoWidgetData) -> u16 {

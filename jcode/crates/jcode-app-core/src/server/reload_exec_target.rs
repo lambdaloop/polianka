@@ -35,17 +35,6 @@ pub(crate) fn server_update_candidate(is_selfdev_session: bool) -> Option<(PathB
 /// build whenever that build is the freshest one on disk (the case the pin is
 /// meant to protect).
 pub(crate) fn reload_exec_target(is_selfdev_session: bool) -> Option<(PathBuf, &'static str)> {
-    // A managed Jcode Cloud daemon runs from an immutable release directory and
-    // its runtime is selected by the root-owned updater through one launcher
-    // link. That selection is authoritative (a pin may deliberately downgrade),
-    // so reload follows it instead of the self-dev/stable channels in ~/.jcode.
-    if let Some(target) = managed_cloud_reload_target(running_server_binary().as_deref()) {
-        crate::logging::info(&format!(
-            "{MANAGED_CLOUD_LIVE_RELOAD_MARKER}: exec target {:?}",
-            target.0
-        ));
-        return Some(target);
-    }
     let candidate = newest_reload_candidate(is_selfdev_session)?;
     // On Linux a self-dev rebuild rewrites the running binary in place (a dirty
     // build reuses the same `versions/<hash>` path), which unlinks the running

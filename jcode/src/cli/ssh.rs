@@ -107,12 +107,6 @@ async fn run_unix(args: Args) -> Result<()> {
         .as_deref()
         .context("SSH dispatch requires a host")?;
     let binary = args.ssh_binary.as_deref().unwrap_or("jcode");
-    if let Some(id) = super::cloud_ephemeral::host_id(host) {
-        let id = id.to_owned();
-        tokio::task::spawn_blocking(move || super::cloud_ephemeral::wait_ready(&id))
-            .await
-            .context("wait for ephemeral cloud machine")??;
-    }
     super::output::stderr_info(format!("Connecting local Jcode UI to {host} over SSH..."));
     let mut connection = super::ssh_transport::NativeSsh::connect_with_workspace(
         host,
@@ -139,17 +133,7 @@ async fn run_unix(args: Args) -> Result<()> {
     {
         crate::env::set_var("JCODE_SSH_LOCAL_WORKING_DIR", local_dir);
     }
-    if let Some(id) = super::cloud_ephemeral::host_id(host) {
-        crate::env::set_var(
-            "JCODE_SSH_CONFIG",
-            super::cloud_ephemeral::ssh_config_path(id)?,
-        );
-    } else if super::cloud_managed::is_managed(host) {
-        let _ = super::cloud_managed::ssh_args()?;
-        crate::env::set_var("JCODE_SSH_CONFIG", super::cloud_managed::ssh_config_path()?);
-    } else {
-        crate::env::remove_var("JCODE_SSH_CONFIG");
-    }
+    crate::env::remove_var("JCODE_SSH_CONFIG");
     crate::env::set_var("JCODE_SSH_REMOTE", host);
     crate::env::set_var("JCODE_SSH_BINARY", binary);
     crate::env::set_var("JCODE_SSH_WORKING_DIR", &working_dir);
@@ -206,11 +190,6 @@ async fn run_unix(args: Args) -> Result<()> {
     };
     let cleanup = connection.close().await;
     let result = result.and(cleanup);
-    if result.is_ok()
-        && let Some(handoff) = super::cloud_move::take_stashed_handoff()
-    {
-        return super::cloud_move::exec_handoff(handoff);
-    }
     if result.is_ok() {
         let reload = CLIENT_RELOAD
             .lock()

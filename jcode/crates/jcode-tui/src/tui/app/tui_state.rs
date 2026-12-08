@@ -1376,7 +1376,7 @@ impl crate::tui::TuiState for App {
     fn info_widget_data(&self) -> crate::tui::info_widget::InfoWidgetData {
         if self.is_replay {
             // Replay has no historical snapshots for account quotas, repository
-            // status, cloud status, or prompt sizing. Unknown is not today's
+            // status, or prompt sizing. Unknown is not today's
             // value, and cumulative token totals are not the current context.
             return crate::tui::info_widget::InfoWidgetData {
                 model: self.session.model.clone(),
@@ -1754,13 +1754,6 @@ impl crate::tui::TuiState for App {
                 false
             },
             git_info: gather_git_info(),
-            cloud_info: crate::tui::cloud_status::gather(self.current_session_id()),
-            cloud_connection: self.remote_startup_phase.as_ref().map(|phase| match phase {
-                super::RemoteStartupPhase::Reconnecting { .. } => "Reconnecting".to_string(),
-                _ => "Connecting".to_string(),
-            }),
-            cloud_working: self.is_processing,
-            dual_git_info: crate::tui::cloud_git::gather(),
             agent_edited: self.agent_edited_paths(),
         }
     }

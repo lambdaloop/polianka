@@ -258,15 +258,11 @@ pub struct RemoteConnection {
     outbound_pending: Arc<std::sync::atomic::AtomicUsize>,
     _dummy_peer: Option<Stream>,
     session_id: Option<String>,
-    cloud_authority: Option<std::sync::Weak<std::sync::atomic::AtomicBool>>,
-    pub(crate) local_tools_request: Option<u64>,
-    cloud_callbacks: Vec<tokio::task::AbortHandle>,
     client_instance_id: Option<String>,
     next_request_id: u64,
     pending_runtime_commands: std::collections::HashSet<u64>,
     // Bootstrap Done is not turn completion. Retain ids for duplicate acks.
     control_done_ids: std::sync::Mutex<std::collections::VecDeque<u64>>,
-    request_timings: super::cloud_latency::RequestTimings,
     tool_diff: RemoteDiffTracker,
     /// Bytes pulled from the socket that have not yet been split into complete
     /// newline-delimited protocol lines. This buffer is persistent across
@@ -345,9 +341,6 @@ fn remote_protocol_frame_exceeds_limit(buffered: usize, incoming: usize) -> bool
 }
 
 pub(crate) trait RemoteEventState {
-    fn finish_local_tools_request(&mut self, _id: u64, _accepted: bool) -> bool {
-        false
-    }
     /// Replay has no outstanding control requests. Live connections track IDs.
     fn finish_runtime_command(&mut self, _id: u64) -> bool {
         false
@@ -380,8 +373,6 @@ pub(crate) struct ReplayRemoteState {
 
 #[path = "backend_auth.rs"]
 mod auth;
-#[path = "backend_cloud.rs"]
-mod cloud;
 
 impl RemoteConnection {
     async fn verify_ssh_ready(&mut self, deadline: Duration) -> Result<()> {
@@ -438,8 +429,6 @@ impl RemoteConnection {
         allow_session_takeover: bool,
         remote_working_dir: Option<&str>,
     ) -> Result<Self> {
-        let mut timing = super::cloud_latency::Span::new("connect");
-        timing.operation("socket_connect");
         let connect_start = Instant::now();
         let socket_connect_start = Instant::now();
         let socket_path = server::socket_path();
@@ -468,15 +457,11 @@ impl RemoteConnection {
             outbound_pending: Default::default(),
             _dummy_peer: None,
             session_id: None,
-            cloud_authority: None,
-            local_tools_request: None,
-            cloud_callbacks: Vec::new(),
             client_instance_id: client_instance_id.map(str::to_string),
             // Keep reattached turn Done distinct from bootstrap acknowledgments.
             next_request_id: (rand::random::<u64>() & ((1_u64 << 62) - 1)) | (1_u64 << 62),
             pending_runtime_commands: Default::default(),
             control_done_ids: Default::default(),
-            request_timings: Default::default(),
             tool_diff: RemoteDiffTracker::default(),
             read_buffer: Vec::new(),
             read_buffer_scan_start: 0,
@@ -490,7 +475,6 @@ impl RemoteConnection {
         };
 
         let connection_setup_ms = connection_setup_start.elapsed().as_millis();
-        timing.operation("ssh_ready");
         let ssh_ready_start = Instant::now();
         // The local SSH adapter accepts before OpenSSH authenticates. A Unix
         // connect/write alone must not reset reconnect backoff or show success.
@@ -500,7 +484,6 @@ impl RemoteConnection {
 
         let ssh_ready_ms = ssh_ready_start.elapsed().as_millis();
         // Subscribe to events
-        timing.operation("subscribe");
         let subscribe_start = Instant::now();
         let (working_dir, selfdev) = super::subscribe_metadata(remote_working_dir);
         let resume_target = resume_session
@@ -537,7 +520,6 @@ impl RemoteConnection {
 
         // If resuming a session, the target-aware Subscribe attaches directly to
         // that session and returns History, so avoid a second bootstrap request.
-        timing.operation("bootstrap_request");
         let bootstrap_request_start = Instant::now();
         let mut bootstrap_request = "get_history";
         if resume_target.is_none() {
@@ -580,8 +562,6 @@ impl RemoteConnection {
             bootstrap_request,
         ));
 
-        timing.operation("complete");
-        timing.finish("ok");
         Ok(conn)
     }
 
@@ -591,7 +571,9 @@ impl RemoteConnection {
     fn spawn_usage_hydration(
         hydrate: impl FnOnce() -> bool + Send + 'static,
     ) -> tokio::task::JoinHandle<()> {
-        super::cloud_latency::spawn_usage_hydration(hydrate)
+        tokio::task::spawn_blocking(move || {
+            hydrate();
+        })
     }
 
     fn interrupt_request_log_fields(
@@ -748,12 +730,6 @@ impl RemoteConnection {
 
     /// Clear the server-side conversation and replace it with a fresh session.
     pub async fn clear(&mut self) -> Result<u64> {
-        let had_cloud_authority =
-            self.cloud_authority.is_some() || self.local_tools_request.is_some();
-        self.revoke_cloud_authority();
-        if had_cloud_authority {
-            self.clear_local_tools().await?;
-        }
         let id = self.next_request_id;
         self.next_request_id += 1;
         self.send_request(Request::Clear { id }).await?;
@@ -953,14 +929,6 @@ impl RemoteConnection {
 
     /// Resume a specific session by ID
     pub async fn resume_session(&mut self, session_id: &str) -> Result<()> {
-        if self.session_id.as_deref() != Some(session_id) {
-            let had_cloud_authority =
-                self.cloud_authority.is_some() || self.local_tools_request.is_some();
-            self.revoke_cloud_authority();
-            if had_cloud_authority {
-                self.clear_local_tools().await?;
-            }
-        }
         let request = Request::ResumeSession {
             id: self.next_request_id,
             session_id: session_id.to_string(),
@@ -1440,14 +1408,10 @@ impl RemoteConnection {
             outbound_pending: Default::default(),
             _dummy_peer: Some(b),
             session_id: None,
-            cloud_authority: None,
-            local_tools_request: None,
-            cloud_callbacks: Vec::new(),
             client_instance_id: None,
             next_request_id: 1,
             pending_runtime_commands: Default::default(),
             control_done_ids: Default::default(),
-            request_timings: Default::default(),
             tool_diff: RemoteDiffTracker::default(),
             read_buffer: Vec::new(),
             read_buffer_scan_start: 0,
@@ -1473,9 +1437,6 @@ impl RemoteConnection {
 
     /// Set session ID
     pub fn set_session_id(&mut self, id: String) {
-        if self.session_id.as_deref() != Some(id.as_str()) {
-            self.local_tools_request = None;
-        }
         self.session_id = Some(id);
     }
 

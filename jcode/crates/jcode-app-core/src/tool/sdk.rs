@@ -105,7 +105,7 @@ fn fail_closed(state: &mut State, session: &str) {
         && overlay.config.custom.iter().all(|tool| {
             matches!(
                 tool.name.as_str(),
-                "cloud_environment" | "speak" | "screen_context"
+                "speak" | "screen_context"
             )
         });
     if removable {
@@ -696,8 +696,8 @@ mod tests {
                 false,
             ),
             (
-                "sdk-speech-cloud-disconnect",
-                vec!["speak", "cloud_environment"],
+                "sdk-speech-screen-disconnect",
+                vec!["speak", "screen_context"],
                 None,
                 vec![],
                 false,
@@ -834,14 +834,14 @@ mod tests {
     }
 
     #[test]
-    fn disconnect_removes_only_temporary_cloud_overlay() {
+    fn disconnect_removes_only_temporary_overlay() {
         let (tx, _) = mpsc::unbounded_channel();
         configure(
-            "sdk-cloud-disconnect-test",
-            "cloud-disconnect-owner",
+            "sdk-temp-disconnect-test",
+            "temp-disconnect-owner",
             SessionToolConfig {
                 custom: vec![SessionToolDefinition {
-                    name: "cloud_environment".into(),
+                    name: "speak".into(),
                     description: "temporary".into(),
                     parameters: serde_json::json!({"type":"object"}),
                 }],
@@ -852,7 +852,7 @@ mod tests {
         .unwrap();
         configure(
             "sdk-other-disconnect-test",
-            "cloud-disconnect-owner",
+            "temp-disconnect-owner",
             SessionToolConfig {
                 disabled: vec!["bash".into()],
                 ..Default::default()
@@ -860,8 +860,8 @@ mod tests {
             tx,
         )
         .unwrap();
-        drop(ConnectionGuard("cloud-disconnect-owner".into()));
-        assert!(config("sdk-cloud-disconnect-test").is_none());
+        drop(ConnectionGuard("temp-disconnect-owner".into()));
+        assert!(config("sdk-temp-disconnect-test").is_none());
         assert!(config("sdk-other-disconnect-test").is_some());
         remove_session("sdk-other-disconnect-test");
     }

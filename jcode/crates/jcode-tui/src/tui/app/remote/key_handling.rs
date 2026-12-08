@@ -221,20 +221,6 @@ pub(in crate::tui::app) async fn submit_remote_enter_input(
         return Ok(());
     }
     if !app.input.is_empty() {
-        let command = input::expand_paste_placeholders(app, &app.input)
-            .trim()
-            .to_string();
-        if !app_mod::commands_cloud::check_cloud_handoff_input(app, &command) {
-            return Ok(());
-        }
-        if app.cloud_handoff_blocks_work()
-            && app_mod::commands_cloud::parse_cloud_command(app.input.trim()).is_none()
-        {
-            app.set_status_notice(
-                "Cloud handoff pending. Use /cloud cancel before submitting more work.",
-            );
-            return Ok(());
-        }
         let prepared = input::take_prepared_input(app);
         return submit_prepared_remote_enter_input(app, remote, prepared).await;
     }
@@ -249,77 +235,7 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
     prepared: input::PreparedInput,
 ) -> Result<()> {
     {
-        if !prepared.images.is_empty()
-            && matches!(
-                app_mod::commands_cloud::parse_cloud_command(prepared.expanded.trim()),
-                Some(
-                    app_mod::commands_cloud::CloudCommand::Move { .. }
-                        | app_mod::commands_cloud::CloudCommand::MoveSelected { .. }
-                        | app_mod::commands_cloud::CloudCommand::Return
-                )
-            )
-        {
-            // Alternate slash submissions already consumed the composer, so
-            // the regular handoff guard cannot see these attachments anymore.
-            super::input_dispatch::restore_prepared_remote_input(app, prepared);
-            app.push_display_message(DisplayMessage::error(
-                "Cloud handoff not queued: attached images would be lost. Send or save them, then retry. Nothing was removed.",
-            ));
-            return Ok(());
-        }
-        if !app_mod::commands_cloud::check_cloud_handoff_input(app, prepared.expanded.trim()) {
-            super::input_dispatch::restore_prepared_remote_input(app, prepared);
-            return Ok(());
-        }
-        if app.cloud_handoff_blocks_work()
-            && app_mod::commands_cloud::parse_cloud_command(prepared.expanded.trim()).is_none()
-        {
-            super::input_dispatch::restore_prepared_remote_input(app, prepared);
-            app.set_status_notice(
-                "Cloud handoff pending. Use /cloud cancel before submitting more work.",
-            );
-            return Ok(());
-        }
         let trimmed = prepared.expanded.trim();
-
-        // Before the SSH gate: `/local` must work from a client attached
-        // to the cloud copy, because the return is coordinated locally.
-        if app_mod::commands_cloud::parse_cloud_command(trimmed).is_some() {
-            let session_id = app_mod::commands::active_session_id(app);
-            if crate::tui::is_ssh_remote()
-                && matches!(
-                    app_mod::commands_cloud::parse_cloud_command(trimmed),
-                    Some(
-                        app_mod::commands_cloud::CloudCommand::Move { .. }
-                            | app_mod::commands_cloud::CloudCommand::MoveSelected { .. }
-                    )
-                )
-            {
-                app.push_display_message(DisplayMessage::error(
-                            "This session already runs on a remote host. Use /local to bring it back first.".to_string(),
-                        ));
-                return Ok(());
-            }
-            if matches!(
-                app_mod::commands_cloud::parse_cloud_command(trimmed),
-                Some(
-                    app_mod::commands_cloud::CloudCommand::Move { .. }
-                        | app_mod::commands_cloud::CloudCommand::MoveSelected { .. }
-                )
-            ) {
-                // A fresh session is not on disk until its first message, and
-                // `jcode cloud move` loads it from disk. The daemon holds the
-                // model, effort and account, so ask it to write the file now.
-                if let Err(error) = remote.persist_session().await {
-                    app.push_display_message(DisplayMessage::error(format!(
-                        "Could not save this session before moving it: {error}. Nothing moved."
-                    )));
-                    return Ok(());
-                }
-            }
-            app_mod::commands_cloud::handle_cloud_command(app, trimmed, &session_id);
-            return Ok(());
-        }
 
         if app_mod::auth::handle_ssh_usage_command_remote(app, trimmed, remote).await? {
             return Ok(());

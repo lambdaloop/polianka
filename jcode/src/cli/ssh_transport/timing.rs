@@ -19,7 +19,7 @@ impl StartupTiming {
 impl Drop for StartupTiming {
     fn drop(&mut self) {
         crate::logging::info(&format!(
-            "[CLOUD_TIMING] stage=ssh_startup outcome={} duration_ms={:.3}",
+            "[SSH_TIMING] stage=ssh_startup outcome={} duration_ms={:.3}",
             self.outcome,
             self.started.elapsed().as_secs_f64() * 1000.0
         ));

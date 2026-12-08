@@ -541,7 +541,7 @@ pub use self::socket::{
 use self::socket::{signal_ready_fd, socket_has_live_listener};
 
 pub(crate) use self::util::server_has_newer_binary;
-pub use self::util::{MANAGED_CLOUD_LIVE_RELOAD_MARKER, ServerIdentity};
+pub use self::util::ServerIdentity;
 use self::util::{
     debug_control_allowed, embedding_idle_unload_secs, git_common_dir_for, reload_exec_target,
     startup_headless_recovery_test_delay, swarm_id_for_dir, swarm_id_for_session,
@@ -1141,7 +1141,6 @@ impl Server {
             Arc::clone(&self.sessions),
             Arc::clone(&self.swarm_state.members),
         );
-        Self::spawn_cloud_activity_keepalive(Arc::clone(&self.swarm_state.members));
 
         // Initialize the memory agent early so it's ready for all sessions
         if crate::config::config().features.memory {
@@ -1633,25 +1632,6 @@ impl Server {
                     last_active = Some(active);
                 }
                 inhibitor.set_active(active);
-            }
-        });
-    }
-
-    /// On Jcode Cloud the host powers off after 30 minutes without an SSH
-    /// client unless the busy marker is fresh. Turns keep running after the
-    /// client disconnects, so mark the host busy while any session runs.
-    fn spawn_cloud_activity_keepalive(swarm_members: Arc<RwLock<HashMap<String, SwarmMember>>>) {
-        if !crate::cloud_activity::is_cloud_machine() {
-            return;
-        }
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(60));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                interval.tick().await;
-                if Self::any_session_streaming(&swarm_members).await {
-                    crate::cloud_activity::touch_cloud_activity_marker();
-                }
             }
         });
     }

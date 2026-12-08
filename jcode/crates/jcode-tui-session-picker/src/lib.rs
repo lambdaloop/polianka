@@ -41,8 +41,6 @@ pub enum SessionFilterMode {
     CurrentDir,
     CatchUp,
     Saved,
-    /// Sessions owned by a remote cloud host.
-    Cloud,
     /// Sessions with a live process right now (from the active-pid registry),
     /// annotated with whether each is still streaming a response or is ready
     /// for input. Backs the opt-in "active sessions manager" view.
@@ -61,8 +59,7 @@ pub enum SessionFilterMode {
 impl SessionFilterMode {
     pub fn next(self) -> Self {
         match self {
-            Self::All => Self::Cloud,
-            Self::Cloud => Self::CurrentDir,
+            Self::All => Self::CurrentDir,
             Self::CurrentDir => Self::CatchUp,
             Self::CatchUp => Self::Saved,
             Self::Saved => Self::Active,
@@ -81,8 +78,7 @@ impl SessionFilterMode {
     pub fn previous(self) -> Self {
         match self {
             Self::All => Self::Cursor,
-            Self::Cloud => Self::All,
-            Self::CurrentDir => Self::Cloud,
+            Self::CurrentDir => Self::All,
             Self::CatchUp => Self::CurrentDir,
             Self::Saved => Self::CatchUp,
             Self::Active => Self::Saved,
@@ -101,7 +97,6 @@ impl SessionFilterMode {
             Self::CurrentDir => Some("📁 current dir"),
             Self::CatchUp => Some("⏭ catch up"),
             Self::Saved => Some("📌 saved"),
-            Self::Cloud => Some("☁ cloud"),
             Self::Active => Some("⚡ active"),
             Self::ClaudeCode => Some("🧵 Claude Code"),
             Self::Codex => Some("🧠 Codex"),
@@ -270,10 +265,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filter_cycle_puts_cloud_immediately_after_all() {
+    fn filter_cycle_visits_every_user_facing_mode() {
         let cycle = [
             SessionFilterMode::All,
-            SessionFilterMode::Cloud,
             SessionFilterMode::CurrentDir,
             SessionFilterMode::CatchUp,
             SessionFilterMode::Saved,
@@ -289,7 +283,6 @@ mod tests {
             assert_eq!(mode.next(), next);
             assert_eq!(next.previous(), mode);
         }
-        assert_eq!(SessionFilterMode::Cloud.label(), Some("☁ cloud"));
     }
 
     #[test]

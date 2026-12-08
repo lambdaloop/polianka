@@ -2046,16 +2046,6 @@
       "let_underscore": 12,
       "unwrap_or_default": 20
     },
-    "crates/jcode-tui/src/tui/app/commands_cloud.rs": {
-      "dot_ok": 1,
-      "let_underscore": 4,
-      "unwrap_or_default": 1
-    },
-    "crates/jcode-tui/src/tui/app/commands_cloud_completion.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 5
-    },
     "crates/jcode-tui/src/tui/app/commands_desktop.rs": {
       "dot_ok": 1,
       "let_underscore": 2,
@@ -2386,27 +2376,12 @@
       "let_underscore": 2,
       "unwrap_or_default": 1
     },
-    "crates/jcode-tui/src/tui/cloud_git.rs": {
-      "dot_ok": 6,
-      "let_underscore": 1,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-tui/src/tui/cloud_status.rs": {
-      "dot_ok": 9,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
-    },
     "crates/jcode-tui/src/tui/herdr.rs": {
       "dot_ok": 2,
       "let_underscore": 2,
       "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/info_widget.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
-    },
-    "crates/jcode-tui/src/tui/info_widget_cloud.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
       "unwrap_or_default": 1
@@ -2465,11 +2440,6 @@
       "dot_ok": 7,
       "let_underscore": 4,
       "unwrap_or_default": 6
-    },
-    "crates/jcode-tui/src/tui/session_picker/cloud_preview/cache.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
     },
     "crates/jcode-tui/src/tui/session_picker/filter.rs": {
       "dot_ok": 0,
@@ -2651,30 +2621,10 @@
       "let_underscore": 4,
       "unwrap_or_default": 4
     },
-    "src/cli/cloud_managed.rs": {
-      "dot_ok": 5,
-      "let_underscore": 1,
-      "unwrap_or_default": 0
-    },
-    "src/cli/cloud_move.rs": {
-      "dot_ok": 26,
-      "let_underscore": 11,
-      "unwrap_or_default": 8
-    },
-    "src/cli/cloud_move/transport.rs": {
-      "dot_ok": 1,
-      "let_underscore": 1,
-      "unwrap_or_default": 0
-    },
     "src/cli/commands.rs": {
       "dot_ok": 13,
       "let_underscore": 2,
       "unwrap_or_default": 5
-    },
-    "src/cli/commands/menubar.rs": {
-      "dot_ok": 3,
-      "let_underscore": 2,
-      "unwrap_or_default": 0
     },
     "src/cli/commands/provider_setup.rs": {
       "dot_ok": 0,

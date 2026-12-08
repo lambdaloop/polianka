@@ -142,8 +142,6 @@ impl App {
                     // Nothing wakes the loop when the transcript thread
                     // finishes, so poll briefly until it does (~tens of ms).
                     STARTUP_TRANSCRIPT_POLL
-                } else if self.cloud_job.is_some() {
-                    Duration::from_millis(100)
                 } else {
                     crate::tui::redraw_interval(&self)
                 };
@@ -208,7 +206,7 @@ impl App {
                     break 'outer;
                 }
 
-                if self.pending_queued_dispatch && !self.cloud_handoff_blocks_work() {
+                if self.pending_queued_dispatch {
                     self.pending_queued_dispatch = false;
                     remote::process_remote_followups(&mut self, &mut remote_conn).await;
                     needs_redraw = true;
@@ -390,7 +388,6 @@ impl App {
             update_session: self.update_requested.take(),
             restart_session: self.restart_requested.take(),
             hibernate_session: self.hibernate_exit_requested.take(),
-            cloud_handoff: self.cloud_handoff_requested.take(),
             exit_code: self.requested_exit_code,
             session_id: if self.is_remote {
                 self.remote_session_id.clone()

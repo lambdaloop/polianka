@@ -96,13 +96,6 @@ pub(super) enum RemoteEventOutcome {
 }
 
 pub(super) async fn handle_tick(app: &mut App, remote: &mut RemoteConnection) -> bool {
-    if app.cloud_environment_idle_clear_due()
-        && let Err(error) = app.prepare_cloud_environment(remote).await
-    {
-        crate::logging::warn(&format!(
-            "Could not clear expired cloud resource tools: {error}"
-        ));
-    }
     app.expire_presumed_focus();
     crate::tui::window_visibility::poll(app.client_focused(), app.is_processing);
     app.refresh_terminal_title_metrics();
@@ -135,15 +128,6 @@ pub(super) async fn handle_tick(app: &mut App, remote: &mut RemoteConnection) ->
     }
     needs_redraw |= app.retire_expired_status_notice();
     needs_redraw |= app.poll_usage_reset();
-    needs_redraw |= app.poll_cloud_job();
-    if app.take_cloud_remote_interrupt() {
-        if let Err(error) = remote.cancel_with_reason("cloud_handoff_ready").await {
-            crate::logging::warn(&format!(
-                "Failed to interrupt turn for cloud handoff: {error}"
-            ));
-        }
-        needs_redraw = true;
-    }
     if let Some((provider, account)) = app.usage_reset.invalidate_account.take() {
         let sent = match provider {
             super::usage_reset::Provider::OpenAi => remote.invalidate_openai_usage(account).await,
@@ -300,10 +284,6 @@ pub(super) async fn handle_tick(app: &mut App, remote: &mut RemoteConnection) ->
         return needs_redraw;
     }
 
-    if app.cloud_handoff_blocks_work() {
-        return needs_redraw;
-    }
-
     if !app.is_processing {
         if let Some(request) = app.take_pending_catchup_resume() {
             match remote.resume_session(&request.target_session_id).await {
@@ -448,8 +428,7 @@ pub(super) async fn handle_tick(app: &mut App, remote: &mut RemoteConnection) ->
     }
 
     if !app.is_processing
-        && (!app.hidden_queued_system_messages.is_empty()
-            || (remote.has_loaded_history() && app.has_pending_cloud_recovery()))
+        && !app.hidden_queued_system_messages.is_empty()
     {
         let reminders = std::mem::take(&mut app.hidden_queued_system_messages);
         app.reload_recovery_dispatch_pending = false;
@@ -1071,17 +1050,7 @@ pub(super) async fn handle_remote_event<B: Backend>(
     event: RemoteRead,
 ) -> Result<(RemoteEventOutcome, bool)> {
     match event {
-        RemoteRead::Event(ServerEvent::ToolCall {
-            session_id,
-            call_id,
-            name,
-            input,
-        }) => {
-            app.cloud_environment_call(remote, session_id, call_id, name, input);
-            Ok((RemoteEventOutcome::Continue, false))
-        }
         RemoteRead::Disconnected(reason) => {
-            app.revoke_cloud_environment();
             if let RemoteDisconnectReason::Protocol(error) = &reason {
                 let detail = format_disconnect_reason(&reason);
                 crate::logging::error(&format!(
@@ -1237,7 +1206,6 @@ pub(super) fn handle_disconnect(
         ));
         app.set_status_notice("Model switch unconfirmed; check /model");
     }
-    app.revoke_cloud_environment();
     let detail = if state.server_reload_in_progress {
         "server reload in progress".to_string()
     } else if let Some(reason) = reason.as_ref() {

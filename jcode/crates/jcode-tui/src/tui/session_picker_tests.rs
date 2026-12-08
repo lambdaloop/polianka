@@ -26,10 +26,6 @@ fn line_text(line: &Line<'_>) -> String {
         .collect::<String>()
 }
 
-pub(super) fn make_session_for_presence(id: &str) -> SessionInfo {
-    make_session(id, id, false, SessionStatus::Closed)
-}
-
 fn make_session(id: &str, short_name: &str, is_debug: bool, status: SessionStatus) -> SessionInfo {
     make_session_with_flags(id, short_name, is_debug, false, status)
 }
@@ -810,10 +806,6 @@ fn test_filter_mode_cycles_through_requested_session_sources() {
     assert_eq!(picker.visible_sessions.len(), 6);
 
     picker.cycle_filter_mode();
-    assert_eq!(picker.filter_mode, SessionFilterMode::Cloud);
-    assert!(picker.visible_sessions.is_empty());
-
-    picker.cycle_filter_mode();
     assert_eq!(picker.filter_mode, SessionFilterMode::CurrentDir);
     assert_eq!(picker.visible_sessions.len(), 1);
     assert!(
@@ -904,7 +896,7 @@ fn test_filter_mode_keyboard_shortcuts_cycle_both_directions() {
     picker
         .handle_overlay_key(KeyCode::Char('s'), KeyModifiers::empty())
         .unwrap();
-    assert_eq!(picker.filter_mode, SessionFilterMode::Cloud);
+    assert_eq!(picker.filter_mode, SessionFilterMode::CurrentDir);
 
     picker
         .handle_overlay_key(KeyCode::Char('S'), KeyModifiers::empty())
@@ -918,7 +910,7 @@ fn test_filter_mode_keyboard_shortcuts_cycle_both_directions() {
     picker
         .handle_overlay_key(KeyCode::Char('s'), KeyModifiers::ALT)
         .unwrap();
-    assert_eq!(picker.filter_mode, SessionFilterMode::Cloud);
+    assert_eq!(picker.filter_mode, SessionFilterMode::CurrentDir);
     assert!(picker.search_query.is_empty());
     picker
         .handle_overlay_key(KeyCode::Char('S'), KeyModifiers::ALT | KeyModifiers::SHIFT)

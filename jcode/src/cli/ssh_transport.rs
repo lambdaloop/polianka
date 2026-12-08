@@ -25,7 +25,6 @@ const PROTOCOL: u32 = 1;
 const HANDSHAKE_LIMIT: usize = 8192;
 const STDERR_LIMIT: usize = 16 * 1024;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
-const CLOUD_WAKE_TIMEOUT: Duration = Duration::from_secs(150);
 const MAX_CONNECTIONS: usize = 32;
 const RECONNECT_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
@@ -228,20 +227,7 @@ impl SshOptions {
 
     fn command(&self) -> Command {
         let mut command = Command::new("ssh");
-        let mut managed_config = false;
-        if let Some(id) = super::cloud_ephemeral::host_id(&self.host) {
-            // The caller validates/prepares this private config before connecting.
-            // Never fall through to the persistent host's SSH identity.
-            if let Ok(path) = super::cloud_ephemeral::ssh_config_path(id) {
-                command.arg("-F").arg(path);
-            }
-        } else if super::cloud_managed::is_managed(&self.host)
-            && let Ok(args) = super::cloud_managed::ssh_args()
-        {
-            command.args(args);
-            managed_config = true;
-        }
-        configure_transport(&mut command, managed_config);
+        configure_transport(&mut command);
         let binary = format!("'{}'", self.remote_binary.replace('\'', "'\\''"));
         let socket = self
             .daemon_socket
@@ -261,7 +247,7 @@ impl SshOptions {
     }
 }
 
-fn configure_transport(command: &mut Command, managed_config: bool) {
+fn configure_transport(command: &mut Command) {
     command.args([
         "-T",
         "-C",
@@ -294,14 +280,8 @@ fn configure_transport(command: &mut Command, managed_config: bool) {
         "-o",
         "ConnectTimeout=30",
     ]);
-    // Only the generated managed config has an account/API-scoped path in
-    // a private directory. Borrow an existing master, never create one or
-    // send it exit/stop commands. The owned child is just its session client.
-    // With no master, ControlMaster=no falls back to an owned direct SSH.
-    // Compression on a borrowed master is determined when it was created.
-    if !managed_config {
-        command.args(["-S", "none"]);
-    }
+    // Never create or share a control master: each session is an owned direct SSH.
+    command.args(["-S", "none"]);
 }
 
 struct OwnedChild(Child);
@@ -333,18 +313,9 @@ struct SshConnection {
 
 impl SshConnection {
     async fn connect(options: &SshOptions) -> Result<Self> {
-        // Waking cloud hosts and starting their daemon exceeds the plain SSH deadline.
-        let cloud = super::cloud_managed::is_managed(&options.host)
-            || super::cloud_ephemeral::host_id(&options.host).is_some();
-        let (deadline, attempts) = if cloud {
-            (CLOUD_WAKE_TIMEOUT, 2)
-        } else {
-            (STARTUP_TIMEOUT, 1)
-        };
+        let (deadline, attempts) = (STARTUP_TIMEOUT, 1);
         let mut last = anyhow::anyhow!("no SSH connection attempt was made");
         for _ in 0..attempts {
-            // Sessions on the shared master skip authorization and key exchange.
-            super::cloud_mux::ensure(&options.host, deadline).await;
             match Self::spawn(options.command(), deadline).await {
                 Ok(connection) => return Ok(connection),
                 Err(error) => last = error,
@@ -546,7 +517,6 @@ async fn accept_connections(
                 let initial = initial.take();
                 connections.spawn(async move {
                     let established = initial.is_some();
-                    if !established { super::cloud_mux::ensure(&options.host, STARTUP_TIMEOUT).await; }
                     let mut ssh = match initial.map(Ok).unwrap_or_else(|| SshConnection::spawn_process(options.command())) {
                         Ok(ssh) => ssh,
                         Err(error) => {
@@ -679,27 +649,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn managed_mux_only_borrows_existing_master_and_enables_compression() {
-        for managed in [false, true] {
-            let mut command = Command::new("ssh");
-            configure_transport(&mut command, managed);
-            let args: Vec<_> = command
-                .as_std()
-                .get_args()
-                .map(|s| s.to_str().unwrap())
-                .collect();
-            for required in [
-                "-C",
-                "ControlMaster=no",
-                "ControlPersist=no",
-                "ForwardAgent=no",
-                "ClearAllForwardings=yes",
-            ] {
-                assert!(args.contains(&required), "{required}");
-            }
-            assert_eq!(args.contains(&"-S"), !managed);
-            assert!(!args.contains(&"-O"));
+    fn transport_is_owned_direct_ssh() {
+        let mut command = Command::new("ssh");
+        configure_transport(&mut command);
+        let args: Vec<_> = command
+            .as_std()
+            .get_args()
+            .map(|s| s.to_str().unwrap())
+            .collect();
+        for required in [
+            "-C",
+            "-S",
+            "ControlMaster=no",
+            "ControlPersist=no",
+            "ForwardAgent=no",
+            "ClearAllForwardings=yes",
+        ] {
+            assert!(args.contains(&required), "{required}");
         }
+        assert!(!args.contains(&"-O"));
     }
 
     #[tokio::test]
@@ -836,25 +804,6 @@ mod tests {
         for binary in ["", "--help", "jcode\nfalse"] {
             assert!(SshOptions::new("host", binary).is_err());
         }
-    }
-
-    #[test]
-    fn ephemeral_command_uses_its_own_config_and_pinned_binary() {
-        let host = "jcode-ephemeral-cm_0123456789abcdef0123456789abcdef";
-        let options = SshOptions::new(host, "/home/ec2-user/bench/jcode").unwrap();
-        let command = options.command();
-        let args: Vec<_> = command
-            .as_std()
-            .get_args()
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect();
-        let config = args.windows(2).find(|pair| pair[0] == "-F").unwrap();
-        assert!(
-            config[1].ends_with("cloud/ephemeral/cm_0123456789abcdef0123456789abcdef/ssh_config")
-        );
-        assert_eq!(args[args.len() - 2], host);
-        assert!(args.last().unwrap().contains("/home/ec2-user/bench/jcode"));
-        assert!(!args.iter().any(|arg| arg == "jcode-cloud"));
     }
 
     #[test]

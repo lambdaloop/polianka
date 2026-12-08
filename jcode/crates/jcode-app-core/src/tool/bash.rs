@@ -729,20 +729,6 @@ fn configure_background_command_stdio(command: &mut TokioCommand) {
         .stderr(Stdio::piped());
 }
 
-/// Keep cloud environment values out of tool arguments and transcript output.
-/// Read on each spawn so a just-completed opaque transfer is available to the
-/// next command without changing the long-lived daemon's global environment.
-fn cloud_command_environment(
-    working_dir: Option<&Path>,
-) -> Result<std::collections::BTreeMap<String, String>> {
-    let root = match working_dir {
-        Some(path) => path.to_path_buf(),
-        None => std::env::current_dir()?,
-    };
-    crate::cloud_environment::load_environment(&root)
-        .map_err(|_| anyhow::anyhow!("could not load saved cloud environment"))
-}
-
 #[cfg(unix)]
 fn build_detached_shell_wrapper(command: &str) -> StdCommand {
     let mut cmd = StdCommand::new("bash");
@@ -784,9 +770,6 @@ fn supervised_task_request(
         let dir = dir.to_string_lossy().into_owned();
         env.insert("TMPDIR".to_string(), Value::String(dir.clone()));
         env.insert("JCODE_SCRATCH_DIR".to_string(), Value::String(dir));
-    }
-    for (key, value) in cloud_command_environment(ctx.working_dir.as_deref())? {
-        env.insert(key, Value::String(value));
     }
     for (key, value) in crate::session_env::session_env(&ctx.session_id) {
         env.insert(key, Value::String(value));
@@ -1164,7 +1147,6 @@ impl BashTool {
         let timeout_duration = Duration::from_millis(timeout_ms);
 
         let mut command = build_shell_command(&params.command);
-        command.envs(cloud_command_environment(ctx.working_dir.as_deref())?);
         command.envs(crate::session_env::session_env(&ctx.session_id));
         command
             .env("JCODE_SESSION_ID", &ctx.session_id)
@@ -1328,7 +1310,6 @@ impl BashTool {
         let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
 
         let mut cmd = build_detached_shell_wrapper(&params.command);
-        cmd.envs(cloud_command_environment(ctx.working_dir.as_deref())?);
         cmd.envs(crate::session_env::session_env(&ctx.session_id));
         cmd.env("JCODE_SESSION_ID", &ctx.session_id);
         let stdout = OpenOptions::new()
@@ -1594,7 +1575,6 @@ impl BashTool {
         let description = params.intent.clone();
         let display_name = summarize_background_command(description.as_deref(), &command);
         let working_dir = ctx.working_dir.clone();
-        let cloud_environment = cloud_command_environment(working_dir.as_deref())?;
         let session_id_env = ctx.session_id.clone();
         // Capture before handing work to the manager. Its closure can start
         // after a caller has already replaced or cleared these overrides.
@@ -1615,7 +1595,6 @@ impl BashTool {
                     #[cfg(all(test, not(windows)))]
                     tests::wait_for_session_env_launch_gate(&session_id_env).await;
 					let mut cmd = build_shell_command(&command);
-					cmd.envs(cloud_environment);
 					cmd.envs(session_environment);
 					cmd.env("JCODE_SESSION_ID", &session_id_env);
 					// build_shell_command runs the child in its own session

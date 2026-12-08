@@ -214,7 +214,7 @@ fn loading_picker_filter_choice_survives_refresh() {
         .unwrap();
     let chosen = picker.filter_mode;
     assert!(picker.filter_mode_user_chosen);
-    assert_eq!(chosen, SessionFilterMode::Cloud);
+    assert_eq!(chosen, SessionFilterMode::CurrentDir);
     picker
         .apply_session_list_update(SessionListUpdate::Cached((
             Vec::new(),

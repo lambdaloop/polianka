@@ -130,7 +130,6 @@ pub(crate) fn backdated_now(amount: Duration) -> std::time::Instant {
 /// immediately rather than after the 5s TTL. Stale-while-revalidate still
 /// applies: the next read returns the last value and kicks a background refresh.
 pub(crate) fn invalidate_git_info_cache() {
-    crate::tui::cloud_git::refresh_soon();
     if let Ok(mut guard) = GIT_INFO_CACHE.lock()
         && let Some((ts, _cached, refreshing)) = guard.as_mut()
     {
@@ -961,9 +960,6 @@ fn remote_resume_invocation_args(
     working_dir: Option<&str>,
 ) -> Vec<String> {
     let mut args = vec!["--fresh-spawn".into(), "--ssh".into(), host.into()];
-    if let Ok(binary) = std::env::var("JCODE_CLOUD_REMOTE_BINARY") {
-        args.extend(["--ssh-binary".into(), binary]);
-    }
     if let Some(dir) = working_dir {
         args.extend(["--remote-working-dir".into(), dir.into()]);
     }
@@ -1018,10 +1014,7 @@ pub(super) fn spawn_ssh_child_in_new_terminal(session_id: &str) -> anyhow::Resul
         launch_client_executable(),
         ssh_child_invocation_args(session_id),
     )
-    .title(format!("jcode SSH {host}"))
-    // Attaching must not replay a cloud handoff from this client's env.
-    .spawn_env("JCODE_CLOUD_CONTINUE_MESSAGE", "")
-    .spawn_env("JCODE_CLOUD_HANDOFF_PREVIEW_SESSION", "");
+    .title(format!("jcode SSH {host}"));
     if std::env::var("JCODE_SSH_LOCAL_IS_SOURCE").as_deref() != Ok("1") {
         // Our cached client cwd is inherited by the child. It was never
         // authorized as a migration source, so it must not become one there.
@@ -1115,14 +1108,8 @@ fn spawn_command_in_new_terminal(
         // tests is the libtest harness and would pop up a broken window.
         return Ok(false);
     }
-    let mut command = crate::terminal_launch::TerminalCommand::new(program, args.to_vec())
+    let command = crate::terminal_launch::TerminalCommand::new(program, args.to_vec())
         .title(title.to_string());
-    if args.iter().any(|arg| arg == "--ssh") {
-        // Resuming is an attachment, never a request to start another turn.
-        command = command
-            .spawn_env("JCODE_CLOUD_CONTINUE_MESSAGE", "")
-            .spawn_env("JCODE_CLOUD_HANDOFF_PREVIEW_SESSION", "");
-    }
     crate::terminal_launch::spawn_command_in_new_terminal(&command, cwd)
 }
 

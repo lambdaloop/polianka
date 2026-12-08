@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn special_widgets_have_bottom_border_text() {
-    use super::super::{CloudProbeState, CloudStatusInfo, Side, WidgetPlacement};
+    use super::super::{Side, WidgetPlacement};
     use ratatui::{Terminal, backend::TestBackend};
     let data = InfoWidgetData {
         workspace_rows: vec![crate::tui::workspace_map::VisibleWorkspaceRow {
@@ -12,28 +12,10 @@ fn special_widgets_have_bottom_border_text() {
             focused_index: Some(0),
             sessions: vec![crate::tui::workspace_map::WorkspaceSessionTile::new("fox")],
         }],
-        cloud_info: Some(CloudStatusInfo {
-            host: "test-host".into(),
-            remote_dir: "/workspace".into(),
-            local_dir: None,
-            local_is_source: false,
-            started_at: std::time::SystemTime::now(),
-            last_success: None,
-            probe_duration_ms: None,
-            state: CloudProbeState::Loading,
-            machine: None,
-            last_transfer_at: None,
-            directories: None,
-            directories_stale: false,
-        }),
         ..Default::default()
     };
     // The diagram branch must retain its footer even while image data is absent.
-    for kind in [
-        WidgetKind::Diagrams,
-        WidgetKind::WorkspaceMap,
-        WidgetKind::CloudVm,
-    ] {
+    for kind in [WidgetKind::Diagrams, WidgetKind::WorkspaceMap] {
         for width in [12u16, 24, 44] {
             let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
             terminal

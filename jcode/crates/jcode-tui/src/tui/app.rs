@@ -64,8 +64,6 @@ mod catchup;
 mod commands;
 mod commit_log;
 pub(crate) use commit_log::CommitLogOverlay;
-mod cloud_environment;
-mod commands_cloud;
 mod commands_colors;
 mod commands_desktop;
 mod commands_dispatch;
@@ -590,31 +588,10 @@ pub struct RunResult {
     pub restart_session: Option<String>,
     /// Idle hibernation exited the client: wait for a key, then resume this session
     pub hibernate_session: Option<String>,
-    /// After `/cloud` or `/local`: exec into the session at its new location.
-    pub cloud_handoff: Option<CloudHandoff>,
     /// Exit code to use (for canary wrapper communication)
     pub exit_code: Option<i32>,
     /// The session ID that was active (for resume hints on exit)
     pub session_id: Option<String>,
-}
-
-/// Where to reattach after a machine move.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CloudHandoff {
-    /// Attach to the session on a cloud host over SSH.
-    Remote {
-        session_id: String,
-        host: String,
-        working_dir: Option<String>,
-    },
-    /// Attach to an already cloud-owned session without submitting a continuation.
-    RemoteResume {
-        session_id: String,
-        host: String,
-        working_dir: Option<String>,
-    },
-    /// Resume the (returned) session locally.
-    Local { session_id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1220,20 +1197,6 @@ pub struct App {
     restart_requested: Option<String>,
     // Exit-mode idle hibernation: quit and leave a waiter that resumes this session
     hibernate_exit_requested: Option<String>,
-    // `/cloud` or `/local` finished: reattach at the new location on quit.
-    cloud_handoff_requested: Option<CloudHandoff>,
-    // Running `/cloud` or `/local` job (wakes the machine, moves the session).
-    cloud_job: Option<commands_cloud::CloudJob>,
-    pending_cloud_handoff: Option<commands_cloud::PendingCloudHandoff>,
-    // Request id of a ready handoff that already interrupted the running turn.
-    cloud_interrupt_sent_for: Option<u64>,
-    // Remote mode: the daemon turn must be cancelled for a ready handoff.
-    cloud_remote_interrupt_pending: bool,
-    cloud_recovery_context: Option<(String, String)>,
-    cloud_recovery_auto_pending: bool,
-    // One autonomous diagnosis per command/session per client lifetime. A
-    // diagnosis must never become an endless failed-handoff/recovery loop.
-    cloud_recovery_auto_attempted: std::collections::HashSet<(String, String)>,
     // Pasted content storage (displayed as placeholders, expanded on submit)
     pasted_contents: Vec<String>,
     // Pending pasted images (media_type, base64_data) attached to next message
@@ -1451,7 +1414,6 @@ pub struct App {
     tool_output_scan_index: usize,
     // Current session ID (from server in remote mode)
     remote_session_id: Option<String>,
-    cloud_environment: cloud_environment::CloudEnvironment,
     // All sessions on the server (remote mode only)
     remote_sessions: Vec<String>,
     remote_side_pane_images: Vec<crate::session::RenderedImage>,

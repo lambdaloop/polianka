@@ -776,11 +776,7 @@ impl App {
 
         loop {
             self.sync_sleep_guard();
-            let desired_redraw = if self.cloud_job.is_some() {
-                Duration::from_millis(100)
-            } else {
-                crate::tui::redraw_interval(&self)
-            };
+            let desired_redraw = crate::tui::redraw_interval(&self);
             if desired_redraw != redraw_period {
                 redraw_period = desired_redraw;
                 redraw_interval = redraw_timer(redraw_period);
@@ -825,7 +821,7 @@ impl App {
                 self.process_turn_with_input(&mut terminal, &mut event_stream, &mut bus_receiver)
                     .await;
                 needs_redraw = true;
-            } else if self.pending_queued_dispatch && !self.cloud_handoff_blocks_work() {
+            } else if self.pending_queued_dispatch {
                 self.pending_queued_dispatch = false;
                 self.process_queued_messages(&mut terminal, &mut event_stream)
                     .await;
@@ -892,7 +888,6 @@ impl App {
             update_session: self.update_requested.take(),
             restart_session: self.restart_requested.take(),
             hibernate_session: self.hibernate_exit_requested.take(),
-            cloud_handoff: self.cloud_handoff_requested.take(),
             exit_code: self.requested_exit_code,
             session_id: Some(self.session.id.clone()),
         })

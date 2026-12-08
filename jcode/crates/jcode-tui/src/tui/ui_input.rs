@@ -1404,16 +1404,10 @@ fn overscroll_truncate_spans(spans: Vec<Span<'static>>, max_width: usize) -> Vec
 }
 
 /// Format a working dir path home-relative (~/foo/bar), keeping the last 2 segments.
-/// Git facts for the status line. Cloud sessions keep their repository in
-/// `dual_git_info.cloud`, so prefer that over the (absent) local `git_info`.
+/// Git facts for the status line.
 fn overscroll_git_info(
     data: &crate::tui::info_widget::InfoWidgetData,
 ) -> Option<&crate::tui::info_widget::GitInfo> {
-    if let Some(dual) = &data.dual_git_info
-        && let crate::tui::cloud_git::RepoState::Ready(info) = &dual.cloud
-    {
-        return Some(info);
-    }
     data.git_info.as_ref()
 }
 

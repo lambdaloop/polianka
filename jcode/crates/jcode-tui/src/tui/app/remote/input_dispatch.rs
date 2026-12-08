@@ -16,17 +16,6 @@ pub(in crate::tui::app) async fn begin_remote_send(
     auto_retry: bool,
     retry_attempts: u8,
 ) -> Result<u64> {
-    if let Err(error) = app.prepare_cloud_environment(remote).await {
-        crate::logging::info(&format!(
-            "RECOVERY_SEND_FAILED session_id={:?} previous_request_id={:?} request_id=unassigned phase=prepare content_bytes={} images={} retry_attempts={}",
-            app.remote_session_id,
-            app.current_message_id,
-            content.len(),
-            images.len(),
-            retry_attempts
-        ));
-        return Err(error);
-    }
     // Reload delivery is idempotent on the server: an exact repeat of its
     // hidden reminder is acknowledged with Done without running the agent.
     // Delivery does not imply successful execution, though. A provider failure
@@ -35,14 +24,7 @@ pub(in crate::tui::app) async fn begin_remote_send(
     // this as an execution retry. Do this at the shared send boundary so both
     // fallback resends and same-route retries behave identically.
     const EXECUTION_RETRY_PREFIX: &str = "<system-reminder>Retry the interrupted execution of the previous turn. Continue from the current conversation and completed tool results without repeating completed work.</system-reminder>\n\n";
-    let recovery = app.cloud_recovery_reminder();
-    let system_reminder = match (system_reminder, recovery.as_ref()) {
-        (Some(reminder), Some(recovery)) => Some(format!("{reminder}\n\n{recovery}")),
-        (None, Some(recovery)) => Some(recovery.clone()),
-        (reminder, None) => reminder,
-    };
-    // Classify the final wire reminder, including cloud recovery context. A
-    // cloud-only continuation otherwise bypasses the execution-retry marker.
+    // Classify the final wire reminder so an execution retry is marked.
     let system_reminder = system_reminder.map(|reminder| {
         if retry_attempts > 0
             && is_system
@@ -89,10 +71,6 @@ pub(in crate::tui::app) async fn begin_remote_send(
     ));
     if !is_system {
         app.publish_user_image_previews(&images);
-    }
-    if recovery.is_some() {
-        app.cloud_recovery_context = None;
-        app.cloud_recovery_auto_pending = false;
     }
     app.current_message_id = Some(msg_id);
     app.deferred_stream_done_id = None;
@@ -764,22 +742,6 @@ mod ssh_slash_tests {
                 }
                 assert!(!app.pending_turn);
             }
-            let next_id = remote.next_request_id_for_test();
-            let images = vec![("image/png".to_string(), "attachment".to_string())];
-            submit_remote_slash_input(
-                &mut app,
-                &mut remote,
-                input::PreparedInput {
-                    raw_input: "/local".to_string(),
-                    expanded: "/local".to_string(),
-                    images: images.clone(),
-                },
-            )
-            .await
-            .unwrap();
-            assert_eq!(app.input, "/local");
-            assert_eq!(app.pending_images, images);
-            assert_eq!(remote.next_request_id_for_test(), next_id);
         });
     }
 

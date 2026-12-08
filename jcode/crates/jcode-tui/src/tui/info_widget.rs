@@ -5,11 +5,6 @@
 //! In centered mode, widgets can appear on both left and right margins.
 //! In left-aligned mode, widgets only appear on the right margin.
 
-pub use super::cloud_git::{DualGitInfo, RepoState};
-pub use super::cloud_status::{
-    CloudDirectoryEntry, CloudDirectorySnapshot, CloudMachineStats, CloudProbeState,
-    CloudStatusInfo,
-};
 use super::color_support::rgb;
 #[path = "info_widget_commits.rs"]
 mod commits;
@@ -76,9 +71,6 @@ use usage_render::{render_usage_compact, render_usage_widget};
 
 /// Overview rows used by the Changes section, mirroring [`render_sections`].
 pub(super) fn changes_section_height(data: &InfoWidgetData) -> u16 {
-    if let Some(dual) = &data.dual_git_info {
-        return git::dual_git_height(dual);
-    }
     data.git_info.as_ref().map(changes_height).unwrap_or(0)
 }
 
@@ -115,10 +107,6 @@ pub enum WidgetKind {
     Tips,
     /// Changes: the dirty file list (the status line owns branch and counts)
     GitStatus,
-    /// Native SSH cloud machine and workspace details.
-    CloudVm,
-    /// Directories known to the attached cloud VM.
-    CloudDirectories,
     /// Commits: recent history on the current branch
     Commits,
 }
@@ -137,8 +125,6 @@ impl WidgetKind {
             WidgetKind::Compaction => 9,
             WidgetKind::BackgroundTasks => 10,
             WidgetKind::GitStatus => 11,
-            WidgetKind::CloudVm => 12,
-            WidgetKind::CloudDirectories => 12,
             WidgetKind::Commits => 12,
             WidgetKind::SwarmStatus => 12, // Session list - lower priority
             WidgetKind::Tips => 14,        // Did you know - lowest
@@ -160,8 +146,6 @@ impl WidgetKind {
             WidgetKind::ModelInfo => Side::Left,
             WidgetKind::Tips => Side::Left,
             WidgetKind::GitStatus => Side::Left,
-            WidgetKind::CloudVm => Side::Left,
-            WidgetKind::CloudDirectories => Side::Left,
             WidgetKind::Commits => Side::Left,
         }
     }
@@ -181,8 +165,6 @@ impl WidgetKind {
             WidgetKind::ModelInfo => 1,
             WidgetKind::Tips => 3,
             WidgetKind::GitStatus => 1,
-            WidgetKind::CloudVm => 16,
-            WidgetKind::CloudDirectories => 3,
             WidgetKind::Commits => 1,
         }
     }
@@ -199,8 +181,6 @@ impl WidgetKind {
             WidgetKind::Compaction,
             WidgetKind::BackgroundTasks,
             WidgetKind::GitStatus,
-            WidgetKind::CloudVm,
-            WidgetKind::CloudDirectories,
             WidgetKind::Commits,
             WidgetKind::SwarmStatus,
             WidgetKind::Tips,
@@ -221,8 +201,6 @@ impl WidgetKind {
             WidgetKind::ModelInfo => "model",
             WidgetKind::Tips => "tips",
             WidgetKind::GitStatus => "git",
-            WidgetKind::CloudVm => "cloud",
-            WidgetKind::CloudDirectories => "cloud-directories",
             WidgetKind::Commits => "commits",
         }
     }
@@ -724,13 +702,6 @@ pub struct InfoWidgetData {
     pub is_compacting: bool,
     /// Git repository status
     pub git_info: Option<GitInfo>,
-    /// Machine status is only present for native SSH attachments.
-    pub cloud_info: Option<CloudStatusInfo>,
-    /// Live transport startup/reconnect state overrides cached probe readiness.
-    pub cloud_connection: Option<String>,
-    pub cloud_working: bool,
-    /// Independent local and VM snapshots when this TUI is attached over SSH.
-    pub dual_git_info: Option<DualGitInfo>,
     /// Absolute paths the agent edited this session (edit-style tool calls),
     /// used to mark agent changes in the Changes widget.
     pub agent_edited: std::sync::Arc<std::collections::HashSet<std::path::PathBuf>>,
@@ -758,7 +729,6 @@ impl InfoWidgetData {
             && self.swarm_info.is_none()
             && self.background_info.is_none()
             && self.diagrams.is_empty()
-            && self.cloud_info.is_none()
             && self.workspace_rows.is_empty()
     }
 
@@ -804,16 +774,12 @@ impl InfoWidgetData {
                 if self.compaction_info.is_some() {
                     sections += 1;
                 }
-                if self.dual_git_info.is_some()
-                    || self
-                        .git_info
-                        .as_ref()
-                        .map(changes_has_data)
-                        .unwrap_or(false)
+                if self
+                    .git_info
+                    .as_ref()
+                    .map(changes_has_data)
+                    .unwrap_or(false)
                 {
-                    sections += 1;
-                }
-                if self.cloud_info.is_some() {
                     sections += 1;
                 }
                 // Only useful as a "join" mode when there are multiple sections.
@@ -844,16 +810,11 @@ impl InfoWidgetData {
             WidgetKind::KvCache => self.cache_hit_info.is_some(),
             WidgetKind::ModelInfo => runtime_has_data(self),
             WidgetKind::Tips => false,
-            WidgetKind::GitStatus => {
-                self.dual_git_info.is_some()
-                    || self
-                        .git_info
-                        .as_ref()
-                        .map(changes_has_data)
-                        .unwrap_or(false)
-            }
-            WidgetKind::CloudVm => self.cloud_info.is_some(),
-            WidgetKind::CloudDirectories => self.cloud_info.is_some(),
+            WidgetKind::GitStatus => self
+                .git_info
+                .as_ref()
+                .map(changes_has_data)
+                .unwrap_or(false),
             WidgetKind::Commits => self
                 .git_info
                 .as_ref()
@@ -1105,7 +1066,7 @@ pub fn calculate_placements(
         None => return Vec::new(),
     };
 
-    let outcome = calculate_placements_with_cloud_reflow(
+    let outcome = super::info_widget_layout::calculate_placements_anchored(
         messages_area,
         margins,
         data,
@@ -1118,47 +1079,6 @@ pub fn calculate_placements(
         state.swarm_dock_last_engaged = Some(Instant::now());
     }
     outcome.visible
-}
-
-/// Repack cloud details only when asynchronously loaded Overview rows cannot
-/// grow inside their original anchor. Keep the resident layout unless a fresh
-/// priority pass fits the full Overview without losing primary visible widgets.
-/// The supplemental directory inventory may yield when the viewport is short.
-pub(super) fn calculate_placements_with_cloud_reflow(
-    area: Rect,
-    margins: &Margins,
-    data: &InfoWidgetData,
-    enabled: bool,
-    anchors: &[super::info_widget_layout::WidgetAnchor],
-) -> super::info_widget_layout::PlacementOutcome {
-    use super::info_widget_layout::calculate_placements_anchored;
-    let resident = calculate_placements_anchored(area, margins, data, enabled, anchors);
-    if data.cloud_info.is_none() || anchors.is_empty() {
-        return resident;
-    }
-    let Some(overview) = resident
-        .visible
-        .iter()
-        .find(|p| p.kind == WidgetKind::Overview)
-    else {
-        return resident;
-    };
-    let needed =
-        calculate_widget_height(WidgetKind::Overview, data, overview.rect.width, area.height);
-    if overview.rect.height >= needed {
-        return resident;
-    }
-    let fresh = calculate_placements_anchored(area, margins, data, enabled, &[]);
-    let fits = fresh.visible.iter().any(|p| {
-        p.kind == WidgetKind::Overview
-            && p.rect.height
-                >= calculate_widget_height(WidgetKind::Overview, data, p.rect.width, area.height)
-    });
-    let preserves = resident.visible.iter().all(|old| {
-        old.kind == WidgetKind::CloudDirectories
-            || fresh.visible.iter().any(|new| new.kind == old.kind)
-    });
-    if fits && preserves { fresh } else { resident }
 }
 
 /// How long after a scroll the transcript still counts as moving for resident
@@ -1781,10 +1701,6 @@ fn render_widget_content(kind: WidgetKind, data: &InfoWidgetData, inner: Rect) -
         WidgetKind::ModelInfo => render_model_widget(data, inner),
         WidgetKind::Tips => render_tips_widget(inner),
         WidgetKind::GitStatus => render_changes_framed(data, inner),
-        WidgetKind::CloudVm => super::info_widget_cloud::render_cloud_widget(data, inner),
-        WidgetKind::CloudDirectories => {
-            super::info_widget_cloud_directories::render_cloud_directories(data, inner)
-        }
         WidgetKind::Commits => render_commits_widget(data, inner),
     };
     framed.settle()
@@ -1920,24 +1836,16 @@ fn render_sections(
     ));
 
     // Changed files (the detail behind the line's git counts).
-    if data.dual_git_info.is_some() || data.git_info.as_ref().is_some_and(changes_has_data) {
+    if data.git_info.as_ref().is_some_and(changes_has_data) {
         lines.extend(render_git_widget(data, inner));
     }
 
-    lines.extend(super::info_widget_cloud::render_cloud_summary(
-        data,
-        inner.width,
-    ));
     lines
 }
 
 // ---------------------------------------------------------------------------
 // Tips widget - rotating helpful tips and keyboard shortcuts
 // ---------------------------------------------------------------------------
-
-#[cfg(test)]
-#[path = "info_widget_cloud_reflow_tests.rs"]
-mod cloud_reflow_tests;
 
 #[cfg(test)]
 #[path = "info_widget_startup_tests.rs"]

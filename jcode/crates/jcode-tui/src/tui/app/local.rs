@@ -52,12 +52,6 @@ pub(super) async fn process_turn_with_input(
         }
     }
 
-    if app.cloud_handoff_blocks_work() {
-        finish_turn(app);
-        app.poll_cloud_job();
-        return;
-    }
-
     if app.pending_queued_dispatch {
         finish_turn(app);
         return;
@@ -80,7 +74,7 @@ pub(super) async fn process_turn_with_input(
 }
 
 pub(super) fn handle_tick(app: &mut App) -> bool {
-    let reset_redraw = app.poll_usage_reset() | app.poll_cloud_job();
+    let reset_redraw = app.poll_usage_reset();
     app.expire_presumed_focus();
     crate::tui::window_visibility::poll(app.client_focused(), app.is_processing);
     app.refresh_terminal_title_metrics();
@@ -115,7 +109,7 @@ pub(super) fn handle_tick(app: &mut App) -> bool {
     needs_redraw |= app.reconcile_history_anchor();
     // Same for a resize: adopt the resolved row once the rewrap has rendered.
     needs_redraw |= app.reconcile_resize_anchor();
-    if app.submit_input_on_startup && !app.is_processing && !app.cloud_handoff_blocks_work() {
+    if app.submit_input_on_startup && !app.is_processing {
         app.submit_input_on_startup = false;
         app.submit_input();
         needs_redraw = true;
@@ -123,17 +117,8 @@ pub(super) fn handle_tick(app: &mut App) -> bool {
     if !app.is_processing
         && !app.pending_queued_dispatch
         && !app.queued_commands.is_empty()
-        && !app.cloud_handoff_blocks_work()
     {
         super::input::run_queued_commands_local(app);
-        needs_redraw = true;
-    }
-    if !app.is_processing
-        && !app.pending_turn
-        && !app.cloud_handoff_blocks_work()
-        && app.has_pending_cloud_recovery()
-    {
-        app.pending_queued_dispatch = true;
         needs_redraw = true;
     }
     let ops = app.stream_buffer.flush();
@@ -163,12 +148,11 @@ pub(super) fn handle_tick(app: &mut App) -> bool {
     needs_redraw |= app.refresh_keybindings_if_config_reloaded();
     needs_redraw |= app.maybe_finish_background_client_reload();
     needs_redraw |= app.maybe_hot_reload_onto_new_binary();
-    if app.pending_migration.is_some() && !app.is_processing && !app.cloud_handoff_blocks_work() {
+    if app.pending_migration.is_some() && !app.is_processing {
         app.execute_migration();
         needs_redraw = true;
     }
     if let Some(reset_time) = app.rate_limit_reset
-        && !app.cloud_handoff_blocks_work()
         && std::time::Instant::now() >= reset_time
     {
         app.rate_limit_reset = None;
@@ -509,7 +493,7 @@ fn handle_background_task_completed(app: &mut App, task: BackgroundTaskCompleted
         );
         let _ = app.session.save();
 
-        if task.wake && !app.cloud_handoff_blocks_work() {
+        if task.wake {
             app.pending_turn = true;
             app.is_processing = true;
             app.status = ProcessingStatus::Sending;
@@ -578,7 +562,7 @@ fn handle_background_task_stalled(app: &mut App, task: crate::bus::BackgroundTas
         );
         let _ = app.session.save();
 
-        if task.wake && !app.cloud_handoff_blocks_work() {
+        if task.wake {
             app.pending_turn = true;
             app.is_processing = true;
             app.status = ProcessingStatus::Sending;

@@ -60,7 +60,7 @@ impl RemoteConnection {
             }
             return LineOutcome::Skip;
         }
-        match self.request_timings.parse_event(&text) {
+        match serde_json::from_str::<ServerEvent>(&text) {
             Ok(ServerEvent::Done { id })
                 if self
                     .control_done_ids
@@ -221,7 +221,6 @@ impl RemoteConnection {
             ));
         }
 
-        let mut timing = super::super::cloud_latency::begin_request(&request);
         let total_start = Instant::now();
         let backlogged = self
             .outbound_pending
@@ -254,11 +253,7 @@ impl RemoteConnection {
                 )),
             }
         }
-        if let Some(timing) = &mut timing {
-            timing.finish(if result.is_ok() { "ok" } else { "error" });
-        }
         result?;
-        self.request_timings.request_sent(&request);
         Ok(())
     }
 }

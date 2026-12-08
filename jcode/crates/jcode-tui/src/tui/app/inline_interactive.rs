@@ -2844,46 +2844,6 @@ impl App {
             return;
         };
 
-        // Ownership takes precedence even over the picker entry labelled current:
-        // its local transcript may have moved while this client was open.
-        if let Some(lease) = crate::storage::read_session_lease(&session_id)
-            && let Some(host) = lease.away_host
-        {
-            if self.is_processing
-                || self.pending_turn
-                || self.cloud_job.is_some()
-                || self.cloud_handoff_blocks_work()
-                || self.should_quit
-            {
-                self.push_display_message(DisplayMessage::error(
-                    "Wait for the current turn or cloud handoff to finish before attaching to a cloud session.".to_string(),
-                ));
-                return;
-            }
-            // A picker selection consumes no composer command. In particular,
-            // a typed `/cloud` is still an unsent draft, not an accepted command.
-            if !self.input.trim().is_empty() {
-                self.push_display_message(DisplayMessage::error(
-                    "Cloud attach blocked: send or save the composer draft first. Nothing was removed.".to_string(),
-                ));
-                return;
-            }
-            // Reuse the cloud handoff guard before quitting this client. This
-            // covers attachments, queues and unacknowledged interrupts.
-            if !super::commands_cloud::check_cloud_handoff_input(self, "/cloud") {
-                return;
-            }
-            self.cloud_handoff_requested = Some(CloudHandoff::RemoteResume {
-                session_id,
-                host,
-                working_dir: lease.repo_root,
-            });
-            self.session_picker_overlay = None;
-            self.session_picker_mode = SessionPickerMode::Resume;
-            self.should_quit = true;
-            return;
-        }
-
         // Selecting the session we are already in (visible in the Active view,
         // labeled "current") should simply close the picker, not re-resume.
         if session_id == super::commands::active_session_id(self) {
@@ -4012,7 +3972,3 @@ mod queued_picker_submission_tests;
 #[cfg(test)]
 #[path = "inline_interactive_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "inline_interactive/cloud_resume_tests.rs"]
-mod cloud_resume_tests;

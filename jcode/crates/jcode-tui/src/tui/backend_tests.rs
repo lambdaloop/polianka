@@ -1,29 +1,6 @@
 use super::*;
 use std::time::Duration;
 
-#[tokio::test]
-async fn local_tool_registration_requires_ack_and_rejection_allows_retry() {
-    let mut remote = RemoteConnection::dummy();
-    remote
-        .configure_cloud_tools(Default::default())
-        .await
-        .unwrap();
-    let first = remote.local_tools_request.unwrap();
-    assert!(!remote.finish_local_tools_request(first + 1, true));
-    assert_eq!(remote.local_tools_request, Some(first));
-    assert!(remote.finish_local_tools_request(first, false));
-    assert!(remote.local_tools_request.is_none());
-    remote
-        .configure_cloud_tools(Default::default())
-        .await
-        .unwrap();
-    let second = remote.local_tools_request.unwrap();
-    assert_ne!(first, second);
-    assert!(!remote.finish_local_tools_request(first, true));
-    assert!(remote.finish_local_tools_request(second, true));
-    assert!(remote.local_tools_request.is_none());
-}
-
 #[test]
 fn recent_history_negotiation_preserves_local_verified_prefix() {
     let base = HistoryBase {
@@ -230,75 +207,6 @@ async fn runtime_command_writes_control_request_without_prompt() {
     assert_eq!(remote.next_request_id_for_test(), id + 1);
     assert!(remote.control_done_ids.lock().unwrap().is_empty());
     line.clear();
-    assert!(
-        tokio::time::timeout(Duration::from_millis(10), reader.read_line(&mut line))
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test]
-async fn cloud_session_switch_revokes_and_aborts_before_request() {
-    let mut remote = RemoteConnection::dummy();
-    let peer = remote.take_dummy_peer().unwrap();
-    let (reader, _writer) = peer.into_split();
-    let mut reader = BufReader::new(reader);
-    remote.session_id = Some("old".into());
-    let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    remote.bind_cloud_authority(&live);
-    let callback = tokio::spawn(std::future::pending::<()>());
-    remote.track_cloud_callback(&callback);
-    remote.resume_session("new").await.unwrap();
-    assert!(!live.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(callback.await.unwrap_err().is_cancelled());
-    for kind in ["configure_tools", "resume_session"] {
-        let mut line = String::new();
-        reader.read_line(&mut line).await.unwrap();
-        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(value["type"], kind);
-    }
-}
-
-#[tokio::test]
-async fn cloud_clear_revokes_before_new_conversation() {
-    let mut remote = RemoteConnection::dummy();
-    let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    remote.bind_cloud_authority(&live);
-    remote.clear().await.unwrap();
-    assert!(!live.load(std::sync::atomic::Ordering::SeqCst));
-}
-
-#[tokio::test]
-async fn cloud_configuration_is_written_before_message() {
-    let mut remote = RemoteConnection::dummy();
-    let peer = remote.take_dummy_peer().unwrap();
-    let (reader, _writer) = peer.into_split();
-    let mut reader = BufReader::new(reader);
-    remote
-        .configure_cloud_tools(crate::protocol::SessionToolConfig::default())
-        .await
-        .unwrap();
-    remote.send_message("continue".into()).await.unwrap();
-    for kind in ["configure_tools", "message"] {
-        let mut line = String::new();
-        reader.read_line(&mut line).await.unwrap();
-        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(value["type"], kind);
-    }
-}
-
-#[tokio::test]
-async fn cloud_expiry_revokes_without_midturn_protocol_write() {
-    let mut remote = RemoteConnection::dummy();
-    let peer = remote.take_dummy_peer().unwrap();
-    let (reader, _writer) = peer.into_split();
-    let mut reader = BufReader::new(reader);
-    let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    RemoteConnection::cloud_expiry_revoke(live.clone(), tokio::time::Instant::now())
-        .await
-        .unwrap();
-    assert!(!live.load(std::sync::atomic::Ordering::SeqCst));
-    let mut line = String::new();
     assert!(
         tokio::time::timeout(Duration::from_millis(10), reader.read_line(&mut line))
             .await

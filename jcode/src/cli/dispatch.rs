@@ -6,8 +6,8 @@ use std::process::{Command as ProcessCommand, Stdio};
 use std::time::Instant;
 
 use super::args::{
-    Args, AuthCommand, CloudCommand, CloudSessionsCommand, Command, MemoryCommand, ModelCommand,
-    ProviderCommand, RestartCommand, ServerCommand, SessionCommand, TranscriptModeArg,
+    Args, AuthCommand, Command, MemoryCommand, ModelCommand, ProviderCommand, RestartCommand,
+    ServerCommand, SessionCommand, TranscriptModeArg,
 };
 use crate::{
     agent, auth, build, provider, provider_catalog, server, session, setup_hints, startup_profile,
@@ -407,14 +407,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
                 json,
             } => commands::run_session_rename_command(&session, name.as_deref(), clear, json)?,
         },
-        Some(Command::Cloud(CloudCommand::Sessions { action })) => {
-            commands::run_cloud_command(commands::CloudSubcommand::Sessions(
-                map_cloud_sessions_subcommand(action),
-            ))?;
-        }
-        Some(Command::Cloud(subcmd)) => {
-            super::cloud_move::run_cli(subcmd)?;
-        }
         Some(Command::Transcript {
             text,
             mode,
@@ -541,9 +533,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             RestartCommand::Status => commands::run_restart_status_command()?,
             RestartCommand::Clear => commands::run_restart_clear_command()?,
         },
-        Some(Command::Menubar { once, json }) => {
-            commands::run_menubar_command(once, json)?;
-        }
         None => run_default_command(args).await?,
     }
 
@@ -635,10 +624,6 @@ async fn run_default_command(args: Args) -> Result<()> {
             .or_else(setup_hints::maybe_show_glyph_safe_notice)
     };
     startup_profile::mark("setup_hints");
-
-    // Best-effort: make sure the macOS menu bar session-count indicator is
-    // running so it shows up automatically for every macOS user.
-    commands::ensure_menubar_helper_running();
 
     if args.resume.is_none() {
         terminal::show_crash_resume_hint();
