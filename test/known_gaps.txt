@@ -5,3 +5,8 @@ G6 test/contract/command_gaps_test.exs  runtime timeout names its waiting reason
 G3 test/edge_link/client_test.exs       edge crash after cmd:<id> started answers unknown forever (see step 5 test)
 G5 test/edge/runtime_test.exs           held and after_restart flushes carry a cmd_id
 G8 test/edge/runtime_test.exs           plain agent-message path publishes input.delivered with cmd_id
+C1 test/records/monitors_coverage_test.exs  no live monitor row for any of the 23 recs.qnt liveness properties (c13)
+C2 test/records/monitors_coverage_test.exs  12 breach/cards monitors have no reporter or watch in lib, so they read :no_data live
+C3 test/records/monitors_coverage_test.exs  seen fields extra prefix dups daemons installs running_on are read by monitors but never written
+C4 test/records/monitors_coverage_test.exs  NoFalseDone record monitor misses a done the Watches.Monitor flags
+C5 test/topic_link/copy_checker_test.exs    CopyFromHome monitor reads zero over a hub copy with rows the home lacks
