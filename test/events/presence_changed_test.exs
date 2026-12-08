@@ -2,10 +2,10 @@ defmodule Polianka.Events.PresenceChangedTest do
   use ExUnit.Case, async: false
 
   alias Polianka.Edge.Runtime
-  alias Polianka.Records.{Presence, Store, Switch}
+  alias Polianka.Records.{Presence, Store}
 
   # X7: root.ts onPresenceFlip emits presence.changed for the presence op
-  setup do
+  setup ctx do
     for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}],
         Process.whereis(name) == nil,
         do: start_supervised!(spec)
@@ -23,7 +23,7 @@ defmodule Polianka.Events.PresenceChangedTest do
       start: fn _ -> {:ok, self()} end,
       stop: fn _ -> :ok end,
       publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end,
-      records_store: store
+      records_store: if(ctx[:no_store], do: nil, else: store)
     ]
 
     start_supervised!({Runtime, opts}, id: name)
@@ -31,6 +31,8 @@ defmodule Polianka.Events.PresenceChangedTest do
     {:ok, rt: name, store: store}
   end
 
+  # a runtime without a records store (a topic node) applies the op directly
+  @tag no_store: true
   test "presence op emits presence.changed (forced away, then auto)", %{rt: rt} do
     Runtime.handle(rt, %{"op" => "presence", "topic" => "t1", "args" => %{"state" => "away"}})
 
@@ -43,10 +45,9 @@ defmodule Polianka.Events.PresenceChangedTest do
                     %{"type" => "presence.changed", "payload" => %{"state" => "present", "cause" => "auto"}}}
   end
 
-  # lane D1 `presence` kind: in mode new the command stores the wanted record and leaves applying it to the hub's
-  # reconciler, whose command (marked from_record) is applied the old way
-  test "mode new: the presence op stores the wanted record, the reconciler's command applies it", %{rt: rt, store: s} do
-    {:ok, _} = Switch.set(s, "lili", "presence", "t1", "new")
+  # lane D1 `presence` kind: on the hub the command stores the wanted record and leaves applying it to the hub's
+  # reconciler, whose command (marked from_record) applies it
+  test "the presence op stores the wanted record, the reconciler's command applies it", %{rt: rt, store: s} do
     reply = Runtime.handle(rt, %{"op" => "presence", "topic" => "t1", "args" => %{"state" => "away", "until" => 5}})
     assert inspect(reply) =~ "stored"
     refute_receive {:pub, _, "t1", %{"type" => "presence.changed"}}, 100

@@ -245,31 +245,30 @@ defmodule Polianka.Edge.Commands.Docs do
 
     case presence_record(c, a, tid, st) do
       {:ok, reply} -> {ok(reply), st}
-      :old -> old_presence(c, a, tid, st)
+      {:error, why} -> {err("presence not stored: #{inspect(why, limit: 5)}"), st}
+      :apply -> apply_presence(c, a, tid, st)
     end
   end
 
-  # records (lane D1 `presence`): in mode new the command only stores the wanted record; the hub's reconciler
-  # (`Polianka.Records.Presence`) applies it through this op again, marked "from_record". Other modes: unchanged.
+  # records (lane D1 `presence`): on the hub the command only stores the wanted record; the hub's reconciler
+  # (`Polianka.Records.Presence`) applies it through this op again, marked "from_record". A runtime without a
+  # records store (a topic node) applies it directly.
   defp presence_record(c, a, tid, st) do
-    # the runtime's opts carry the store (Edge.Supervisor: the hub's EventStore when core runs here; nil: old)
+    # the runtime's opts carry the store (Edge.Supervisor: the hub's EventStore when core runs here)
     store = st.o[:records_store]
     state = a["state"] || "auto"
 
-    with false <- c["from_record"] == true,
-         true <- is_binary(tid) and store != nil and state in ~w(present away auto),
-         true <- Polianka.Records.Switch.new?(store, "presence", tid),
-         writer = if(c["actor"] in [nil, "human", "lili"], do: "lili", else: "hub"),
-         {:ok, _} <- Polianka.Records.Presence.want(store, writer, tid, state, a["until"], c["via"] || "web") do
-      {:ok, %{"state" => state, "until" => a["until"], "stored" => true}}
+    writer = if(c["actor"] in [nil, "human", "lili"], do: "lili", else: "hub")
+
+    if c["from_record"] != true and is_binary(tid) and store != nil and state in ~w(present away auto) do
+      with {:ok, _} <- Polianka.Records.Presence.want(store, writer, tid, state, a["until"], c["via"] || "web"),
+           do: {:ok, %{"state" => state, "until" => a["until"], "stored" => true}}
     else
-      _ -> :old
+      :apply
     end
-  rescue
-    e -> Polianka.Safe.fallback(:docs_presence_record, :error, e, :old)
   end
 
-  defp old_presence(c, a, tid, st) do
+  defp apply_presence(c, a, tid, st) do
     forced = if a["state"] in ~w(present away), do: %{"state" => a["state"], "until" => a["until"]}, else: nil
 
     with root when is_pid(root) <- st.roots[tid] do

@@ -1,12 +1,12 @@
 defmodule Polianka.Records.PresenceTest do
-  @moduledoc "Lane D1 `presence` wanted kind (hub home) on the reconciler kit: applied once per version, old mode leaves it to the command."
+  @moduledoc "Lane D1 `presence` wanted kind (hub home) on the reconciler kit: applied once per version."
   use ExUnit.Case, async: true
 
   @moduletag :capture_log
 
   import Polianka.Records.ReconcilerKit
 
-  alias Polianka.Records.{Presence, Store, Switch}
+  alias Polianka.Records.{Presence, Store}
 
   @k "presence"
 
@@ -26,11 +26,9 @@ defmodule Polianka.Records.PresenceTest do
     start_runner(s, reconciler: Presence, kinds: [@k], owner: "hub", state: %{store: s, apply: apply})
   end
 
-  defp mode(s, m), do: {:ok, _} = Switch.set(s, "lili", @k, "t1", m)
   defp applied(log), do: Agent.get(log, & &1)
 
-  test "new: the wanted presence is applied once and seen at its version", %{store: s, log: log} do
-    mode(s, "new")
+  test "the wanted presence is applied once and seen at its version", %{store: s, log: log} do
     {:ok, w} = Presence.want(s, "lili", "t1", "away", 123, "web")
     runner(s, log)
     seen = await_seen(s, @k, "t1", w.version, 2_000)
@@ -39,7 +37,6 @@ defmodule Polianka.Records.PresenceTest do
   end
 
   test "a new version is applied again, the old one is not repeated", %{store: s, log: log} do
-    mode(s, "new")
     {:ok, w1} = Presence.want(s, "lili", "t1", "away")
     runner(s, log)
     await_seen(s, @k, "t1", w1.version, 2_000)
@@ -49,17 +46,7 @@ defmodule Polianka.Records.PresenceTest do
     assert Enum.map(applied(log), & &1["args"]["state"]) == ["away", "present"]
   end
 
-  test "old: nothing is applied and the seen half does not claim it was", %{store: s, log: log} do
-    {:ok, w} = Presence.want(s, "lili", "t1", "away")
-    runner(s, log)
-    Process.sleep(200)
-    assert applied(log) == []
-    seen = Store.get(s, @k, "t1", "seen")
-    assert seen == nil or seen.seen_version != w.version or seen.state == "pending"
-  end
-
   test "a failed apply is not reported applied", %{store: s, log: log} do
-    mode(s, "new")
     {:ok, w} = Presence.want(s, "lili", "t1", "away")
     runner(s, log, true)
     Process.sleep(200)
