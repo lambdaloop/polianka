@@ -282,26 +282,36 @@ defmodule Polianka.Jcode.Daemon do
             Logger.info("daemon ensure #{run}: sandbox spec differs (#{why}); relaunching")
             Lost.note_lost(run, "its sandbox changed (#{why})")
             (opts[:reap_fun] || (&Procs.reap/1)).(run)
-            with {:ok, _} <- (opts[:launch_fun] || (&launch/1)).(opts), do: {:ok, :respec}
+            respec(opts)
         end
 
       :down ->
-        launch(opts)
+        guarded(opts, fn -> launch(opts) end)
 
       :unknown ->
         unanswered(opts, act0)
     end
   end
 
+  defp respec(opts) do
+    relaunch = opts[:launch_fun] || (&launch/1)
+    with {:ok, _} <- guarded(opts, fn -> relaunch.(opts) end), do: {:ok, :respec}
+  end
+
+  # `launch_guard: fn launch -> ... end` wraps every daemon launch (the session's start guard, SingleDaemon for
+  # relaunches too: `Polianka.Session.Server.DaemonGuard`). It runs here, in the ensuring caller, under the run
+  # dir lock; the guard server never calls ensure.
+  defp guarded(opts, launch), do: (opts[:launch_guard] || fn f -> f.() end).(launch)
+
   # the probe (or ping) went unanswered for its whole deadline: replace the bridge only if nothing moved
   defp unanswered(opts, act0) do
     run = opts[:run]
 
     cond do
-      not Bridge.bridge_running?(run) -> launch(opts)
+      not Bridge.bridge_running?(run) -> guarded(opts, fn -> launch(opts) end)
       activity(run) != act0 -> {:error, :daemon_unresponsive}
       Bridge.stop_pid_bridge(run, opts) == [] -> {:error, :daemon_unresponsive}
-      true -> launch(opts)
+      true -> guarded(opts, fn -> launch(opts) end)
     end
   end
 
