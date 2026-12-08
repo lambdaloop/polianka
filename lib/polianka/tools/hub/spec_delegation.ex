@@ -17,6 +17,15 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
 
   # a build spec card the manager approves or rejects while the topic's setting is on; {:error, nil}
   # for other cards and for a topic that keeps specs with Lili (the routine checks then apply)
+  @doc """
+  The rerun of an approve after its own spec answer (the tool runner reruns the call once the answer's io is done):
+  the card it answered is no longer open, so a call without an explicit ask targets that card, or nil.
+  """
+  def rerun_target(a) do
+    done = io_done(:spec_answer)
+    if blank?(a["ask"]) and is_binary(done), do: {:ok, done}
+  end
+
   def check(%{"irreversible_class" => "build_spec"} = ask, opt, ctx) do
     settings = (Db.get(ctx.proj, "topics", ctx.topic) || %{})["settings"]
 
