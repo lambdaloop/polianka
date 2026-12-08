@@ -151,7 +151,7 @@ defmodule Polianka.TopicLink.CopyChecker do
   defp result({:ok, %{"state" => state} = r}) when state in ["healed", "filled", "explained"],
     do:
       {:pending, "#{state} #{inspect(r["from_seq"] || r["seqs"] || r["held"], limit: 10)}",
-       data(r, ~w(state from_seq seqs not_filled held explained open extra))}
+       data(r, ~w(state from_seq seqs not_filled held explained open extra set_aside))}
 
   defp result({:ok, %{"state" => state} = r}) do
     Logger.warning("copy check #{inspect(r, limit: 10)}")

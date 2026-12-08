@@ -338,19 +338,27 @@ defmodule Polianka.TopicLink.CopyCheck do
     {:ok, wrong && hd(wrong), missing}
   end
 
-  # `repair: false` (shadow mode): report what a repair would do, change nothing. `extra`: the hub rows from the
-  # first wrong one, rows the home lacks at their seq (CopyFromHome), counted before the heal sets them aside
+  # `repair: false` (shadow mode): report what a repair would do, change nothing. `extra`: hub rows from the first
+  # wrong one that the home lacks at their seq (CopyFromHome). Shadow mode counts them as they are; a heal counts
+  # them again after it (`Hub.heal_from/3` sets the rows aside before it answers), checked against the home's ids
+  # over the same `copy_ids` ask, so a heal that did not take keeps the monitor nonzero. `set_aside`: the count
+  # before the heal.
   defp heal(%{repair: false} = env, seq, upto),
     do: {:ok, %{"state" => "diverged", "from_seq" => seq, "extra" => extra(env, seq, upto)}}
 
   defp heal(%{heal: heal} = env, seq, upto) do
-    extra = extra(env, seq, upto)
+    before = extra(env, seq, upto)
 
     case heal.(seq) do
-      :ok -> {:ok, %{"state" => "healed", "from_seq" => seq, "extra" => extra}}
-      {:ok, _} -> {:ok, %{"state" => "healed", "from_seq" => seq, "extra" => extra}}
+      :ok -> healed(env, seq, upto, before)
+      {:ok, _} -> healed(env, seq, upto, before)
       e -> {:error, "heal from #{seq} failed: #{inspect(e)}"}
     end
+  end
+
+  defp healed(env, seq, upto, before) do
+    with {:ok, left} <- left(env, seq, upto),
+         do: {:ok, %{"state" => "healed", "from_seq" => seq, "extra" => left, "set_aside" => before}}
   end
 
   defp extra(%{store: store, topic: topic}, seq, upto) do
@@ -358,6 +366,21 @@ defmodule Polianka.TopicLink.CopyCheck do
       {:ok, rows} -> length(rows)
       e -> raise "copy check: extra rows read failed: #{inspect(e)}"
     end
+  end
+
+  # the hub rows from `seq` whose id is not the home's at that seq, block by block over the `copy_ids` ask
+  defp left(%{store: store, topic: topic, ask: ask}, seq, upto) do
+    Enum.reduce_while(div(seq - 1, @block)..div(max(upto, seq) - 1, @block)//1, {:ok, 0}, fn b, {:ok, n} ->
+      {from, to} = {max(b * @block, seq - 1), min((b + 1) * @block, upto)}
+
+      with {:ok, mine} <- rows(store, topic, from, to),
+           {:ok, %{"rows" => theirs}} <- ask.("copy_ids", %{"from" => from, "to" => to}) do
+        home = Map.new(theirs, fn [s, id] -> {s, id} end)
+        {:cont, {:ok, n + Enum.count(mine, fn [s, id] -> home[s] != id end)}}
+      else
+        e -> {:halt, {:error, "copy check: rows left after heal unread: #{inspect(e, limit: 5)}"}}
+      end
+    end)
   end
 
   @doc """
