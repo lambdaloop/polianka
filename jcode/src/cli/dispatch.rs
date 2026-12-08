@@ -24,11 +24,6 @@ mod debug_parent;
 use debug_parent::*;
 pub(crate) async fn run_main(mut args: Args) -> Result<()> {
     arm_debug_client_parent_death_signal();
-    if args.ssh.is_some() {
-        // A remote session ID and working directory belong to the remote host.
-        // Do not run local resume lookup, provider bootstrap, or self-dev setup.
-        return super::ssh::run(args).await;
-    }
     // Import is a narrow stdin-only credential operation. Do not trigger config
     // migrations, provider discovery, or unrelated credential imports first.
     if let Some(Command::Auth(AuthCommand::Import { json, .. })) = &args.command {
@@ -132,27 +127,7 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             tui_launch::run_client().await?;
         }
         #[cfg(unix)]
-        Some(Command::ApiBridge { api_socket, stdio }) => {
-            if stdio {
-                crate::env::set_var("JCODE_NON_INTERACTIVE", "1");
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(30),
-                    spawn_server(
-                        &args.provider,
-                        args.model.as_deref(),
-                        args.provider_profile.as_deref(),
-                    ),
-                )
-                .await
-                .map_err(|_| {
-                    anyhow::anyhow!("api --stdio: timed out starting the jcode server")
-                })??;
-                jcode_harness_api_server::run_bridge_stdio(
-                    jcode_harness_api_server::legacy_socket_path(),
-                )
-                .await?;
-                return Ok(());
-            }
+        Some(Command::ApiBridge { api_socket }) => {
             // The daemon must be up for the bridge to translate onto, and a
             // user running this to try the SDK has usually never started one.
             // Starting it here turns "connection refused, good luck" into a
@@ -183,24 +158,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             jcode_harness_api_server::run_bridge(api_socket, legacy_socket).await?;
         }
         Some(Command::Server { action }) => match action {
-            #[cfg(unix)]
-            ServerCommand::Stdio => {
-                crate::env::set_var("JCODE_NON_INTERACTIVE", "1");
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(30),
-                    spawn_server_with_executable(
-                        &args.provider,
-                        args.model.as_deref(),
-                        args.provider_profile.as_deref(),
-                        Some(std::env::current_exe()?),
-                    ),
-                )
-                .await
-                .map_err(|_| {
-                    anyhow::anyhow!("server stdio: timed out starting the remote daemon")
-                })??;
-                super::ssh_transport::run_stdio(server::socket_path()).await?;
-            }
             ServerCommand::Start { json } => {
                 spawn_server(
                     &args.provider,

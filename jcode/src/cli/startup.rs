@@ -27,8 +27,7 @@ pub async fn run() -> Result<()> {
     super::provider_init::capture_user_openrouter_model_env();
     // Credential import and explicit MCP management do not need normal agent
     // startup hardening, migrations, or provider discovery.
-    if args.ssh.is_none()
-        && matches!(
+    if matches!(
             args.command,
             Some(Command::Auth(super::args::AuthCommand::Import { .. }) | Command::Mcp { .. })
         )
@@ -422,7 +421,6 @@ fn should_spawn_background_update_check(args: &Args) -> bool {
 
 fn should_spawn_background_update_check_with_config(args: &Args, check_updates: bool) -> bool {
     check_updates
-        && args.ssh.is_none()
         && !args.quiet
         && !args.no_update
         && !matches!(

@@ -40,18 +40,6 @@ pub(crate) struct Args {
     #[arg(long, global = true)]
     pub(crate) remote_working_dir: Option<String>,
 
-    /// Run the UI locally and attach to the persistent Jcode server on this SSH host
-    #[arg(long, global = true, conflicts_with = "socket", value_name = "HOST")]
-    pub(crate) ssh: Option<String>,
-
-    /// Remote Jcode executable name or literal path (requires --ssh)
-    #[arg(long, global = true, requires = "ssh", value_name = "PATH")]
-    pub(crate) ssh_binary: Option<String>,
-
-    /// Remote daemon socket override, for isolated servers (requires --ssh)
-    #[arg(long, global = true, requires = "ssh", value_name = "PATH")]
-    pub(crate) ssh_server_socket: Option<String>,
-
     /// Skip the automatic update check
     #[arg(long, global = true)]
     pub(crate) no_update: bool,
@@ -492,11 +480,6 @@ pub(crate) enum Command {
         /// both ends of the bridge at the same path.
         #[arg(long = "api-socket")]
         api_socket: Option<String>,
-
-        /// Serve one API connection on stdin/stdout (for SSH SDK clients).
-        /// Starts the shared daemon if needed; does not create an API socket.
-        #[arg(long, conflicts_with = "api_socket")]
-        stdio: bool,
     },
 }
 
@@ -522,11 +505,6 @@ pub(crate) enum AccountCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum ServerCommand {
-    /// Internal native client protocol bridge over stdin/stdout (for SSH attach)
-    #[cfg(unix)]
-    #[command(hide = true)]
-    Stdio,
-
     /// Internal: serve workspace tool calls over stdin/stdout for a runtime
     /// that runs elsewhere (`JCODE_EXEC_WORKER`). Holds no model credentials.
     #[command(hide = true)]

@@ -754,7 +754,6 @@ struct CommandSuggestionsCache {
 struct CommandSuggestionsSignature {
     pending_login: bool,
     pending_account_input: bool,
-    pending_ssh_remote_name: bool,
     /// `Some(kind)` while an inline picker preview is open, which suppresses
     /// the textual suggestion list for the matching command.
     inline_preview_kind: Option<crate::tui::PickerKind>,
@@ -1384,8 +1383,6 @@ pub struct App {
     runtime_mode: AppRuntimeMode,
     // Remote rewind/undo request waiting for the server's replacement History payload.
     pending_remote_rewind_notice: Option<PendingRemoteRewindNotice>,
-    // Opaque server-owned SSH session navigation and child-creation state.
-    ssh_sessions: remote::ssh_sessions::State,
     // History-recovery watchdog for the "stuck on loading session…" bug. When a
     // remote (re)connect never receives the bootstrap `History` event, every
     // prompt path is gated behind `has_loaded_history()` and the session is
@@ -1799,8 +1796,6 @@ pub struct App {
     remote_login_onboarding: auth_remote::Onboarding,
     /// Pending account picker follow-up input (new label or setting value)
     pending_account_input: Option<auth::PendingAccountInput>,
-    /// Pending SSH remote target prompt. Stores the friendly remote name.
-    pending_ssh_remote_name: Option<String>,
     /// One-shot flag: force the next paint to clear the terminal first.
     /// Needed after native terminal scrolls mutate the screen outside ratatui's diff model.
     force_full_redraw: bool,

@@ -10,7 +10,6 @@
 
 use crate::errors::{Error, ErrorKind, Result};
 use crate::launch::{LaunchOptions, LaunchedInstance, ensure_runtime, launch_instance};
-use crate::ssh::{SshConnectOptions, SshProcess, SshTransport};
 use jcode_harness_api::{
     API_VERSION_MAJOR, ApiEvent, ApiRequest, ClientFrame, HelloLifetime, HelloTimeouts,
     HistoryMessage, ModelRouteInfo, OnDisconnect, PermissionDecision, ServerFrame, SessionInfo,
@@ -471,7 +470,6 @@ struct Inner {
     socket_path: std::path::PathBuf,
     client_name: String,
     native_socket: bool,
-    ssh_process: Option<Arc<SshProcess>>,
     shutdown: Option<Arc<dyn Fn() + Send + Sync>>,
     client_handles: AtomicUsize,
     /// The `ready` event (cap `ready`) and a signal for waiters.
@@ -495,7 +493,6 @@ struct SeqState {
 /// without one is a stream event and goes to every subscriber.
 pub struct JcodeClient {
     inner: Arc<Inner>,
-    ssh_options: Option<SshConnectOptions>,
     instance: Option<Arc<LaunchedInstance>>,
     /// State directory of the private instance this client owns, if any.
     pub instance_home: Option<std::path::PathBuf>,
@@ -514,7 +511,6 @@ impl Clone for JcodeClient {
         self.inner.client_handles.fetch_add(1, Ordering::Relaxed);
         Self {
             inner: Arc::clone(&self.inner),
-            ssh_options: self.ssh_options.clone(),
             instance: self.instance.clone(),
             instance_home: self.instance_home.clone(),
             server: self.server.clone(),
@@ -536,75 +532,6 @@ impl Drop for JcodeClient {
 }
 
 impl JcodeClient {
-    /// Retain this client's shared SSH master for reconnecting independent API
-    /// channels. Returns None for isolated or already closed SSH channels.
-    #[cfg(unix)]
-    pub fn shared_ssh_transport(&self) -> Option<crate::SharedSshTransport> {
-        self.inner
-            .ssh_process
-            .as_ref()
-            .and_then(|process| process.shared_transport())
-    }
-
-    /// Connect to a remote shared harness using system SSH credentials/config.
-    ///
-    /// The remote must have `jcode api --stdio`. Dropping the last client clone
-    /// kills and reaps SSH, but leaves the remote shared daemon running. This
-    /// never launches a local runtime or falls back to local session data.
-    pub fn connect_ssh(options: SshConnectOptions) -> Result<Self> {
-        let transport = SshTransport::spawn(&options)?;
-        Self::over_ssh(transport, options)
-    }
-
-    pub(crate) fn over_ssh(transport: SshTransport, options: SshConnectOptions) -> Result<Self> {
-        let process = Arc::clone(&transport.process);
-        // Also interrupts a blocked hello write, not just the reply wait.
-        let (deadline, watchdog) = process.startup_deadline(options.connect_timeout);
-        let connect = ConnectOptions {
-            socket_path: None,
-            client_name: options.client_name.clone(),
-            supports_user_response: options.supports_user_response,
-            request_timeout: options.request_timeout,
-            ensure_runtime: false,
-            v2: Default::default(),
-        };
-        // A remote connection has no local socket path. Do not resolve the
-        // user's local configuration just to manufacture one.
-        let result = Self::over(
-            Box::new(transport),
-            &connect,
-            std::path::PathBuf::new(),
-            false,
-            Some((options, Arc::clone(&process))),
-        );
-        let _ = deadline.send(());
-        let _ = watchdog.join();
-        let result = if process.timed_out.load(Ordering::Acquire) {
-            Err(Error::new(
-                ErrorKind::StartupTimeout,
-                "SSH startup and handshake timed out",
-            ))
-        } else {
-            result
-        };
-        result.map_err(|error| {
-            process.shutdown();
-            let message = if error.kind == ErrorKind::Disconnected {
-                process.diagnostic()
-            } else {
-                format!("{}; {}", error.message, process.diagnostic())
-            };
-            Error::new(
-                if error.kind == ErrorKind::Timeout || process.timed_out.load(Ordering::Acquire) {
-                    ErrorKind::StartupTimeout
-                } else {
-                    error.kind
-                },
-                message,
-            )
-        })
-    }
-
     /// Start and own a private jcode instance, then connect to it.
     ///
     /// Its state and sockets are isolated from the user's interactive jcode.
@@ -639,14 +566,13 @@ impl JcodeClient {
             &options,
             path,
             true,
-            None,
         )
     }
 
     /// Connect over a caller-supplied transport. The seam tests use.
     pub fn connect_with(transport: Box<dyn Transport>, options: ConnectOptions) -> Result<Self> {
         let path = options.socket_path.clone().unwrap_or_else(api_socket_path);
-        Self::over(transport, &options, path, false, None)
+        Self::over(transport, &options, path, false)
     }
 
     fn over(
@@ -654,16 +580,8 @@ impl JcodeClient {
         options: &ConnectOptions,
         socket_path: std::path::PathBuf,
         native_socket: bool,
-        ssh: Option<(SshConnectOptions, Arc<SshProcess>)>,
     ) -> Result<Self> {
-        let hello_timeout = ssh
-            .as_ref()
-            .map(|(options, _)| options.connect_timeout)
-            .or(options.request_timeout);
-        let (ssh_options, ssh_process) = match ssh {
-            Some((options, process)) => (Some(options), Some(process)),
-            None => (None, None),
-        };
+        let hello_timeout = options.request_timeout;
         let shutdown = transport.shutdown_handle();
         let (reader, writer) = transport.split()?;
         let inner = Arc::new(Inner {
@@ -678,7 +596,6 @@ impl JcodeClient {
             socket_path,
             client_name: options.client_name.clone(),
             native_socket,
-            ssh_process,
             shutdown,
             client_handles: AtomicUsize::new(1),
             ready: Mutex::new(None),
@@ -689,7 +606,6 @@ impl JcodeClient {
 
         let mut client = Self {
             inner,
-            ssh_options,
             instance: None,
             instance_home: None,
             server: String::new(),
@@ -737,7 +653,7 @@ impl JcodeClient {
         }
     }
 
-    /// The socket this client is talking to. Empty for SSH connections.
+    /// The socket this client is talking to. Empty for caller-supplied transports.
     pub fn socket_path(&self) -> &std::path::Path {
         &self.inner.socket_path
     }
@@ -861,15 +777,7 @@ impl JcodeClient {
         }
         let mut writer = self.inner.writer.lock().map_err(poisoned)?;
         write_frame(&mut *writer, &frame).map_err(|error| {
-            if let Some(process) = &self.inner.ssh_process {
-                process.shutdown();
-                Error::new(
-                    ErrorKind::Disconnected,
-                    format!("{error}; {}", process.diagnostic()),
-                )
-            } else {
-                Error::from(error)
-            }
+            Error::from(error)
         })
     }
 
@@ -886,16 +794,7 @@ impl JcodeClient {
     }
 
     fn disconnect_error(&self) -> Error {
-        if let Some(mut error) = self.disconnect_reason() {
-            if let Some(process) = &self.inner.ssh_process {
-                error.message = format!("{}; {}", error.message, process.diagnostic());
-            }
-            return error;
-        }
-        match &self.inner.ssh_process {
-            Some(process) => Error::new(ErrorKind::Disconnected, process.diagnostic()),
-            None => closed_error(),
-        }
+        self.disconnect_reason().unwrap_or_else(closed_error)
     }
 
     /// Send a request, failing when the server replies with an error frame.
@@ -931,10 +830,10 @@ impl JcodeClient {
     /// fans their events into a bounded queue. A disconnected child is removed
     /// and attached again by a later discovery pass.
     pub fn global_events(&self, options: GlobalEventsOptions) -> Result<GlobalEventStream> {
-        if !self.inner.native_socket && self.ssh_options.is_none() {
+        if !self.inner.native_socket {
             return Err(Error::new(
                 ErrorKind::UnsupportedTransport,
-                "global_events requires a native socket or SSH connection; custom transports cannot be cloned into per-session child connections",
+                "global_events requires a native socket connection; custom transports cannot be cloned into per-session child connections",
             ));
         }
         if self.is_closed() {

@@ -546,11 +546,7 @@ fn write_session_resume_hint(mut writer: impl Write, session_id: &str) -> io::Re
         "\x1b[33mSession \x1b[1m{}\x1b[0m\x1b[33m - to resume:\x1b[0m",
         session_name
     )?;
-    if let Some(command) = super::ssh::resume_hint(session_id) {
-        writeln!(writer, "  {command}")?;
-    } else {
-        writeln!(writer, "  jcode --resume {}", session_id)?;
-    }
+    writeln!(writer, "  jcode --resume {}", session_id)?;
     writeln!(writer)?;
     Ok(())
 }

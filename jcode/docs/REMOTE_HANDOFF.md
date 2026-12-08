@@ -1,7 +1,6 @@
 # Remote Handoff (design sketch)
 
-Status: migration exploration. Native SSH attach is implemented separately in
-[NATIVE_SSH.md](NATIVE_SSH.md). The proposed `/handoff`, `/attach`, and event-cursor
+Status: migration exploration. The proposed `/handoff`, `/attach`, and event-cursor
 replay interfaces below are not implemented.
 
 ## The idea

@@ -59,9 +59,6 @@ pub(super) async fn apply_remote_effort_direction(
 /// Canonical runtime commands never run the similarly named laptop handler.
 /// Keep argument validation and destructive-action confirmation on the daemon.
 pub(super) fn ssh_runtime_command(input: &str) -> Option<(&'static str, Vec<String>)> {
-    if let Some(command) = super::super::ssh_host::command(input) {
-        return Some(command);
-    }
     let mut words = input.split_whitespace();
     let token = words.next()?;
     let command = match token {

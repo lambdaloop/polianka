@@ -31,20 +31,18 @@ pub enum ErrorKind {
     JcodeNotFound,
     /// The private bridge exited before its socket became ready.
     StartupFailed,
-    /// The private bridge or SSH startup/handshake missed its deadline.
+    /// The private bridge startup/handshake missed its deadline.
     StartupTimeout,
     /// An instance home was unsafe or aliased the user's own home.
     InvalidInstanceHome,
     /// An option was outside its documented range.
     InvalidOption,
-    /// An operation requires a reconnectable native socket or SSH transport.
+    /// An operation requires a reconnectable native socket.
     UnsupportedTransport,
     /// A global event consumer fell behind its bounded queue.
     EventBufferOverflow,
     /// The caller cancelled a long-running operation (sign-in, host wake).
     Cancelled,
-    /// The server's SSH host key did not match any pinned key.
-    HostKeyMismatch,
 }
 
 impl ErrorKind {
@@ -68,7 +66,6 @@ impl ErrorKind {
             Self::UnsupportedTransport => "unsupported_transport",
             Self::EventBufferOverflow => "event_buffer_overflow",
             Self::Cancelled => "cancelled",
-            Self::HostKeyMismatch => "host_key_mismatch",
             Self::Harness(code) => match code {
                 jcode_harness_api::ErrorCode::UnsupportedVersion => "unsupported_version",
                 jcode_harness_api::ErrorCode::UnknownRequest => "unknown_request",

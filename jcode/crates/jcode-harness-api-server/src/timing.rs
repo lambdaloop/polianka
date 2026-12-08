@@ -1,8 +1,7 @@
 //! Always-on, low-volume request timing for the API bridge.
 //!
 //! One line per client request when its reply is written, plus slow event
-//! translations, appended to `$JCODE_HOME/logs/api-timing.log`. Bridges run
-//! over SSH stdio have no useful stderr, so this goes to a file. Never logs
+//! translations, appended to `$JCODE_HOME/logs/api-timing.log`. Never logs
 //! session content, only request kinds, ids, durations and byte counts.
 use std::collections::HashMap;
 use std::io::Write;

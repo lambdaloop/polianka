@@ -24,8 +24,6 @@ mod v2;
 
 #[cfg(all(test, unix))]
 mod session_presence_tests;
-#[cfg(all(test, unix))]
-mod stdio_tests;
 
 use anyhow::{Context, Result};
 use jcode_harness_api::{API_VERSION_MAJOR, ApiEvent, ErrorCode, ServerFrame};
@@ -293,27 +291,8 @@ async fn handle_api_client(stream: Stream, legacy_socket: PathBuf) -> Result<()>
     run_bridge_stream(read_half, write_half, legacy_socket).await
 }
 
-/// Serve the process's stdin/stdout as one API connection.
-///
-/// Read stdin on a plain thread, not Tokio's blocking pool: Tokio stdin cannot
-/// be cancelled and otherwise prevents process exit when the daemon disconnects
-/// while SSH still holds stdin open. This entrypoint is for a CLI process only.
-#[cfg(unix)]
-pub async fn run_bridge_stdio(legacy_socket: PathBuf) -> Result<()> {
-    let (input, mut writer) = std::os::unix::net::UnixStream::pair()?;
-    input.set_nonblocking(true)?;
-    let input = tokio::net::UnixStream::from_std(input)?;
-    std::thread::Builder::new()
-        .name("api-stdin".into())
-        .spawn(move || {
-            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut writer);
-            let _ = writer.shutdown(std::net::Shutdown::Write);
-        })?;
-    run_bridge_stream(input, tokio::io::stdout(), legacy_socket).await
-}
-
-/// Serve one stable API connection over a duplex byte stream, including SSH
-/// stdio. No API listener or filesystem socket is created for this connection.
+/// Serve one stable API connection over a duplex byte stream. No API listener
+/// or filesystem socket is created for this connection.
 pub async fn run_bridge_stream<R, W>(
     read_half: R,
     mut write_half: W,

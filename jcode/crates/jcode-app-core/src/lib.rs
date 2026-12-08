@@ -48,7 +48,6 @@ pub mod session_launch;
 pub mod session_rebuild;
 pub mod session_window;
 pub mod setup_hints;
-pub mod ssh_remote;
 pub mod startup_profile;
 pub(crate) mod stream_batching;
 pub mod tool;

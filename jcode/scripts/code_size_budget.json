@@ -101,8 +101,7 @@
     "src/bin/tui_bench.rs": 1765,
     "src/cli/commands.rs": 3393,
     "src/cli/dispatch.rs": 1513,
-    "src/cli/provider_init.rs": 1955,
-    "src/cli/ssh_transport.rs": 1295
+    "src/cli/provider_init.rs": 1955
   },
   "version": 1
 }

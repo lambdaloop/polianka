@@ -416,11 +416,6 @@
       "let_underscore": 1,
       "unwrap_or_default": 0
     },
-    "crates/jcode-app-core/src/ssh_remote.rs": {
-      "dot_ok": 0,
-      "let_underscore": 1,
-      "unwrap_or_default": 0
-    },
     "crates/jcode-app-core/src/startup_profile.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
@@ -1706,11 +1701,6 @@
       "let_underscore": 1,
       "unwrap_or_default": 1
     },
-    "crates/jcode-sdk/src/ssh.rs": {
-      "dot_ok": 3,
-      "let_underscore": 9,
-      "unwrap_or_default": 4
-    },
     "crates/jcode-sdk/src/structured.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
@@ -2680,16 +2670,6 @@
       "dot_ok": 0,
       "let_underscore": 1,
       "unwrap_or_default": 0
-    },
-    "src/cli/ssh.rs": {
-      "dot_ok": 2,
-      "let_underscore": 2,
-      "unwrap_or_default": 0
-    },
-    "src/cli/ssh_transport.rs": {
-      "dot_ok": 1,
-      "let_underscore": 10,
-      "unwrap_or_default": 3
     },
     "src/cli/startup.rs": {
       "dot_ok": 3,

@@ -3,7 +3,7 @@
 use jcode_harness_api::{
     API_VERSION_MAJOR, ApiEvent, ApiRequest, ClientFrame, ServerFrame, read_frame, write_frame,
 };
-use jcode_sdk::{ConnectOptions, JcodeClient, SshConnectOptions, Transport};
+use jcode_sdk::{ConnectOptions, JcodeClient, Transport};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -21,7 +21,6 @@ impl Transport for PairTransport {
 #[test]
 fn user_response_capability_is_sent_only_when_client_opts_in() {
     assert!(!ConnectOptions::default().supports_user_response);
-    assert!(!SshConnectOptions::new("test-host").supports_user_response);
     for enabled in [false, true] {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let server = std::thread::spawn(move || {

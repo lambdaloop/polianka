@@ -71,49 +71,19 @@ fn credential_import_cli_requires_stdin_and_preserves_explicit_provider() {
 }
 
 #[test]
-fn native_ssh_attach_arguments_parse_and_do_not_steal_local_socket() {
-    let args = Args::try_parse_from([
-        "jcode",
-        "--ssh",
-        "dev",
-        "--ssh-binary",
-        "/opt/jcode",
-        "--ssh-server-socket",
-        "/run/native/jcode.sock",
-        "--remote-working-dir",
-        "/srv/project",
-        "self-dev",
-    ])
-    .unwrap();
-    assert_eq!(args.ssh.as_deref(), Some("dev"));
-    assert_eq!(args.ssh_binary.as_deref(), Some("/opt/jcode"));
-    assert_eq!(
-        args.ssh_server_socket.as_deref(),
-        Some("/run/native/jcode.sock")
-    );
-    assert_eq!(args.remote_working_dir.as_deref(), Some("/srv/project"));
-    assert!(args.socket.is_none());
+fn removed_ssh_attach_options_are_rejected() {
     for argv in [
-        vec!["jcode", "--ssh", "dev", "--socket", "/local.sock"],
+        vec!["jcode", "--ssh", "dev"],
         vec!["jcode", "--ssh-binary", "/opt/jcode"],
         vec!["jcode", "--ssh-server-socket", "/remote.sock"],
+        vec!["jcode", "server", "stdio"],
+        vec!["jcode", "api-bridge", "--stdio"],
     ] {
-        assert!(Args::try_parse_from(argv).is_err());
+        assert!(
+            Args::try_parse_from(argv.clone()).is_err(),
+            "{argv:?} was removed and must not parse"
+        );
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn native_server_stdio_preserves_socket_override() {
-    let args =
-        Args::try_parse_from(["jcode", "--socket", "/run/native.sock", "server", "stdio"]).unwrap();
-    assert_eq!(args.socket.as_deref(), Some("/run/native.sock"));
-    assert!(matches!(
-        args.command,
-        Some(Command::Server {
-            action: ServerCommand::Stdio
-        })
-    ));
 }
 
 #[test]
@@ -767,17 +737,14 @@ fn api_bridge_socket_flags_do_not_collide() {
     assert_eq!(args.socket.as_deref(), Some("/tmp/daemon.sock"));
     assert!(matches!(
         args.command,
-        Some(Command::ApiBridge { api_socket: Some(ref path), stdio: false }) if path == "/tmp/api.sock"
+        Some(Command::ApiBridge { api_socket: Some(ref path) }) if path == "/tmp/api.sock"
     ));
 
     // The bare form must resolve both paths from the environment.
     let bare = Args::try_parse_from(["jcode", "api-bridge"]).expect("bare api-bridge should parse");
     assert!(matches!(
         bare.command,
-        Some(Command::ApiBridge {
-            api_socket: None,
-            stdio: false
-        })
+        Some(Command::ApiBridge { api_socket: None })
     ));
 
     // `--socket` after the subcommand must not be silently accepted as the
@@ -788,48 +755,10 @@ fn api_bridge_socket_flags_do_not_collide() {
             ambiguous.map(|args| (args.socket, args.command)),
             None | Some((
                 Some(_),
-                Some(Command::ApiBridge {
-                    api_socket: None,
-                    stdio: false
-                })
+                Some(Command::ApiBridge { api_socket: None })
             ))
         ),
         "`--socket` after api-bridge must bind the daemon socket, never the API socket"
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn api_stdio_accepts_alias_and_daemon_socket_but_not_api_socket() {
-    for command in ["api", "api-bridge"] {
-        let args = Args::try_parse_from([
-            "jcode",
-            "--no-update",
-            "--socket",
-            "/isolated/daemon.sock",
-            command,
-            "--stdio",
-        ])
-        .expect("stdio bridge must accept the API alias and daemon override");
-        assert_eq!(args.socket.as_deref(), Some("/isolated/daemon.sock"));
-        assert!(args.no_update);
-        assert!(matches!(
-            args.command,
-            Some(Command::ApiBridge {
-                api_socket: None,
-                stdio: true
-            })
-        ));
-        assert!(
-            Args::try_parse_from([
-                "jcode",
-                command,
-                "--stdio",
-                "--api-socket",
-                "/isolated/api.sock",
-            ])
-            .is_err(),
-            "stdio must not silently ignore an API socket override"
-        );
-    }
-}

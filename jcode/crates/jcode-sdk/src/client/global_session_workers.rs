@@ -63,39 +63,14 @@ pub(super) fn start_global_child(
         return;
     }
 
-    let connection = if let Some(options) = &parent.ssh_options {
-        let mut options = options.clone();
-        options.client_name = format!("{}/global-events", parent.inner.client_name);
-        #[cfg(unix)]
-        let shared = parent.shared_ssh_transport();
-        #[cfg(unix)]
-        if let Some(shared) = shared {
-            shared.connect()
-        } else if parent
-            .inner
-            .ssh_process
-            .as_ref()
-            .is_some_and(|process| process.was_shared)
-        {
-            Err(Error::new(
-                ErrorKind::Disconnected,
-                "shared SSH parent channel is closed",
-            ))
-        } else {
-            JcodeClient::connect_ssh(options)
-        }
-        #[cfg(not(unix))]
-        JcodeClient::connect_ssh(options)
-    } else {
-        JcodeClient::connect(ConnectOptions {
-            supports_user_response: false,
-            socket_path: Some(parent.inner.socket_path.clone()),
-            client_name: format!("{}/global-events", parent.inner.client_name),
-            request_timeout: parent.inner.request_timeout,
-            ensure_runtime: false,
-            v2: Default::default(),
-        })
-    };
+    let connection = JcodeClient::connect(ConnectOptions {
+        supports_user_response: false,
+        socket_path: Some(parent.inner.socket_path.clone()),
+        client_name: format!("{}/global-events", parent.inner.client_name),
+        request_timeout: parent.inner.request_timeout,
+        ensure_runtime: false,
+        v2: Default::default(),
+    });
     let child = match connection {
         Ok(child) => child,
         Err(error) => {

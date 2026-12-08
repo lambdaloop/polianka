@@ -5,8 +5,6 @@
 //!
 //! Also provides debug socket events for exposing full TUI state.
 
-mod ssh_sessions;
-
 use crate::message::ToolCall;
 #[path = "backend_protocol_io.rs"]
 mod protocol_io;

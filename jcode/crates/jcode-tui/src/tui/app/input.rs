@@ -3737,11 +3737,6 @@ impl App {
             return;
         }
 
-        if let Some(name) = self.pending_ssh_remote_name.take() {
-            commands::handle_pending_ssh_remote_target(self, name, input);
-            return;
-        }
-
         let trimmed = input.trim();
         let handled = super::commands_dispatch::dispatch_local_command(self, trimmed);
         if handled {
@@ -4096,6 +4091,3 @@ impl App {
 
 #[cfg(test)]
 mod terminal_control_sequence_tests;
-
-#[cfg(test)]
-mod ssh_loop_followup_tests;

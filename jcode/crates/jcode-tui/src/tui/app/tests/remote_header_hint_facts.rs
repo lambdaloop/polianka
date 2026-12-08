@@ -1,42 +1,6 @@
 // First-frame session facts seeded from the last launch (`remote_header_hint`).
 
 #[test]
-fn ssh_account_header_uses_daemon_identity() {
-    with_ssh_remote_test_home(|| {
-        let mut app = App::new_for_remote(None);
-        app.remote_provider_name = Some("OpenAI".into());
-        app.remote_provider_model = Some("gpt-6.1-sol".into());
-        app.clear_remote_startup_phase();
-        app.remote_provider_oauth_account_label = Some("remote-work".into());
-        crate::usage::set_remote_account_usage(
-            Vec::new(),
-            vec![remote_account_fixture("remote-work")],
-        );
-        assert_eq!(
-            crate::tui::TuiState::startup_oauth_account_label(&app).as_deref(),
-            Some("remote-work")
-        );
-        let (persistent, secondary) = crate::tui::ui::header::build_header_sections(&app, 120);
-        let text = persistent
-            .iter()
-            .chain(secondary.iter())
-            .flat_map(|line| line.spans.iter())
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
-        assert!(
-            text.contains("> "),
-            "daemon account must be selected: {text}"
-        );
-        assert!(text.contains("Account router on test-remote"), "{text}");
-        crate::usage::clear_remote_account_usage();
-        // Missing daemon identity must not fall back to host-local credentials.
-        app.remote_provider_oauth_account_label = None;
-        app.session.route_api_method = None;
-        assert!(crate::tui::TuiState::startup_oauth_account_label(&app).is_none());
-    });
-}
-
-#[test]
 fn same_model_account_acknowledgement_redraws_and_replaces_identity() {
     with_temp_jcode_home(|| {
         let rt = tokio::runtime::Runtime::new().unwrap();
