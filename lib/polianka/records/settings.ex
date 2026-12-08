@@ -4,18 +4,13 @@ defmodule Polianka.Records.Settings do
   per-topic settings). Spec issue row 6: a session must not run a turn on a model or effort it was not asked for,
   and a pick made while a session starts is never lost.
 
-  The switch (`Polianka.Records.Switch`, per kind and topic) decides the path:
-
-    * `"old"`: the edge works as before; the hooks here only read the (cached) switch.
-    * `"shadow"`: the old path runs and decides. For a model pick and a topic settings patch, `around/4` compares
-      what the old path left (row, topic settings) with what the command asked for (`Polianka.Records.Shadow`).
-    * `"new"`: a model or thinking pick, from any path (op, rpc op, synchronous rpc), is only a wanted record
-      (`pick/5`): no row write, no send. The runner (`Polianka.Records.Settings.Reconciler`) stores it on the row
-      and sends it to the harness, reads back what the harness runs and writes that as seen. A write of access,
-      settings or autonomy to a session row (commands and internal writers alike, `row_written/3`) is a wanted
-      record too; the reconciler checks the row against it and writes back what differs. A topic settings patch
-      is a wanted record with the patched keys. On a connect the prompt hold goes to the runner (`on_connected/4`):
-      the session takes no prompt until seen names the wanted version for this connect (the epoch).
+  A model or thinking pick, from any path (op, rpc op, synchronous rpc), is only a wanted record (`pick/5`): no
+  row write, no send. The runner (`Polianka.Records.Settings.Reconciler`) stores it on the row and sends it to the
+  harness, reads back what the harness runs and writes that as seen. A write of access, settings or autonomy to a
+  session row (commands and internal writers alike, `row_written/3`) is a wanted record too; the reconciler checks
+  the row against it and writes back what differs. A topic settings patch is a wanted record with the patched keys.
+  On a connect the prompt hold goes to the runner (`on_connected/4`): the session takes no prompt until seen names
+  the wanted version for this connect (the epoch).
 
   Writers (build answers G2): a web or CLI pick is `"lili"`, a manager's `"manager:<sid>"`, everything automatic
   `"hub"`. The reconciler owns as `"node:<topic>"`.
@@ -65,60 +60,24 @@ defmodule Polianka.Records.Settings do
   @doc false
   def conf(key, default), do: Keyword.get(Polianka.Config.module_opts(__MODULE__), key, default)
 
-  @doc """
-  Mode for `kind` on `topic`; any failure reading the switch counts as `"old"`. The switch is read at most once per
-  `mode_ttl_ms` (default 1 s) per kind and topic; a rollback (`:records_rollback`) is seen at once.
-  """
-  def mode(kind, topic) when is_binary(topic) do
-    if Switch.rollback?(), do: "old", else: cached_mode(kind, topic, conf(:mode_ttl_ms, 1_000))
-  catch
-    k, r -> Polianka.Safe.fallback(:settings_mode, k, r, "old")
-  end
-
-  def mode(_kind, _topic), do: "old"
-
-  defp cached_mode(kind, topic, ttl) when ttl > 0 do
-    key = {:mode, kind, topic}
-    t = now()
-
-    case :ets.lookup(table(), key) do
-      [{_, m, at}] when t - at < ttl ->
-        m
-
-      _ ->
-        m = Switch.mode(store(topic), kind, topic)
-        :ets.insert(table(), {key, m, t})
-        m
-    end
-  end
-
-  defp cached_mode(kind, topic, _ttl), do: Switch.mode(store(topic), kind, topic)
-
   # ---- the command hook ---------------------------------------------------------------------------------------
 
   @doc """
-  Run an edge command `fun` (returns `{reply, st}`) for `op`. The reply and state are the command's. In shadow mode
-  a model pick or a topic patch is compared afterwards; in new mode a topic patch is recorded afterwards, and the
-  command's writer is known to the row hook while it runs.
+  Run an edge command `fun` (returns `{reply, st}`) for `op`. The reply and state are the command's. A topic patch
+  is recorded afterwards, and the command's writer is known to the row hook while it runs.
   """
   def around(op, c, st, fun) do
     topic = Map.get(st, :topic)
 
     if op in @session_ops or op in @topic_ops do
-      modes = %{@session_kind => mode(@session_kind, topic), @topic_kind => mode(@topic_kind, topic)}
+      prev = Process.put(@ctx, {writer(c), op})
 
-      if modes[@session_kind] == "old" and modes[@topic_kind] == "old" do
-        fun.()
-      else
-        prev = Process.put(@ctx, {writer(c), op})
-
-        try do
-          {reply, st2} = res = fun.()
-          safe(fn -> after_cmd(op, c, reply, st2, topic, modes) end)
-          res
-        after
-          if prev, do: Process.put(@ctx, prev), else: Process.delete(@ctx)
-        end
+      try do
+        {reply, st2} = res = fun.()
+        safe(fn -> after_cmd(op, c, reply, st2, topic) end)
+        res
+      after
+        if prev, do: Process.put(@ctx, prev), else: Process.delete(@ctx)
       end
     else
       fun.()
@@ -133,21 +92,14 @@ defmodule Polianka.Records.Settings do
     k, r -> Logger.warning("records settings: #{inspect({k, r}, limit: 10)}")
   end
 
-  defp after_cmd(op, c, %{"accepted" => true} = reply, st, topic, modes) do
+  defp after_cmd(op, c, %{"accepted" => true} = reply, st, topic) do
     case target(op, c, reply, st, topic) do
-      {kind, id, observed, asked} ->
-        case modes[kind] do
-          "shadow" -> Polianka.Records.Shadow.run(kind, topic, observed, fn -> asked end, normalize: &norm/1)
-          "new" when kind == @topic_kind -> record_topic(id, writer(c), asked, topic_now(st, id), op)
-          _ -> :ok
-        end
-
-      nil ->
-        :ok
+      {id, asked} -> record_topic(id, writer(c), asked, topic_now(st, id), op)
+      nil -> :ok
     end
   end
 
-  defp after_cmd(_op, _c, _reply, _st, _topic, _modes), do: :ok
+  defp after_cmd(_op, _c, _reply, _st, _topic), do: :ok
 
   # all of a topic's settings now (a first record backfills them)
   defp topic_now(st, t) do
@@ -157,57 +109,21 @@ defmodule Polianka.Records.Settings do
   end
 
   @doc false
-  # {kind, record id, what the old path left, what the command asked for}: only where the command states the value
-  # (a model pick, a topic patch, a topic autonomy level). Other session ops are recorded by `row_written/3`.
+  # {record id, what the command asked for} of a topic settings command (a topic patch, a topic autonomy level), or
+  # nil. Session ops are recorded by `pick/5` and `row_written/3`.
   def target(op, c, reply, st, topic)
 
-  def target("topic_settings", c, %{"topic" => t}, st, topic) when t == topic do
-    observed = Map.get(Map.get(st, :topic_settings, %{}), t, %{})
+  def target("topic_settings", c, %{"topic" => t}, _st, topic) when t == topic do
     patch = get_in(c, ["args", "patch"]) || c["patch"] || %{}
-    asked = Map.take(patch, @topic_keys)
-    {@topic_kind, t, Map.take(observed, Map.keys(asked)), asked}
+    {t, Map.take(patch, @topic_keys)}
   end
 
   def target("set_autonomy", _c, %{"topic" => t} = reply, st, topic)
       when t == topic and not is_map_key(reply, "session") do
-    observed = %{"autonomy" => get_in(Map.get(st, :autonomy) || %{}, ["topics", t])}
-    {@topic_kind, t, observed, %{"autonomy" => reply["level"] || observed["autonomy"]}}
-  end
-
-  def target(op, c, reply, st, _topic) when op in @model_ops do
-    sid = sid_of(c, reply)
-    row = if sid, do: Mirror.row(st, sid)
-
-    if is_map(row) do
-      observed = Map.take(row, @model_keys)
-      {@session_kind, sid, observed, Map.merge(observed, asked(op, c))}
-    end
+    {t, %{"autonomy" => reply["level"] || get_in(Map.get(st, :autonomy) || %{}, ["topics", t])}}
   end
 
   def target(_op, _c, _reply, _st, _topic), do: nil
-
-  defp sid_of(c, reply),
-    do: c["session"] || c["node"] || get_in(c, ["args", "node"]) || get_in(c, ["rpc", "session"]) || reply["session"]
-
-  # what the command asked for, in its own terms
-  defp asked("set_model", c) do
-    case get_in(c, ["args", "model"]) || c["model"] || c["modelId"] do
-      m when is_binary(m) -> %{"model" => m}
-      %{"modelId" => id} -> %{"model" => id}
-      _ -> %{}
-    end
-  end
-
-  defp asked("set_thinking_level", c) do
-    case get_in(c, ["args", "level"]) || c["level"] do
-      l when is_binary(l) -> %{"thinking" => l}
-      _ -> %{}
-    end
-  end
-
-  # spellings of one model compare equal (claude/x, anthropic/x, claude:x, x)
-  defp norm(%{"model" => m} = f) when is_binary(m), do: %{f | "model" => m |> String.split(["/", ":"]) |> List.last()}
-  defp norm(f), do: f
 
   @doc "Record writer for a command's actor (build answers G2)."
   def writer(c) do
@@ -250,7 +166,7 @@ defmodule Polianka.Records.Settings do
   end
 
   @doc """
-  A topic settings write (the `topic_settings` op in new mode; lane J's `watches_paused`). The first record of a
+  A topic settings write (the `topic_settings` op; lane J's `watches_paused`). The first record of a
   topic also carries the rest of its current settings (`current`), so the record describes the whole topic.
   """
   def record_topic(topic, writer, patch, current \\ %{}, reason \\ "topic_settings") do
@@ -268,13 +184,14 @@ defmodule Polianka.Records.Settings do
     do: record_topic(topic, writer, %{"watches_paused" => paused?}, %{}, "watches_paused")
 
   @doc """
-  A model / thinking pick (`Polianka.Edge.Runtime.Models.record_choice/4`, every pick path ends there). New mode:
-  `{:handled, reply}` after the wanted record is written; the row and the harness are the runner's. Else `:pass`.
+  A model / thinking pick (`Polianka.Edge.Runtime.Models.record_choice/4`, every pick path ends there):
+  `{:handled, reply}` after the wanted record is written; the row and the harness are the runner's. `:pass` when
+  there is no row or nothing to pick.
   """
   def pick(st, c, sid, row, choice) do
     topic = Map.get(st, :topic)
 
-    if is_map(row) and choice != %{} and mode(@session_kind, topic) == "new" do
+    if is_map(row) and choice != %{} do
       fields = Map.put(choice, "picked_at", System.system_time(:microsecond))
       w = ctx_writer() || writer(c)
 
@@ -301,12 +218,8 @@ defmodule Polianka.Records.Settings do
     end
   end
 
-  @doc "A synchronous model / thinking rpc (`r`, see `Polianka.Edge.Runtime.Roots.sync_rpc/1`) in new mode: run it as a pick."
-  def record_switch?(st, %{"type" => t}) when t in @model_ops, do: mode(@session_kind, Map.get(st, :topic)) == "new"
-  def record_switch?(_st, _r), do: false
-
   @doc """
-  A session row write (`Polianka.Edge.Runtime.Ops.update/3`). New mode: access, settings or autonomy in it are a
+  A session row write (`Polianka.Edge.Runtime.Ops.update/3`): access, settings or autonomy in it are a
   wanted record (writer: the running command's, else `"hub"`). The reconciler's own writes are not recorded.
   """
   def row_written(st, sid, attrs) when is_map(attrs) do
@@ -314,11 +227,8 @@ defmodule Polianka.Records.Settings do
 
     if fields != %{} and Process.get(@applying) != true do
       topic = Map.get(st, :topic)
-
-      if mode(@session_kind, topic) == "new" do
-        {w, op} = Process.get(@ctx) || {"hub", "row"}
-        safe(fn -> record(@session_kind, sid, topic, w, fields, op) end)
-      end
+      {w, op} = Process.get(@ctx) || {"hub", "row"}
+      safe(fn -> record(@session_kind, sid, topic, w, fields, op) end)
     end
 
     :ok
@@ -356,15 +266,14 @@ defmodule Polianka.Records.Settings do
   # ---- the connect gate ---------------------------------------------------------------------------------------
 
   @doc """
-  A session connected (`Polianka.Edge.Runtime.Models.on_connected/4`). New mode with the runner up: the prompt hold
+  A session connected (`Polianka.Edge.Runtime.Models.on_connected/4`). With the runner up: the prompt hold
   goes to the runner, `:handled` (a session without a record gets one from its row first, writer `"hub"`, reason
   `"backfill"`). Otherwise `:pass` and the old check runs.
   """
   def on_connected(st, m, sid, hold) do
     topic = Map.get(st, :topic)
 
-    with "new" <- mode(@session_kind, topic),
-         pid when is_pid(pid) <- Process.whereis(runner()),
+    with pid when is_pid(pid) <- Process.whereis(runner()),
          %{} = row <- Mirror.row(st, sid),
          true <- backfilled?(sid, topic, row) do
       put_live(sid, %{m: m, hold: hold, epoch: epoch(hold), at: now(), topic: topic, logged: false})
@@ -403,9 +312,7 @@ defmodule Polianka.Records.Settings do
   def keep_hold?(sid, ref) do
     with %{hold: {_, ^ref}} = e <- live(sid),
          pid when is_pid(pid) <- Process.whereis(runner()) do
-      if mode(@session_kind, e.topic) == "new",
-        do: send(pid, {:enqueue, {@session_kind, sid}}),
-        else: hand_over(sid, e)
+      send(pid, {:enqueue, {@session_kind, sid}})
 
       if not e.logged and now() - e.at >= 4 * Polianka.Config.get(:model_hold_ms) do
         Logger.error(
@@ -451,23 +358,7 @@ defmodule Polianka.Records.Settings do
   end
 
   @doc """
-  The switch left `"new"` while a connect of `sid` was held: forget it and give the connect to the old check (the
-  runtime gets the connect again; `on_connected/4` now passes). Without a runtime the hold is released.
-  """
-  def hand_over(sid, entry) do
-    case live(sid) do
-      %{hold: h} when h == entry.hold -> :ets.delete(table(), sid)
-      _ -> :ok
-    end
-
-    case {Polianka.Edge.Runtime.HostDeps.rt(sid), entry} do
-      {pid, %{hold: {_, _} = hold}} when is_pid(pid) -> GenServer.cast(pid, {:host_connected, sid, :records, hold})
-      _ -> done(sid, entry)
-    end
-  end
-
-  @doc """
-  A pick on a starting or live session (new mode): hold its delivery until seen names `version` ok. Set before the
+  A pick on a starting or live session: hold its delivery until seen names `version` ok. Set before the
   pick replies, so a prompt sent right after it waits (`Polianka.Session.Server.Delivery.model_hold?/1`). A gate the
   runner already answered is lifted at once.
   """
@@ -505,7 +396,7 @@ defmodule Polianka.Records.Settings do
     e -> Polianka.Safe.fallback(:settings_gated, :error, e, false)
   end
 
-  @doc "Seen names `seen_version` ok (or `:all`: the switch left new, the record ended): lift the gate it covers."
+  @doc "Seen names `seen_version` ok (or `:all`: the record ended): lift the gate it covers."
   def ungate(sid, seen_version) do
     case gate_version(sid) do
       v when is_integer(v) and (seen_version == :all or v <= seen_version) ->

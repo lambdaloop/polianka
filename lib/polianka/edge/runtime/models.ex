@@ -21,7 +21,6 @@ defmodule Polianka.Edge.Runtime.Models do
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Rpc
   alias Polianka.Records.Settings, as: RecSettings
-  @live ~w(starting live)
   # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
   @config_ttl_ms 5_000
@@ -187,7 +186,8 @@ defmodule Polianka.Edge.Runtime.Models do
   # Returns `st` unchanged.
   @doc false
   def on_connected(st, m, sid, hold \\ nil) do
-    # records lane B, switch "new": the settings runner applies and releases the hold (Polianka.Records.Settings)
+    # records lane B: the settings runner applies and releases the hold (Polianka.Records.Settings); the check here
+    # runs only while the runner is down
     if RecSettings.on_connected(st, m, sid, hold) == :handled,
       do: st,
       else: old_on_connected(st, m, sid, hold)
@@ -492,9 +492,9 @@ defmodule Polianka.Edge.Runtime.Models do
   defp what_of("set_model"), do: "model"
   defp what_of(_), do: "thinking"
 
-  # A model / thinking choice is recorded on the session (its next start runs it) and shown on its row at once:
-  # a session that is not running (stopped, idle after a restart, not started yet) answers "applies next_start"
-  # instead of refusing; a live one also gets the switch now.
+  # A model / thinking choice is a wanted settings record (Polianka.Records.Settings.pick/5): a session that is not
+  # running (stopped, idle after a restart, not started yet) answers "applies next_start" instead of refusing. With
+  # no row or nothing to pick, `live` runs the request as is.
   @doc false
   def record_choice(st, c, r, live) do
     sid = sid(c)
@@ -506,34 +506,11 @@ defmodule Polianka.Edge.Runtime.Models do
       {:ok, r} ->
         choice = pick_attrs(r)
 
-        # records lane B, switch "new": the pick is a wanted record; the settings runner stores and sends it
+        # records lane B: the pick is a wanted record; the settings runner stores and sends it
         case RecSettings.pick(st, c, sid, row(st, sid), choice) do
           {:handled, reply} -> {reply, st}
-          :pass -> store_choice(st, sid, choice, r, live)
+          :pass -> live.(st, r)
         end
-    end
-  end
-
-  defp store_choice(st, sid, choice, r, live) do
-    case row(st, sid) do
-      %{"status" => stt} = s when stt not in @live and choice != %{} ->
-        st = Runtime.update(st, sid, picked(choice))
-        Runtime.publish(st, s, "session.status", choice)
-
-        {ok(
-           reject_nil(%{
-             "session" => sid,
-             "applies" => "next_start",
-             "model" => choice["model"],
-             "level" => choice["thinking"]
-           })
-         ), st}
-
-      %{} when choice != %{} ->
-        live.(Runtime.update(st, sid, picked(choice)), r)
-
-      _ ->
-        live.(st, r)
     end
   end
 

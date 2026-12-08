@@ -86,7 +86,7 @@ defmodule Polianka.Test.SettingsEdge do
     # one atom per test runtime, test-only
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"recb#{System.unique_integer([:positive])}"
-    Application.put_env(:polianka, Settings, store: store, edge: name, mode_ttl_ms: 0)
+    Application.put_env(:polianka, Settings, store: store, edge: name)
     on_exit(fn -> Application.delete_env(:polianka, Settings) end)
 
     opts = [
