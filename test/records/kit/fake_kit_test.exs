@@ -1,5 +1,5 @@
 defmodule Polianka.Records.Kit.FakeKitTest do
-  # The shared reconciler property on the kit's toy reconciler (c14 day 0: the toy passes, a broken toy fails each case).
+  # The shared reconciler property on the kit's toy reconciler (c14 day 0: the toy passes, a broken toy fails).
   use ExUnit.Case, async: true
   use ExUnitProperties
 
@@ -7,8 +7,8 @@ defmodule Polianka.Records.Kit.FakeKitTest do
 
   import Polianka.Records.ReconcilerKit.Property
 
+  alias Polianka.Records.{ReconcilerKit, Record, Store}
   alias Polianka.Records.ReconcilerKit.{Fake, Property}
-  alias Polianka.Records.{Record, ReconcilerKit, Store}
 
   defmodule DoubleAct do
     @moduledoc "Broken toy: every pass of a request appends an effect, with no memory of an earlier act."
@@ -89,7 +89,14 @@ defmodule Polianka.Records.Kit.FakeKitTest do
   end
 
   test "a reconciler that ignores ending fails the kit" do
-    adapter = %{reconciler: NoEnd, kinds: ["session_settings"], owner: "node:t1", setup: fn _ -> nil end, write: &want/3}
+    adapter = %{
+      reconciler: NoEnd,
+      kinds: ["session_settings"],
+      owner: "node:t1",
+      setup: fn _ -> nil end,
+      write: &want/3
+    }
+
     Property.run(adapter, {:hints, [{:write, 0}]})
 
     assert_raise ExUnit.AssertionError, ~r/did not settle/, fn ->

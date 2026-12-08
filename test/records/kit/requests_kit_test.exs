@@ -161,7 +161,14 @@ defmodule Polianka.Records.Kit.RequestsKitTest do
       Land,
       LandFx,
       fn ctx, _slot, n ->
-        {:ok, _} = Land.submit(ctx.store, "session:s1", "t1", "l#{n}", %{"name" => "w#{n}", "repo" => "r", "branch" => "b#{n}", "main" => "main"})
+        {:ok, _} =
+          Land.submit(ctx.store, "session:s1", "t1", "l#{n}", %{
+            "name" => "w#{n}",
+            "repo" => "r",
+            "branch" => "b#{n}",
+            "main" => "main"
+          })
+
         {"land", "l#{n}"}
       end,
       fn ctx ->
@@ -251,7 +258,11 @@ defmodule Polianka.Records.Kit.RequestsKitTest do
         %{store: store, fx: RunFx}
       end,
       write: fn ctx, slot, n ->
-        {:ok, _} = SessionRun.want(ctx.store, "lili", "t1", "s#{slot}", Enum.at(SessionRun.runs(), rem(n, 3)), %{"cmd_id" => "c#{n}"})
+        {:ok, _} =
+          SessionRun.want(ctx.store, "lili", "t1", "s#{slot}", Enum.at(SessionRun.runs(), rem(n, 3)), %{
+            "cmd_id" => "c#{n}"
+          })
+
         {"session_run", "s#{slot}"}
       end,
       # level at rest: a live want is what the session does; an ended one left it stopped
@@ -266,19 +277,21 @@ defmodule Polianka.Records.Kit.RequestsKitTest do
     }
   end
 
-  property "land requests pass the reconciler kit", do: check_reconciler(land())
-  property "prune requests pass the reconciler kit", do: check_reconciler(prune())
-  property "spawn requests pass the reconciler kit", do: check_reconciler(spawn())
+  property("land requests pass the reconciler kit", do: check_reconciler(land()))
+  property("prune requests pass the reconciler kit", do: check_reconciler(prune()))
+  property("spawn requests pass the reconciler kit", do: check_reconciler(spawn()))
 
   # Known gap: a crash or kill between `fx.handoff` and the `done` write hands off again on the next pass (no
   # world check first, no once-only key: `Handoff.World.handoff/1` sends the edge command again).
   @tag :known_gap
-  property "handoff requests pass the reconciler kit", do: check_reconciler(handoff())
+  property("handoff requests pass the reconciler kit", do: check_reconciler(handoff()))
 
   property "handoff requests pass the kit without a crash between the handoff and its write" do
-    check_reconciler(Map.merge(handoff(), %{faults: ~w(crash_fetch crash_finish stale_fetch stale_item)a, kill_mid: false}))
+    check_reconciler(
+      Map.merge(handoff(), %{faults: ~w(crash_fetch crash_finish stale_fetch stale_item)a, kill_mid: false})
+    )
   end
 
-  property "adhoc requests pass the reconciler kit", do: check_reconciler(adhoc())
-  property "session_run wants pass the reconciler kit", do: check_reconciler(session_run())
+  property("adhoc requests pass the reconciler kit", do: check_reconciler(adhoc()))
+  property("session_run wants pass the reconciler kit", do: check_reconciler(session_run()))
 end

@@ -23,21 +23,7 @@ defmodule Polianka.Records.Kit.D2KitTest do
       kinds: ["wake"],
       owner: Switch.owner("t1"),
       writer: Switch.owner("t1"),
-      setup: fn store ->
-        l = log()
-
-        %{
-          store: store,
-          log: l,
-          window_ms: 10,
-          receipt: fn _t, _cid, _after -> false end,
-          open: fn _t, _aid -> true end,
-          head: fn _t -> 0 end,
-          attempt: fn _t, aid -> Agent.update(l, &%{&1 | attempts: [aid | &1.attempts]}) && {:ok, "msg:card" <> aid} end,
-          record: fn _t, _type, _payload -> :ok end,
-          escalate: fn _t, item -> Agent.update(l, &put_in(&1.escalations[item["key"]], item)) end
-        }
-      end,
+      setup: &wake_state/1,
       write: fn ctx, _slot, n ->
         {:ok, _} = D2.request_card_wake(ctx.store, "t1", %{"id" => "a#{n}"}, 0)
         {"wake", "card:a#{n}"}
@@ -45,12 +31,30 @@ defmodule Polianka.Records.Kit.D2KitTest do
       check: fn ctx ->
         %{escalations: esc} = Agent.get(ctx.state.log, & &1)
 
-        for {"wake", "card:" <> aid = id} <- ctx.keys, r = Store.get(ctx.store, "wake", id, "request"), r.state == "failed" do
+        for {"wake", "card:" <> aid = id} <- ctx.keys,
+            r = Store.get(ctx.store, "wake", id, "request"),
+            r.state == "failed" do
           assert Map.has_key?(esc, "card_wake:card" <> aid), "#{id} failed without an escalation"
           assert r.data["attempts"] == 4, "#{id} failed after #{r.data["attempts"]} attempts"
         end
       end,
       effects: fn ctx -> Agent.get(ctx.state.log, &{Enum.sort(&1.attempts), Map.keys(&1.escalations)}) end
+    }
+  end
+
+  defp wake_state(store) do
+    l = log()
+
+    %{
+      store: store,
+      log: l,
+      window_ms: 10,
+      receipt: fn _t, _cid, _after -> false end,
+      open: fn _t, _aid -> true end,
+      head: fn _t -> 0 end,
+      attempt: fn _t, aid -> Agent.update(l, &%{&1 | attempts: [aid | &1.attempts]}) && {:ok, "msg:card" <> aid} end,
+      record: fn _t, _type, _payload -> :ok end,
+      escalate: fn _t, item -> Agent.update(l, &put_in(&1.escalations[item["key"]], item)) end
     }
   end
 
@@ -74,14 +78,18 @@ defmodule Polianka.Records.Kit.D2KitTest do
         }
       end,
       write: fn ctx, _slot, n ->
-        {:ok, _} = D2.record_answer(ctx.store, "t1", "a#{n}", %{"option" => "yes", "actor" => "human"}, %{"id" => "c#{n}"})
+        {:ok, _} =
+          D2.record_answer(ctx.store, "t1", "a#{n}", %{"option" => "yes", "actor" => "human"}, %{"id" => "c#{n}"})
+
         {"ask_answer", "a#{n}"}
       end,
       check: fn ctx ->
         retries = Agent.get(ctx.state.log, & &1.retries)
 
-        for {"ask_answer", aid} <- ctx.keys, r = Store.get(ctx.store, "ask_answer", aid, "request"), r.state == "done" do
-          assert "c" <> String.trim_leading(aid, "a") in retries, "#{aid} done but its command was never sent again"
+        for {"ask_answer", aid} <- ctx.keys,
+            r = Store.get(ctx.store, "ask_answer", aid, "request"),
+            r.state == "done" do
+          assert ("c" <> String.trim_leading(aid, "a")) in retries, "#{aid} done but its command was never sent again"
         end
       end,
       effects: fn ctx -> Agent.get(ctx.state.log, &Enum.sort(&1.retries)) end

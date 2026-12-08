@@ -33,7 +33,13 @@ defmodule Polianka.Records.Kit.MessageKitTest do
       end,
       write: fn ctx, slot, n ->
         id = "m#{n}"
-        cmd = %{"op" => "rpc", "rpc" => %{"type" => "prompt", "message" => "hi #{id}"}, "session" => "s#{rem(slot, 100)}"}
+
+        cmd = %{
+          "op" => "rpc",
+          "rpc" => %{"type" => "prompt", "message" => "hi #{id}"},
+          "session" => "s#{rem(slot, 100)}"
+        }
+
         {:ok, _} = Message.send(ctx.store, "lili", "t1", id, Message.data_of_command(cmd), [])
         {"message", id}
       end,

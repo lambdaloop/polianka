@@ -25,14 +25,15 @@ defmodule Polianka.Records.ReconcilerKit.Property do
       `:writer`), `:writer` (default `"lili"`), `:settled?` `fn ctx, key -> boolean end` (default above),
       `:check` `fn ctx -> any end` (assertions on the world), `:effects` `fn ctx -> term end` (a snapshot that the
       final repeated pulls must not change), `:slots` (default 3), `:faults` (default all), `:kill_mid` (default
-      true; false only to check the rest of a reconciler with a known gap there).
+      true; false only to check the rest of a reconciler with a known gap there), `:teardown` `fn state -> any end`
+      (stop what `:setup` started).
   """
 
   import ExUnit.Assertions
   import ExUnit.Callbacks, only: [start_supervised!: 1, stop_supervised: 1]
   import StreamData
 
-  alias Polianka.Records.{Kinds, Record, ReconcilerKit, Requests, Runner, Store}
+  alias Polianka.Records.{Kinds, ReconcilerKit, Record, Requests, Runner, Store}
 
   @faults ~w(crash_fetch crash_act crash_finish stale_fetch stale_item)a
   @settle_ms 15_000
@@ -42,7 +43,17 @@ defmodule Polianka.Records.ReconcilerKit.Property do
     def start do
       {:ok, a} =
         Agent.start(fn ->
-          %{armed: [], keyed: %{}, actual: %{}, item: %{}, in_flight: %{}, overlaps: [], held: %{}, hits: [], runner_id: nil}
+          %{
+            armed: [],
+            keyed: %{},
+            actual: %{},
+            item: %{},
+            in_flight: %{},
+            overlaps: [],
+            held: %{},
+            hits: [],
+            runner_id: nil
+          }
         end)
 
       a
@@ -69,7 +80,10 @@ defmodule Polianka.Records.ReconcilerKit.Property do
     end
 
     def leave(c, key, pid), do: Agent.update(c, &update_in(&1.in_flight[key], fn l -> List.delete(l || [], pid) end))
-    def swap(c, field, key, v), do: Agent.get_and_update(c, &{Map.get(Map.fetch!(&1, field), key, :none), put_in(&1[field][key], v)})
+
+    def swap(c, field, key, v),
+      do: Agent.get_and_update(c, &{Map.get(Map.fetch!(&1, field), key, :none), put_in(&1[field][key], v)})
+
     def held(c, key, pid), do: Agent.update(c, &put_in(&1.held[key], pid))
     def held_pid(c, key), do: Agent.get(c, &Map.get(&1.held, key))
     def release_all(c), do: Agent.get_and_update(c, &{Map.values(&1.held), %{&1 | held: %{}}})
@@ -154,11 +168,11 @@ defmodule Polianka.Records.ReconcilerKit.Property do
       opts = unquote(opts)
 
       ExUnitProperties.check all(
-                               run <- Polianka.Records.ReconcilerKit.Property.run_gen(adapter),
+                               run <- unquote(__MODULE__).run_gen(adapter),
                                max_runs: Keyword.get(opts, :max_runs, 25),
                                max_shrinking_steps: Keyword.get(opts, :max_shrinking_steps, 30)
                              ) do
-        Polianka.Records.ReconcilerKit.Property.run(adapter, run)
+        unquote(__MODULE__).run(adapter, run)
       end
     end
   end
@@ -177,6 +191,8 @@ defmodule Polianka.Records.ReconcilerKit.Property do
       check(ctx)
     after
       _ = stop_supervised(Ctl.get(c, :runner_id))
+      # adapter processes may read the store, so they stop before it
+      if td = Map.get(adapter, :teardown), do: td.(state)
       _ = stop_supervised(store)
       Agent.stop(c)
     end
@@ -215,13 +231,7 @@ defmodule Polianka.Records.ReconcilerKit.Property do
   # a restart is graceful: passes in flight finish first (`:kill_mid` is the abrupt one)
   defp step(ctx, :restart) do
     release(ctx)
-    deadline = System.monotonic_time(:millisecond) + 3_000
-
-    Stream.repeatedly(fn -> Runner.info(ctx.runner).running end)
-    |> Enum.find(fn running ->
-      running == [] or System.monotonic_time(:millisecond) > deadline or (Process.sleep(5) && false)
-    end)
-
+    Polianka.TestWait.until(fn -> Runner.info(ctx.runner).running == [] end, 3_000, 5)
     :ok = stop_supervised(ctx.runner_id)
     start(ctx)
   end
