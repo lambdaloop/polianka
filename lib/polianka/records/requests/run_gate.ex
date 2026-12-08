@@ -31,7 +31,7 @@ defmodule Polianka.Records.Requests.RunGate do
   }
   @writer "hub"
   @wait_ms 15_000
-  @poll_ms 50
+  @poll_ms 100
 
   @doc "Write `cmd` as the session's want and answer from the seen half; `apply_fun` runs it when it cannot be."
   def handle(store, topic, cmd, apply_fun, opts) do
@@ -44,6 +44,8 @@ defmodule Polianka.Records.Requests.RunGate do
         {:ok, v} ->
           Logger.info("#{cmd["op"]} #{sid}: session_run v#{v} for cmd #{cid}, waiting")
           deadline = System.monotonic_time(:millisecond) + Keyword.get_lazy(opts, :wait_ms, fn -> wait_ms(cmd) end)
+          # store hints wake the wait early; the poll covers a store that cannot be subscribed to
+          Polianka.Safe.run(:run_gate_subscribe, fn -> Store.subscribe(Store.store_id(store)) end, :ok)
           answer(sid, cid, v, await(store, sid, v, deadline))
 
         {:error, why} ->
@@ -85,8 +87,18 @@ defmodule Polianka.Records.Requests.RunGate do
     cond do
       match?(%Record{seen_version: sv, state: st} when sv > v or (sv == v and st in ~w(ok refused gone)), s) -> s
       System.monotonic_time(:millisecond) >= deadline -> s
-      true -> Process.sleep(@poll_ms) && await(store, sid, v, deadline)
+      true -> hint_or_poll(store, sid, v, deadline)
     end
+  end
+
+  defp hint_or_poll(store, sid, v, deadline) do
+    receive do
+      {:records_hint, _, _} -> :ok
+    after
+      min(@poll_ms, max(deadline - System.monotonic_time(:millisecond), 0)) -> :ok
+    end
+
+    await(store, sid, v, deadline)
   end
 
   defp answer(sid, cid, v, %Record{seen_version: v, state: "ok", data: d}),
