@@ -41,7 +41,14 @@ defmodule Polianka.Session.AccessAlert do
     end
   end
 
+  # A write tool's output echoes the file content and its diff, so only its error and first line say how it went.
+  defp text(%{"name" => n} = ev) when n in ~w(write edit multiedit),
+    do: [first_line(ev["output"]), ev["error"]] |> Enum.filter(&is_binary/1) |> Enum.join("\n")
+
   defp text(ev), do: [ev["output"], ev["error"]] |> Enum.filter(&is_binary/1) |> Enum.join("\n")
+
+  defp first_line(s) when is_binary(s), do: s |> String.split("\n", parts: 2) |> hd()
+  defp first_line(_), do: nil
 
   defp input_paths(%{"name" => n, "input" => i}, cwd) when n in ~w(write edit multiedit) and is_map(i) do
     case i["file_path"] || i["path"] do

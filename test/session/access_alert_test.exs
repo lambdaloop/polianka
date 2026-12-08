@@ -33,6 +33,19 @@ defmodule Polianka.Session.AccessAlertTest do
       assert AccessAlert.refused_paths(ev, @access, "/work/topic") == ["/work/topic/out/a.txt"]
     end
 
+    test "a successful write whose content mentions EROFS is not an alert" do
+      ev = %{
+        "name" => "write",
+        "input" => %{"file_path" => "/work/topic/report.md"},
+        "output" =>
+          "Created /work/topic/report.md (3 lines):\n1+ # Bugs\n2+ writes fail with EROFS: Read-only file system\n"
+      }
+
+      assert AccessAlert.refused_paths(ev, @access, "/") == []
+      failed = %{ev | "output" => "Failed to write /work/topic/report.md: Read-only file system (os error 30)"}
+      assert AccessAlert.refused_paths(failed, @access, "/") == ["/work/topic/report.md"]
+    end
+
     test "a refusal outside recorded access is not an alert" do
       assert AccessAlert.refused_paths(bash("/etc/passwd: Permission denied"), @access, "/work/topic") == []
       assert AccessAlert.refused_paths(bash("/work/topic-other/a: Read-only file system"), @access, "/") == []
