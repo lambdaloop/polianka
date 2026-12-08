@@ -15,7 +15,7 @@ defmodule Polianka.Records.SettingsEdgeTest do
   @kind "session_settings"
 
   import Polianka.Test.SettingsEdge,
-    only: [runner: 1, mode!: 3, row: 0, status!: 1, status!: 3, pick: 2, pick: 3, wait_until: 1]
+    only: [runner: 1, row: 0, status!: 1, status!: 3, pick: 2, pick: 3, wait_until: 1]
 
   alias Polianka.Test.SettingsEdge.Harness
 

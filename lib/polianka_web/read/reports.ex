@@ -29,12 +29,45 @@ defmodule PoliankaWeb.Read.Reports do
     end
   end
 
-  @doc "Watches of a topic (newest first)."
+  @doc """
+  Watches of a topic (newest first). A watch's status comes from the seen half of its `watch` record when there is
+  one (the runner is its only writer, spec c11), else from the projection's `watches` row.
+  """
   @spec watches(PoliankaWeb.Read.tid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row()])
   def watches(tid, opts \\ []) do
     with {:ok, l} <- Topics.topic_table(tid, "watches", opts),
-         do: {:ok, Enum.sort_by(l, &(&1["created_at"] || ""), :desc)}
+         do: {:ok, l |> seen_status(tid, Read.timeout(opts)) |> Enum.sort_by(&(&1["created_at"] || ""), :desc)}
   end
+
+  # seen state of a watch record -> the projection's watch state; others (ok, ended, error) keep the projection's
+  @seen_states %{
+    "armed" => "armed",
+    "done" => "done",
+    "failed" => "failed",
+    "expired" => "expired",
+    "gone" => "removed"
+  }
+
+  @doc "Overlay the seen status of the topic's watch records on its projection `watches` rows (read only)."
+  def seen_status([], _tid, _t), do: []
+
+  def seen_status(rows, tid, t) do
+    sql = "SELECT id, state, reason FROM records WHERE topic = ?1 AND kind = 'watch' AND half = 'seen'"
+
+    case Read.q(sql, [tid], t) do
+      {:ok, seen} ->
+        by_id = for [id, st, why] <- seen, Map.has_key?(@seen_states, st), into: %{}, do: {id, {@seen_states[st], why}}
+        Enum.map(rows, &overlay(&1, by_id[&1["id"]]))
+
+      {:error, why} ->
+        Logger.warning("watch seen status of topic #{tid}: #{inspect(why)}; showing the projection")
+        rows
+    end
+  end
+
+  defp overlay(row, nil), do: row
+  defp overlay(row, {"armed", _}), do: Map.put(row, "state", "armed")
+  defp overlay(row, {s, why}), do: Map.merge(row, %{"state" => s, "end_reason" => why || row["end_reason"]})
 
   @doc """
   Report of session `nid`: `%{report: reports row | nil, title, summary (= subtitle), blocks: [report_blocks rows by pos]}`
@@ -58,7 +91,12 @@ defmodule PoliankaWeb.Read.Reports do
 
   # Each table is copied out of the topic's tables once: the report and its extras share the same posts and
   # results copies (they used to read both twice).
-  defp load_tables(tid, t), do: Map.new(@report_tables, fn table -> {table, rep_rows(tid, table, t)} end)
+  defp load_tables(tid, t) do
+    Map.new(@report_tables, fn
+      "watches" -> {"watches", tid |> rep_rows("watches", t) |> seen_status(tid, t)}
+      table -> {table, rep_rows(tid, table, t)}
+    end)
+  end
 
   # the report's own rows (its posts, results, asks, ...) of the topic's tables
   defp report_map(tid, nid, reps, blocks, tb, t) do

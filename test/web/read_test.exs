@@ -1,5 +1,6 @@
 defmodule PoliankaWeb.ReadTest do
   use ExUnit.Case, async: false
+  alias Polianka.Records.Store
   alias PoliankaWeb.{Read, Fixtures}
 
   setup_all do
@@ -39,6 +40,32 @@ defmodule PoliankaWeb.ReadTest do
     assert {:ok, [%{"id" => wid}]} = Read.watches(c.topic)
     assert wid == c.watch
     assert {:ok, %{report: nil, blocks: []}} = Read.report(c.child)
+  end
+
+  # issues.md research row R2 ("where are we"): a watch's status on the page comes from its seen record
+  test "R2 watch status is the seen record's, also when the projection disagrees", c do
+    store = Polianka.Topic.store_name()
+    {:ok, [w]} = Read.watches(c.topic)
+    assert w["state"] == "active"
+
+    {:ok, _} =
+      Store.want(store, "session:#{c.child}", "watch", c.watch,
+        topic: c.topic,
+        owner: "node:#{c.topic}",
+        data: %{}
+      )
+
+    {:ok, _} =
+      Store.see(store, "node:#{c.topic}", "watch", c.watch,
+        seen_version: 1,
+        state: "failed",
+        reason: "exit 1",
+        data: %{"ended" => true}
+      )
+
+    assert {:ok, [%{"state" => "failed", "end_reason" => "exit 1"}]} = Read.watches(c.topic)
+    assert [%{"badge" => "FAILED", "alert" => true}] = PoliankaWeb.Read.Jobs.watches(elem(Read.watches(c.topic), 1))
+    assert {:ok, %{watches: [%{"state" => "failed"}]}} = Read.report(c.child)
   end
 
   test "topic sessions carry their latest post/result takeaway", c do
