@@ -5,3 +5,7 @@ G6 test/contract/command_gaps_test.exs  runtime timeout names its waiting reason
 G3 test/edge_link/client_test.exs       edge crash after cmd:<id> started answers unknown forever (see step 5 test)
 G5 test/edge/runtime_test.exs           held and after_restart flushes carry a cmd_id
 G8 test/edge/runtime_test.exs           plain agent-message path publishes input.delivered with cmd_id
+VB1 test/records/verify_model_b_test.exs    no lib caller of WakeFeed.read: watch-end and land wakes never reach the session (recs.qnt mgrRead)
+VB2 test/records/verify_model_b_test.exs    a finished prune writes no manager wake (recs.qnt pruneEnd/pruneCancel)
+VB3 test/records/verify_model_b_test.exs    default watch wake_on omits broken and unmatched ends (recs.qnt watch)
+VB4 test/records/verify_model_b_test.exs    wake digest promised by the prompt is built nowhere (spec c12)
