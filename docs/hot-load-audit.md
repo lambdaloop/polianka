@@ -103,6 +103,7 @@ neither checked nor listed as an exception.
 | `Polianka.Records.Settings.TableOwner` | none (Agent state is the table name) | Agent child under `Polianka.Aux`, started on first use with a fixed id; owns `:polianka_records_settings_live` | OK, **restart**. Replaces the bare spawned owner. A hot load finds the table still owned by the old bare process and keeps using it; the supervised owner appears only after a node restart |
 | `PoliankaWeb.PageCache` | none (`Task.start` closures run once); named ETS `@cache` | `State` struct (`vsn`, `dirty`), `@vsn 1`, code_change from the plain map | OK (not run: ETS table and PubSub; code_change tested) |
 | `PoliankaWeb.PageWarmer` | none in state; warm-up work runs in `Task.Supervisor` children | `State` struct (`ov_task` pid), `@vsn 1`, code_change from the plain map | OK (not run: starts warm-up on init; code_change tested) |
+| `PoliankaWeb.TopicLive` (machine topic pages) | none | LiveView assign `:home` added; old sockets lack it, read with `assigns[:home]`. Node page verb gains op `{:topic, fun, args}` (`PoliankaWeb.Read.HomeTopic`); a node on the older release answers `{:node, _}`, so load the node before the machine. `machine_pages` now defaults on: a running machine agent starts the pages endpoint only after a restart; the page record scope becomes `"topic"` on the next fetch (the hub reads `"sessions"` as before) | OK, no process state shape change, no `@vsn` |
 
 ## Rules for new code
 

@@ -1,8 +1,9 @@
 defmodule PoliankaWeb.MachinePagesTest do
   @moduledoc """
-  Lane L2 (spec c15): a machine's pages endpoint for the topics it homes, and the redirects between it and the hub:
-  hub -> home when the `page` switch is new, home -> hub when it is flipped back, a moved or released topic sent
-  on to its new home through the hub (never straight back to the old machine).
+  Lane L2 (spec c15): a machine's pages endpoint for the topics it homes (session pages and the topic page), and the
+  redirects between it and the hub:
+  hub -> home while the machine serves the topic, home -> hub when it no longer does, a moved or released topic
+  sent on to its new home through the hub (never straight back to the old machine).
 
   The homed topic's node is `Polianka.MachineNodeFx`: its event store owns `topic.db` in its own process and its
   `cli.sock` answers the endpoint's reads and sends; the endpoint never opens the file.
@@ -15,7 +16,7 @@ defmodule PoliankaWeb.MachinePagesTest do
   alias Polianka.Machine.Pages
   alias Polianka.MachineNodeFx, as: Fx
   alias Polianka.Pages.Send
-  alias Polianka.Records.{Store, Switch}
+  alias Polianka.Records.Store
   alias PoliankaWeb.{HomeRedirect, MachineGate}
 
   @endpoint PoliankaWeb.HomeEndpoint
@@ -97,7 +98,7 @@ defmodule PoliankaWeb.MachinePagesTest do
   defp authed, do: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})
   defp page, do: MachineGate.route("/n/#{@nid}", %{"nid" => @nid})
 
-  test "a homed topic with the page switch new is served here, the rest goes to the hub", %{dir: dir} do
+  test "a homed topic is served here, the rest goes to the hub", %{dir: dir} do
     assert Pages.topics() == [@tid]
     assert Pages.serves?(@tid)
     assert page() == :pass
@@ -214,6 +215,61 @@ defmodule PoliankaWeb.MachinePagesTest do
     assert Pages.published(dir) =~ ":4998"
   end
 
+  describe "topic pages" do
+    defp topic_rows(title, mgr \\ nil, session \\ "Sess one") do
+      Fx.tables(@tid, [
+        {"topics", @tid, %{"id" => @tid, "title" => title, "root_session" => mgr}},
+        {"sessions", @nid, %{"id" => @nid, "topic" => @tid, "status" => "idle", "title" => session}}
+      ])
+    end
+
+    test "the topic page of a served topic is served here, its other pages and other topics go to the hub" do
+      for path <- ["/t/#{@tid}", "/t/#{@tid}/", "/t/#{@tid}/overview"],
+          do: assert(MachineGate.route(path, %{"tid" => @tid}) == :pass, path)
+
+      assert MachineGate.route("/t/#{@tid}/tasks", %{"tid" => @tid}) == {:to, @hub <> "/t/#{@tid}/tasks"}
+      assert MachineGate.route("/t/t_other", %{"tid" => "t_other"}) == {:to, @hub <> "/t/t_other"}
+    end
+
+    test "the overview renders from the node's tables and the store stays the node's" do
+      topic_rows("Machine topic")
+
+      o =
+        opens(fn ->
+          {:ok, lv, html} = live(authed(), "/t/#{@tid}/overview")
+          assert html =~ "Machine topic"
+          assert until(fn -> render(lv) =~ "Sess one" end)
+        end)
+
+      assert o == [], "SQLite opens in the endpoint's BEAM: #{inspect(o)}"
+      # the topic reads go over the node's page verb
+      assert {:ok, {:ok, %{topic: %{"title" => "Machine topic"}}}} = Pages.call(@tid, {:topic, :topic, [[]]})
+    end
+
+    test "GET /t/:tid opens the manager's session page on the machine" do
+      topic_rows("Machine topic", @nid)
+      assert redirected_to(get(authed(), "/t/#{@tid}"), 302) == "/n/#{@nid}"
+    end
+
+    test "a change in the node reaches the open topic page (hint from the readers, no hub)", %{st: st} do
+      topic_rows("Machine topic")
+      {:ok, lv, _html} = live(authed(), "/t/#{@tid}/overview")
+      assert until(fn -> render(lv) =~ "Sess one" end)
+      topic_rows("Machine topic", nil, "Sess renamed")
+      Fx.entry(st, @nid, "e2", 2, "poke")
+      assert until(fn -> render(lv) =~ "Sess renamed" end)
+    end
+
+    test "the topic's node is down: the topic page says so at once", %{cli: cli} do
+      stop_supervised!(cli)
+      Application.put_env(:polianka, :machine_pages_call_ms, 300)
+      on_exit(fn -> Application.delete_env(:polianka, :machine_pages_call_ms) end)
+      {us, conn} = :timer.tc(fn -> get(authed(), "/t/#{@tid}/overview") end)
+      assert conn.status == 503 and conn.resp_body =~ "not running"
+      assert us < 100_000
+    end
+  end
+
   describe "hub side" do
     defp hub_store do
       {:ok, db} = Exqlite.Sqlite3.open(":memory:")
@@ -267,6 +323,41 @@ defmodule PoliankaWeb.MachinePagesTest do
       refute hub_get(st, "").halted
       assert HomeRedirect.target(st, @tid, "/t/#{@tid}") == nil
       assert HomeRedirect.target(st, @tid, "/n/#{@nid}") == "http://m1:4410/n/#{@nid}"
+    end
+
+    test "a machine serving the topic page gets /t/:tid and its overview, the other topic pages stay on the hub" do
+      st = hub_store()
+      {:ok, w} = Store.want(st, "hub", "page", @tid, topic: @tid, owner: "node:" <> @tid, data: %{})
+      data = %{"address" => "http://m1:4410", "scope" => "topic"}
+
+      {:ok, _} =
+        Store.see(st, "node:" <> @tid, "page", @tid,
+          state: "ok",
+          seen_version: w.version,
+          reason: "serving",
+          data: data
+        )
+
+      assert redirected_to(hub_get(st, ""), 302) == "http://m1:4410/t/#{@tid}"
+      assert HomeRedirect.target(st, @tid, "/t/#{@tid}/overview?x=1") == "http://m1:4410/t/#{@tid}/overview?x=1"
+      assert HomeRedirect.target(st, @tid, "/t/#{@tid}/tasks") == nil
+      assert HomeRedirect.target(st, @tid, "/n/#{@nid}") == "http://m1:4410/n/#{@nid}"
+    end
+
+    test "a page record with an unknown scope sends nothing to the home" do
+      st = hub_store()
+      {:ok, w} = Store.want(st, "hub", "page", @tid, topic: @tid, owner: "node:" <> @tid, data: %{})
+      data = %{"address" => "http://m1:4410", "scope" => "later"}
+
+      {:ok, _} =
+        Store.see(st, "node:" <> @tid, "page", @tid,
+          state: "ok",
+          seen_version: w.version,
+          reason: "serving",
+          data: data
+        )
+
+      assert HomeRedirect.target(st, @tid, "/n/#{@nid}") == nil
     end
   end
 end

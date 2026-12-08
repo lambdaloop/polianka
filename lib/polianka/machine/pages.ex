@@ -17,9 +17,10 @@ defmodule Polianka.Machine.Pages do
       `Polianka.Pages.Reconciler` takes it as the address of its `page` seen record only while it is fresh
       (`published/1`), so a killed machine agent stops being named within `address_ttl_ms/0`.
 
-  Off unless `config :polianka, :machine_pages, true`; even when on, a topic is served here only while it has not
-  moved away (`serves?/1`), else this endpoint sends every request back to the hub. Only session pages (`/n/:nid`) and
-  `/machine` are served here: topic pages (`/t/:tid...`) stay on the hub (the seen record says so: `scope`).
+  On where a machine agent runs unless `config :polianka, :machine_pages, false`; a topic is served here only while it
+  has not moved away (`serves?/1`), else this endpoint sends every request back to the hub. Served here: session
+  pages (`/n/:nid`), the topic page (`/t/:tid`, `/t/:tid/overview`, read in the node: `PoliankaWeb.Read.HomeTopic`)
+  and `/machine`; the other topic pages and the cross-topic pages stay on the hub.
   """
   use Supervisor
 
@@ -176,8 +177,8 @@ defmodule Polianka.Machine.Pages do
   def serves?(tid), do: serves(tid) == true
 
   @doc """
-  Whether this machine serves `tid`'s pages now: it homes the topic, the topic's `page` switch is `"new"`, and the
-  topic was not moved to another machine (lane H's `topic_home` record names another home), asked of the topic's
+  Whether this machine serves `tid`'s pages now: it homes the topic and the topic was not moved to another machine
+  (lane H's `topic_home` record names another home), asked of the topic's
   node; `:down` when the node does not answer. A yes or no is cached `serves_ms/0` (1 s), so the gate and the
   reads of one page ask once.
   """

@@ -95,7 +95,7 @@ defmodule Polianka.Machine.Agent do
       pages(opts, host)
   end
 
-  # c15 (lane L2): the web endpoint for the topics this machine homes, only with `config :machine_pages`
+  # c15 (lane L2): the web endpoint for the topics this machine homes, unless `config :machine_pages, false`
   defp pages(opts, host) do
     case Keyword.get_lazy(opts, :pages, &Polianka.Machine.Pages.on?/0) do
       false -> []

@@ -10,8 +10,10 @@ defmodule Polianka.Machine.Pages.Node do
 
     * `{:home, fun, nid, opts}`: a home read (`PoliankaWeb.Read.Home`, `fun` in `funs/0`): `{:ok, seq, v}` or
       `{:error, seq, why}`, `seq` the view seq it reflects
+    * `{:topic, fun, args}`: a topic page read of this topic (`PoliankaWeb.Read.HomeTopic`, `fun` in `funs/0`,
+      `args` after the topic id, options last): `{:ok, v}` or `{:error, why}`
     * `{:q, sql, params}`: one read-only query of the store (`SELECT`/`WITH`)
-    * `{:serves, host}`: the page switch is `"new"` and the topic was not moved off `host`
+    * `{:serves, host}`: the topic was not moved off `host`
     * `{:has_session, nid}`: the session belongs to this topic
     * `:mark`: `{view seq, last event seq}`, the change hint a machine polls
     * `{:cursor_start, nid}`, `{:pull, cursor}`: the page cursor (`Polianka.Pages.PageCursor`) and its delta
@@ -20,12 +22,12 @@ defmodule Polianka.Machine.Pages.Node do
   """
   alias Polianka.Machine.Pages
   alias Polianka.Pages.{PageCursor, Send, Views}
-  alias PoliankaWeb.Read.Home
+  alias PoliankaWeb.Read.{Home, HomeTopic}
 
   # a session's transcript rows (indexed by kind, topic), else any event of it (a session with no entry yet)
   @entry_sql "SELECT 1 FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 LIMIT 1"
   @event_sql "SELECT 1 FROM events WHERE node = ?1 LIMIT 1"
-  @op_modules [Home, PageCursor, Send, Views, PoliankaWeb.SessionLive.Transcript]
+  @op_modules [Home, HomeTopic, PageCursor, Send, Views, PoliankaWeb.SessionLive.Transcript]
 
   @doc "Answer one `page` request (`call` the base64 ETF operation) for topic `id`, as the cli.sock reply map."
   def verb(call, id) when is_binary(call) and is_binary(id) do
@@ -48,6 +50,8 @@ defmodule Polianka.Machine.Pages.Node do
       {:error, why} -> {:error, seq, why}
     end
   end
+
+  def run({:topic, fun, args}, id, st) when is_list(args), do: topic(fun, args, id, st)
 
   def run({:q, sql, params}, _id, st) when is_binary(sql) and is_list(params) do
     true = read_only?(sql)
@@ -78,6 +82,19 @@ defmodule Polianka.Machine.Pages.Node do
 
   # what a machine passes is options only: the topic and store are this node's
   defp clean(opts), do: Keyword.drop(opts, [:store, :machine, :topic])
+
+  defp topic(fun, args, id, st) do
+    true = fun in HomeTopic.funs()
+    {rest, opts} = split_opts(args)
+    apply(HomeTopic, fun, [id | rest] ++ [Keyword.merge(clean(opts), topic: id, store: st)])
+  end
+
+  defp split_opts(args) do
+    case List.last(args) do
+      opts when is_list(opts) -> {Enum.drop(args, -1), opts}
+      _ -> {args, []}
+    end
+  end
 
   defp read_only?(sql), do: Regex.match?(~r/\A\s*(SELECT|WITH)\b/i, sql) and not String.contains?(sql, ";")
 

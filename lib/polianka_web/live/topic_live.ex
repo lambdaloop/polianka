@@ -35,15 +35,19 @@ defmodule PoliankaWeb.TopicLive do
   defp merged_redirect(res), do: res
 
   defp mount_overview(tid, socket) do
+    home = machine_home?(tid)
+
     if connected?(socket) do
       Pages.subscribe("topic:" <> tid)
+      # on a machine serving the topic no hub event reaches the page: its readers hint a change in the node
+      if home, do: Phoenix.PubSub.subscribe(Polianka.PubSub, Polianka.Machine.Pages.hint_topic(tid))
       Process.send_after(self(), :ov_tick, @ov_tick_ms)
       Process.send_after(self(), :link_tick, 0)
     end
 
     socket =
       socket
-      |> assign(tid: tid, load_error: nil, cursor: nil, ov_pending: false, folds: MapSet.new())
+      |> assign(tid: tid, home: home, load_error: nil, cursor: nil, ov_pending: false, folds: MapSet.new())
       |> stream_configure(:feed, dom_id: &"fi-#{g(&1, :id)}")
       |> stream(:feed, [])
       # the topic row and the first feed page are independent reads: run them side by side
@@ -66,16 +70,21 @@ defmodule PoliankaWeb.TopicLive do
 
   defp title(t, tid), do: Pages.topic_title(t, tid)
 
+  # this BEAM is a machine serving the topic's pages: its reads run in the topic's node (PoliankaWeb.Read.Select)
+  defp machine_home?(tid),
+    do: Pages.read_mod() == PoliankaWeb.Read and PoliankaWeb.Read.Select.machine_topic(tid) != nil
+
   # Overview tables (spec 2.3) load off the mount path: git log per worktree can take a moment on a cold cache.
   defp load_ov(socket) do
     tid = socket.assigns.tid
-    mod = Pages.read_mod()
+    home = socket.assigns[:home] == true
+    mod = if home, do: PoliankaWeb.Read.Select, else: Pages.read_mod()
     mgr = g(socket.assigns[:topic], :manager)
 
     if connected?(socket) and Code.ensure_loaded?(mod) and function_exported?(mod, :overview, 2) do
       socket = assign(socket, :ov_pending, true)
 
-      start_async(socket, :ov, fn -> compute_ov(mod, tid, mgr) end)
+      start_async(socket, :ov, fn -> compute_ov(mod, tid, mgr, home: home) end)
     else
       socket
     end
@@ -83,14 +92,15 @@ defmodule PoliankaWeb.TopicLive do
 
   @doc """
   Build a topic's Overview (threads with auto themes and stored descriptions) and remember it for the
-  next first paint. Also starts a regroup when the topic's chains changed. nil when the read fails.
+  next first paint. Also starts a regroup when the topic's chains changed (not on a machine serving the topic,
+  `home: true`: the hub's page and warmer do the model work). nil when the read fails.
   """
   def compute_ov(mod \\ Pages.read_mod(), tid, mgr, opts \\ []) do
     case mod.overview(tid, []) do
       {:ok, raw} ->
         sessions = Overview.sessions(raw)
         ledger_themes = Threads.themes(raw[:themes] || [])
-        ThreadThemes.ensure(tid, sessions, mgr, ledger_themes, opts)
+        unless opts[:home], do: ThreadThemes.ensure(tid, sessions, mgr, ledger_themes, opts)
 
         inbox = Inbox.items_for_lili(table_rows(tid, "inbox_items"), table_rows(tid, "asks"))
         raw = raw |> Map.put(:manager, mgr) |> Map.put(:inbox, inbox) |> Map.put(:auto_themes, ThreadThemes.themes(tid))
@@ -115,7 +125,7 @@ defmodule PoliankaWeb.TopicLive do
   @impl true
   def handle_async(:ov, {:ok, ov}, socket) when is_map(ov) do
     ov = ThreadDesc.keep_shown(ov, socket.assigns[:ov])
-    if is_list(ov[:threads]), do: ThreadDesc.ensure(socket.assigns.tid, ov.threads)
+    if is_list(ov[:threads]) and socket.assigns[:home] != true, do: ThreadDesc.ensure(socket.assigns.tid, ov.threads)
     {:noreply, assign(socket, ov: ov, ov_pending: false)}
   end
 
@@ -205,6 +215,12 @@ defmodule PoliankaWeb.TopicLive do
   def handle_info({:thread_desc, name, text, title}, %{assigns: %{ov: %{threads: ths} = ov}} = socket)
       when is_list(ths),
       do: {:noreply, put_thread_desc(socket, ov, name, text, title)}
+
+  # a change in the topic's node (machine pages): reread the topic row and the feed, and the overview when idle
+  def handle_info({:page_tick, :hint, tid}, %{assigns: %{tid: tid, home: true}} = socket) do
+    socket = socket |> stream(:feed, [], reset: true) |> load_feed(nil) |> refresh_topic()
+    {:noreply, if(socket.assigns.ov_pending, do: socket, else: load_ov(socket))}
+  end
 
   def handle_info(_, socket), do: {:noreply, socket}
 
