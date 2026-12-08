@@ -377,24 +377,12 @@ defmodule Polianka.Records.Settings do
     e -> Polianka.Safe.fallback(:settings_gate, :error, e, :ok)
   end
 
-  @doc "Is delivery of `sid` held on a pick? False once the runner is gone (the old path's behaviour)."
-  def gated?(sid) do
-    cond do
-      gate_version(sid) == nil ->
-        false
-
-      is_pid(Process.whereis(runner())) ->
-        true
-
-      true ->
-        # delivery opens on a pick nobody confirmed: a turn may run on stale settings (monitor NoWrongModelTurn)
-        Polianka.Records.Monitors.breach("NoWrongModelTurn", nil, %{session: sid, why: "runner down, gate dropped"})
-        ungate(sid, :all)
-        false
-    end
-  rescue
-    e -> Polianka.Safe.fallback(:settings_gated, :error, e, false)
-  end
+  @doc """
+  Is delivery of `sid` held on a pick? Held until seen names the pick's version ok (`recs.qnt` `VERSIONED_SEEN`:
+  `free` needs `cfgSeen == cfgWant`), also while the runner is down: the gate table outlives the runner and its
+  restart sweep lifts the gate, so a turn never runs on settings nobody confirmed.
+  """
+  def gated?(sid), do: gate_version(sid) != nil
 
   @doc "Seen names `seen_version` ok (or `:all`: the record ended): lift the gate it covers."
   def ungate(sid, seen_version) do

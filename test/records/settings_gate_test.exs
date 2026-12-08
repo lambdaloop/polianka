@@ -106,16 +106,20 @@ defmodule Polianka.Records.SettingsGateTest do
     wait(fn -> length(sends(h)) == 1 end)
   end
 
-  test "the runner gone: the gate does not hold (old path behaviour)", %{store: store} do
+  # VERSIONED_SEEN (recs.qnt gate L127, free L308): no turn before seen names the pick, also with the runner down
+  test "the runner gone: the gate still holds until seen names the pick", %{store: store} do
     {id, h} = boot()
     Settings.gate(id, want!(store, id))
     Process.unregister(Settings.runner())
     Log.open(nil, 86_400_000)
     Log.clear()
-    refute Settings.gated?(id)
-    # delivery opened on an unconfirmed pick: lane I's monitor counts it
-    assert Log.counts(86_400_000)["NoWrongModelTurn"] == 1
+    assert Settings.gated?(id)
     :ok = Server.send_message(id, "runner down")
+    assert Settings.gated?(id)
+    assert sends(h) == []
+    assert Log.counts(86_400_000)["NoWrongModelTurn"] in [nil, 0]
+    # the restarted runner's pass lifts it
+    Settings.ungate(id, :all)
     wait(fn -> length(sends(h)) == 1 end)
   end
 end
