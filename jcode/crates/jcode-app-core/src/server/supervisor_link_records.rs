@@ -14,15 +14,11 @@
 //! The supervisor (`jcode:supervisor`) owns the rest: it moves task requests
 //! forward, writes schedule seen rows and wake requests.
 //!
-//! Modes (`old | shadow | new`, per kind) are read once per supervisor link,
-//! after the hello ([`Store::modes`]): `JCODE_RECORDS_ROLLBACK=1` forces
-//! `old`, then the switch record `switch` `<kind>:<host>`, then
-//! `JCODE_RECORDS_MODE`, default `old`. A kind is `new` iff the supervisor
-//! granted its `records:<kind>` hello cap (it runs that kind from the
-//! records); otherwise `new` runs as `shadow`. In `old` nothing
-//! is written; in `shadow` rows are written next to the socket messages; in
-//! `new` the rows are the messages (the socket carries only a
-//! `records.hint`). The connection is opened once per process and kept.
+//! Tasks and schedules always run from the records: the rows are the
+//! messages and the socket carries only a `records.hint`. The store is
+//! created on first use and opened once per process. The `records:<kind>`
+//! hello caps are still sent (an older supervisor reads them); the grant in
+//! the reply is ignored.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -77,44 +73,6 @@ pub enum Wrote {
     Unchanged,
 }
 
-/// A kind's records mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Mode {
-    #[default]
-    Old,
-    Shadow,
-    New,
-}
-
-impl Mode {
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "old" => Some(Self::Old),
-            "shadow" => Some(Self::Shadow),
-            "new" => Some(Self::New),
-            _ => None,
-        }
-    }
-
-    /// Whether rows are written (`shadow` or `new`).
-    pub fn writes(self) -> bool {
-        self != Self::Old
-    }
-}
-
-/// The modes of the two kinds Rust writes, as read at one link's hello.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Modes {
-    pub task: Mode,
-    pub schedule: Mode,
-}
-
-impl Modes {
-    pub fn any_writes(self) -> bool {
-        self.task.writes() || self.schedule.writes()
-    }
-}
-
 /// The local store of one jcode home: one connection, kept open.
 pub struct Store {
     conn: Mutex<Connection>,
@@ -122,14 +80,8 @@ pub struct Store {
 }
 
 impl Store {
-    /// Opens the store at `path`. A missing store is created only when the
-    /// environment asks for records (`JCODE_RECORDS_MODE` not `old`): with
-    /// no store and no switch record the mode is `old`, and `old` must not
-    /// leave files behind (`Ok(None)`).
-    pub fn open(path: &Path, host: String) -> rusqlite::Result<Option<Self>> {
-        if !path.exists() && env_mode() == Mode::Old {
-            return Ok(None);
-        }
+    /// Opens the store at `path`, creating it when missing.
+    pub fn open(path: &Path, host: String) -> rusqlite::Result<Self> {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -137,37 +89,14 @@ impl Store {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Some(Self {
+        Ok(Self {
             conn: Mutex::new(conn),
             host,
-        }))
+        })
     }
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// The modes on this host, read now, with the caps the supervisor
-    /// granted at hello. A kind is `new` iff its `records:<kind>` cap is
-    /// granted (the supervisor runs it from the records); otherwise it runs
-    /// its own mode with `new` capped to `shadow`. Read once per link (at
-    /// connect), never per write.
-    pub fn modes(&self, granted: &[String]) -> Modes {
-        let conn = self.conn();
-        let pick = |kind: &str| {
-            let cap = jcode_supervisor_protocol::records_cap(kind);
-            match mode_in(&conn, kind, &self.host) {
-                // a local rollback still wins
-                _ if rollback() => Mode::Old,
-                _ if granted.contains(&cap) => Mode::New,
-                Mode::New => Mode::Shadow,
-                m => m,
-            }
-        };
-        Modes {
-            task: pick("task"),
-            schedule: pick("schedule"),
-        }
     }
 
     pub fn get(&self, kind: &str, id: &str, half: &str) -> Option<Row> {
@@ -359,19 +288,13 @@ impl Store {
         put(&self.conn(), now_ms(), row).expect("put row");
     }
 
-    /// Opens a store at `path` (created) with `task`/`schedule` switched to
-    /// `mode` on `host`, for tests.
+    /// Opens a store at `path` (created), for tests.
     #[cfg(test)]
-    pub(crate) fn for_test(path: &Path, host: &str, mode: &str) -> Arc<Self> {
-        std::fs::write(path, b"").expect("create store");
-        let s = Self::open(path, host.into()).expect("open").expect("store");
-        for kind in ["task", "schedule"] {
-            s.put_row(&tests::switch_row(kind, host, mode));
-        }
-        Arc::new(s)
+    pub(crate) fn for_test(path: &Path, host: &str) -> Arc<Self> {
+        Arc::new(Self::open(path, host.into()).expect("open"))
     }
 
-    /// Runs `f` in one `BEGIN IMMEDIATE` transaction. Callers check the mode.
+    /// Runs `f` in one `BEGIN IMMEDIATE` transaction.
     fn write<T>(
         &self,
         f: impl FnOnce(&Connection, &str, i64) -> rusqlite::Result<T>,
@@ -474,37 +397,6 @@ fn cancel_request(
     c.reason = Some(reason.into());
     put(conn, now, &c)?;
     Ok(Wrote::Written)
-}
-
-fn mode_in(conn: &Connection, kind: &str, host: &str) -> Mode {
-    if rollback() {
-        return Mode::Old;
-    }
-    if let Ok(Some(w)) = get(conn, "switch", &format!("{kind}:{host}"), "wanted")
-        && w.state.as_deref() == Some("active")
-        && let Some(m) = w
-            .data
-            .get("mode")
-            .and_then(Value::as_str)
-            .and_then(Mode::parse)
-    {
-        return m;
-    }
-    env_mode()
-}
-
-fn rollback() -> bool {
-    std::env::var("JCODE_RECORDS_ROLLBACK").as_deref() == Ok("1")
-}
-
-fn env_mode() -> Mode {
-    if rollback() {
-        return Mode::Old;
-    }
-    std::env::var("JCODE_RECORDS_MODE")
-        .ok()
-        .and_then(|m| Mode::parse(&m))
-        .unwrap_or_default()
 }
 
 const COLS: &str = "kind, id, half, topic, owner, writer, version, seen_version, state, parent, data, reason, deadline_ms, seq";
@@ -629,18 +521,17 @@ pub fn default_path() -> Option<PathBuf> {
 
 static SHARED: Mutex<Option<Arc<Store>>> = Mutex::new(None);
 
-/// The process's store, opened on first use and kept. A store that is
-/// missing (and not wanted by the environment) or fails to open is tried
-/// again at the next call (the next link), so a later flip is picked up.
+/// The process's store, opened (created) on first use and kept. A store
+/// that fails to open is tried again at the next call (the next link).
 /// Blocking: call from `spawn_blocking`.
 pub fn shared() -> Option<Arc<Store>> {
     let mut slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
         let path = default_path()?;
         match Store::open(&path, hostname()) {
-            Ok(store) => *slot = store.map(Arc::new),
+            Ok(store) => *slot = Some(Arc::new(store)),
             Err(e) => crate::logging::warn(&format!(
-                "records: {} does not open, running old: {e}",
+                "records: {} does not open, tasks and schedules fail: {e}",
                 path.display()
             )),
         }
@@ -665,18 +556,6 @@ pub async fn blocking<T: Send + 'static>(
     }
 }
 
-/// [`blocking`] for a shadow write: a failure is logged, never returned
-/// (the socket message is the source of truth in `shadow`).
-pub async fn shadow(
-    store: &Arc<Store>,
-    what: &'static str,
-    f: impl FnOnce(&Store) -> Result<Wrote, String> + Send + 'static,
-) {
-    if let Some(Err(e)) = blocking(store, what, f).await {
-        crate::logging::warn(&format!("records: {what} not written: {e}"));
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -684,32 +563,7 @@ pub(crate) mod tests {
 
     fn store(dir: &tempfile::TempDir) -> Store {
         let path = dir.path().join("records.db");
-        // the supervisor creates the store; old mode never does
-        std::fs::write(&path, b"").unwrap();
-        Store::open(&path, "h1".into()).unwrap().unwrap()
-    }
-
-    pub(crate) fn switch_row(kind: &str, host: &str, mode: &str) -> Row {
-        Row {
-            kind: "switch".into(),
-            id: format!("{kind}:{host}"),
-            half: "wanted".into(),
-            topic: Some(host.into()),
-            owner: Some(format!("node:{host}")),
-            writer: Some("hub".into()),
-            version: 1,
-            seen_version: None,
-            state: Some("active".into()),
-            parent: None,
-            data: serde_json::json!({"mode": mode}),
-            reason: None,
-            deadline_ms: None,
-            seq: 0,
-        }
-    }
-
-    fn set_mode(s: &Store, kind: &str, mode: &str) {
-        put(&s.conn(), 1, &switch_row(kind, "h1", mode)).unwrap();
+        Store::open(&path, "h1".into()).unwrap()
     }
 
     fn task_req(id: &str) -> super::super::TaskStartReq {
@@ -745,46 +599,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn missing_store_in_old_mode_is_not_created() {
-        if env_mode() != Mode::Old {
-            return;
-        }
+    fn missing_store_is_created() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("none").join("records.db");
-        assert!(Store::open(&path, "h1".into()).unwrap().is_none());
-        assert!(!dir.path().join("none").exists());
-    }
-
-    #[test]
-    fn modes_are_per_kind_and_new_needs_the_cap() {
-        let dir = tempfile::tempdir().unwrap();
-        let s = store(&dir);
-        let caps = |ks: &[&str]| -> Vec<String> {
-            ks.iter()
-                .map(|k| jcode_supervisor_protocol::records_cap(k))
-                .collect()
-        };
-        if env_mode() == Mode::Old {
-            assert_eq!(s.modes(&[]), Modes::default());
-            assert!(!s.modes(&[]).any_writes());
-        }
-        set_mode(&s, "task", "new");
-        set_mode(&s, "schedule", "shadow");
-        let both = s.modes(&caps(&["task", "schedule"]));
-        // granted means the supervisor runs the kind new: Rust follows it
-        assert_eq!((both.task, both.schedule), (Mode::New, Mode::New));
-        let task_only = s.modes(&caps(&["task"]));
-        assert_eq!(
-            (task_only.task, task_only.schedule),
-            (Mode::New, Mode::Shadow)
-        );
-        // without its cap, a kind's new runs as shadow
-        let schedule_only = s.modes(&caps(&["schedule"]));
-        assert_eq!(
-            (schedule_only.task, schedule_only.schedule),
-            (Mode::Shadow, Mode::New)
-        );
-        assert_eq!(s.modes(&[]).task, Mode::Shadow);
+        Store::open(&path, "h1".into()).unwrap();
+        assert!(path.exists());
     }
 
     #[test]
@@ -989,11 +808,7 @@ pub(crate) mod tests {
                 .expect("JCODE_RECORDS_INTEROP_DB must name the fixture path"),
         );
         let _ = std::fs::remove_file(&path);
-        std::fs::write(&path, b"").unwrap();
-        let s = Store::open(&path, "box".into()).unwrap().unwrap();
-        for kind in ["task", "schedule"] {
-            put(&s.conn(), 1, &switch_row(kind, "box", "new")).unwrap();
-        }
+        let s = Store::open(&path, "box".into()).unwrap();
         s.task_requested(&task_req("t1")).unwrap();
         s.task_requested(&task_req("t2")).unwrap();
         s.task_cancelled("t2", None, "task.cancel").unwrap();
