@@ -28,9 +28,19 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
   case "$l" in
     *ping*) echo '{"ok":true,"pong":true}' ;;
     *'"slug":"fail"'*) echo '{"ok":false,"error":"nope"}' ;;
+    # tables still loading: the first open answers retry, the next one the argv
+    *'"slug":"loading"'*)
+      if [[ -f "$FAKE_LOG.loaded" ]]; then echo '{"ok":true,"exec":["jcode"]}'
+      else : >"$FAKE_LOG.loaded"; echo '{"ok":false,"retry":true,"error":"polianka: still loading"}'; fi ;;
+    *'"slug":"busy"'*) echo '{"ok":false,"retry":true,"error":"polianka: still loading"}' ;;
+    # a node closing its topic: its first attach answers closing and the node goes away
+    *attach*) if [[ -n "${FAKE_CLOSING:-}" && ! -f "$FAKE_LOG.closed" ]]; then
+        : >"$FAKE_LOG.closed"
+        echo '{"ok":false,"retry":true,"closing":true,"error":"polianka: the topic node is closing; try again"}'
+        (sleep 0.2; rm -f "$PWD/cli.sock"; pkill -f "UNIX-LISTEN:$PWD/cli.sock") >/dev/null 2>&1 &
+      else echo '{"ok":true,"holders":1}'; fi ;;
     *'"verb":"open"'*) echo '{"ok":true,"exec":["env","JCODE_HOME=/h","jcode"]}' ;;
     *'"verb":"close"'*) echo '{"ok":true,"closing":true}' ;;
-    *attach*) echo '{"ok":true,"holders":1}' ;;
     *status*) echo '{"ok":true,"topic":"t"}' ;;
     *stop*) echo '{"ok":true,"stopping":true}' ;;
     *) echo '{"ok":false}' ;;
@@ -164,6 +174,36 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
     assert {"exec\n" <> _, 0} = run(ctx.env, ["open", "t1", "proj", "--pid", "78", "--cwd", "/w"])
     assert ctx.log |> File.read!() |> String.split("\n", trim: true) |> length() == 1
     assert {"error 1\nnope\n", 0} = run(ctx.env, ["open", "t1", "fail", "--pid", "79", "--cwd", "/w"])
+  end
+
+  describe "open racing a node's states (topic_open.qnt LAUNCHER_RETRY)" do
+    setup ctx do
+      env = [{"POLIANKA_NODE_RETRY_PAUSE", "0.1"}, {"POLIANKA_NODE_GONE_WAIT", "5"} | ctx.env]
+      {:ok, env: env}
+    end
+
+    test "node loading tables: a retry answer is asked again and then attaches", ctx do
+      assert {"exec\njcode\n", 0} = run(ctx.env, ["open", "t1", "loading", "--pid", "77", "--cwd", "/w"])
+    end
+
+    test "node still loading after every try: a try-again answer (75), never a refusal", ctx do
+      env = [{"POLIANKA_NODE_OPEN_TRIES", "3"} | ctx.env]
+      assert {"error 75\npolianka: still loading\n", 0} = run(env, ["open", "t1", "busy", "--pid", "77", "--cwd", "/w"])
+    end
+
+    test "node closing: the launcher waits it out and opens on a fresh node", ctx do
+      env = [{"FAKE_CLOSING", "1"} | ctx.env]
+      assert {"exec\nenv\nJCODE_HOME=/h\njcode\n", 0} = run(env, ["open", "t1", "proj", "--pid", "77", "--cwd", "/w"])
+      # two boots: the closing node, then the fresh one
+      assert ctx.log |> File.read!() |> String.split("\n", trim: true) |> length() == 2
+    end
+
+    test "node that does not come up: asked again, then the start error stands", ctx do
+      env = [{"POLIANKA_NODE_OPEN_TRIES", "2"} | List.keystore(ctx.env, "POLIANKA_NODE_WAIT", 0, {"POLIANKA_NODE_WAIT", "1"})]
+      assert {out, 1} = run(env, ["open", "locked1", "proj", "--cwd", "/w"])
+      assert out =~ "node did not come up"
+      assert ctx.log |> File.read!() |> String.split("\n", trim: true) |> length() == 2
+    end
   end
 
   test "heartbeat and leave never start a node", ctx do
