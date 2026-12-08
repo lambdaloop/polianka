@@ -35,6 +35,29 @@ defmodule Polianka.Records.ModelGapATest do
     assert Store.get(s, @k, "bad", "seen").reason =~ "crashed (2/3)"
   end
 
+  # Same for a request: the count is kept in the request's own data, so a restart continues it and the request
+  # still fails after max_crashes in all.
+  test "a request's crash count survives a runner restart" do
+    s = start_store(:event_store)
+    fake = new_fake()
+    crash(fake, {"message", "m"}, 10)
+    {:ok, _} = Store.request(s, "lili", "message", "m", topic: "t1", owner: "node:t1", data: %{"text" => "hi"})
+
+    opts = [fake: fake, max_crashes: 3, retry_ms: 600_000, sweep_on_start: true]
+    start_runner(s, Keyword.put(opts, :id, :r1))
+    TestWait.until(fn -> Store.get(s, "message", "m", "request").data["runner_crashes"] == 1 end)
+    :ok = stop_supervised(:r1)
+
+    start_runner(s, Keyword.put(opts, :id, :r2))
+    TestWait.until(fn -> Store.get(s, "message", "m", "request").data["runner_crashes"] == 2 end)
+    :ok = stop_supervised(:r2)
+
+    start_runner(s, Keyword.put(opts, :id, :r3))
+    r = await_request_state(s, "message", "m", "failed")
+    assert r.reason =~ "quarantined after 3 crashes"
+    assert r.data["text"] == "hi"
+  end
+
   # QUARANTINE / EXPECT (recs.qnt L252-259: failStarts and expect live until follow or appear). The runner's
   # crash quarantine replaces the seen data with %{"crashes" => n} (runner.ex L348-359), so a reconciler's
   # durable notes (sandbox fail_starts, expect) are lost; crash_seen (L338-344) keeps them.
@@ -90,6 +113,17 @@ defmodule Polianka.Records.ModelGapATest do
 
     assert %{state: "closed"} = Store.get(topic, "topic_home", "t1", "seen")
     assert %{state: "cancelled"} = Store.get(topic, "prune", "t1:tree", "request")
+
+    # a request submitted after the close is cancelled at once, never run
+    {:ok, _} = Requests.submit(topic, "lili", "prune", "t1:late", topic: "t1", data: %{"name" => "late"})
+
+    assert %{state: "cancelled", reason: "cancelled: topic_home:t1 closed"} =
+             Store.get(topic, "prune", "t1:late", "request")
+
+    # reopened: requests run again
+    :ok = HomeRec.open(topic, "lili", "t1")
+    {:ok, _} = Requests.submit(topic, "lili", "prune", "t1:again", topic: "t1", data: %{"name" => "again"})
+    assert %{state: "new"} = Store.get(topic, "prune", "t1:again", "request")
   end
 
   # one idle HomeRec pass on host `me`, as the topic node's runner does it

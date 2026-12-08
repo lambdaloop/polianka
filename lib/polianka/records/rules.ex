@@ -32,9 +32,10 @@ defmodule Polianka.Records.Rules do
   @type children :: (String.t() -> [Record.t()])
   @type result :: {:ok, [Record.t() | {:delete, String.t(), String.t(), String.t()}]} | {:error, term()}
 
+  # a non-final state may be written again by its owner (a note in data, such as the runner's crash count)
   @forward %{
-    "new" => ~w(accepted running done failed cancelled),
-    "accepted" => ~w(running done failed cancelled),
+    "new" => ~w(new accepted running done failed cancelled),
+    "accepted" => ~w(accepted running done failed cancelled),
     "running" => ~w(running done failed cancelled)
   }
 
@@ -148,7 +149,7 @@ defmodule Polianka.Records.Rules do
         {:error, :bad_owner}
 
       true ->
-        new_request(kind, id, f, writer, now, Record.ending?(parent))
+        new_request(kind, id, f, writer, now, closed_why(parent))
     end
   end
 
@@ -226,7 +227,19 @@ defmodule Polianka.Records.Rules do
   defp newer?(a, b),
     do: {a.version, a.seen_version || 0, a.updated_ms || 0} > {b.version, b.seen_version || 0, b.updated_ms || 0}
 
-  defp new_request(kind, id, f, writer, now, parent_ending?) do
+  # Rule 8: a request under an ending or closed parent (a closed topic: topic_home data "open" => false, which the
+  # home answers by cancelling the open requests) is cancelled at once, never run.
+  defp closed_why(nil), do: nil
+
+  defp closed_why(parent) do
+    cond do
+      Record.ending?(parent) -> "ending"
+      (parent.data || %{})["open"] == false -> "closed"
+      true -> nil
+    end
+  end
+
+  defp new_request(kind, id, f, writer, now, closed) do
     r = %Record{
       kind: kind,
       id: id,
@@ -235,10 +248,10 @@ defmodule Polianka.Records.Rules do
       owner: f[:owner],
       writer: writer,
       version: 1,
-      state: if(parent_ending?, do: "cancelled", else: "new"),
+      state: if(closed, do: "cancelled", else: "new"),
       parent: f[:parent],
       data: f[:data] || %{},
-      reason: if(parent_ending?, do: "cancelled: #{f[:parent]} ending", else: f[:reason]),
+      reason: if(closed, do: "cancelled: #{f[:parent]} #{closed}", else: f[:reason]),
       deadline_ms: f[:deadline_ms],
       updated_ms: now
     }

@@ -30,7 +30,8 @@ defmodule Polianka.Records.Runner do
 
   alias Polianka.Records.{Kinds, Reconciler, Record, Store}
 
-  # seen.data keys of the durable crash count: the count and the wanted version it belongs to
+  # data keys of the durable crash count: the count and the version it belongs to (seen.data for a wanted record,
+  # the request's own data for a request)
   @crashes "runner_crashes"
   @crashes_v "runner_crashes_v"
 
@@ -201,6 +202,10 @@ defmodule Polianka.Records.Runner do
         %Record{half: "seen"}, acc ->
           acc
 
+        # our own crash note on a request: the retry is already scheduled
+        %Record{half: "request", version: v, data: %{@crashes_v => v}}, acc ->
+          acc
+
         %Record{} = r, acc ->
           key = {r.kind, r.id}
           acc = %{acc | outstanding: Map.put(acc.outstanding, key, r.seq)}
@@ -208,7 +213,9 @@ defmodule Polianka.Records.Runner do
       end)
 
     s =
-      Enum.reduce(recs, s, fn r, acc -> if r.half == "seen", do: acc, else: enqueue(acc, :changed, {r.kind, r.id}) end)
+      Enum.reduce(recs, s, fn r, acc ->
+        if r.half == "seen" or crash_note?(r), do: acc, else: enqueue(acc, :changed, {r.kind, r.id})
+      end)
 
     s = save_cursor(s)
     if length(recs) >= s.o.limit, do: do_pull(s), else: s
@@ -347,7 +354,13 @@ defmodule Polianka.Records.Runner do
     end
   end
 
+  defp stored_crashes(%Record{half: "request", version: v, data: %{@crashes => n, @crashes_v => v}}) when is_integer(n),
+    do: n
+
   defp stored_crashes(_item), do: 0
+
+  defp crash_note?(%Record{half: "request", version: v, data: %{@crashes_v => v}}), do: true
+  defp crash_note?(_r), do: false
 
   # the reconciler's own notes in seen.data (a failure count, a step, an expectation) survive the crash writes
   defp crash_data(seen, w, n), do: Map.merge((seen && seen.data) || %{}, %{@crashes => n, @crashes_v => w.version})
@@ -358,6 +371,12 @@ defmodule Polianka.Records.Runner do
     reason = "crashed (#{n}/#{s.o.max_crashes}): #{why}"
     fields = [seen_version: sv, state: "error", reason: reason, data: crash_data(seen, w, n)]
     write(s, fn -> Store.see(s.store, s.owner, w.kind, w.id, fields) end)
+  end
+
+  # a request has no seen half: the count goes into its own data, same state (the next version is the note's)
+  defp crash_seen(s, %Record{half: "request"} = r, n, _why) do
+    data = %{@crashes => n, @crashes_v => r.version + 1}
+    write(s, fn -> Store.advance(s.store, s.owner, r.kind, r.id, r.state, data: data) end)
   end
 
   defp crash_seen(_s, _item, _n, _why), do: :ok
