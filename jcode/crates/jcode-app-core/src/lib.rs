@@ -29,7 +29,6 @@ pub mod ambient;
 pub mod ambient_runner;
 pub mod build;
 pub mod catchup;
-pub mod channel;
 pub mod external_wake_notices;
 pub mod foreground_process_registry;
 pub use jcode_base::external_auth;

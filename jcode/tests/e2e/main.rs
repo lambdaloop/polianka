@@ -11,7 +11,6 @@ mod burst_spawn;
 mod disconnect;
 mod provider_behavior;
 mod reload_multiclient;
-mod safety;
 mod session_flow;
 mod text_framing;
 #[cfg(windows)]

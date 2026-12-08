@@ -800,8 +800,7 @@ swarm_stall_after_secs = 600
 
 [notifications]
 # Desktop notifications for interactive sessions (macOS Notification Center /
-# Linux notify-send). Separate from [safety], which covers ambient-mode
-# ntfy/email/channel notifications.
+# Linux notify-send).
 #
 # Notify when an agent turn finishes. Fires only for long turns and, by
 # default, only while the terminal window is unfocused. The notification is a
@@ -950,23 +949,6 @@ browser_updates = true
 # stop the menu bar helper (a running helper exits within a second).
 # JCODE_NO_MENUBAR=1 also disables it.
 enabled = true
-
-[safety]
-# Notification settings for ambient mode events
-
-# ntfy.sh push notifications (free, phone app: https://ntfy.sh)
-# ntfy_topic = "jcode-ambient-your-secret-topic"
-# ntfy_server = "https://ntfy.sh"
-
-# Desktop notifications via notify-send (default: true)
-desktop_notifications = true
-
-# Discord notifications via Bot API (https://discord.com/developers)
-# discord_enabled = false
-# discord_bot_token = ""     # From Discord Developer Portal (prefer JCODE_DISCORD_BOT_TOKEN env var)
-# discord_channel_id = ""    # Channel ID to post in
-# discord_bot_user_id = ""   # Bot's user ID (for filtering own messages)
-# discord_reply_enabled = false  # Messages in channel become agent directives
 
 # [sponsors] # Legacy config section name retained for compatibility.
 # Integration discovery (disabled by default; set enabled = true to opt in).

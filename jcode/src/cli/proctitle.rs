@@ -31,7 +31,6 @@ pub(crate) fn initial_title(args: &Args) -> String {
         Some(Command::Memory(_)) => "jcode memory".to_string(),
         Some(Command::Session(_)) => "jcode session".to_string(),
         Some(Command::Cloud(_)) => "jcode cloud".to_string(),
-        Some(Command::Permissions) => "jcode permissions".to_string(),
         Some(Command::Transcript { .. }) => "jcode transcript".to_string(),
         Some(Command::Companion { .. }) => "jcode companion".to_string(),
         Some(Command::Dictate { .. }) => "jcode dictate".to_string(),

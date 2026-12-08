@@ -11,7 +11,7 @@ pub use jcode_config_types::{
     MarkdownSpacingMode, MenubarConfig, NamedProviderAuth, NamedProviderConfig,
     NamedProviderModelConfig, NamedProviderType, NativeScrollbarConfig, NativeSearchMode,
     NotificationsConfig, PowerConfig, ProviderConfig, ReasoningDisplayMode, ResumeOpenElsewhere,
-    ResumeTimeMode, SafetyConfig, SessionConfig, SessionPickerResumeAction, SponsorsConfig,
+    ResumeTimeMode, SessionConfig, SessionPickerResumeAction, SponsorsConfig,
     SwarmSpawnMode, TerminalConfig, UpdateChannel, WebSearchConfig, WebSearchEngine,
 };
 pub use jcode_config_types::{EffortDefaults, claude_effort_family_key};
@@ -175,10 +175,6 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_DISABLE_BASE_TOOLS",
     "JCODE_DISABLED_ANIMATIONS",
     "JCODE_DISABLED_TOOLS",
-    "JCODE_DISCORD_BOT_TOKEN",
-    "JCODE_DISCORD_BOT_USER_ID",
-    "JCODE_DISCORD_CHANNEL_ID",
-    "JCODE_DISCORD_REPLY_ENABLED",
     "JCODE_DISPLAY_CENTERED",
     "JCODE_EFFORT_DECREASE_KEY",
     "JCODE_EFFORT_INCREASE_KEY",
@@ -228,8 +224,6 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_MOUSE_CAPTURE",
     "JCODE_NEW_TERMINAL_KEY",
     "JCODE_NO_EMOJI",
-    "JCODE_NTFY_SERVER",
-    "JCODE_NTFY_TOPIC",
     "JCODE_OPENAI_NATIVE_COMPACTION_MODE",
     "JCODE_OPENAI_NATIVE_COMPACTION_THRESHOLD_TOKENS",
     "JCODE_OPENAI_REASONING_EFFORT",
@@ -724,9 +718,6 @@ pub struct Config {
 
     /// Lifecycle hooks (external commands at turn/session/tool boundaries)
     pub hooks: HooksConfig,
-
-    /// Safety / notification configuration
-    pub safety: SafetyConfig,
 
     /// Desktop notifications for interactive sessions (e.g. turn completion)
     pub notifications: NotificationsConfig,

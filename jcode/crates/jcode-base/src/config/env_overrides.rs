@@ -708,29 +708,6 @@ impl Config {
             };
         }
 
-        // Safety / notifications
-        if let Ok(v) = std::env::var("JCODE_NTFY_TOPIC") {
-            self.safety.ntfy_topic = Some(v);
-        }
-        if let Ok(v) = std::env::var("JCODE_NTFY_SERVER") {
-            self.safety.ntfy_server = v;
-        }
-        if let Ok(v) = std::env::var("JCODE_DISCORD_BOT_TOKEN") {
-            self.safety.discord_bot_token = Some(v);
-            self.safety.discord_enabled = true;
-        }
-        if let Ok(v) = std::env::var("JCODE_DISCORD_CHANNEL_ID") {
-            self.safety.discord_channel_id = Some(v);
-        }
-        if let Ok(v) = std::env::var("JCODE_DISCORD_BOT_USER_ID") {
-            self.safety.discord_bot_user_id = Some(v);
-        }
-        if let Ok(v) = std::env::var("JCODE_DISCORD_REPLY_ENABLED") {
-            if let Some(parsed) = parse_env_bool(&v) {
-                self.safety.discord_reply_enabled = parsed;
-            }
-        }
-
         if let Ok(v) = std::env::var("JCODE_HIBERNATION_IDLE_SECS") {
             if let Ok(seconds) = v.trim().parse::<u64>() {
                 self.session.hibernation_idle_secs = seconds;

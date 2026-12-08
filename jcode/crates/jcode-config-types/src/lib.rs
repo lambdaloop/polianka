@@ -1286,43 +1286,6 @@ impl Default for NotificationsConfig {
     }
 }
 
-/// Safety system & notification configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SafetyConfig {
-    /// ntfy.sh topic name (required for push notifications)
-    pub ntfy_topic: Option<String>,
-    /// ntfy.sh server URL (default: https://ntfy.sh)
-    pub ntfy_server: String,
-    /// Enable desktop notifications via notify-send (default: true)
-    pub desktop_notifications: bool,
-    /// Enable Discord notifications (default: false)
-    pub discord_enabled: bool,
-    /// Discord bot token
-    pub discord_bot_token: Option<String>,
-    /// Discord channel ID to send messages to
-    pub discord_channel_id: Option<String>,
-    /// Discord bot user ID (for filtering own messages in polling)
-    pub discord_bot_user_id: Option<String>,
-    /// Enable Discord reply → agent directive feature (default: false)
-    pub discord_reply_enabled: bool,
-}
-
-impl Default for SafetyConfig {
-    fn default() -> Self {
-        Self {
-            ntfy_topic: None,
-            ntfy_server: "https://ntfy.sh".to_string(),
-            desktop_notifications: true,
-            discord_enabled: false,
-            discord_bot_token: None,
-            discord_channel_id: None,
-            discord_bot_user_id: None,
-            discord_reply_enabled: false,
-        }
-    }
-}
-
 /// A single global launch hotkey: a chord plus the directory it opens jcode in.
 ///
 /// `dir` is usually an absolute path, but a few sentinels keep dynamic targets

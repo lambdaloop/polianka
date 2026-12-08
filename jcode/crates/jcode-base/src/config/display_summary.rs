@@ -107,12 +107,6 @@ impl Config {
 - Memory recall: Jev ({})
 - Memory extraction sidecar: {}
 
-**Notifications:**
-- ntfy.sh: {}
-- Desktop: {}
-- Discord: {}
-- Discord replies: {}
-
 *Edit the config file or set environment variables to customize.*
 *Environment variables (e.g., `JCODE_SCROLL_UP_KEY`, `JCODE_DISPLAY_CENTERED`) override file settings.*"#,
             path,
@@ -284,29 +278,6 @@ impl Config {
                 .unwrap_or("(inherit current session)"),
             self.agents.memory_jev_provider,
             if self.agents.memory_sidecar_enabled {
-                "enabled"
-            } else {
-                "disabled"
-            },
-            self.safety
-                .ntfy_topic
-                .as_deref()
-                .map(|t| format!("enabled (topic: {})", t))
-                .unwrap_or_else(|| "disabled".to_string()),
-            if self.safety.desktop_notifications {
-                "enabled"
-            } else {
-                "disabled"
-            },
-            if self.safety.discord_enabled {
-                self.safety
-                    .discord_channel_id
-                    .as_deref()
-                    .unwrap_or("enabled (no channel_id)")
-            } else {
-                "disabled"
-            },
-            if self.safety.discord_reply_enabled {
                 "enabled"
             } else {
                 "disabled"
