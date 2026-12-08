@@ -24,11 +24,8 @@ defmodule PoliankaWeb.Actions do
   defdelegate archive(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate unarchive(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate delete_session(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions
-  defdelegate recovery_latest(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions
 
-  # Recovery of a stuck session, result rejection, ledger confirmation and watch checks.
-  defdelegate recovery_row(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Recovery
-  defdelegate recovery_apply(a1, a2, a3, a4 \\ []), to: PoliankaWeb.Actions.Recovery
+  # Result rejection, ledger confirmation and watch checks.
   defdelegate reject_result(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Recovery
   defdelegate confirm_ledger(a1, a2 \\ []), to: PoliankaWeb.Actions.Recovery
   defdelegate check_watch(a1, a2 \\ []), to: PoliankaWeb.Actions.Recovery

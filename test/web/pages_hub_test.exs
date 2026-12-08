@@ -40,7 +40,6 @@ defmodule PoliankaWeb.PagesHubTest do
            }
          }}
 
-    def archived_topics, do: {:ok, [%{id: "t3", name: "old", title: "Old topic", archived: true}]}
     def table(_, "grants"), do: {:ok, Application.get_env(:polianka, :pages_test_grants, [])}
 
     def result("r1"),
@@ -425,13 +424,6 @@ defmodule PoliankaWeb.PagesHubTest do
     assert_received {:revoke, "L_j", [topic: "t2"]}
   end
 
-  test "archive page lists archived topics and restores one", %{conn: conn} do
-    {:ok, v, html} = live_isolated(conn, PoliankaWeb.ArchiveLive)
-    assert html =~ "Old topic"
-    v |> element("#restore-t3") |> render_click()
-    assert_received {:unarchive, "t3"}
-  end
-
   test "/r/:rid shows a result and links its topic; unknown says not found", %{conn: conn} do
     {:ok, _v, html} = live_isolated(conn, PoliankaWeb.ResultLive, session: %{"rid" => "r1"})
     assert html =~ "Speedup 2x" and html =~ ~s(href="/t/t1/results") and html =~ ~s(href="/n/n2")
@@ -441,6 +433,6 @@ defmodule PoliankaWeb.PagesHubTest do
 
   test "routes exist" do
     paths = Enum.map(PoliankaWeb.Router.__routes__(), & &1.path)
-    for p <- ~w(/settings /archive /r/:rid /t/:tid/settings), do: assert(p in paths)
+    for p <- ~w(/settings /r/:rid /t/:tid/settings), do: assert(p in paths)
   end
 end

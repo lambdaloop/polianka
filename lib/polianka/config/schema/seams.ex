@@ -30,7 +30,6 @@ defmodule Polianka.Config.Schema.Seams do
     {:test_pages_a_actions, :module, PoliankaWeb.Actions.PagesA, :seams, [:test],
      "test seam: actions module of the A pages"},
     {:test_pages_a_command, :module, nil, :seams, [:test], "test seam: function sending commands from the A pages"},
-    {:test_pages_c_actions, :module, nil, :seams, [:test], "test seam: actions module of the C pages"},
     {:test_pagesb_src, :module, PoliankaWeb.Read, :seams, [:test],
      "test seam: data source module of the B pages (default PoliankaWeb.Read)"},
     {:test_pre_approval_grant, :fun, &Polianka.Broker.Glue.create_grant/1, :seams, [:test],

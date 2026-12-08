@@ -3,7 +3,7 @@ defmodule PoliankaWeb.Actions.Sessions do
   Session-level actions: send, abort, answer an ask, model, complete, resume, archive and delete.
   """
   alias Polianka.Topic
-  alias PoliankaWeb.Actions.{Cmd, Recovery}
+  alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Actions.Access
   alias PoliankaWeb.Read
 
@@ -399,45 +399,6 @@ defmodule PoliankaWeb.Actions.Sessions do
     end)
     |> Enum.flat_map(& &1)
     |> Enum.uniq()
-  end
-
-  @doc """
-  Latest recovery briefing of topic `tid` (row 101, TS watches latest_briefing): the payload of the newest
-  `recovery.briefing` plus `event_id`, `ts`, `takeaway`; session items get `name` and `status_now`.
-  `{:ok, nil}` when the topic never recovered.
-  """
-  @spec recovery_latest(String.t(), keyword) :: {:ok, map | nil} | {:error, term}
-  def recovery_latest(tid, opts \\ []) do
-    with {:ok, ev} <- Recovery.latest_event(tid, "recovery.briefing") do
-      case ev do
-        nil ->
-          {:ok, nil}
-
-        ev ->
-          sessions =
-            case Read.table(tid, "sessions", opts) do
-              {:ok, l} -> Map.new(l, &{&1["id"], &1})
-              _ -> %{}
-            end
-
-          p = if is_map(ev["payload"]), do: ev["payload"], else: %{}
-
-          items =
-            for it <- List.wrap(p["items"]), is_map(it) do
-              if it["kind"] == "session" do
-                s = sessions[it["id"]]
-                Map.merge(it, %{"name" => (s && s["name"]) || it["id"], "status_now" => s && s["status"]})
-              else
-                it
-              end
-            end
-
-          {:ok,
-           p
-           |> Map.merge(%{"event_id" => ev["id"], "ts" => ev["ts"], "takeaway" => ev["takeaway"]})
-           |> then(&if(p["items"], do: Map.put(&1, "items", items), else: &1))}
-      end
-    end
   end
 
   def catalog_of(%{"models" => l}) when is_list(l), do: l

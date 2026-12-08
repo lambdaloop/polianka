@@ -3,7 +3,6 @@ defmodule PoliankaWeb.Read.Hub do
   Hub pages reads (workstations, pairing, archive, about) behind `PoliankaWeb.Read`.
   """
   alias PoliankaWeb.Read
-  alias PoliankaWeb.Read.Topics
 
   # ------------------------------------------------------------------ hub pages lane (settings, pair, archive, api)
 
@@ -52,11 +51,6 @@ defmodule PoliankaWeb.Read.Hub do
 
   @doc "The latest pairing request for a code (nil when unknown)."
   def pairing(code), do: {:ok, PoliankaWeb.ExtHttp.HostStore.find(code)}
-
-  @doc "Archived topics (summaries), for the archive page."
-  def archived_topics(opts \\ []) do
-    with {:ok, ts} <- Topics.topics(opts), do: {:ok, Enum.filter(ts, & &1.archived)}
-  end
 
   @doc "One topic's projection row (string keys), including `settings`."
   def topic_settings_row(tid, opts \\ []) do

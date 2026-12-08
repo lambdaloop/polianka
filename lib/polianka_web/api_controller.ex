@@ -86,18 +86,6 @@ defmodule PoliankaWeb.ApiController do
 
   defp do_add_host(conn, _), do: conn |> put_status(400) |> json(%{error: "alias required"})
 
-  def recovery_latest(conn, %{"tid" => tid}), do: reply(conn, Pages.action(:recovery_latest, [tid, []]))
-
-  def recovery_apply(conn, %{"tid" => tid} = p),
-    do:
-      reply(
-        conn,
-        Pages.action(:recovery_apply, [tid, to_string(p["kind"]), to_string(p["ref"]), [idem_key: Pages.idem_key()]])
-      )
-
-  def recovery_row(conn, %{"nid" => nid} = p),
-    do: reply(conn, Pages.action(:recovery_row, [nid, to_string(p["action"]), [idem_key: Pages.idem_key()]]))
-
   def delete_session(conn, %{"nid" => nid}), do: reply(conn, Pages.action(:delete_session, [nid, []]))
 
   defp reply(conn, {:ok, v}), do: json(conn, v)

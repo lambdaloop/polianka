@@ -1,59 +1,9 @@
 defmodule PoliankaWeb.Actions.Recovery do
   @moduledoc """
-  Recovery of a stuck session, result rejection, ledger confirmation and watch checks.
+  Result rejection, ledger confirmation, watch checks and the model list read.
   """
   alias PoliankaWeb.Actions.{Cmd, Sessions}
   alias PoliankaWeb.Read
-
-  def latest_event(tid, type) do
-    case Polianka.Config.get(:test_recovery_latest_event) do
-      f when is_function(f, 2) ->
-        f.(tid, type)
-
-      _ ->
-        alias Polianka.EventStore.{Reader, Sql}
-        cols = Enum.join(Sql.event_cols(), ", ")
-        sql = "SELECT #{cols} FROM events WHERE topic = ?1 AND type = ?2 ORDER BY rowid DESC LIMIT 1"
-
-        try do
-          case Reader.q(Polianka.Topic.store_name(), sql, [tid, type], 5_000) do
-            {:ok, [r | _]} -> {:ok, Reader.decode(r)}
-            {:ok, []} -> {:ok, nil}
-            e -> e
-          end
-        catch
-          _, e -> {:error, inspect(e)}
-        end
-    end
-  end
-
-  @doc """
-  One recovery checklist row (TS recovery_row): `"resume"`, `"resume_idle"` or `"kill"` session `nid`.
-  Nothing acts without a tap.
-  """
-  @spec recovery_row(String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
-  def recovery_row(nid, action, opts \\ [])
-  def recovery_row(nid, "resume", opts), do: Cmd.node_cmd(nid, "resume", %{"node" => nid, "reason" => "recovery"}, opts)
-
-  def recovery_row(nid, "resume_idle", opts),
-    do: Cmd.node_cmd(nid, "resume", %{"node" => nid, "reason" => "recovery", "idle" => true}, opts)
-
-  def recovery_row(nid, "kill", opts), do: Cmd.node_cmd(nid, "kill", %{"node" => nid}, opts)
-  def recovery_row(_, _, _), do: {:error, {:bad_arg, "action: resume|resume_idle|kill"}}
-
-  @doc """
-  Recovery checklist "Apply now" (TS recovery_apply): re-run the commit of an approved fix whose commit
-  was interrupted. Only `kind` `"fix"`; goes to `node:` opt or the topic's manager.
-  """
-  @spec recovery_apply(String.t(), String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
-  def recovery_apply(tid, kind, ref, opts \\ [])
-
-  def recovery_apply(tid, "fix", ref, opts) when is_binary(tid) and is_binary(ref) and ref != "" do
-    with {:ok, node} <- if(is_binary(opts[:node]), do: {:ok, opts[:node]}, else: Cmd.root_of(tid, opts)),
-         do: Cmd.cmd(tid, node, "recovery_apply", %{"node" => node, "kind" => "fix", "ref" => ref}, opts)
-  end
-
-  def recovery_apply(_, _, _, _), do: {:error, {:bad_arg, "kind must be fix, with a ref"}}
 
   @doc "Reject a result. Needs `topic:` opt."
   @spec reject_result(String.t(), String.t() | nil, keyword) :: PoliankaWeb.Actions.cmd_result()

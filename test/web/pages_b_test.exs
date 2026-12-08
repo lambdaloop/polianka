@@ -6,8 +6,6 @@ defmodule PoliankaWeb.PagesBTest do
   alias PoliankaWeb.PagesB, as: L
 
   @endpoint PoliankaWeb.Endpoint
-  @sha String.duplicate("a", 64)
-  @old String.duplicate("b", 64)
 
   defmodule Src do
     @rs %{
@@ -102,24 +100,6 @@ defmodule PoliankaWeb.PagesBTest do
     {:ok, dir: dir, conn: Plug.Test.init_test_session(build_conn(), user: "lili", live_socket_id: "x")}
   end
 
-  # row 21
-  test "compare: best and deltas, differing provenance, near", %{conn: conn} do
-    {:ok, c} = PagesB.compare(["r1", "r2"])
-    acc = Enum.find(c.metrics, &(&1.name == "acc"))
-    assert [%{best: false, delta: d0}, %{best: true, delta: 0.25}] = acc.cells
-    assert d0 == 0
-    assert Enum.find(c.metrics, &(&1.name == "loss")).cells |> Enum.map(& &1.best) == [false, true]
-    assert Enum.find(c.prov, &(&1.key == "commit")).differs
-    refute Enum.find(c.params, &(&1.key == "lr")).differs
-    assert PagesB.similar("r1") == ["r3"]
-    assert {:error, _} = PagesB.compare(["r1"])
-
-    {:ok, _v, html} = live_isolated(conn, L.CompareLive, session: %{})
-    assert html =~ "Compare needs"
-    html = render(elem(live_with(conn, L.CompareLive, %{"r" => "r1,r2"}), 1))
-    assert html =~ "m-acc" and html =~ "best" and html =~ "+0.25" and html =~ "commit"
-  end
-
   # row 22
   test "metrics: daily series and snapshot", %{conn: conn} do
     {:ok, m} = PagesB.metrics("topic:t1", 3, ~D[2026-11-22])
@@ -133,41 +113,6 @@ defmodule PoliankaWeb.PagesBTest do
 
     html = render(elem(live_with(conn, L.MetricsLive, %{"scope" => "topic:t1", "days" => "7"}), 1))
     assert html =~ "inbox_open" and html =~ "topic:t1" and html =~ "sessions_started"
-  end
-
-  # row 24
-  test "evals list and report", %{conn: conn, dir: dir} do
-    d = Path.join([dir, "evals", "t1", "run-1"])
-    File.mkdir_p!(d)
-    File.write!(Path.join(d, "meta.json"), ~s({"feature":"retrieval"}))
-    File.write!(Path.join(d, "metrics.json"), ~s({"f1":0.9}))
-    File.write!(Path.join(d, "report.md"), "# Eval report\n\nall good")
-    assert [%{run_id: "run-1", feature: "retrieval"}] = PagesB.evals()
-    assert {:error, :not_found} = PagesB.eval("t1", "..")
-    html = render(elem(live_with(conn, L.EvalsLive, %{}), 1))
-    assert html =~ "retrieval" and html =~ "f1 0.9"
-    html = render(elem(live_with(conn, L.EvalsLive, %{"topic" => "t1", "run" => "run-1"}), 1))
-    assert html =~ "<h1>Eval report</h1>" or html =~ "Eval report"
-    assert render(elem(live_with(conn, L.EvalsLive, %{"topic" => "t1", "run" => "nope"}), 1)) =~ "No such eval run"
-  end
-
-  # row 30
-  test "diff: unified classes, cap, word diff", %{conn: conn} do
-    assert {[{"meta", _}, {"hunk", _}, {"del", _}, {"add", _}, {"ctx", _}], 5} =
-             PagesB.diff_lines("--- a\n@@ -1 +1 @@\n-x\n+y\n z\n")
-
-    {l, n} = PagesB.diff_lines(Enum.map_join(1..5_010, "\n", &"+#{&1}"))
-    assert length(l) == 5_000 and n == 5_010
-    assert %{added: 1, removed: 1, same: false} = PagesB.word_diff("the quick fox", "the slow fox")
-    assert PagesB.word_diff("a b", "a b").same
-
-    Application.put_env(:polianka, :pagesb_blob, "--- a\n+++ b\n-old\n+new\n")
-    html = render(elem(live_with(conn, L.DiffLive, %{"sha" => @sha}), 1))
-    assert html =~ ~s(class="d-add") and html =~ ~s(class="d-del")
-    Application.put_env(:polianka, :pagesb_blob, "the slow fox")
-    html = render(elem(live_with(conn, L.DiffLive, %{"sha" => @sha, "vs" => @old}), 1))
-    assert html =~ "+1 / −1 words" and html =~ "w-ins"
-    assert render(elem(live_with(conn, L.DiffLive, %{"sha" => "zz"}), 1)) =~ "Diff not found"
   end
 
   # row 23

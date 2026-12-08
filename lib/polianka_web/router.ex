@@ -61,9 +61,6 @@ defmodule PoliankaWeb.Router do
     get "/api/nodes/:nid/transcript", ApiController, :transcript
     get "/home/api/read/:fun", HomeReadController, :show
     get "/api/nodes/:nid/access_timeline", ApiController, :access_timeline
-    get "/api/topics/:tid/recovery/latest", ApiController, :recovery_latest
-    post "/api/topics/:tid/recovery/apply", ApiController, :recovery_apply
-    post "/api/nodes/:nid/recovery", ApiController, :recovery_row
     delete "/api/nodes/:nid", ApiController, :delete_session
     get "/api/hosts", ApiController, :hosts
     post "/api/hosts", ApiController, :add_host
@@ -144,13 +141,10 @@ defmodule PoliankaWeb.Router do
       live "/t/:tid/results", ResultsLive
       live "/t/:tid/ledger", LedgerLive
       live "/t/:tid/watches", WatchesLive
-      live "/t/:tid/recovery", RecoveryLive
       live "/t/:tid/sessions", StudioLive
-      live "/t/:tid/studio", StudioLive
       live "/t/:tid/media", MediaLive
       live "/n/:nid", SessionLive, :show
       live "/n/:nid/report", ReportLive
-      live "/n/:nid/sub/:sid", SubagentLive
       live "/search", SearchLive
       live "/inbox", InboxLive
       live "/needs", NeedsLive
@@ -162,27 +156,14 @@ defmodule PoliankaWeb.Router do
       live "/activity", ActivityLive
       # hub pages lane
       live "/settings", SettingsLive
-      live "/archive", ArchiveLive
       live "/r/:rid", ResultLive
       live "/t/:tid/settings", TopicSettingsLive
       live "/t/:tid/cost", CostLive
       live "/t/:tid/grants", GrantsLive
-      live "/t/:tid/build", PagesA.BuildLive
-      live "/t/:tid/policies", PagesA.PoliciesLive
       live "/t/:tid/audit", PagesA.AuditLive
-      live "/t/:tid/sandbox", PagesA.SandboxLive
-      live "/t/:tid/subagents", SubagentsLive
-      live "/t/:tid/digest", DigestLive
-      live "/admin", AdminLive
-      live "/prompts", PromptsLive
-      live "/prompts/:hash", PromptsLive
       # hub pages B lane
-      live "/compare", PagesB.CompareLive
       live "/metrics/view", PagesB.MetricsLive
       live "/n/:nid/doc/:doc", PagesB.DocLive
-      live "/evals", PagesB.EvalsLive
-      live "/evals/:topic/:run", PagesB.EvalsLive
-      live "/diff/:sha", PagesB.DiffLive
     end
   end
 

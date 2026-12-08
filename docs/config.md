@@ -224,7 +224,6 @@ Read values with `Polianka.Config.get/2`.
 | `test_node_apply` | fun | `nil` | test | test seam: function applying a hub command on a topic node (default Polianka.Edge.Runtime.handle/1) |
 | `test_pages_a_actions` | module | `PoliankaWeb.Actions.PagesA` | test | test seam: actions module of the A pages |
 | `test_pages_a_command` | module | `nil` | test | test seam: function sending commands from the A pages |
-| `test_pages_c_actions` | module | `nil` | test | test seam: actions module of the C pages |
 | `test_pagesb_src` | module | `PoliankaWeb.Read` | test | test seam: data source module of the B pages (default PoliankaWeb.Read) |
 | `test_pre_approval_grant` | fun | `&Polianka.Broker.Glue.create_grant/1` | test | test seam: function creating a grant for a pre-approved action |
 | `test_presence` | module | `PoliankaWeb.Presence` | test | test seam: presence module (default PoliankaWeb.Presence) |
@@ -279,11 +278,8 @@ Read values with `Polianka.Config.get/2`.
 | `test_fsync_sync_bin` | any | `nil` | test | test seam: binary run instead of the directory fsync |
 | `test_home_topic_edge` | any | `nil` | test | test seam: edge a native topic from the home page starts on |
 | `test_hub_state_db` | any | `nil` | test | test seam: the hub edge_state.db a topic node imports hub-era session state from (default <topics_dir>/../edge_state.db) |
-| `test_pages_c_events` | any | `nil` | test | test seam: function reading events for the C pages |
-| `test_pages_c_store_info` | any | `nil` | test | test seam: store info shown by the C pages |
-| `test_pages_c_users` | any | `nil` | test | test seam: user list shown by the C pages |
+| `test_pages_c_events` | any | `nil` | test | test seam: function reading events for the digest query |
 | `test_pagesb_cmd` | any | `nil` | test | test seam: function replacing the topic command round trip of the B pages |
-| `test_recovery_latest_event` | any | `nil` | test | test seam: function returning a topic's latest event for recovery |
 | `test_session_max_age` | any | `nil` | test | test seam: maximum age of a session before it is retired |
 | `test_tool_prep_delay_ms` | any | `nil` | test | test seam: ms a tool call's attachment reads stall for (a slow disk) |
 | `test_topic_folder_delay_ms` | any | `nil` | test | test seam: ms a tool context's topic folder lookup sleeps (a slow disk) |

@@ -29,7 +29,6 @@ lib/polianka/cli/open.ex
 lib/polianka/commands/dispatch.ex
 lib/polianka/commands.ex
 lib/polianka/commands/native.ex
-lib/polianka/commands/parity.ex
 lib/polianka/commands/queue.ex
 lib/polianka/commands/stuck.ex
 lib/polianka/compaction.ex
@@ -187,7 +186,6 @@ lib/polianka_web/actions.ex
 lib/polianka_web/actions/extra.ex
 lib/polianka_web/actions/pages_a.ex
 lib/polianka_web/actions/pages_b.ex
-lib/polianka_web/actions/pages_c.ex
 lib/polianka_web/api_controller.ex
 lib/polianka_web/blob_controller.ex
 lib/polianka_web/components/data.ex
@@ -208,7 +206,6 @@ lib/polianka_web/host_api_controller.ex
 lib/polianka_web/host_pull.ex
 lib/polianka_web/hub_settings.ex
 lib/polianka_web/jobs_controller.ex
-lib/polianka_web/live/archive_live.ex
 lib/polianka_web/live/card_pop.ex
 lib/polianka_web/live/controls/access_editor.ex
 lib/polianka_web/live/controls/complete_dialog.ex
@@ -227,17 +224,9 @@ lib/polianka_web/live/job_sheet.ex
 lib/polianka_web/live/ledger_live.ex
 lib/polianka_web/live/media_live.ex
 lib/polianka_web/live/pages_a/audit_live.ex
-lib/polianka_web/live/pages_a/build_live.ex
 lib/polianka_web/live/pages_a/common.ex
-lib/polianka_web/live/pages_a/policies_live.ex
-lib/polianka_web/live/pages_a/sandbox_live.ex
-lib/polianka_web/live/pages_b/compare_live.ex
-lib/polianka_web/live/pages_b/diff_live.ex
 lib/polianka_web/live/pages_b/doc_live.ex
-lib/polianka_web/live/pages_b/evals_live.ex
 lib/polianka_web/live/pages_b/metrics_live.ex
-lib/polianka_web/live/pages_c/pages_c_live.ex
-lib/polianka_web/live/recovery_live.ex
 lib/polianka_web/live/report_live/components.ex
 lib/polianka_web/live/report_live.ex
 lib/polianka_web/live/report_live/git.ex
@@ -256,7 +245,6 @@ lib/polianka_web/live/session_live/msg_status.ex
 lib/polianka_web/live/session_live/think_sum.ex
 lib/polianka_web/live/settings_live.ex
 lib/polianka_web/live/studio_live.ex
-lib/polianka_web/live/subagent_live.ex
 lib/polianka_web/live/topic_live.ex
 lib/polianka_web/live/topic_live/overview.ex
 lib/polianka_web/live/topic_live/thread_desc.ex

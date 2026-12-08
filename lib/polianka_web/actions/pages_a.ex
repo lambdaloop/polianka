@@ -1,21 +1,10 @@
 defmodule PoliankaWeb.Actions.PagesA do
   @moduledoc """
-  Commands for the hub pages lane A: revert a root-made commit (bs9_build.py `/api/commits/{sha}/revert`),
-  audit-row undo (routes.py `/api/audit/{rowid}/undo`), sandbox_ctl on/off/reprobe (routes.py
-  `/api/{nodes,topics}/.../sandbox`). Each sends a human web command through `Polianka.Topic.command/3`,
-  like `PoliankaWeb.Actions`. Reads go through `PoliankaWeb.HomeLive.Pages.read/2` so tests can fake them.
+  Audit-row undo (routes.py `/api/audit/{rowid}/undo`). Sends a human web command through
+  `Polianka.Topic.command/3`, like `PoliankaWeb.Actions`. Reads go through `PoliankaWeb.HomeLive.Pages.read/2` so tests can fake them.
   """
   alias PoliankaWeb.Components.Data
   alias PoliankaWeb.HomeLive.Pages
-
-  @sha ~r/\A[0-9a-fA-F]{7,64}\z/
-
-  @doc "revert_commit{sha} to the topic root (H, core §7.5)."
-  def revert_commit(tid, sha, opts \\ []) do
-    if is_binary(sha) and Regex.match?(@sha, sha),
-      do: root_cmd(tid, "revert_commit", %{"sha" => sha}, opts),
-      else: {:error, {:bad_arg, "sha must be a hex commit id"}}
-  end
 
   @doc """
   Undo an audit row: its stored `undo {op, args}` goes to `args.node` (else the row's node, else the root).
@@ -51,17 +40,6 @@ defmodule PoliankaWeb.Actions.PagesA do
       end
     end
   end
-
-  @doc "sandbox_ctl {node, op} (core §17.7): `nid` nil = topic-wide via the root."
-  def sandbox_ctl(tid, nid, op, opts \\ [])
-
-  def sandbox_ctl(tid, nid, op, opts) when op in ~w(on off reprobe) do
-    if is_binary(nid) and nid != "",
-      do: cmd(tid, nid, "sandbox_ctl", %{"node" => nid, "op" => op}, opts),
-      else: root_cmd(tid, "sandbox_ctl", %{"node" => nil, "op" => op}, opts)
-  end
-
-  def sandbox_ctl(_, _, _, _), do: {:error, {:bad_arg, "op must be on|off|reprobe"}}
 
   # ------------------------------------------------------------------ plumbing (mirrors PoliankaWeb.Actions)
 

@@ -1,5 +1,5 @@
 defmodule PoliankaWeb.HubcoreRowsUiTest do
-  @moduledoc "Rows 68/101 UI + API wiring with fake actions."
+  @moduledoc "Row 68 API wiring with fake actions."
   use ExUnit.Case, async: false
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
@@ -9,34 +9,6 @@ defmodule PoliankaWeb.HubcoreRowsUiTest do
   defmodule FakeActions do
     defp me, do: Application.get_env(:polianka, :test_pid)
 
-    def recovery_latest("t1", _),
-      do:
-        {:ok,
-         %{
-           "takeaway" => "after restart",
-           "items" => [
-             %{"kind" => "session", "id" => "n2", "name" => "worker", "status_now" => "stopped"},
-             %{"kind" => "fix", "ref" => "f1"}
-           ]
-         }}
-
-    def recovery_latest(_, _), do: {:ok, nil}
-
-    def recovery_row(nid, act, opts),
-      do:
-        (
-          send(me(), {:row, nid, act, opts})
-          {:ok, "c1"}
-        )
-
-    def recovery_apply(tid, "fix", ref, _),
-      do:
-        (
-          send(me(), {:apply, tid, ref})
-          {:ok, "c2"}
-        )
-
-    def recovery_apply(_, _, _, _), do: {:error, {:bad_arg, "kind must be fix, with a ref"}}
     def delete_session("n1", _), do: {:error, :manager_cannot_delete}
 
     def delete_session(nid, _),
@@ -87,39 +59,7 @@ defmodule PoliankaWeb.HubcoreRowsUiTest do
 
   defp jconn(conn), do: Plug.Conn.put_req_header(conn, "content-type", "application/json")
 
-  test "row 101: recovery page lists the briefing; rows and Apply now call the actions", %{conn: conn} do
-    {:ok, v, html} = live(conn, "/t/t1/recovery")
-    assert html =~ "after restart" and html =~ "worker"
-    v |> element("#resume-n2") |> render_click()
-    assert_receive {:row, "n2", "resume", _}
-    v |> element("#kill-n2") |> render_click()
-    assert_receive {:row, "n2", "kill", _}
-    assert v |> element("#apply-f1") |> render_click() =~ "Applied fix f1"
-    assert_receive {:apply, "t1", "f1"}
-    {:ok, _, html} = live(conn, "/t/t2/recovery")
-    assert html =~ "No recovery briefing"
-  end
-
-  test "row 101/68: JSON endpoints", %{conn: conn} do
-    assert %{"items" => [_, _]} = conn |> get("/api/topics/t1/recovery/latest") |> json_response(200)
-
-    assert conn
-           |> jconn()
-           |> post("/api/topics/t1/recovery/apply", JSON.encode!(%{kind: "fix", ref: "f1"}))
-           |> json_response(200) == "c2"
-
-    assert %{"error" => _} =
-             conn
-             |> jconn()
-             |> post("/api/topics/t1/recovery/apply", JSON.encode!(%{kind: "ask"}))
-             |> json_response(400)
-
-    assert conn
-           |> jconn()
-           |> post("/api/nodes/n2/recovery", JSON.encode!(%{action: "resume_idle"}))
-           |> json_response(200) == "c1"
-
-    assert_receive {:row, "n2", "resume_idle", _}
+  test "row 68: JSON endpoint", %{conn: conn} do
     assert %{"deleted" => true} = conn |> jconn() |> delete("/api/nodes/n2") |> json_response(200)
     assert %{"error" => "manager_cannot_delete"} = conn |> jconn() |> delete("/api/nodes/n1") |> json_response(409)
   end

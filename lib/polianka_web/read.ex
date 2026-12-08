@@ -99,7 +99,6 @@ defmodule PoliankaWeb.Read do
   defdelegate workstations(), to: PoliankaWeb.Read.Hub
   defdelegate pairings_pending(), to: PoliankaWeb.Read.Hub
   defdelegate pairing(a1), to: PoliankaWeb.Read.Hub
-  defdelegate archived_topics(a1 \\ []), to: PoliankaWeb.Read.Hub
   defdelegate topic_settings_row(a1, a2 \\ []), to: PoliankaWeb.Read.Hub
   defdelegate about(), to: PoliankaWeb.Read.Hub
 
