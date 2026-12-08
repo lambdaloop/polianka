@@ -17,8 +17,13 @@ defmodule Polianka.Edge.A4A6PinsTest do
   describe "A4 dead daemon" do
     test "PIN (flag off; strict_p1_test.exs has the flag-on side): connect calls H.ensure and never looks at the topic lease" do
       connect = File.read!(Path.join(@root, "lib/polianka/session/server/connect.ex"))
-      assert connect =~ "H.ensure(", "the session process relaunches a dead daemon itself"
+      assert connect =~ "DaemonGuard.ensure(", "the session process relaunches a dead daemon itself"
       refute connect =~ "Lease", "and its connect path has no lease check"
+
+      # the guard (topic node daemon) only serialises the relaunch; without a guard it is H.ensure as before
+      guard = File.read!(Path.join(@root, "lib/polianka/session/server/daemon_guard.ex"))
+      assert guard =~ "&Polianka.Harness.H.ensure/1"
+      refute guard =~ "Lease"
 
       daemon = File.read!(Path.join(@root, "lib/polianka/jcode/daemon.ex"))
 

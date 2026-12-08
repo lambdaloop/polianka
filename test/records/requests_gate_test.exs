@@ -10,6 +10,7 @@ defmodule Polianka.Records.Requests.GateTest do
   import ExUnit.CaptureLog
   import Polianka.Records.ReconcilerKit
 
+  alias Polianka.Records.Requests
   alias Polianka.Records.Requests.{Gate, Handoff, Spawn}
   alias Polianka.Records.Store
   alias Polianka.TopicNode.Link
@@ -75,12 +76,12 @@ defmodule Polianka.Records.Requests.GateTest do
     assert %{"queued" => true} = gate(cmd, s)
 
     assert %{data: %{"session" => "s-mgr", "request" => "spawn:s-detached"}} =
-             Store.get(s, "wake", Polianka.Records.Requests.wake_id("spawn", "s-detached"), "request")
+             Store.get(s, "wake", Requests.wake_id("spawn", "s-detached"), "request")
   end
 
   test "a spawn answered in time asks no wake", %{store: s} do
     assert %{"accepted" => true} = gate(Map.put(@spawn, "parent", "s-mgr"), s)
-    assert Store.get(s, "wake", Polianka.Records.Requests.wake_id("spawn", "s9"), "request") == nil
+    assert Store.get(s, "wake", Requests.wake_id("spawn", "s9"), "request") == nil
   end
 
   test "new: every handoff command is its own request", %{store: s} do

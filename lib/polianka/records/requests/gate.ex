@@ -77,7 +77,9 @@ defmodule Polianka.Records.Requests.Gate do
     case a["node"] || cmd["session"] do
       sid when is_binary(sid) and sid != "" ->
         {:ok, %{sid: sid, cid: cid(cmd), waker: cmd["session"], data: %{"when" => a["when"]}}}
-      _ -> :old
+
+      _ ->
+        :old
     end
   end
 
