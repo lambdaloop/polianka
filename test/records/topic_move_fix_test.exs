@@ -409,11 +409,8 @@ defmodule Polianka.Records.TopicMoveFixTest do
       )
     end
 
-    defp meta_mode(s, mode), do: {:ok, _} = Switch.set(s, "lili", "topic_meta", @topic, mode)
-
-    test "new: a rename is applied with today's path and seen ok; a taken name is seen error", %{store: s} do
+    test "a rename is applied with today's path and seen ok; a taken name is seen error", %{store: s} do
       names = Names.new(%{@topic => "one", "t2" => "two"})
-      meta_mode(s, "new")
       meta_runner(s, names)
       # backfill: one wanted per projection topic, with its name
       assert %{state: "ok"} = await_seen(s, "topic_meta", @topic, 1)
@@ -428,30 +425,6 @@ defmodule Polianka.Records.TopicMoveFixTest do
       assert %{state: "error", reason: "name_taken" <> _} = await_seen(s, "topic_meta", @topic, 3)
       assert {:ok, "uno"} = Names.name(names, @topic)
       assert Names.renames(names) == 1
-    end
-
-    test "old and shadow never rename", %{store: s} do
-      names = Names.new(%{@topic => "one"})
-      meta_mode(s, "shadow")
-      {:ok, _} = MetaRec.rename(s, "lili", @topic, "uno")
-      pair = Store.pair(s, "topic_meta", @topic)
-      assert :skip = MetaRec.reconcile(pair, {:ok, "one"}, %{store: s, world: {Names, names}})
-      meta_mode(s, "old")
-      assert :skip = MetaRec.reconcile(pair, {:ok, "one"}, %{store: s, world: {Names, names}})
-      assert {:ok, "one"} = Names.name(names, @topic)
-    end
-
-    test "shadow: a failed read of the name is skipped, not counted as a differ", %{store: s} do
-      names = Names.new(%{@topic => "one"})
-      meta_mode(s, "shadow")
-      {:ok, _} = MetaRec.rename(s, "lili", @topic, "one")
-      pair = Store.pair(s, "topic_meta", @topic)
-      ctx = %{store: s, world: {Names, names}}
-      Polianka.Records.Shadow.reset("topic_meta", @topic)
-      assert :skip = MetaRec.reconcile(pair, {:error, "cannot read the name of #{@topic}: :timeout"}, ctx)
-      assert %{differ: 0, same: 0} = Polianka.Records.Shadow.report("topic_meta", @topic)
-      assert :skip = MetaRec.reconcile(pair, {:ok, "one"}, ctx)
-      assert %{differ: 0, same: 1} = Polianka.Records.Shadow.report("topic_meta", @topic)
     end
   end
 end

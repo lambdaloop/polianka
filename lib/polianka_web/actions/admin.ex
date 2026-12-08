@@ -312,8 +312,8 @@ defmodule PoliankaWeb.Actions.Admin do
           {:error, {:name_taken, taken}}
 
         true ->
-          # lane H: with topic_meta new the hub applies it from a wanted version (`MetaRec.route/2`)
-          case MetaRec.route(tid, opts) do
+          # lane H: the hub applies it from a wanted version (`MetaRec.route/1`)
+          case MetaRec.route(opts) do
             {:record, store} -> MetaRec.want_reply(store, tid, row, name, opts)
             :direct -> append_rename(tid, row, name, raw != name, opts)
           end

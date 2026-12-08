@@ -431,8 +431,9 @@ defmodule PoliankaWeb.ActionsTest do
           :ok
       end
 
-      assert {:error, :empty_name} = Actions.rename_topic(c.topic, "  !! ")
-      assert {:ok, %{"name" => "renamed-topic"}} = Actions.rename_topic(c.topic, "Renamed Topic")
+      # the hub's apply path (`direct: true`): the `topic.renamed` append
+      assert {:error, :empty_name} = Actions.rename_topic(c.topic, "  !! ", direct: true)
+      assert {:ok, %{"name" => "renamed-topic"}} = Actions.rename_topic(c.topic, "Renamed Topic", direct: true)
     end
 
     test "stop_all reports the aborts that went out and fails only when none did" do
@@ -443,37 +444,31 @@ defmodule PoliankaWeb.ActionsTest do
     end
 
     test "undo_rename walks back each rename and refuses a plan that moved on", c do
-      assert {:ok, %{"from" => orig}} = Actions.rename_topic(c.topic, "Undo A")
+      d = [direct: true]
+      assert {:ok, %{"from" => orig}} = Actions.rename_topic(c.topic, "Undo A", d)
       assert {:ok, %{"plan" => %{"to" => ^orig}, "hash" => h1}} = Actions.undo_rename_preview(c.topic)
 
-      assert {:ok, _} = Actions.rename_topic(c.topic, "Undo B")
-      assert {:error, :plan_changed} = Actions.undo_rename(c.topic, h1)
+      assert {:ok, _} = Actions.rename_topic(c.topic, "Undo B", d)
+      assert {:error, :plan_changed} = Actions.undo_rename(c.topic, h1, d)
 
       assert {:ok, %{"plan" => %{"to" => "undo-a"}, "hash" => h2}} = Actions.undo_rename_preview(c.topic)
-      assert {:ok, %{"name" => "undo-a"}} = Actions.undo_rename(c.topic, h2)
+      assert {:ok, %{"name" => "undo-a"}} = Actions.undo_rename(c.topic, h2, d)
 
       assert {:ok, %{"plan" => %{"to" => ^orig}, "hash" => h3}} = Actions.undo_rename_preview(c.topic)
-      assert {:ok, %{"name" => ^orig}} = Actions.undo_rename(c.topic, h3)
+      assert {:ok, %{"name" => ^orig}} = Actions.undo_rename(c.topic, h3, d)
       assert {:error, :nothing_to_undo} = Actions.undo_rename_preview(c.topic)
     end
 
-    test "rename_topic goes through MetaRec when topic_meta is new, and appends directly otherwise", c do
-      alias Polianka.Records.{Store, Switch}
+    test "rename_topic goes through MetaRec", c do
+      alias Polianka.Records.Store
       alias Polianka.TopicLink.MetaRec
       {:ok, db} = Exqlite.Sqlite3.open(":memory:")
       Polianka.Records.Sql.create!(db)
       store = {:conn, db}
       o = [records_store: store]
-      {:ok, orig} = MetaRec.name(c.topic)
+      assert {:ok, %{"name" => "meta-old"}} = Actions.rename_topic(c.topic, "Meta Old", direct: true)
 
-      # old: today's append, no record
-      assert {:ok, %{"name" => "meta-old"} = r} = Actions.rename_topic(c.topic, "Meta Old", o)
-      refute r["pending"]
-      assert {:ok, "meta-old"} = MetaRec.name(c.topic)
-      assert Store.get(store, "topic_meta", c.topic, "wanted") == nil
-
-      # new: a wanted version as lili, the projection waits for the hub
-      {:ok, _} = Switch.set(store, "lili", "topic_meta", c.topic, "new")
+      # a wanted version as lili, the projection waits for the hub
       assert {:error, :empty_name} = Actions.rename_topic(c.topic, "  !! ", o)
 
       assert {:ok, %{"name" => "meta-new", "from" => "meta-old", "pending" => true}} =
@@ -490,23 +485,16 @@ defmodule PoliankaWeb.ActionsTest do
 
       assert {:ok, "meta-new"} = MetaRec.name(c.topic)
       assert Store.get(store, "topic_meta", c.topic, "wanted").version == pair.wanted.version
-
-      # rollback: the old path again
-      Polianka.Config.put_test(:records_rollback, true)
-      on_exit(fn -> Polianka.Config.put_test(:records_rollback, false) end)
-      assert {:ok, %{"name" => ^orig} = r} = Actions.rename_topic(c.topic, orig, o)
-      refute r["pending"]
     end
 
-    test "topic_meta new: an undo keeps its undo_of through the hub's apply, a manager's rename is the manager's", c do
-      alias Polianka.Records.{Store, Switch}
+    test "topic_meta: an undo keeps its undo_of through the hub's apply, a manager's rename is the manager's", c do
+      alias Polianka.Records.Store
       alias Polianka.TopicLink.MetaRec
       {:ok, db} = Exqlite.Sqlite3.open(":memory:")
       Polianka.Records.Sql.create!(db)
       store = {:conn, db}
       o = [records_store: store]
       {:ok, orig} = MetaRec.name(c.topic)
-      {:ok, _} = Switch.set(store, "lili", "topic_meta", c.topic, "new")
 
       apply! = fn ->
         pair = Store.pair(store, "topic_meta", c.topic)

@@ -9,9 +9,6 @@ defmodule Polianka.TopicLink.MetaRec do
   Backfill (c13 rule 2): every sweep (`keys/1`) writes one wanted per topic of the projection that has none, with
   the projection's current name, as `hub` (`expect: 0`, never over a decision).
 
-  Modes (`Polianka.Records.Switch`, kind `topic_meta`): `old` does nothing, `shadow` compares the wanted name with
-  the projection's (`Polianka.Records.Shadow`) and writes nothing, `new` renames and writes seen.
-
   State (runner `:state`): `%{store:, world:}`; `world` is a module or `{module, arg}` with `name(topic)`,
   `rename(topic, name)` (an undo:
   `rename(topic, name, undo_of: seq)`) and `topics()` (defaults: this module's projection callbacks, `Polianka.EventStore`).
@@ -20,7 +17,7 @@ defmodule Polianka.TopicLink.MetaRec do
 
   require Logger
 
-  alias Polianka.Records.{Reconciler, Record, Shadow, Store, Switch}
+  alias Polianka.Records.{Reconciler, Record, Store}
 
   @kind "topic_meta"
   @writer "hub"
@@ -42,16 +39,12 @@ defmodule Polianka.TopicLink.MetaRec do
   end
 
   @doc """
-  How a rename from Lili or a manager (`PoliankaWeb.Actions.rename_topic/3`) goes: `{:record, store}` when the
-  `topic_meta` switch is `new` for `topic` (it becomes a wanted version, the hub applies it), else `:direct` (today's
-  `topic.renamed` append). `direct: true` (the hub's own apply) is always `:direct`; a switch that cannot be read is
-  `:direct`. Opts: `:records_store` (default `Polianka.EventStore`).
+  How a rename from Lili or a manager (`PoliankaWeb.Actions.rename_topic/3`) goes: `{:record, store}` (it becomes a
+  wanted version, the hub applies it). `direct: true` (the hub's own apply) is `:direct` (the `topic.renamed`
+  append). Opts: `:records_store` (default `Polianka.EventStore`).
   """
-  def route(topic, opts \\ []) do
-    store = Keyword.get(opts, :records_store, Polianka.EventStore)
-    if !opts[:direct] and Switch.mode(store, @kind, topic) == "new", do: {:record, store}, else: :direct
-  catch
-    kind, reason -> Polianka.Safe.fallback(:meta_rec_route, kind, reason, :direct)
+  def route(opts \\ []) do
+    if opts[:direct], do: :direct, else: {:record, Keyword.get(opts, :records_store, Polianka.EventStore)}
   end
 
   @doc """
@@ -86,15 +79,7 @@ defmodule Polianka.TopicLink.MetaRec do
   @impl true
   def reconcile(%{wanted: nil}, _actual, _state), do: :skip
 
-  def reconcile(%{wanted: %Record{} = w} = pair, actual, state) do
-    case Switch.mode(store(state), @kind, w.id) do
-      "new" -> apply_name(pair, actual, state)
-      "shadow" -> shadow(w, actual)
-      _ -> :skip
-    end
-  end
-
-  defp apply_name(%{wanted: w, seen: s}, actual, state) do
+  def reconcile(%{wanted: %Record{} = w, seen: s}, actual, state) do
     want = (w.data || %{})["name"]
 
     cond do
@@ -122,18 +107,6 @@ defmodule Polianka.TopicLink.MetaRec do
   end
 
   defp seen_ok?(w, s), do: s != nil and s.seen_version == w.version and s.state == "ok"
-
-  # a failed read of the name (the node is down or busy) has no old answer to compare: logged, not counted
-  defp shadow(w, {:error, cause}) do
-    Logger.info("topic_meta shadow #{w.id}: skipped, #{cause}")
-    :skip
-  end
-
-  defp shadow(w, actual) do
-    old = %{name: with({:ok, n} <- actual, do: n)}
-    Shadow.compare(@kind, w.id, old, %{name: (w.data || %{})["name"]})
-    :skip
-  end
 
   @impl true
   def finish(_item, :skip, _ctx), do: {:ok, :unchanged}
