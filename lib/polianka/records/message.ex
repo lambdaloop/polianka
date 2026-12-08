@@ -300,8 +300,26 @@ defmodule Polianka.Records.Message do
   @delivered_limit 2_000
   defp live_delivered?(%Record{id: id, topic: t}) do
     case Polianka.EventStore.Reader.of_type(Polianka.Topic.Store.name(t), t, "input.delivered", @delivered_limit, 2_000) do
-      {:ok, evs} -> Enum.count(evs, &(base_id(get_in(&1, ["payload", "cmd_id"])) == id))
+      {:ok, evs} -> model_count(evs, id)
       other -> {:error, inspect(other, limit: 5)}
+    end
+  end
+
+  @doc false
+  # How many times the model got message `id` (its `model_got`), from the topic's `input.delivered` events. One
+  # delivery writes up to two: the edge's hand-off mark when the session takes the input (how `sent`, `queued`,
+  # `prompt`, `steer`, `held`, `starting`) and the daemon's `injected` when jcode puts it into a turn. Only `injected`
+  # counts a model delivery; a hand-off mark alone counts as one (the session has it, jcode has not said so yet). A
+  # resend under the same id (`id~2`) is a second `injected`. Across a reconnect, relaunch or node restart the
+  # session's claim (`Session.Server.Sends.claim_send`, persisted `seen_cmds`) and the connect task's injected-ids
+  # read (`Session.Server.Connect.delivered_cmds/1`) keep it at one; counting both marks reported 2 for a message
+  # taken while its session was still connecting (live t_01M7XDFDD2KVA2AVE6Y65G7JGF 2026-12-08).
+  def model_count(evs, id) do
+    hows = for %{"payload" => p} <- evs, base_id(p["cmd_id"]) == id, do: p["how"]
+
+    case Enum.count(hows, &(&1 == "injected")) do
+      0 -> min(length(hows), 1)
+      n -> n
     end
   end
 

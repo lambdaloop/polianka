@@ -108,7 +108,12 @@ nothing else is stored.
 - `Commands.Stuck`: a command open more than 5 minutes shows on the Health page.
 - Manager messages and watch wakes use the same queue (steps 08, 09).
 - `Edge.Delivery` (replaced `Edge.Outbox`): a message for a session is a queued command; `Session.Server`
-  deduplicates by hub command id (`seen_cmds`).
+  deduplicates by hub command id (`seen_cmds`, persisted, so a reconnect or node restart acks a re-hand instead
+  of sending it again). On a relaunch the connect task reads the topic's `injected` marks
+  (`Session.Server.Connect.delivered_cmds/1`) and drops in-flight inputs the old daemon already took; a failed
+  read sends them again (at least once beats losing a message). One delivery writes up to two `input.delivered`
+  events (the edge's hand-off mark: `sent`, `queued`, `prompt`, ..., then jcode's `injected`). A message record's
+  `model_got` counts `injected` only (`Records.Message.model_count/2`).
 
 **Acks from jcode** (`Harness.Jcode.Acks`, step 19): the command id is jcode's `client_msg_id`.
 
