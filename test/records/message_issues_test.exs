@@ -160,6 +160,36 @@ defmodule Polianka.Records.MessageRow9Test do
     assert D1Monitors.violations(s) == []
   end
 
+  # recs.qnt:703 TuiNoHole (tuiShown <= log length) and :733 TuiCurrent (after: tuiShown == log length, hub or not):
+  # the TUI shows the jcode session itself, so its view is the session log; the node's part is that every TUI
+  # message reaches that log with no hub on the path. The monitors: TuiNoHole is watched from the cli socket,
+  # TuiCurrent reads late TUI messages (a stuck one turns it nonzero past the bound).
+  test "TuiNoHole and TuiCurrent: TUI messages reach the session log with no hub, monitors zero", c do
+    alias Polianka.Records.Monitors
+    Monitors.unwatch_all()
+    on_exit(&Monitors.unwatch_all/0)
+    row = fn r, p -> Enum.find(r.rows, &(&1.prop == p)) end
+
+    for {id, text} <- [{"t1", "a"}, {"t2", "b"}, {"t3", "c"}], do: %{"ok" => true} = call(c.sock, op(id, text))
+    assert row.(Monitors.run(stores: [c.store]), "TuiNoHole").status == :zero
+
+    # not delivered yet, a day on: the liveness monitor sees the stuck TUI messages
+    late = Monitors.run(stores: [c.store], now: System.system_time(:millisecond) + 86_400_000)
+    assert %{status: :nonzero, count: 3} = row.(late, "TuiCurrent")
+
+    {:ok, log} = Agent.start(fn -> [] end)
+    hand = fn r -> Agent.update(log, &(&1 ++ [r.id])) && {:ok, %{"accepted" => true}} end
+    st = %{store: c.store, hand: hand, delivered?: fn r -> Agent.get(log, &(r.id in &1)) end}
+    start_runner(c.store, reconciler: Message, kinds: ["message"], owner: "node:t1", state: st)
+    for id <- ~w(t1 t2 t3), do: await_request_state(c.store, "message", id, "done")
+
+    # the session log holds each TUI message once, in order, without holes; the view is current
+    assert Agent.get(log, & &1) == ~w(t1 t2 t3)
+    after_day = Monitors.run(stores: [c.store], now: System.system_time(:millisecond) + 86_400_000)
+    assert %{status: :zero, count: 0} = row.(after_day, "TuiCurrent")
+    assert %{status: :zero} = row.(after_day, "TuiNoHole")
+  end
+
   test "a non-message op runs on the runtime as before, nothing stored", %{sock: sock, store: s} do
     reply = call(sock, %{"verb" => "op", "cmd" => %{"op" => "presence_ping"}})
     assert reply["ok"] == true
