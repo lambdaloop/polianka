@@ -147,6 +147,11 @@ defmodule Polianka.Edge.Runtime do
           "detail" => "queued: the runtime is busy, applying the switch as soon as it is free"
         }
 
+      # a model list read writes nothing, so a retry is safe: say it did not answer, rather than a queued success
+      # with no models (the hub read that as "no model list")
+      read_cmd?(cmd) ->
+        %{"accepted" => false, "error" => "jcode did not answer the model list in time, try again"}
+
       true ->
         # the call is still in the topic edge's mailbox and will run: answering "failed, try again" made a
         # retry start a second relaunch or write
@@ -159,6 +164,8 @@ defmodule Polianka.Edge.Runtime do
         }
     end
   end
+
+  defp read_cmd?(cmd), do: match?(%{"type" => "get_available_models"}, Roots.sync_rpc(cmd))
 
   @doc false
   # Lili's / an agent's text for a session (not a control rpc)

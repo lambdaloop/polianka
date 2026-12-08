@@ -135,5 +135,7 @@ defmodule PoliankaWeb.Actions.Recovery do
   end
 
   defp refusal(%{"accepted" => false} = reply), do: {:error, reply["error"] || "jcode refused the model list"}
+  # a runtime that queued the read (an older node answers so when it is busy) has no list yet
+  defp refusal(%{"queued" => true}), do: {:error, "jcode did not answer the model list in time, try again"}
   defp refusal(_), do: {:error, "jcode's answer had no model list"}
 end

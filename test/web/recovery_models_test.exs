@@ -27,4 +27,11 @@ defmodule PoliankaWeb.Actions.RecoveryModelsTest do
     assert {:error, "jcode's answer had no model list"} =
              Recovery.answer_models(%{"status" => "applied", "result" => %{"accepted" => true, "ev" => "ok"}})
   end
+
+  test "a model list the runtime queued instead of answering says it did not answer in time" do
+    queued = %{"accepted" => true, "queued" => true, "detail" => "queued: the runtime is busy"}
+
+    assert {:error, "jcode did not answer the model list in time, try again"} =
+             Recovery.answer_models(%{"status" => "applied", "result" => queued})
+  end
 end
