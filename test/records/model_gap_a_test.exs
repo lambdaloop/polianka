@@ -100,29 +100,34 @@ defmodule Polianka.Records.ModelGapATest do
     assert %{state: "cancelled", reason: "cancelled: topic closed"} = Store.get(topic, "prune", "t1:tree", "request")
   end
 
-  test "the home closes the topic's open requests when the topic closes" do
+  test "the home closes the topic's open requests when the topic closes, never one filed after the close" do
     topic = start_store(:conn)
 
     {:ok, _} = Requests.submit(topic, "lili", "prune", "t1:tree", topic: "t1", data: %{"name" => "tree"})
     {:ok, _} = Store.want(topic, "lili", "topic_home", "t1", topic: "t1", owner: "node:t1", data: %{"home" => "m1"})
     home_pass(topic, "m1")
-    assert %{state: "new"} = Store.get(topic, "prune", "t1:tree", "request")
+    {:ok, _} = Requests.submit(topic, "lili", "prune", "t1:mid", topic: "t1", data: %{"name" => "mid"})
+    assert %{state: "new", data: %{"parent_v" => 1}} = Store.get(topic, "prune", "t1:mid", "request")
 
     :ok = HomeRec.close(topic, "lili", "t1")
     home_pass(topic, "m1")
 
     assert %{state: "closed"} = Store.get(topic, "topic_home", "t1", "seen")
-    assert %{state: "cancelled"} = Store.get(topic, "prune", "t1:tree", "request")
+    assert %{state: "cancelled", reason: "cancelled: topic closed"} = Store.get(topic, "prune", "t1:tree", "request")
+    assert %{state: "cancelled", reason: "cancelled: topic closed"} = Store.get(topic, "prune", "t1:mid", "request")
 
-    # a request submitted after the close is cancelled at once, never run
+    # the hub reopened the topic but the open copy has not arrived: a request filed now is never cancelled,
+    # neither at submit nor by the home's next pass over the old close
     {:ok, _} = Requests.submit(topic, "lili", "prune", "t1:late", topic: "t1", data: %{"name" => "late"})
+    assert %{state: "new"} = Store.get(topic, "prune", "t1:late", "request")
+    home_pass(topic, "m1")
+    assert %{state: "new"} = Store.get(topic, "prune", "t1:late", "request")
 
-    assert %{state: "cancelled", reason: "cancelled: topic_home:t1 closed"} =
-             Store.get(topic, "prune", "t1:late", "request")
-
-    # reopened: requests run again
+    # the open copy arrives: requests filed now are new too
     :ok = HomeRec.open(topic, "lili", "t1")
+    home_pass(topic, "m1")
     {:ok, _} = Requests.submit(topic, "lili", "prune", "t1:again", topic: "t1", data: %{"name" => "again"})
+    assert %{state: "new"} = Store.get(topic, "prune", "t1:late", "request")
     assert %{state: "new"} = Store.get(topic, "prune", "t1:again", "request")
   end
 

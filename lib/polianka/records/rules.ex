@@ -149,7 +149,7 @@ defmodule Polianka.Records.Rules do
         {:error, :bad_owner}
 
       true ->
-        new_request(kind, id, f, writer, now, closed_why(parent))
+        new_request(kind, id, stamp_parent(f, parent), writer, now, Record.ending?(parent))
     end
   end
 
@@ -227,19 +227,13 @@ defmodule Polianka.Records.Rules do
   defp newer?(a, b),
     do: {a.version, a.seen_version || 0, a.updated_ms || 0} > {b.version, b.seen_version || 0, b.updated_ms || 0}
 
-  # Rule 8: a request under an ending or closed parent (a closed topic: topic_home data "open" => false, which the
-  # home answers by cancelling the open requests) is cancelled at once, never run.
-  defp closed_why(nil), do: nil
+  # Rule 8: a request under an ending parent is cancelled at once, never run. A closed topic can reopen, so a
+  # request records the parent version it was filed under (`parent_v`); the home's close cancels only requests
+  # filed under an older version, never one filed after a reopen whose open copy has not arrived yet.
+  defp stamp_parent(f, nil), do: f
+  defp stamp_parent(f, parent), do: Map.put(f, :data, Map.put(f[:data] || %{}, "parent_v", parent.version))
 
-  defp closed_why(parent) do
-    cond do
-      Record.ending?(parent) -> "ending"
-      (parent.data || %{})["open"] == false -> "closed"
-      true -> nil
-    end
-  end
-
-  defp new_request(kind, id, f, writer, now, closed) do
+  defp new_request(kind, id, f, writer, now, ending?) do
     r = %Record{
       kind: kind,
       id: id,
@@ -248,10 +242,10 @@ defmodule Polianka.Records.Rules do
       owner: f[:owner],
       writer: writer,
       version: 1,
-      state: if(closed, do: "cancelled", else: "new"),
+      state: if(ending?, do: "cancelled", else: "new"),
       parent: f[:parent],
       data: f[:data] || %{},
-      reason: if(closed, do: "cancelled: #{f[:parent]} #{closed}", else: f[:reason]),
+      reason: if(ending?, do: "cancelled: #{f[:parent]} ending", else: f[:reason]),
       deadline_ms: f[:deadline_ms],
       updated_ms: now
     }
