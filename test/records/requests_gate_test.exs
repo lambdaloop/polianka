@@ -70,6 +70,19 @@ defmodule Polianka.Records.Requests.GateTest do
     refute_received {:old, _}
   end
 
+  test "a queued spawn wakes its parent at the request's end", %{store: s} do
+    cmd = @spawn |> Map.put("session", "s-detached") |> Map.put("parent", "s-mgr")
+    assert %{"queued" => true} = gate(cmd, s)
+
+    assert %{data: %{"session" => "s-mgr", "request" => "spawn:s-detached"}} =
+             Store.get(s, "wake", Polianka.Records.Requests.wake_id("spawn", "s-detached"), "request")
+  end
+
+  test "a spawn answered in time asks no wake", %{store: s} do
+    assert %{"accepted" => true} = gate(Map.put(@spawn, "parent", "s-mgr"), s)
+    assert Store.get(s, "wake", Polianka.Records.Requests.wake_id("spawn", "s9"), "request") == nil
+  end
+
   test "new: every handoff command is its own request", %{store: s} do
     cmd = %{"op" => "handoff", "args" => %{"node" => "s9", "when" => "now"}}
 

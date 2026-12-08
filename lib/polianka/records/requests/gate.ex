@@ -68,14 +68,15 @@ defmodule Polianka.Records.Requests.Gate do
   defp request("spawn", %{"session" => sid} = cmd, _topic) when is_binary(sid) and sid != "" do
     data = Map.take(cmd, ~w(model thinking effort prompt parent role explicit))
     # the request id is the session id, so a resent spawn is the same request
-    {:ok, %{sid: sid, data: Map.put(data, "cmd", Map.delete(cmd, "records_request"))}}
+    {:ok, %{sid: sid, waker: cmd["parent"], data: Map.put(data, "cmd", Map.delete(cmd, "records_request"))}}
   end
 
   defp request("handoff", cmd, _topic) do
     a = Map.merge(cmd["args"] || %{}, Map.take(cmd, ~w(node when)))
 
     case a["node"] || cmd["session"] do
-      sid when is_binary(sid) and sid != "" -> {:ok, %{sid: sid, cid: cid(cmd), data: %{"when" => a["when"]}}}
+      sid when is_binary(sid) and sid != "" ->
+        {:ok, %{sid: sid, cid: cid(cmd), waker: cmd["session"], data: %{"when" => a["when"]}}}
       _ -> :old
     end
   end
@@ -87,10 +88,10 @@ defmodule Polianka.Records.Requests.Gate do
     case write(store, kind, topic, req) do
       {:ok, id} ->
         Logger.info("#{kind} #{req.sid}: request #{kind}:#{id} written")
-        answer(kind, req.sid, Requests.wait(store, kind, id, wait_ms), id)
+        answer(kind, req.sid, Requests.wait(store, kind, id, wait_ms), id) |> wake_later(store, kind, id, topic, req)
 
       {:unknown, id, why} ->
-        follow(store, kind, req.sid, id, why, wait_ms)
+        follow(store, kind, req.sid, id, why, wait_ms) |> wake_later(store, kind, id, topic, req)
 
       :not_written ->
         old.()
@@ -98,6 +99,19 @@ defmodule Polianka.Records.Requests.Gate do
   end
 
   defp cid(cmd), do: cmd["cmd_id"] || cmd["id"]
+
+  # the caller stopped waiting before the end (queued): the end still reaches the asking session as a wake
+  # (recs.qnt reqdone -> wake)
+  defp wake_later(%{"queued" => true} = res, store, kind, id, topic, %{waker: w}) when is_binary(w) and w != "" do
+    case safe(fn -> Requests.wake_when_final(store, @writer, {kind, id}, topic, w) end) do
+      {:ok, {:ok, _}} -> :ok
+      other -> Logger.warning("#{kind}: wake for #{kind}:#{id} to #{w} not written: #{inspect(other)}")
+    end
+
+    res
+  end
+
+  defp wake_later(res, _store, _kind, _id, _topic, _req), do: res
 
   defp write(store, kind, topic, req) do
     # every handoff command is its own request: a later choice is not the earlier record

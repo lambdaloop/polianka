@@ -29,7 +29,7 @@ defmodule Polianka.Edge.Commands do
     end
   end
 
-  # records lane B: settings ops are compared (shadow) or recorded (new) after the family ran; old mode: just runs
+  # records lane B: settings ops are recorded after the family ran
   defp apply_op(mod, op, c, st),
     do: Polianka.Records.Settings.around(op, c, st, fn -> mod.apply(Map.put(c, "op", op), st) end)
 
