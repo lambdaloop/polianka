@@ -1,6 +1,6 @@
 defmodule Polianka.Records.ReconcilerKit.Property do
   @moduledoc """
-  The shared reconciler property (spec c13 "Reconciler test kit", c14 section 3 item 2). `check/2` runs one
+  The shared reconciler property (spec c13 "Reconciler test kit", c14 section 3 item 2). `check_reconciler/2` runs one
   reconciler, wrapped in `Faulty`, under a generated schedule of writes and faults on a real event store, then waits
   until every touched key settles and checks what every reconciler must keep:
 
@@ -20,7 +20,7 @@ defmodule Polianka.Records.ReconcilerKit.Property do
     * `:reconciler`, `:kinds` (the first is the one written), `:owner`, optional `:runner_opts`;
     * `:setup` `fn store -> state end`: the reconciler state (its fake world);
     * `:write` `fn ctx, slot, n -> {kind, id} end`: write a new wanted version of slot `slot` or a new request
-      (`n` is unique per run);
+      (`n` is unique per run; after a slot was ended mid-action, later writes get `slot + 100` so they hit a fresh id);
     * optional `:end` `fn ctx, {kind, id} -> any end` (default: `Store.finish/5` or `Requests.cancel/4` as
       `:writer`), `:writer` (default `"lili"`), `:settled?` `fn ctx, key -> boolean end` (default above),
       `:check` `fn ctx -> any end` (assertions on the world), `:effects` `fn ctx -> term end` (a snapshot that the
