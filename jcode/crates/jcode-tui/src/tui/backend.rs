@@ -374,6 +374,8 @@ pub(crate) trait RemoteEventState {
     fn mark_history_loaded(&mut self);
 }
 
+/// Minimal event-state fake used by tests that drive `handle_server_event`.
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct ReplayRemoteState {
     tool_diff: RemoteDiffTracker,

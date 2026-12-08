@@ -136,11 +136,6 @@
       "let_underscore": 1,
       "unwrap_or_default": 0
     },
-    "crates/jcode-app-core/src/replay.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
-    },
     "crates/jcode-app-core/src/restart_snapshot.rs": {
       "dot_ok": 1,
       "let_underscore": 1,
@@ -2729,11 +2724,6 @@
     "crates/jcode-tui/src/tui/workspace_client.rs": {
       "dot_ok": 0,
       "let_underscore": 5,
-      "unwrap_or_default": 1
-    },
-    "crates/jcode-tui/src/video_export.rs": {
-      "dot_ok": 4,
-      "let_underscore": 2,
       "unwrap_or_default": 1
     },
     "crates/jcode-usage-types/src/lib.rs": {

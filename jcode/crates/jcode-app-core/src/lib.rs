@@ -39,7 +39,6 @@ pub mod network_retry;
 pub mod notifications;
 pub mod overnight;
 pub mod perf;
-pub mod replay;
 pub mod restart_snapshot;
 pub mod running_tool_registry;
 pub mod screen_context;

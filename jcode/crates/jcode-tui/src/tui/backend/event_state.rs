@@ -57,6 +57,7 @@ impl RemoteEventState for RemoteConnection {
     }
 }
 
+#[cfg(test)]
 impl RemoteEventState for ReplayRemoteState {
     fn handle_tool_start(&mut self, id: &str, name: &str) {
         self.tool_diff.handle_tool_start(id, name);

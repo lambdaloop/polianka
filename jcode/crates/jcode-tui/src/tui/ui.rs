@@ -80,7 +80,6 @@ mod memory_ui;
 #[path = "ui_messages.rs"]
 mod messages;
 pub(crate) use messages::is_collapsed_agent_dm;
-pub(crate) use messages::strip_todo_tool_output_headers;
 #[path = "ui_onboarding.rs"]
 mod onboarding;
 mod output_style;

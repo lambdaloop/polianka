@@ -47,6 +47,33 @@ fn percentile_ms(samples_ms: &[f64], percentile: f64) -> f64 {
     samples_ms[rank.min(samples_ms.len() - 1)]
 }
 
+/// Load a session by ID, name fragment, or file path.
+fn load_session(id_or_path: &str) -> Result<Session> {
+    let path = std::path::Path::new(id_or_path);
+    if path.exists() {
+        return Session::load_from_path(path);
+    }
+
+    let sessions_dir = jcode::storage::jcode_dir()?.join("sessions");
+    let exact = sessions_dir.join(format!("{}.json", id_or_path));
+    if exact.exists() {
+        return Session::load_from_path(&exact);
+    }
+
+    for entry in fs::read_dir(&sessions_dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.contains(id_or_path) && name.ends_with(".json") {
+            return Session::load_from_path(&entry.path());
+        }
+    }
+
+    anyhow::bail!(
+        "Session not found: '{}'. Provide a session ID, name, or file path.",
+        id_or_path
+    );
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 struct TimingSummary {
     avg_ms: f64,
@@ -474,7 +501,7 @@ impl BenchState {
         focused_page_id: Option<&str>,
         max_messages: usize,
     ) -> Result<Self> {
-        let session = jcode::replay::load_session(id_or_path)
+        let session = load_session(id_or_path)
             .with_context(|| format!("failed to load session '{}'", id_or_path))?;
         let mut side_panel =
             jcode::side_panel::snapshot_for_session(&session.id).unwrap_or_default();
