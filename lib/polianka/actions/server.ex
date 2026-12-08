@@ -33,8 +33,9 @@ defmodule Polianka.Actions.Server do
   import Polianka.Actions.Ctx, only: [save: 1]
   require Logger
 
-  @vsn 3
+  @vsn 4
 
+  # vsn 4: gone_grace_ms added (a vsn 3 struct lacks the key; migrate/1 fills its default)
   # vsn 3: struct (vsn 2 was a plain map with the same fields; `wr` is the Latest writer, set by the first save)
   defmodule State do
     @moduledoc false

@@ -42,7 +42,8 @@ defmodule Polianka.Session.Server do
   alias Polianka.Session.Server.Data
   alias Polianka.Session.Server.{Calls, Connect, Infos, Lifecycle, Msg, Persist, Retry, Timers}
 
-  @vsn 7
+  # vsn 8: pick_held added (a v7 without it takes the default `%{}`)
+  @vsn 8
   @connect_ms 120_000
   # per-role heap cap in words (8 bytes): a runaway session is killed (and
   # counted by its budget) instead of taking the node down
@@ -416,21 +417,21 @@ defmodule Polianka.Session.Server do
   @data_size map_size(Data.__struct__())
 
   @impl true
-  def code_change(_old, state, %Data{vsn: 7} = d, _extra) when map_size(d) == @data_size, do: {:ok, state, d}
+  def code_change(_old, state, %Data{vsn: 8} = d, _extra) when map_size(d) == @data_size, do: {:ok, state, d}
 
   # v4 lacked adopted (false: not taken over from a TS host)
   # v5 lacked tool_in, v4 also adopted
-  # a v7 smaller than the struct predates pick_held (added without a bump)
+  # a v7 may predate pick_held (added without a bump): the struct fills it in
   def code_change(_old, state, %{vsn: v} = m, _extra) when v in [4, 5, 6, 7] do
     m = Map.from_struct(m)
-    {:ok, state, %{struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn])) | vsn: 7}}
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn])) | vsn: 8}}
   end
 
   # v3 lacked bg/swaps/bin_check_ms (an old struct value keeps its old keys after a hot
   # load); its subs map {ref => pid} is already monitored, so keep it as is.
   def code_change(_old, state, %{vsn: 3} = m, _extra) do
     m = Map.from_struct(m)
-    {:ok, state, %{struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn])) | vsn: 7}}
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn])) | vsn: 8}}
   end
 
   # v1 (spike) kept a plain map; v2 had no vsn, an outbox and a subs list.
@@ -439,7 +440,7 @@ defmodule Polianka.Session.Server do
     m = if(is_struct(m), do: Map.from_struct(m), else: m)
     d = struct(Data, Map.take(m, Map.keys(Data.__struct__()) -- [:__struct__, :vsn, :subs]))
     subs = for p <- subs_list(m[:subs] || []), is_pid(p), into: %{}, do: {Process.monitor(p), p}
-    {:ok, state, %{d | vsn: 7, subs: subs, topic: d.topic || d.id}}
+    {:ok, state, %{d | vsn: 8, subs: subs, topic: d.topic || d.id}}
   end
 
   defp subs_list(%{} = m), do: Map.values(m)

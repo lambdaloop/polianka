@@ -55,7 +55,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
     for k <- [:runtimes, :locks], do: refute(Map.has_key?(st, k))
   end
 
-  test "Session.Server: v3, v4, v5, v6 and v1 states all come out as a v7 Data" do
+  test "Session.Server: v3, v4, v5, v6 and v1 states all come out as a v8 Data" do
     alias Polianka.Session.Server.Data
 
     for old <- [
@@ -65,7 +65,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
           %Data{id: "s1", vsn: 6},
           %{id: "s1", status: :idle}
         ] do
-      assert {:ok, :idle, %Data{vsn: 7}} = Polianka.Session.Server.code_change(1, :idle, old, [])
+      assert {:ok, :idle, %Data{vsn: 8}} = Polianka.Session.Server.code_change(1, :idle, old, [])
     end
   end
 
@@ -84,7 +84,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
       })
       |> Map.put(:__struct__, Data)
 
-    assert {:ok, :idle, %Data{vsn: 7} = d} = Polianka.Session.Server.code_change(1, :idle, old, [])
+    assert {:ok, :idle, %Data{vsn: 8} = d} = Polianka.Session.Server.code_change(1, :idle, old, [])
 
     assert d.steers == [{"c1", "x"}] and d.inflight == [%{"cmd_id" => "c"}] and d.seen_cmds == ["c"] and
              d.foreign_turn == true

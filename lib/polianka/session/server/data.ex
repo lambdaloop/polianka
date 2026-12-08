@@ -14,7 +14,7 @@ defmodule Polianka.Session.Server.Data do
   def seen_cmds_max, do: @seen_cmds_max
 
   @enforce_keys [:id]
-  defstruct vsn: 7,
+  defstruct vsn: 8,
             id: nil,
             home: nil,
             run: nil,

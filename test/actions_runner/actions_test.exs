@@ -961,6 +961,18 @@ defmodule Polianka.ActionsRunnerTest do
     assert st.tasks == %{} and st.live == %{} and st.grant_uses == %{} and is_function(st.deps.exec, 2)
   end
 
+  test "code_change from a vsn 3 struct without gone_grace_ms fills its 30 s default and keeps the rest" do
+    v3 = %Server.State{repo: "/r", file: "/r/a.json", dev_dir: "/d", deps: %{}, held: true, hold_release_ms: 5}
+    v3 = Map.delete(v3, :gone_grace_ms)
+    refute Map.has_key?(v3, :gone_grace_ms)
+    assert {:ok, st} = Server.code_change(3, v3, nil)
+    assert st.gone_grace_ms == 30_000 and st.held == true and st.hold_release_ms == 5
+    assert is_function(st.deps.exec, 2)
+    # a vsn 4 state keeps the value it was given
+    v4 = %{st | gone_grace_ms: 5_000}
+    assert {:ok, %{gone_grace_ms: 5_000}} = Server.code_change(4, v4, nil)
+  end
+
   test "settings all-actions grant in the edge projection lets the manager run an ask action with no card", %{
     tmp_dir: dir
   } do

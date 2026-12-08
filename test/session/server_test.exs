@@ -630,11 +630,11 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "code_change upgrades the v1 map state" do
-    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 7, subs: %{}}} =
+    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 8, subs: %{}}} =
       Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
 
     # v2: struct-like map with an outbox and a subs list
-    {:ok, :working, %Data{vsn: 7, topic: "y", subs: subs}} =
+    {:ok, :working, %Data{vsn: 8, topic: "y", subs: subs}} =
       Server.code_change(2, :working, %{id: "y", outbox: %{1 => "b"}, seq: 1, subs: [self()]}, [])
 
     assert Map.values(subs) == [self()]
@@ -642,13 +642,13 @@ defmodule Polianka.Session.ServerTest do
     ref = make_ref()
     v3 = %Data{id: "z", turns: 2, subs: %{ref => self()}} |> Map.drop([:bg, :swaps, :bin_check_ms]) |> Map.put(:vsn, 3)
 
-    {:ok, :idle, %Data{vsn: 7, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} =
+    {:ok, :idle, %Data{vsn: 8, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} =
       Server.code_change(3, :idle, v3, [])
 
     assert d.bg == MapSet.new()
     # v4: no adopted flag
     v4 = d |> Map.drop([:adopted]) |> Map.put(:vsn, 4)
-    {:ok, :idle, %Data{vsn: 7, adopted: false, id: "z"}} = Server.code_change(4, :idle, v4, [])
+    {:ok, :idle, %Data{vsn: 8, adopted: false, id: "z"}} = Server.code_change(4, :idle, v4, [])
     # current state passes through
     {:ok, :idle, ^d} = Server.code_change(4, :idle, d, [])
   end
