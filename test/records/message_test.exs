@@ -212,6 +212,28 @@ defmodule Polianka.Records.MessageTest do
     refute Message.recordable?(%{"op" => "presence"})
   end
 
+  # live t_01M7XDFDD2KVA2AVE6Y65G7JGF 2026-12-08: a message taken by a session still connecting after a node restart
+  # gets the edge's `sent` mark, then jcode's `injected` once it attaches: one turn, but model_got read 2
+  test "a hand-off mark plus jcode's injected is one model delivery (AtMostOnceToModel)", %{store: s, sess: sess} do
+    ev = fn how, cid -> %{"type" => "input.delivered", "payload" => %{"cmd_id" => cid, "how" => how, "node" => "a"}} end
+    evs = [ev.("sent", "m1"), ev.("injected", "m1"), ev.("queued", "other")]
+    put_msg(s, "m1")
+    runner(s, sess, delivered?: fn r -> Message.model_count(evs, r.id) end)
+    done = await_request_state(s, @k, "m1", "done")
+    assert done.data["model_got"] == 1
+    assert D1Monitors.violations(s) == []
+  end
+
+  test "model_count: injected events count, a hand-off mark alone is one, nothing is zero" do
+    ev = fn how, cid -> %{"payload" => %{"cmd_id" => cid, "how" => how}} end
+    assert Message.model_count([], "m") == 0
+    assert Message.model_count([ev.("queued", "m")], "m") == 1
+    assert Message.model_count([ev.("sent", "m"), ev.("injected", "m")], "m") == 1
+    assert Message.model_count([ev.("injected", "m"), ev.("queued", "m")], "m") == 1
+    assert Message.model_count([ev.("injected", "m"), ev.("injected", "m~2")], "m") == 2
+    assert Message.model_count([ev.("injected", "x")], "m") == 0
+  end
+
   defp await_reason(s, id, text, n \\ 200) do
     r = Store.get(s, @k, id, "request")
 
