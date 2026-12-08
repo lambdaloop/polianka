@@ -56,16 +56,13 @@ defmodule Polianka.Records.SettingsReplayTest do
   @tag :replay
   @tag timeout: :infinity
   test "every trace in QUINT_TRACES replays", ctx do
-    dir = System.get_env("QUINT_TRACES") || flunk("set QUINT_TRACES to a directory of itf.json traces")
-    files = dir |> Path.join("*.itf.json") |> Path.wildcard() |> Enum.sort()
-    assert files != []
+    failures =
+      R.corpus(__MODULE__, "QUINT_TRACES", fn f ->
+        reset(ctx)
+        R.run(f, mapping(), ctx)
+      end)
 
-    for f <- files do
-      reset(ctx)
-      assert {f, :ok} == {f, R.run(f, mapping(), ctx)}
-    end
-
-    IO.puts("replayed #{length(files)} traces")
+    assert failures == []
   end
 
   test "a turn while the hold is up is caught at that step", ctx do

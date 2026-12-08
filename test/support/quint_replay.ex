@@ -105,6 +105,45 @@ defmodule Polianka.Test.QuintReplay do
 
   defp fail(st, info), do: {:error, Map.merge(%{index: st.index, action: st.action}, info)}
 
+  @doc """
+  The corpus gate (c14 section 3 item 3): replay every trace under the directory named by env var `env`
+  (`*.itf.json` there and in its scenario subdirectories) with `fun` (path -> `:ok` | `{:error, info}`), without
+  stopping at the first mismatch. Prints the count per scenario (prefixed with `label`, the driver) and returns
+  the failures as `[{path, info}]`. `QUINT_LIMIT=N` takes the first N traces per scenario; `QUINT_FAILURES=FILE`
+  appends the failures there.
+  """
+  def corpus(label, env, fun) do
+    dir = System.get_env(env) || raise "set #{env} to a directory of itf.json traces or of scenario directories"
+    limit = String.to_integer(System.get_env("QUINT_LIMIT") || "1000000")
+
+    groups =
+      (Path.wildcard(Path.join(dir, "*.itf.json")) ++ Path.wildcard(Path.join(dir, "*/*.itf.json")))
+      |> Enum.group_by(&(&1 |> Path.dirname() |> Path.basename()))
+      |> Enum.map(fn {scen, files} -> {scen, files |> Enum.sort() |> Enum.take(limit)} end)
+      |> Enum.sort()
+
+    if groups == [], do: raise("no itf.json traces under #{dir}")
+
+    failures =
+      Enum.flat_map(groups, fn {scen, files} ->
+        bad = for f <- files, (r = replay_one(fun, f)) != :ok, do: {f, r}
+        IO.puts("#{inspect(label)} #{scen}: #{length(files)} traces, #{length(bad)} mismatches")
+        bad
+      end)
+
+    if out = System.get_env("QUINT_FAILURES"),
+      do: File.write!(out, inspect({label, failures}, pretty: true, limit: :infinity) <> "\n", [:append])
+
+    failures
+  end
+
+  # a raise in one trace (an assert in a driver step) is that trace's failure, the corpus goes on
+  defp replay_one(fun, f) do
+    fun.(f)
+  rescue
+    e -> {:error, %{reason: :raised, error: Exception.format(:error, e, __STACKTRACE__)}}
+  end
+
   # Store readers for `observe` functions.
 
   @doc "Wanted version of a record (0 when absent)."

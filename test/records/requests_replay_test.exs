@@ -126,6 +126,25 @@ defmodule Polianka.Records.RequestsReplayTest do
     end
   end
 
+  # c14 section 3 item 3: QUINT_TRACES=<dir of recs.qnt traces, or of scenario dirs>, both mappings
+  @tag :replay
+  @tag timeout: :infinity
+  test "every trace in QUINT_TRACES replays" do
+    rec = %{mapping() | actions: Map.new(~w(init go step fault), &{&1, fn st -> reconciler_ops(st) end})}
+
+    failures =
+      QuintReplay.corpus(__MODULE__, "QUINT_TRACES", fn f ->
+        states = QuintReplay.load!(f)
+        Process.delete(:replay_fail)
+        Process.delete(:replay_main)
+
+        with :ok <- QuintReplay.run(states, mapping(), %{store: start_store()}),
+             do: QuintReplay.run(states, rec, %{store: start_store()})
+      end)
+
+    assert failures == []
+  end
+
   test "a done land in the trace was merged first (NoLostLand)" do
     states = QuintReplay.load!(Path.join(@fixtures, "lane_e_land_done.itf.json"))
     done = Enum.find_index(states, &(land(&1) == "done"))

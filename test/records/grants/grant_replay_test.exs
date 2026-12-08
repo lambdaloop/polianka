@@ -49,26 +49,57 @@ defmodule Polianka.Records.GrantReplayTest do
 
   test "every trace replays against grant records" do
     for {t, i} <- Enum.with_index(@traces) do
-      store = start_store(:conn)
-      path = Path.join(System.tmp_dir!(), "rec-grant-replay-#{System.unique_integer([:positive])}.json")
-      ctx = %{store: store, path: path, run: :ets.new(:run, [:public])}
-      :ets.insert(ctx.run, gid: "g0", gids: ["g0"], last: [], hist: [])
+      res = replay_trace(t)
+      assert res == :ok, "trace #{i} (#{t["scen"]} seed #{t["seed"]} n #{t["n"]}): #{inspect(res)}"
+    end
+  end
 
+  # c14 section 3 item 3: QUINT_TRACES=<dir of full recs.qnt traces, or of scenario dirs>, each cut down to the
+  # grant fields as gen_grant_traces.py does
+  @tag :replay
+  @tag timeout: :infinity
+  test "every trace in QUINT_TRACES replays" do
+    failures = QuintReplay.corpus(__MODULE__, "QUINT_TRACES", &replay_trace(%{"states" => compact(&1)}))
+    assert failures == []
+  end
+
+  @keep ~w(grants gVer gVal lapses badWrites staleDenies)
+  defp compact(path) do
+    path
+    |> QuintReplay.load!()
+    |> Enum.reduce({[], nil}, fn st, {out, last} ->
+      row = Map.take(st["s"], @keep)
+      fault = st["mbt::actionTaken"] == "fault"
+      if row != last or fault, do: {[Map.put(row, "fault", fault) | out], row}, else: {out, last}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  defp replay_trace(t) do
+    store = start_store(:conn)
+    path = Path.join(System.tmp_dir!(), "rec-grant-replay-#{System.unique_integer([:positive])}.json")
+    ctx = %{store: store, path: path, run: :ets.new(:run, [:public])}
+    :ets.insert(ctx.run, gid: "g0", gids: ["g0"], last: [], hist: [])
+
+    try do
       states = Enum.map(t["states"], &Map.put(&1, "mbt::actionTaken", if(&1["fault"], do: "fault", else: "step")))
       [first | _] = states
       hub(ctx, first["grants"])
       pull(ctx, first["gVer"])
 
-      res = QuintReplay.run(states, mapping(), ctx)
-      assert res == :ok, "trace #{i} (#{t["scen"]} seed #{t["seed"]} n #{t["n"]}): #{inspect(res)}"
+      with :ok <- QuintReplay.run(states, mapping(), ctx) do
+        # GrantConverges: a last pull answers every record at its wanted version
+        pull(ctx, length(List.last(states)["grants"]))
 
-      # GrantConverges: a last pull answers every record at its wanted version
-      pull(ctx, length(List.last(states)["grants"]))
-
-      for gid <- gids(ctx) do
-        assert QuintReplay.seen_version(store, @k, gid) == QuintReplay.wanted_version(store, @k, gid)
+        case for gid <- gids(ctx),
+                 (s = QuintReplay.seen_version(store, @k, gid)) != (w = QuintReplay.wanted_version(store, @k, gid)),
+                 do: {gid, s, w} do
+          [] -> :ok
+          stale -> {:error, %{reason: :not_converged, stale: stale}}
+        end
       end
-
+    after
       Persist.delete(:broker_grants, path)
       :ets.delete(ctx.run)
       {:conn, db} = store
