@@ -11,14 +11,27 @@ defmodule Polianka.Records.Requests.SessionRun do
   fought back. The command runs marked `records_request`, so the gate does not write it again, through lane A's
   `Polianka.Machine.Daemon` guards (`Polianka.Records.Requests.Edge`). Seen `ok` carries `data["reply"]` (the
   command's reply) and `data["cmd_id"]`; a command the runtime refuses is seen `refused` with the reason and is
-  not retried (the old command's answer). A pass that dies between the apply and the seen write applies the
-  command again on the next pass (lifecycle commands are idempotent or refuse the repeat). A want not applied
-  within 15 minutes (the node was down) is seen `refused` "stale" and never applied late.
+  not retried (the old command's answer).
+
+  Once per command id (rule 5, `OneRunEach`): before the apply the pass writes seen `pending` with the command's
+  `effect_key` (`session_run:<sid>:<cmd_id>`) and `started_v`. A later pass that finds that note for the same
+  version (the first pass outlived the runner's timeout, or crashed after the apply) never applies again: it
+  answers `ok` when the session's status already matches the run, stays `pending` while the apply may still land
+  (`confirm_ms`, default 2 minutes from the start), and is seen `refused` with the reason after that.
+
+  A want is applied by its `deadline_ms` (the gate sets 15 minutes; a want without one: 15 minutes after it was
+  written). Past it (the node was down) it is seen `refused` "stale" with the reason and never applied late: the
+  caller asked for something then, not now, and the reason is what it reads (`DeadlineHasReason`).
+
+  A stop (pause, kill, complete) on a busy session (a turn runs or it waits on an ask: recs.qnt `canStop` needs
+  `not(busy)`, and an ask is only made inside a turn) is not applied and not refused: seen stays `pending`
+  "waiting: session busy" and the runner asks again every `pending_ms` until the session is idle or the deadline
+  passes (then `refused` stale, with the reason).
 
   An ending record (the topic or the session ended, rule 8) stops the session and is seen `gone`.
 
   Effects (`state.fx`, default `World`): `status/1` (-> "running" | "paused" | "stopped" | "unknown"),
-  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, why}`), `stop/2`.
+  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, :busy}` | `{:error, why}`), `stop/2`.
   """
 
   use Polianka.Records.Reconciler
@@ -30,15 +43,28 @@ defmodule Polianka.Records.Requests.SessionRun do
   @kind "session_run"
   @runs ~w(running paused stopped)
   @stale_ms 15 * 60_000
+  @confirm_ms 120_000
 
   def kind, do: @kind
   def runs, do: @runs
+  def stale_ms, do: @stale_ms
 
-  @doc "Write what `writer` wants for session `sid`: `run` in #{inspect(@runs)}; `extra` merges into data."
+  @doc """
+  Write what `writer` wants for session `sid`: `run` in #{inspect(@runs)}; `extra` merges into data, except its
+  atom keys `:expect` and `:deadline_ms`, which are the store's fields.
+  """
   def want(store, writer, topic, sid, run, extra \\ %{}) when run in @runs do
+    {fields, extra} = Map.split(extra, [:expect, :deadline_ms])
+
     data = Map.merge(%{"run" => run, "session" => sid}, Map.new(extra, fn {k, v} -> {to_string(k), v} end))
-    Store.want(store, writer, @kind, sid, %{topic: topic, owner: Requests.owner(topic), data: data})
+    Store.want(store, writer, @kind, sid, Map.merge(fields, %{topic: topic, owner: Requests.owner(topic), data: data}))
   end
+
+  @doc "True when the seen half notes that the pass started applying the wanted version (see moduledoc)."
+  def started?(%Record{version: v, data: d}, %Record{data: %{"started_v" => v, "started" => cid}}),
+    do: cid == d["cmd_id"]
+
+  def started?(_w, _s), do: false
 
   @doc "True when the seen half answers the wanted version (`ok`, `refused` or `gone`): nothing left to apply."
   def applied?(%Record{version: v}, %Record{seen_version: v, state: st}) when st in ~w(ok refused gone), do: true
@@ -52,27 +78,104 @@ defmodule Polianka.Records.Requests.SessionRun do
     do: ending(w, Requests.fx(state, __MODULE__.World))
 
   def reconcile(%{wanted: %Record{} = w, seen: s}, _actual, state) do
+    fx = Requests.fx(state, __MODULE__.World)
+
     cond do
       applied?(w, s) -> :skip
-      stale?(w) -> {:seen, "refused", "stale: not applied within #{div(@stale_ms, 60_000)} minutes", base(w)}
-      true -> act(w, Requests.fx(state, __MODULE__.World))
+      started?(w, s) -> confirm(w, s, fx, confirm_ms(state))
+      stale?(w) -> stale(w)
+      true -> act(w, s, fx, Requests.store_of(state))
     end
   end
 
   def reconcile(_pair, _actual, _state), do: :skip
 
-  defp stale?(%Record{updated_ms: t}), do: is_integer(t) and t > 0 and System.os_time(:millisecond) - t > @stale_ms
+  defp deadline(%Record{deadline_ms: d}) when is_integer(d), do: d
+  defp deadline(%Record{updated_ms: t}) when is_integer(t) and t > 0, do: t + @stale_ms
+  defp deadline(_w), do: nil
 
-  defp act(%Record{data: d} = w, fx) do
+  defp stale?(w), do: (d = deadline(w)) != nil and System.os_time(:millisecond) > d
+
+  defp stale(%Record{data: d} = w) do
+    why = "stale: not applied by its deadline (#{div(@stale_ms, 60_000)} minutes after it was asked), not applied late"
+    Logger.warning("session_run #{w.id}: cmd #{d["cmd_id"]} (v#{w.version}) #{why}")
+    {:seen, "refused", why, base(w)}
+  end
+
+  defp confirm_ms(%{confirm_ms: ms}) when is_integer(ms), do: ms
+  defp confirm_ms(_state), do: @confirm_ms
+
+  # rule 5: write down that this command is being applied before applying it, so no later pass applies it again
+  defp act(%Record{data: d} = w, s, fx, store) do
     run = run_of(d)
     cmd = command(w, run)
-    Logger.info("session_run #{w.id}: #{cmd["op"]} (cmd #{d["cmd_id"]}, v#{w.version})")
+    note = started_note(w, cmd)
+    Logger.info("session_run #{w.id}: #{cmd["op"]} (cmd #{d["cmd_id"]}, v#{w.version}, #{note["effect_key"]})")
 
+    case Store.see(store, w.owner, @kind, w.id,
+           seen_version: (s && s.seen_version) || 0,
+           state: "pending",
+           reason: "applying #{cmd["op"]} (cmd #{d["cmd_id"]})",
+           data: note
+         ) do
+      {:ok, _} -> apply_cmd(w, run, cmd, fx, fn why -> unnote(store, w, s, why) end)
+      other -> {:error, "in-flight note not written: #{inspect(other)}"}
+    end
+  end
+
+  defp apply_cmd(w, run, cmd, fx, unnote) do
     case fx.apply(w.id, run, cmd) do
       {:ok, reply} -> {:ok, "applied " <> cmd["op"], Map.put(base(w), "reply", reply)}
+      # canStop: a busy session is not stopped; nothing was applied, so the note goes and the next pass asks again
+      {:error, :busy} -> unnote.(busy_why(cmd["op"]))
       {:error, why} -> {:seen, "refused", to_string(why), base(w)}
     end
   end
+
+  # the note goes here, not in finish: finish skips a seen equal to the one this pass read, the note's stays
+  defp unnote(store, w, s, why) do
+    fields = [seen_version: (s && s.seen_version) || 0, state: "pending", reason: why, data: base(w)]
+
+    case Store.see(store, w.owner, @kind, w.id, fields) do
+      {:ok, _} -> {:pending, why, base(w)}
+      other -> {:error, "in-flight note not cleared: #{inspect(other)}"}
+    end
+  end
+
+  defp busy_why(op), do: "waiting: session busy (a turn runs or it waits on an ask), #{op} when it is idle"
+
+  defp started_note(%Record{data: d} = w, cmd) do
+    Map.merge(base(w), %{
+      "op" => cmd["op"],
+      "started" => d["cmd_id"],
+      "started_v" => w.version,
+      "started_ms" => System.os_time(:millisecond),
+      "effect_key" => "session_run:#{w.id}:#{d["cmd_id"] || "v#{w.version}"}"
+    })
+  end
+
+  # a pass already started this command: never apply it again; done when the session shows the run
+  defp confirm(%Record{data: d} = w, %Record{data: note}, fx, confirm_ms) do
+    run = run_of(d)
+    op = note["op"] || "command"
+    age = System.os_time(:millisecond) - (note["started_ms"] || 0)
+
+    cond do
+      matches?(fx.status(w.id), run) ->
+        {:ok, "applied #{op} (confirmed after an unfinished pass)", Map.put(base(w), "reply", %{"confirmed" => true})}
+
+      age < confirm_ms ->
+        {:pending, "#{op} (cmd #{d["cmd_id"]}) in flight for #{div(age, 1000)} s, not applied again", note}
+
+      true ->
+        why = "#{op} started #{div(age, 1000)} s ago and not confirmed (session not #{run}), not applied again"
+        Logger.warning("session_run #{w.id}: cmd #{d["cmd_id"]} (v#{w.version}) #{why}")
+        {:seen, "refused", why, base(w)}
+    end
+  end
+
+  defp matches?(status, "stopped"), do: status in ["stopped", "unknown"]
+  defp matches?(status, run), do: status == run
 
   defp run_of(d), do: if(d["run"] in @runs, do: d["run"], else: "running")
   defp base(%Record{data: d}), do: %{"run" => run_of(d), "cmd_id" => d["cmd_id"]}
@@ -95,6 +198,7 @@ defmodule Polianka.Records.Requests.SessionRun do
       gone
     else
       case fx.stop(w.id, "ended") do
+        {:error, :busy} -> {:pending, busy_why("stop"), %{"run" => "stopped"}}
         {:error, why} -> {:error, "stop failed: " <> to_string(why)}
         _ -> gone
       end

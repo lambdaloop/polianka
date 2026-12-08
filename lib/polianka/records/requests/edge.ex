@@ -77,7 +77,8 @@ defmodule Polianka.Records.Requests.Edge do
   @doc """
   Stop `sid` with `stop` (an `apply_cmd/1` call). When lane A's daemon tracks `sid`, the stop goes through its
   `stop_session/3` with the busy check `opts[:busy?]` (default: the session reports a running turn or does not
-  answer, NoKillMidTool) and a busy session is refused. A session the daemon does not track (started by the old
+  answer, NoKillMidTool) and a busy session gives `{:error, :busy}`: nothing was stopped, the caller waits for the
+  session to go idle and asks again (recs.qnt `canStop`: no stop while busy). A session the daemon does not track (started by the old
   path or before the flip) is stopped by the command directly: the daemon's `:ok` for an untracked sid means
   "nothing of mine runs", not "stopped". Opts `daemon:` (tests) and `busy?:`.
   """
@@ -124,6 +125,7 @@ defmodule Polianka.Records.Requests.Edge do
     r
   end
 
+  defp failed(_kept, :busy), do: {:error, :busy}
   defp failed({:error, why}, _daemon_why), do: {:error, why}
   defp failed(_kept, why), do: {:error, inspect(why)}
 end

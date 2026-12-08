@@ -5,8 +5,9 @@ defmodule Polianka.Records.RequestsTest do
 
   import Polianka.Records.ReconcilerKit
 
-  alias Polianka.Records.{Record, Requests, Runner, Store}
-  alias Polianka.Records.Requests.{Adhoc, Edge, Handoff, Land, Prune, SessionRun, Spawn}
+  alias Polianka.Records.{Monitors, Record, Requests, Runner, Store}
+  alias Polianka.Records.Requests.{Adhoc, Edge, Gate, Handoff, Land, Prune, SessionRun, Spawn}
+  alias Polianka.TestWait
 
   @t "t1"
   @node "node:t1"
@@ -119,8 +120,24 @@ defmodule Polianka.Records.RequestsTest do
     def status(sid), do: World.get({:run, sid}, "stopped")
 
     def apply(sid, run, cmd) do
+      if run != "running" and World.get({:busy, sid}, false),
+        do: World.call({:busy_seen, sid}) && {:error, :busy},
+        else: applied(sid, run, cmd)
+    end
+
+    defp applied(sid, run, cmd) do
       World.call({:apply, sid, cmd["op"]})
       World.put({:cmd, sid}, cmd)
+
+      # a test holds the apply: tell it, then wait for :go (or never come back: the runner's timeout kills it)
+      case World.get({:hold, cmd["op"]}) do
+        nil ->
+          :ok
+
+        p ->
+          send(p, {:applying, cmd["op"], self()})
+          receive(do: (:go -> :ok))
+      end
 
       case World.get({:refuse, cmd["op"]}) do
         nil -> World.put({:run, sid}, run) && {:ok, %{"op" => cmd["op"]}}
@@ -458,9 +475,112 @@ defmodule Polianka.Records.RequestsTest do
     end
   end
 
-  describe "lifecycle commands through the gate (session_run want)" do
-    alias Polianka.Records.Requests.Gate
+  describe "session_run: once per command (OneRunEach)" do
+    defp held_runner(s, extra \\ %{}),
+      do:
+        start_runner(s,
+          reconciler: SessionRun,
+          kinds: ["session_run"],
+          state: Map.merge(%{store: s, fx: FakeRun}, extra),
+          run_timeout_ms: 200
+        )
 
+    test "a pass that outlives the runner timeout is not applied again, and is confirmed", %{store: s} do
+      World.put({:hold, "resume"}, self())
+      held_runner(s)
+      {:ok, w} = SessionRun.want(s, "hub", @t, "r1", "running", %{"cmd_id" => "c1"})
+      assert_receive {:applying, "resume", _}, 5_000
+
+      # the pass is killed at 200 ms; the next passes find the in-flight note and wait
+      p =
+        TestWait.until(fn ->
+          match?(%{state: "pending", reason: "resume" <> _}, Store.get(s, "session_run", "r1", "seen"))
+        end)
+
+      assert p
+      seen = Store.get(s, "session_run", "r1", "seen")
+      assert seen.data["effect_key"] == "session_run:r1:c1" and seen.data["started_v"] == w.version
+      assert seen.seen_version < w.version and seen.reason =~ "not applied again"
+
+      # the resume lands after all: confirmed, never applied twice
+      World.put({:run, "r1"}, "running")
+      seen = await_seen(s, "session_run", "r1", w.version)
+      assert seen.state == "ok" and seen.reason =~ "confirmed"
+      assert World.calls({:apply, "r1", "resume"}) == 1
+    end
+
+    test "an in-flight command that never shows up is refused with the reason, not applied again", %{store: s} do
+      World.put({:hold, "pause"}, self())
+      held_runner(s, %{confirm_ms: 500})
+      {:ok, w} = SessionRun.want(s, "hub", @t, "r2", "paused", %{"cmd_id" => "c2"})
+      assert_receive {:applying, "pause", _}, 5_000
+      seen = await_seen(s, "session_run", "r2", w.version)
+      assert seen.state == "refused" and seen.reason =~ "not confirmed"
+      assert World.calls({:apply, "r2", "pause"}) == 1
+    end
+
+    test "a want past its deadline is refused stale with the reason, never applied late", %{store: s} do
+      past = System.os_time(:millisecond) - 1_000
+      extra = %{"cmd" => %{"op" => "pause"}, "cmd_id" => "h9"}
+      {:ok, w} = SessionRun.want(s, "hub", @t, "r3", "paused", Map.put(extra, :deadline_ms, past - 60_000))
+      # nobody has answered it yet: the monitor flags it
+      assert [_] = Monitors.check("DeadlineHasReason", Store.list(s), %{store: "s", grace_ms: 0})
+      runner(s, SessionRun, ["session_run"], FakeRun)
+      seen = await_seen(s, "session_run", "r3", w.version)
+      assert seen.state == "refused" and seen.reason =~ "stale"
+      assert World.calls({:apply, "r3", "pause"}) == 0
+      assert Monitors.check("DeadlineHasReason", Store.list(s), %{store: "s", grace_ms: 0}) == []
+
+      # the link resends the same command: the caller reads the refusal and its reason
+      r =
+        Gate.handle(
+          %{"op" => "pause", "session" => "r3", "topic" => @t, "cmd_id" => "h9"},
+          &direct/1,
+          store: s
+        )
+
+      assert r["accepted"] == false and r["error"] =~ "stale" and r["cmd_id"] == "h9"
+    end
+  end
+
+  describe "session_run: a stop waits while the session is busy (canStop)" do
+    test "a pause on a busy session stays pending with the reason, then applies once when idle", %{store: s} do
+      World.put({:run, "b1"}, "running")
+      World.put({:busy, "b1"}, true)
+      start_runner(s, reconciler: SessionRun, kinds: ["session_run"], state: %{store: s, fx: FakeRun}, pending_ms: 50)
+      {:ok, w} = SessionRun.want(s, "hub", @t, "b1", "paused", %{"cmd_id" => "p1"})
+
+      assert TestWait.until(fn -> match?(%{state: "pending", reason: "waiting: session busy" <> _}, seen(s, "b1")) end)
+      # asked again while busy (not a final refusal), and nothing applied
+      assert TestWait.until(fn -> World.calls({:busy_seen, "b1"}) >= 2 end)
+      assert World.calls({:apply, "b1", "pause"}) == 0
+      assert seen(s, "b1").seen_version < w.version
+
+      World.put({:busy, "b1"}, false)
+      done = await_seen(s, "session_run", "b1", w.version)
+      assert done.state == "ok" and World.get({:run, "b1"}) == "paused"
+      assert World.calls({:apply, "b1", "pause"}) == 1
+    end
+
+    test "the gate's caller gets a queued ack, not a refusal, while the session is busy", %{store: s} do
+      World.put({:run, "b2"}, "running")
+      World.put({:busy, "b2"}, true)
+      start_runner(s, reconciler: SessionRun, kinds: ["session_run"], state: %{store: s, fx: FakeRun}, pending_ms: 50)
+      cmd = %{"op" => "kill", "session" => "b2", "topic" => @t, "cmd_id" => "k1"}
+      r = Gate.handle(cmd, fn _ -> flunk("no direct apply") end, store: s, wait_ms: 300)
+      assert r["accepted"] == true and r["queued"] == true and r["cmd_id"] == "k1"
+
+      World.put({:busy, "b2"}, false)
+      assert TestWait.until(fn -> World.calls({:apply, "b2", "kill"}) == 1 end)
+      # the resend after it ran reads the command's own answer
+      r = Gate.handle(cmd, fn _ -> flunk("no direct apply") end, store: s, wait_ms: 2_000)
+      assert r["accepted"] == true and r["cmd_id"] == "k1"
+    end
+
+    defp seen(s, sid), do: Store.get(s, "session_run", sid, "seen")
+  end
+
+  describe "lifecycle commands through the gate (session_run want)" do
     defp direct(cmd), do: World.call({:direct, cmd["op"]}) && %{"accepted" => true, "direct" => true}
 
     test "a kill is the want, applied once by the runner, answered with its reply", %{store: s} do
@@ -493,8 +613,52 @@ defmodule Polianka.Records.RequestsTest do
 
     test "with no runner the caller gets a queued ack after its wait", %{store: s} do
       r = Gate.handle(%{"op" => "pause", "session" => "g4", "topic" => @t}, &direct/1, store: s, wait_ms: 200)
-      assert r["accepted"] == true and r["queued"] == true
+      assert r["accepted"] == true and r["queued"] == true and is_integer(r["deadline_ms"])
       assert Store.get(s, "session_run", "g4", "wanted").data["run"] == "paused"
+    end
+
+    test "two commands for one session at once each apply in turn, with their own answers", %{store: s} do
+      pause = %{"op" => "pause", "session" => "g5", "topic" => @t, "cmd_id" => "a1"}
+      resume = %{"op" => "resume", "session" => "g5", "topic" => @t, "cmd_id" => "a2", "wait" => false}
+      t1 = Task.async(fn -> Gate.handle(pause, &direct/1, store: s, wait_ms: 5_000) end)
+      TestWait.until(fn -> match?(%{data: %{"cmd_id" => "a1"}}, Store.get(s, "session_run", "g5", "wanted")) end)
+      t2 = Task.async(fn -> Gate.handle(resume, &direct/1, store: s, wait_ms: 5_000) end)
+      # the second waits its turn: it does not replace the first before it ran
+      runner(s, SessionRun, ["session_run"], FakeRun)
+      r1 = Task.await(t1, 10_000)
+      r2 = Task.await(t2, 10_000)
+      assert r1["accepted"] == true and r1["op"] == "pause" and r1["cmd_id"] == "a1"
+      assert r2["accepted"] == true and r2["op"] == "resume" and r2["cmd_id"] == "a2"
+      assert World.calls({:apply, "g5", "pause"}) == 1 and World.calls({:apply, "g5", "resume"}) == 1
+      assert Store.get(s, "session_run", "g5", "wanted").data["prev"]["cmd_id"] == "a1"
+    end
+
+    test "a command not started by the next one's turn is superseded, and its caller is told", %{store: s} do
+      pause = %{"op" => "pause", "session" => "g6", "topic" => @t, "cmd_id" => "b1"}
+      kill = %{"op" => "kill", "session" => "g6", "topic" => @t, "cmd_id" => "b2"}
+      t1 = Task.async(fn -> Gate.handle(pause, &direct/1, store: s, wait_ms: 5_000) end)
+      TestWait.until(fn -> match?(%{data: %{"cmd_id" => "b1"}}, Store.get(s, "session_run", "g6", "wanted")) end)
+      t2 = Task.async(fn -> Gate.handle(kill, &direct/1, store: s, wait_ms: 5_000, turn_ms: 200) end)
+      TestWait.until(fn -> match?(%{data: %{"cmd_id" => "b2"}}, Store.get(s, "session_run", "g6", "wanted")) end)
+      runner(s, SessionRun, ["session_run"], FakeRun)
+      r1 = Task.await(t1, 10_000)
+      assert r1["accepted"] == false and r1["superseded"] == true and r1["error"] =~ "replaced cmd b1 before it ran"
+      assert Task.await(t2, 10_000)["op"] == "kill"
+      assert World.calls({:apply, "g6", "pause"}) == 0 and World.calls({:apply, "g6", "kill"}) == 1
+    end
+
+    test "a command while the session is still applying the last one is refused busy", %{store: s} do
+      World.put({:hold, "pause"}, self())
+      runner(s, SessionRun, ["session_run"], FakeRun)
+      pause = %{"op" => "pause", "session" => "g7", "topic" => @t, "cmd_id" => "d1"}
+      t1 = Task.async(fn -> Gate.handle(pause, &direct/1, store: s, wait_ms: 5_000) end)
+      assert_receive {:applying, "pause", pid}, 5_000
+      kill = %{"op" => "kill", "session" => "g7", "topic" => @t, "cmd_id" => "d2"}
+      r2 = Gate.handle(kill, &direct/1, store: s, turn_ms: 200)
+      assert r2["accepted"] == false and r2["busy"] == true and r2["error"] =~ "still applying cmd d1"
+      send(pid, :go)
+      assert Task.await(t1, 10_000)["accepted"] == true
+      assert World.calls({:apply, "g7", "kill"}) == 0
     end
   end
 
@@ -540,7 +704,7 @@ defmodule Polianka.Records.RequestsTest do
         {:ok, %{}}
       end
 
-      assert {:error, ":busy"} = Edge.stop("s1", "paused", stop, daemon: TrackedDaemon, busy?: fn -> true end)
+      assert {:error, :busy} = Edge.stop("s1", "paused", stop, daemon: TrackedDaemon, busy?: fn -> true end)
       refute_received :stopped
       assert {:ok, %{}} = Edge.stop("s1", "paused", stop, daemon: TrackedDaemon, busy?: fn -> false end)
       assert_received :stopped
