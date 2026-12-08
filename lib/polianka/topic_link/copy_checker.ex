@@ -62,7 +62,10 @@ defmodule Polianka.TopicLink.CopyChecker do
   @impl true
   def fetch({@kind, _topic}, _st), do: {:ok, nil}
 
+  # an ended check is answered gone, never checked again (every ending wanted is answered, `Reconciler`)
   @impl true
+  def reconcile(%{wanted: %{state: "ending"}}, _actual, _st), do: {:seen, "gone", "copy_check ended", %{}}
+
   def reconcile(%{wanted: w, seen: s}, _actual, st) do
     st = conf(st)
     if recent?(w, s, st.every_ms), do: :unchanged, else: check(w.id, st, explained(s))
