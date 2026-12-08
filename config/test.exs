@@ -7,6 +7,10 @@ config :polianka, spike_metrics: true
 # Tests that start the core role never touch var/data (a live release may use it).
 config :polianka, data_dir: Path.join(System.tmp_dir!(), "pe-test-data-#{System.pid()}-#{System.os_time(:millisecond)}")
 
+# edge_state.db without an fsync per commit (synchronous=NORMAL): tests never survive an OS crash, and ~11 ms per
+# sync put made the grant trace replay (thousands of puts) time out
+config :polianka, persist_fsync: false
+
 # reconnect backoff in tests: 1 ms base instead of 250 ms
 config :polianka, :test_session_backoff_base_ms, 1
 
