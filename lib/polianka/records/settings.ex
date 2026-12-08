@@ -372,6 +372,8 @@ defmodule Polianka.Records.Settings do
   runner already answered is lifted at once.
   """
   def gate(sid, version, kind \\ @session_kind, topic \\ nil) when is_integer(version) do
+    # by construction: `gated?/1` holds delivery until the pick is confirmed, runner down included
+    Polianka.Records.Monitors.watch(["NoWrongModelTurn"])
     old = gate_version(sid)
     v = max(version, old || 0)
     :ets.insert(table(), {{:gate, sid}, v})

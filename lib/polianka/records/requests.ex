@@ -115,7 +115,7 @@ defmodule Polianka.Records.Requests do
   reopen whose copy has not arrived yet.
   """
   def close_topic(store, owner, topic, reason \\ "cancelled: topic closed", opts \\ []) do
-    recs = open(store, topic: topic) |> Enum.filter(&filed_before?(&1, topic, opts[:filed_before]))
+    recs = closable(store, topic, opts[:filed_before])
     by_ref = Map.new(recs, &{Record.ref(&1), &1})
     Monitors.watch(["ChildStopsFirst"])
 
@@ -151,6 +151,8 @@ defmodule Polianka.Records.Requests do
 
   defp child_open(r, topic),
     do: Monitors.breach("ChildStopsFirst", topic, %{request: r.kind <> ":" <> r.id})
+
+  defp closable(store, topic, v), do: open(store, topic: topic) |> Enum.filter(&filed_before?(&1, topic, v))
 
   defp filed_before?(_r, _topic, nil), do: true
 
