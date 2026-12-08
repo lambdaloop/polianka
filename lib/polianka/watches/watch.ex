@@ -413,37 +413,32 @@ defmodule Polianka.Watches.Watch do
   defp end_watch(st, state, r, trigger, t) do
     trigger = hub_call(st, {:end_guard, st.w, state, r, trigger}, trigger)
     w = finish(st.w, state, trigger, t)
-    mode = Records.watch_mode(st.cfg)
-    st = event(%{st | w: w}, state, r, trigger, t, {mode, true})
+    records? = Records.records?(st.cfg)
+    st = event(%{st | w: w}, state, r, trigger, t, {records?, true})
     wake? = state in (w["spec"]["wake_on"] || [])
 
-    # records shadow/new mode: the end goes to the hub, which hints the reconciler; the reconciler writes the seen
-    # half and (new mode) the wake request. The report is cast before the untrack, so the hub has it before it
-    # stops knowing the watch
-    if mode != "old",
-      do:
-        report(
-          st,
-          mode,
-          Records.report("end", st.w, state, trigger, r, %{wake?: wake?, at: t, digest: st.w["last_digest"]})
-        )
+    # records: the end goes to the hub, which hints the reconciler; the reconciler writes the seen half and the wake
+    # request. The report is cast before the untrack, so the hub has it before it stops knowing the watch
+    if records? do
+      rep = Records.report("end", st.w, state, trigger, r, %{wake?: wake?, at: t, digest: st.w["last_digest"]})
+      report(st, rep)
+    end
 
     GenServer.cast(st.hub, {:untrack, w["id"]})
     st
   end
 
-  # the mode rides on the report: a new-mode wake the reconciler did not write before a flip back goes the old way
-  defp report(st, mode, rep), do: GenServer.cast(st.hub, {:records_report, st.w["id"], Map.put(rep, "mode", mode)})
+  defp report(st, rep), do: GenServer.cast(st.hub, {:records_report, st.w["id"], rep})
 
   defp finish(w, state, reason, t),
     do:
       Map.merge(w, %{"state" => state, "ended_at" => Core.iso(t), "end_reason" => reason, "updated_at" => Core.iso(t)})
 
-  defp event(st, kind, r, trigger, t), do: event(st, kind, r, trigger, t, {Records.watch_mode(st.cfg), false})
+  defp event(st, kind, r, trigger, t), do: event(st, kind, r, trigger, t, {Records.records?(st.cfg), false})
 
-  # new mode: no hub (WakeRows) wake at all; a wake event goes to the reconciler as a report (an end's wake rides on
-  # the end report) and becomes one D2 `wake` request
-  defp event(st, kind, r, trigger, t, {mode, final?}) do
+  # records: no hub (WakeRows) wake at all; a wake event goes to the reconciler as a report (an end's wake rides on
+  # the end report) and becomes one D2 `wake` request. A hub without a records store wakes through its own queue
+  defp event(st, kind, r, trigger, t, {records?, final?}) do
     w = st.w
     owner_name = st.cfg.owner_name.(w["owner"])
     d = Core.digest(w, kind, r, trigger, t, owner_name)
@@ -452,15 +447,15 @@ defmodule Polianka.Watches.Watch do
     wakes? = kind in (w["spec"]["wake_on"] || [])
     # the wake rides on the same event as the transition (outbox row in the projection), so a restart between
     # the two cannot lose it; the hub marks it delivered or held
-    wid = if wakes? and mode != "new", do: "#{w["id"]}:#{kind}:#{t}"
+    wid = if wakes? and not records?, do: "#{w["id"]}:#{kind}:#{t}"
     p = %{"watch" => w["id"], "kind" => kind, "digest" => d, "pct" => pg["pct"], "eta" => pg["eta"]}
     p = if wid, do: Map.put(p, "wake", wid), else: p
     st.cfg.emit.("watch.event", w["owner"], p, "watch #{w["name"]}: #{kind} — #{trigger}")
     if wid, do: GenServer.cast(st.hub, {:queue_wake, w, kind, d, self(), wid})
     st = %{st | w: w}
 
-    if wakes? and mode == "new" and not final?,
-      do: report(st, mode, Records.report("event", w, kind, trigger, r, %{wake?: true, at: t, digest: d}))
+    if wakes? and records? and not final?,
+      do: report(st, Records.report("event", w, kind, trigger, r, %{wake?: true, at: t, digest: d}))
 
     st
   end

@@ -62,21 +62,21 @@ defmodule Polianka.Watches do
   end
 
   @doc """
-  Arm a watch. Returns `{:ok, text, details}` or `{:error, msg}` (TS register). Goes through the topic's records
-  mode (spec c11, `Polianka.Watches.Records`): old arms on the hub, shadow also writes the wanted record, new
-  writes only the record and the reconciler arms it.
+  Arm a watch. Returns `{:ok, text, details}` or `{:error, msg}` (TS register). Goes through records (spec c11,
+  `Polianka.Watches.Records`): writes only the wanted record and the reconciler arms it; a hub without a records
+  store arms on the hub directly.
   """
   def register(hub, spec, caller),
     do: Records.register(cfg(hub), spec, caller, fn -> register_now(hub, spec, caller) end)
 
-  @doc "The hub's cfg map (records mode lookups); `%{}` when the hub does not answer."
+  @doc "The hub's cfg map (records store lookups); `%{}` when the hub does not answer."
   def cfg(hub) do
     GenServer.call(hub, :cfg, 5_000)
   catch
     :exit, _ -> %{}
   end
 
-  @doc "Arm a watch on the hub directly (the old path, and the reconciler's in new mode)."
+  @doc "Arm a watch on the hub directly (the reconciler's path, and a hub without a records store)."
   def register_now(hub, spec, caller) do
     case GenServer.call(hub, {:register, spec, caller}, 5_000) do
       {:error, _} = e ->

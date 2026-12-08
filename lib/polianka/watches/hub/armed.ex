@@ -46,7 +46,7 @@ defmodule Polianka.Watches.Hub.Armed do
       do: raise(ArgumentError, "kind wait_session: this hub cannot read sessions; use the session tools")
   end
 
-  # a record-armed watch (records new mode) keeps the record's id
+  # a record-armed watch (records path) keeps the record's id
   defp watch_opts(st, %{watch_id: id}) when is_binary(id) do
     if Map.has_key?(st.armed, id), do: raise(ArgumentError, "id_taken: #{id} is armed")
     [sandboxed: st.cfg.sandboxed, id: id]
