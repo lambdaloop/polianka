@@ -323,7 +323,7 @@ defmodule Polianka.Watches.Core do
     s = s |> stalled_when() |> idle_when(bad, every)
 
     unless s["on_owner_end"] in [nil, "remove", "keep"], do: bad.("on_owner_end: remove (default) or keep")
-    s = Map.put_new(s, "wake_on", ["done", "failed", "stalled", "idle", "error", "near_limit", "expired"])
+    s = Map.put_new(s, "wake_on", Templates.wake_on())
     s = if s["guard"] in [nil, ""], do: Map.put(s, "guard", "default"), else: s
     s = Map.put(s, "v", 3)
     check_read_only(s, bad)
