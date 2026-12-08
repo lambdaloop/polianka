@@ -18,6 +18,11 @@ defmodule PoliankaWeb.PendingUnsentTest do
     def send(_nid, _text, _opts), do: {:ok, "c_retry"}
   end
 
+  defmodule TimeoutSend do
+    # the topic call answered :timeout although the hub went on to record the command
+    def send(_nid, _text, _opts), do: {:error, :timeout}
+  end
+
   setup do
     Process.register(self(), :pending_unsent_test)
     :ok
@@ -51,5 +56,13 @@ defmodule PoliankaWeb.PendingUnsentTest do
 
     s = Pending.recheck(socket([it]), "n_unsent", "web-q3", it)
     assert [%{idem: "web-q3", state: :failed, retries: 2}] = s.assigns.pending
+  end
+
+  test "a send whose topic call timed out is queued under its idem key, not refused" do
+    Polianka.Config.put_test(:test_web_actions, TimeoutSend)
+
+    assert {:ok, s} = Pending.do_send(socket(), "sent but slow", "web-q4", :send, %{})
+    assert [%{idem: "web-q4", state: :queued, retries: 0}] = s.assigns.pending
+    assert s.assigns[:send_error] == nil
   end
 end

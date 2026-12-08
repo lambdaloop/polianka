@@ -49,7 +49,7 @@ defmodule Polianka.Topic.CommandLog do
 
   defp new_cmd(st, a, op, args, q, durable) do
     cmd = %{
-      "id" => a["id"] || "c_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
+      "id" => a["id"] || cmd_id(st, a["idem_key"]),
       "op" => op,
       "args" => args,
       "node" => a["node"],
@@ -67,6 +67,18 @@ defmodule Polianka.Topic.CommandLog do
     if st.native, do: mark_sent(cmd, nil), else: cmd
   end
 
+  # A command with an idem key gets an id derived from it (and from how many commands already carry that key), so a
+  # resend that this server failed to see as a repeat (its fold of the first copy lagged behind a forwarded append)
+  # makes the same id: the store keeps one `command.created` and the edge drops the second send by id. Lili's one
+  # message was delivered four times on 12-08 when each send timed out on the web side and she sent it again.
+  defp cmd_id(st, key) when is_binary(key) and key != "" do
+    n = Enum.count(st.commands, fn {_, c} -> c["idem_key"] == key end)
+    hash = :crypto.hash(:sha256, "#{st.topic}\n#{key}\n#{n}")
+    "c_" <> (hash |> binary_part(0, 8) |> Base.encode16(case: :lower))
+  end
+
+  defp cmd_id(_st, _key), do: "c_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+
   # a non-durable command may wait for an edge for 24 h (`expire_queued/1` enforces it)
   defp expiry(true), do: nil
   defp expiry(_), do: DateTime.utc_now() |> DateTime.add(24 * 3600) |> DateTime.to_iso8601()
@@ -74,6 +86,7 @@ defmodule Polianka.Topic.CommandLog do
   defp create(st, cmd) do
     with {:ok, st, cmd} <- NativeAnswer.native_answer(st, cmd),
          {:ok, st} <- NativeAnswer.keep_if_unrecorded(cmd, record_created(st, cmd)) do
+      st = keep_created(st, cmd)
       {audit, st} = {st.audit_next, %{st | audit_next: nil}}
       if audit == nil and st.native, do: send_native(st, cmd)
       st = if audit, do: NativeAnswer.start_audit(st, cmd, audit), else: st
@@ -291,6 +304,10 @@ defmodule Polianka.Topic.CommandLog do
     end)
   end
 
+  # the append folds the command, but a forwarded append can return before the hub's replica holds it (the fold then
+  # reads a range without it): keep it anyway, so the next send with the same idem key is answered as a repeat
+  defp keep_created(st, c), do: if(Map.has_key?(st.commands, c["id"]), do: st, else: put_cmd(st, c))
+
   defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}
 
   # the command log: created is appended before the command goes anywhere, so a command that exists is on disk
@@ -298,12 +315,20 @@ defmodule Polianka.Topic.CommandLog do
     Tick.arm()
 
     case Write.do_append(st, [
-           Write.build(st, %{type: "command.created", node: c["node"], payload: Shadow.created(c)}, "hub")
+           Write.build(
+             st,
+             %{id: created_event_id(c), type: "command.created", node: c["node"], payload: Shadow.created(c)},
+             "hub"
+           )
          ]) do
       {:ok, _, st} -> {:ok, st}
       {:error, e, _st} -> {:error, e}
     end
   end
+
+  # one event id per command attempt: appending the same attempt again (a resend after a timed out append) is
+  # deduped by the store instead of stored twice
+  defp created_event_id(c), do: "e_" <> c["id"] <> "_" <> Integer.to_string(Shadow.attempt(c))
 
   defp finish(st, c, status, err, detail, data) do
     done =

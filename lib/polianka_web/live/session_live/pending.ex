@@ -172,8 +172,10 @@ defmodule PoliankaWeb.SessionLive.Pending do
     # stamps the row earlier than an ack-time clock would, and the bubble would never match it
     at = System.system_time(:millisecond)
 
+    images? = PoliankaWeb.Uploads.any?(p)
+
     sent =
-      if PoliankaWeb.Uploads.any?(p),
+      if images?,
         do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem_key: idem),
         else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem_key: idem]])
 
@@ -194,6 +196,18 @@ defmodule PoliankaWeb.SessionLive.Pending do
       # the page waited past its cap, but the write runs on in its task and the hub may still record it: queued,
       # not refused (a refusal would put the text back beside a message that lands)
       {:error, :still_running} ->
+        {:ok, queue_unsent(socket, text, idem, mode, at)}
+
+      # the topic call timed out: the hub may well have recorded it (12-08: "Not sent (timeout)" four times, and four
+      # copies of one message delivered), so it is queued and checked, never refused. An image send is not sent
+      # again from here (the retry has the text only): a check that finds no row leaves it for Resend.
+      {:error, :timeout} when images? ->
+        {:ok,
+         socket
+         |> put_pending(%{idem: idem, cid: nil, text: text, mode: mode, state: :queued, at: at})
+         |> schedule_check(idem)}
+
+      {:error, :timeout} ->
         {:ok, queue_unsent(socket, text, idem, mode, at)}
 
       {:error, r} ->
