@@ -196,8 +196,14 @@ asks every node that answers on its `cli.sock` (verb `hot_load`) to run the hub'
 the modules that differ between NEW and the release the node runs (`topics/<id>/release`). Same refusals as on
 the hub (supervisors, a changed `@vsn`, old code still running); no post-load watch. A load that went through
 pins NEW as well (`Holders.pin_release/3`): the marker names NEW, the boot release stays locked (its ERTS and
-deps still run). A node that needs a restart (deps, runtime config, ERTS, or a refused module) is only logged in
-`var/hot-reload.log` and keeps running: its sessions belong to a user's pjcode, so it is never restarted from
-there; `bin/polianka-node stop <id>` and the next pjcode start it on `current`. A node started on a release
-without the verb says so in the log ("no hot_load verb yet") and needs that one restart.
+deps still run). A node that needs a restart (deps, runtime config, ERTS, a refused module, or a release without
+the verb) is not loaded in place. `scripts/node-hot-load.sh` records it as pending in `topics/<id>/follow.json`
+(from, to NEW, reasons, state, since) and starts `scripts/node-follow.sh <id>`, one detached follower per node.
+The follower only acts on a node that is running: a node that is down is marked `node_down` and never started.
+While a session is live, or no holder is attached, it waits and says so (`waiting: N live session(s)`). When the
+node is idle it stops it, starts NEW with `bin/polianka-node start` (`POLIANKA_RELEASE`), re-attaches the holders
+that are still alive, and checks that the node runs NEW. Sessions are detached daemons and survive the stop. If NEW
+does not come up, the follower starts the old release once, records `rolled_back` and stops; `stop_failed` is
+recorded when the node does not stop. The state is in `/health` under `topic_nodes` (node, pinned release, state,
+reason) and in `topics/<id>/node.log`; `rolled_back`, `stop_failed` and `node_down` are health warnings.
 `Polianka.TopicNode.Link` and `CliSocket` are listed in `docs/hot-load-audit.md`.

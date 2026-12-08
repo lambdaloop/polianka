@@ -3,6 +3,7 @@ defmodule Polianka.Health do
   alias Polianka.Commands.Stuck
   alias Polianka.Health.{Alive, Sampler}
   alias Polianka.Topic.Lag
+  alias Polianka.TopicNode.ReleaseStatus
 
   def report do
     {up_ms, _} = :erlang.statistics(:wall_clock)
@@ -10,6 +11,7 @@ defmodule Polianka.Health do
     watch = Polianka.EventStore.Watch.state()
     warm = :persistent_term.get({Polianka.Topic.Warmer, :state}, nil)
     lag = Lag.report()
+    nodes = ReleaseStatus.report()
 
     %{
       ok: banner == nil and not watch.wedged,
@@ -37,7 +39,8 @@ defmodule Polianka.Health do
       queues: Sampler.report(),
       topic_link: Polianka.TopicLink.Health.report(),
       topic_lag: lag,
-      warnings: warnings(lag)
+      topic_nodes: nodes,
+      warnings: warnings(lag, nodes)
     }
   end
 
@@ -51,8 +54,9 @@ defmodule Polianka.Health do
     }
   end
 
-  defp warnings(lag) do
+  defp warnings(lag, nodes) do
     Lag.warnings(lag) ++
+      ReleaseStatus.warnings(nodes) ++
       Alive.warnings() ++
       Polianka.Health.Signals.all_warnings() ++
       Polianka.Counters.warnings() ++

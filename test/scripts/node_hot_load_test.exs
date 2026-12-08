@@ -1,7 +1,8 @@
 defmodule Polianka.Scripts.NodeHotLoadTest do
   # scripts/node-hot-load.sh against a real cli.sock (CliSocket in this VM) and fake release dirs: it asks a node
   # whose release differs only in modules to load (here --check: the real scripts/hot_load.exs runs, loads nothing),
-  # and only logs a node that needs a restart (ERTS changed). Never `apply`: that would repoint this VM's code path.
+  # and marks a node that needs a restart (ERTS changed) pending without loading it (no follower is spawned here: see
+  # node_follow_test.exs). Never `apply`: that would repoint this VM's code path.
   use ExUnit.Case, async: false
   alias Polianka.Edge.Runtime
   alias Polianka.TopicNode.{Boot, CliSocket}
@@ -36,7 +37,7 @@ defmodule Polianka.Scripts.NodeHotLoadTest do
 
   defp run(base, args) do
     log = Path.join(base, "hr.log")
-    env = [{"POLIANKA_TOPICS_DIR", base}, {"HOT_RELOAD_LOG", log}, {"CALL_T", "30"}]
+    env = [{"POLIANKA_TOPICS_DIR", base}, {"HOT_RELOAD_LOG", log}, {"CALL_T", "30"}, {"POLIANKA_FOLLOW_SPAWN", "0"}]
     {_out, code} = System.cmd("bash", [@script | args], env: env, stderr_to_stdout: true)
     {code, File.read!(log)}
   end
