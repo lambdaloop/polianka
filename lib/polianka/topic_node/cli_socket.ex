@@ -301,8 +301,10 @@ defmodule Polianka.TopicNode.CliSocket do
 
   # records (lane D1, mode new): a TUI message is stored in this node's topic store (id = the client's id, so a resend
   # adds nothing) and answered at once; the node's message reconciler delivers it (TuiWorks, no hub on the path)
+  # TuiNoHole by construction: the TUI shows the jcode session itself (the log), this node never serves it a copy
   defp record_op(cmd, ctx) do
     alias Polianka.Records.Message
+    Polianka.Records.Monitors.watch(["TuiNoHole"])
     id = cmd["client_id"] || cmd["cmd_id"] || cmd["id"] || "cli:" <> Polianka.EventStore.new_id()
     data = cmd |> Message.data_of_command() |> Map.put("client_id", id)
 
