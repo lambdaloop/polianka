@@ -11,7 +11,7 @@ defmodule Polianka.Records.MessageReplayTest do
   use ExUnit.Case, async: true
   alias Polianka.Test.D1Monitors
 
-  alias Polianka.Records.{Message, Store}
+  alias Polianka.Records.{Message, Sql, Store}
   alias Polianka.Test.QuintReplay, as: R
 
   @fixtures ~w(base crash_points hub_gone)
@@ -20,7 +20,7 @@ defmodule Polianka.Records.MessageReplayTest do
 
   setup do
     {:ok, db} = Exqlite.Sqlite3.open(":memory:")
-    Polianka.Records.Sql.create!(db)
+    Sql.create!(db)
     store = {:conn, db}
     {:ok, ag} = Agent.start_link(fn -> %{hands: %{}, delivered: MapSet.new()} end)
     %{store: store, agent: ag}
@@ -40,6 +40,40 @@ defmodule Polianka.Records.MessageReplayTest do
       assert Enum.all?(Store.list(ctx.store, kind: "message", half: "request"), &(&1.state == "done"))
       assert D1Monitors.violations(ctx.store) == []
     end
+  end
+
+  # c14 section 3 item 3: QUINT_TRACES=<dir of recs.qnt traces, or of scenario dirs>. A sampled trace can end
+  # mid-delivery, so only the per-step agreement and the monitors are checked, not that every message is done.
+  @tag :replay
+  @tag timeout: :infinity
+  test "every trace in QUINT_TRACES replays" do
+    mapping = %{
+      actions: Map.new(~w(init go fault step), &{&1, fn s -> go(s) end}),
+      project: &project/1,
+      observe: &observe/1
+    }
+
+    failures =
+      R.corpus(__MODULE__, "QUINT_TRACES", fn f ->
+        {:ok, db} = Exqlite.Sqlite3.open(":memory:")
+        Sql.create!(db)
+        {:ok, ag} = Agent.start_link(fn -> %{hands: %{}, delivered: MapSet.new()} end)
+        ctx = %{store: {:conn, db}, agent: ag}
+
+        try do
+          with :ok <- R.run(f, mapping, ctx) do
+            case D1Monitors.violations(ctx.store) do
+              [] -> :ok
+              v -> {:error, %{reason: :monitor, violations: v}}
+            end
+          end
+        after
+          Agent.stop(ag)
+          Exqlite.Sqlite3.close(db)
+        end
+      end)
+
+    assert failures == []
   end
 
   # ---- mapping ----

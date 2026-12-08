@@ -77,16 +77,32 @@ defmodule Polianka.Machine.ReplayTest do
   end
 
   defp replay_file(file) do
+    file |> File.read!() |> JSON.decode!() |> Map.fetch!("states") |> replay_states()
+  end
+
+  # c14 section 3 item 3: QUINT_TRACES=<dir of full recs.qnt traces, or of scenario dirs>, each cut down to the
+  # release/sandbox variables like the fixtures
+  @tag :replay
+  @tag timeout: :infinity
+  test "every trace in QUINT_TRACES replays" do
+    failures = QuintReplay.corpus(__MODULE__, "QUINT_TRACES", &(&1 |> slim() |> replay_states()))
+    assert failures == []
+  end
+
+  @slim ~w(relWant relSeen installed installs nodeRel actStep failStarts quarantined daemons starting expect tuiOn busy
+           bootLeft ending closed knows aHome memTake child)
+  defp slim(path) do
+    path |> QuintReplay.load!() |> Enum.map(&Map.take(&1["s"], @slim)) |> Enum.dedup()
+  end
+
+  defp replay_states(states) do
     # passes are synchronous here (no runner), so a private in-memory connection per trace is enough
     {:conn, db} = store = start_store(:conn)
     fake = FakeSteps.new(%{current: "v1", running: "v1", installed: MapSet.new(["v1"])})
     st = %{store: store, host: @host, owner: @owner, steps: FakeSteps, fake: fake, expect_ms: 60_000}
 
     try do
-      file
-      |> File.read!()
-      |> JSON.decode!()
-      |> Map.fetch!("states")
+      states
       |> Enum.map(&Map.put(&1, "mbt::actionTaken", "step"))
       |> QuintReplay.run(mapping(st), %{store: store, fake: fake, st: st})
     after

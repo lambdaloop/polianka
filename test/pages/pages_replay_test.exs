@@ -50,6 +50,31 @@ defmodule Polianka.PagesReplayTest do
     end
   end
 
+  # c14 section 3 item 3: QUINT_TRACES=<dir of recs.qnt traces, or of scenario dirs>
+  @tag :replay
+  @tag timeout: :infinity
+  test "every trace in QUINT_TRACES replays" do
+    failures =
+      QuintReplay.corpus(__MODULE__, "QUINT_TRACES", fn f ->
+        {:ok, db} = Exqlite.Sqlite3.open(":memory:")
+        Enum.each(Sql.schema(), &Sql.exec!(db, &1))
+        Sql.migrate!(db)
+        {:ok, page} = Agent.start_link(fn -> %{cursor: nil, shown: 0, lost: false} end)
+        ctx = %{store: {:conn, db}, db: db, page: page}
+        fun = &step(&1, ctx)
+        mapping = %{actions: Map.new(~w(init go step fault), &{&1, fun}), project: &project/1, observe: &observe/1}
+
+        try do
+          QuintReplay.run(f, mapping, %{store: ctx.store, page: page})
+        after
+          Agent.stop(page)
+          Exqlite.Sqlite3.close(db)
+        end
+      end)
+
+    assert failures == []
+  end
+
   def project(next), do: %{shown: next["s"]["shownN"], no_hole: true}
 
   def observe(%{page: page, store: st}) do
