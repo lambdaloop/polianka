@@ -47,6 +47,15 @@ defmodule Polianka.TopicLink.HomeRec do
   @impl true
   def finish(_item, :skip, _ctx), do: {:ok, :unchanged}
   def finish(_item, {:wait, _reason}, _ctx), do: {:ok, :unchanged}
+
+  # rule 8: the home closes the topic's open requests (children first) before it records "closed" or "gone",
+  # so a crash in between closes them again on the next pass
+  def finish(%{wanted: %Record{id: topic}} = item, {:seen, state, _, _} = result, ctx)
+      when state in ["closed", "gone"] do
+    Polianka.Records.Requests.close_topic(ctx.store, ctx.writer, topic)
+    Reconciler.write_result(item, result, ctx)
+  end
+
   def finish(item, result, ctx), do: Reconciler.write_result(item, result, ctx)
 
   @doc """

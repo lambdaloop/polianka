@@ -1,18 +1,17 @@
 defmodule Polianka.Records.ModelGapATest do
   @moduledoc """
-  Where the code differs from quint/recs.qnt (verify-model-a, dev/sessions/records-build/build/verify-model-a.md).
-  Each test asserts what the model does; they fail on the current code. Excluded by default (`:known_gap`), run
-  with `mix test --only known_gap`.
+  Where the code differed from quint/recs.qnt (verify-model-a, dev/sessions/records-build/build/verify-model-a.md).
+  Each test asserts what the model does.
   """
   use ExUnit.Case, async: true
 
   @moduletag :capture_log
-  @moduletag :known_gap
 
   import Polianka.Records.ReconcilerKit
 
   alias Polianka.Records.{Requests, Store}
   alias Polianka.TestWait
+  alias Polianka.TopicLink.HomeRec
 
   @k "session_settings"
 
@@ -58,9 +57,9 @@ defmodule Polianka.Records.ModelGapATest do
   end
 
   # ENDING_STATE / c10 rule 8 (recs.qnt canPruneCancel L403: ending and not pruned -> cancelled). topic_home is a
-  # hub-home kind: its ending reaches the topic store only as a copy, and the copy op (rules.ex L212-220) closes
-  # nothing; Requests.close_topic/5 has no caller.
-  test "an ending topic_home copied into the topic store cancels the topic's open requests" do
+  # hub-home kind: its ending reaches the topic store as a copy; the topic's home closes the open requests,
+  # children first, before it writes seen "gone".
+  test "the home closes the topic's open requests when the topic ends" do
     hub = start_store(:conn)
     topic = start_store(:conn)
 
@@ -72,7 +71,31 @@ defmodule Polianka.Records.ModelGapATest do
     assert ending.state == "ending"
     {:ok, _} = Store.write(topic, "copy:hub", [{:copy, ending}])
 
-    assert Store.get(topic, "topic_home", "t1", "wanted").state == "ending"
+    home_pass(topic, "m1")
+
+    assert %{state: "gone"} = Store.get(topic, "topic_home", "t1", "seen")
+    assert %{state: "cancelled", reason: "cancelled: topic closed"} = Store.get(topic, "prune", "t1:tree", "request")
+  end
+
+  test "the home closes the topic's open requests when the topic closes" do
+    topic = start_store(:conn)
+
+    {:ok, _} = Requests.submit(topic, "lili", "prune", "t1:tree", topic: "t1", data: %{"name" => "tree"})
+    {:ok, _} = Store.want(topic, "lili", "topic_home", "t1", topic: "t1", owner: "node:t1", data: %{"home" => "m1"})
+    home_pass(topic, "m1")
+    assert %{state: "new"} = Store.get(topic, "prune", "t1:tree", "request")
+
+    :ok = HomeRec.close(topic, "lili", "t1")
+    home_pass(topic, "m1")
+
+    assert %{state: "closed"} = Store.get(topic, "topic_home", "t1", "seen")
     assert %{state: "cancelled"} = Store.get(topic, "prune", "t1:tree", "request")
+  end
+
+  # one idle HomeRec pass on host `me`, as the topic node's runner does it
+  defp home_pass(store, me) do
+    pair = Store.pair(store, "topic_home", "t1")
+    {_action, result} = HomeRec.decide(pair, %{daemons: 0, starting: 0, child: false}, me)
+    {:ok, _} = HomeRec.finish(pair, result, %{store: store, writer: "node:t1", key: {"topic_home", "t1"}})
   end
 end
