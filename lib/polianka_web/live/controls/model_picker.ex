@@ -20,7 +20,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   The chip is updated by the parent passing a new `:node` (applied state comes from the session row).
   """
   use Phoenix.LiveComponent
-  import PoliankaWeb.Controls.Helpers
+  import PoliankaWeb.Controls.Helpers, except: [model_short: 1]
 
   @thinks ~w(off minimal low medium high xhigh)
 
@@ -293,6 +293,21 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   defp blank_or(v, d) when v in [nil, ""], do: d
   defp blank_or(v, _), do: v
+
+  # jcode names a session's model with its provider in front ("claude:claude-sonnet-5-5"), the list names it
+  # "claude/claude-sonnet-5-5". The chip, the Now line and the current row show and compare the bare name.
+  @model_providers ~w(anthropic anthropic-api claude claude-api claude-oauth openai openai-api openai-oauth copilot
+                      gemini google antigravity cursor bedrock openrouter)
+  defp model_short(m), do: m |> bare_model() |> PoliankaWeb.Controls.Helpers.model_short()
+
+  defp bare_model(m) when is_binary(m) do
+    case String.split(m, ":", parts: 2) do
+      [p, rest] when p in @model_providers -> rest
+      _ -> m
+    end
+  end
+
+  defp bare_model(m), do: m
 
   defp same_model?(a, b), do: a == b or (is_binary(a) and is_binary(b) and model_short(a) == model_short(b))
 

@@ -183,6 +183,19 @@ defmodule PoliankaWeb.ControlsTest do
       assert_received {:set_model, "n_1", "openai/gpt-5", nil}
     end
 
+    test "a session model with a provider prefix shows bare and marks its listed row as current" do
+      node = %{@node | model: "claude:claude-opus-4"}
+      h = render_component(ModelPicker, id: "mpc", node: node, read: Fake, actions: Fake)
+      assert h =~ "claude-opus-4 · medium ▾"
+
+      s = sock(ModelPicker, %{id: "mpc", node: node, read: Fake, actions: Fake})
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      assert s.assigns.cur == "anthropic/claude-opus-4"
+      h = html(ModelPicker, s)
+      assert h =~ "Now: <b>claude-opus-4"
+      refute h =~ "not in the available list"
+    end
+
     test "chip renders, list loads on open, apply calls set_model" do
       h = render_component(ModelPicker, id: "mp", node: @node, read: Fake, actions: Fake)
       assert h =~ "claude-opus-4 · medium ▾"
