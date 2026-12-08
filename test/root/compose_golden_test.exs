@@ -33,7 +33,7 @@ defmodule Polianka.Root.ComposeGoldenTest do
                tag
 
         if Map.has_key?(e["sections"], "polianka_presence"),
-          do: assert(c.sections |> Map.new() |> Map.get("polianka_presence") =~ "10 min"),
+          do: assert(c.sections |> Map.new() |> Map.get("polianka_presence") =~ "waits until its deadline"),
           else: :ok
 
         assert Map.delete(j(c.record), "composed_at") == e["record"], tag

@@ -117,7 +117,7 @@ defmodule Polianka.Root.PromptFile do
         )
   end
 
-  @doc "A record-mode rule fragment variable, `{{rule_<name>}}` (see `Polianka.Root.PromptRules`)."
+  @doc "A rule fragment variable, `{{rule_<name>}}` (see `Polianka.Root.PromptRules`)."
   def rule_var?(v), do: Regex.match?(~r/^rule_[a-z][a-z0-9_]*$/, v)
 
   @doc "Render `{{var}}`; a used variable with no value raises `missing_var`. `vars` keys are strings."

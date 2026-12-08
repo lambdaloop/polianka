@@ -54,7 +54,7 @@ defmodule Polianka.Edge.TaskMdTest do
     alias Polianka.Root.PromptsRt
     st = %{"now" => 1_000_000, "root_sid" => "r", "children" => [], "autonomy" => %{"s_1" => "ask"}}
     t = PromptsRt.presence_section(st, "s_1")
-    assert t =~ "10 min"
+    assert t =~ "waits until its deadline"
     refute t =~ "AWAY"
     refute t =~ "Autonomy"
     assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 990_000), "s_1") == t
@@ -76,7 +76,7 @@ defmodule Polianka.Edge.TaskMdTest do
     d = PromptsRt.dynamic_for(st, "r")
     assert d =~ ~r/^<polianka_ledger_card>\n/
     assert d =~ "kid waits on Lili: ask A1"
-    assert d =~ "<polianka_presence>\nEvery ask waits up to 10 min"
+    assert d =~ "<polianka_presence>\nEvery ask waits until its deadline"
     assert PromptsRt.dynamic_for(Map.delete(st, "presence_ping_at"), "r") == d
     # a non-manager message passes through untouched
     r = %{"type" => "prompt", "message" => "hi"}
