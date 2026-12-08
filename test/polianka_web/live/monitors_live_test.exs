@@ -60,7 +60,8 @@ defmodule PoliankaWeb.MonitorsLiveTest do
       state: "new"
     }
 
-    raw!(db, %{bad | data: %{"model_got" => 2}, seq: 1, updated_ms: 1})
+    # fresh, so the liveness deadline (SendsDelivered) is not yet due
+    raw!(db, %{bad | data: %{"model_got" => 2}, seq: 1, updated_ms: System.os_time(:millisecond)})
     Server.run_now(srv)
     {:ok, view, html} = live_isolated(conn, PoliankaWeb.MonitorsLive)
     assert html =~ "1 monitor nonzero."

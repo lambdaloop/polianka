@@ -5,6 +5,7 @@ defmodule PoliankaWeb.SessionLive.Composer do
   """
   use Phoenix.Component
   import Phoenix.LiveView
+  alias Polianka.Records.Monitors
   alias PoliankaWeb.Components.Data
   alias PoliankaWeb.SessionLive.{Components, Model, MsgStatus, Pending}
   import PoliankaWeb.Components.Data, only: [g: 2]
@@ -42,8 +43,11 @@ defmodule PoliankaWeb.SessionLive.Composer do
   defp mode("follow_up"), do: :follow_up
   defp mode(_), do: :send
 
+  # the draft is cleared (event "sent") only on an accepted send (DraftOnlyOnAccept); an answer that says refused
+  # is a NeverRefused breach (the store takes every send, `Polianka.Records.Message.store_command/5`)
   defp deliver(socket, text, idem, mode, p) do
     ev = %{nid: socket.assigns.nid, idem: idem}
+    Monitors.watch(["NeverRefused", "DraftOnlyOnAccept"])
 
     case Pending.do_send(socket, text, idem, mode, p) do
       {:ok, socket} ->
@@ -55,10 +59,17 @@ defmodule PoliankaWeb.SessionLive.Composer do
         |> push_event("send_failed", ev)
 
       {:error, reason, socket} ->
+        refused(socket.assigns.nid, idem, reason)
+
         socket
         |> Pending.err("Not sent (#{Model.fmt(reason)}): your draft is kept, try again.")
         |> push_event("send_failed", ev)
     end
+  end
+
+  defp refused(nid, idem, reason) do
+    if String.contains?(String.downcase(Model.fmt(reason)), "refused"),
+      do: Monitors.breach("NeverRefused", nil, %{node: nid, idem: idem, reason: Model.fmt(reason)})
   end
 
   # 87: Resend a failed / unconfirmed bubble with its own idem key

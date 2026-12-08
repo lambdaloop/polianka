@@ -309,6 +309,10 @@ defmodule Polianka.Broker.Grants do
   file); with none the projection file answers alone.
   """
   def applied(topic, opts \\ []) when is_binary(topic) do
+    # by construction: every call reads the machine's wanted grant records now, so a revoked grant stops the
+    # next call (NoWriteOutsideGrant), a new one holds from it (GrantAppliedByNextCall) and a grant still wanted
+    # never drops out between versions (GrantNoLapse); a lost projection file changes nothing here
+    Polianka.Records.Monitors.watch(["GrantNoLapse", "NoWriteOutsideGrant", "GrantAppliedByNextCall"])
     path = opts[:path] || path()
     file = for g <- list(path), g["topic"] in [nil, topic], do: g
 

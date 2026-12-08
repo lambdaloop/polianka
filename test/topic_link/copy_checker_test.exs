@@ -4,7 +4,7 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
   use ExUnit.Case, async: false
   alias Polianka.EventStore
   alias Polianka.Records.{Runner, Store}
-  alias Polianka.TopicLink.{CopyCheck, CopyChecker, RecordsCopy}
+  alias Polianka.TopicLink.{CopyCheck, CopyChecker, RecordsCopy, Replica}
 
   @moduletag :tmp_dir
 
@@ -183,4 +183,45 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
 
   defp ok_seen(%{state: "ok"} = r), do: r
   defp ok_seen(_), do: nil
+
+  # c14 s3 item 5: the CopyFromHome monitor must read nonzero when the hub copy holds rows the home lacks
+  # (the fake hub's heal is a no-op, so the rows stay after it).
+  test "a hub copy with rows the home lacks makes the CopyFromHome monitor nonzero", %{hub: h, node: n, st: st} do
+    put(n, Enum.map(1..3, &ev/1))
+    put(h, Enum.map(1..5, &ev/1))
+
+    start_supervised!(
+      {Runner,
+       store: h,
+       owner: "hub",
+       kinds: ["copy_check"],
+       reconciler: CopyChecker,
+       state: st,
+       reader: "test:copy_check_extra",
+       pull_ms: 50,
+       sweep_ms: 100}
+    )
+
+    Polianka.TestWait.until(fn -> Store.get(h, "copy_check", "t", "seen") end)
+    assert CopyCheck.violations(n, h, "t") != []
+    assert Polianka.Records.Monitors.check("CopyFromHome", Store.list(h)) != []
+  end
+
+  # CopyFromHome counts the rows after the heal, over the same copy_ids ask: a heal that set the hub rows aside
+  # leaves 0 (the count before it is `set_aside`), a heal that did not take leaves them counted
+  test "CopyFromHome is counted after the heal", %{hub: h, node: n} do
+    put(n, Enum.map(1..3, &ev/1))
+    put(h, Enum.map(1..3, &ev/1) ++ [ev(4, "x4"), ev(5, "x5")])
+    ask = fn q, args -> CopyCheck.answer(n, "t", q, args) end
+    real = fn seq -> Replica.heal(h, "t", seq) end
+    noop = fn _seq -> :ok end
+
+    assert {:ok, %{"state" => "healed", "from_seq" => 4, "extra" => 2, "set_aside" => 2}} =
+             CopyCheck.check(%{store: h, topic: "t", ask: ask, heal: noop})
+
+    assert {:ok, %{"state" => "healed", "from_seq" => 4, "extra" => 0, "set_aside" => 2}} =
+             CopyCheck.check(%{store: h, topic: "t", ask: ask, heal: real})
+
+    assert {:ok, [[1, "e1"], [2, "e2"], [3, "e3"]]} = CopyCheck.rows(h, "t", 0, 10)
+  end
 end

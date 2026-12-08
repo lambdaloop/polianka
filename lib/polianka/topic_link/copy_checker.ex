@@ -4,7 +4,8 @@ defmodule Polianka.TopicLink.CopyChecker do
   per linked topic (id = topic, home hub, decider and owner `"hub"`), whose seen half says the hub copy of the topic
   is a prefix of the node's store (`Polianka.TopicLink.CopyCheck.check/1`).
 
-  Seen data: `count`, `hash` (of the hub copy up to `upto`), `home_seq` (the node's head), `checked_ms`, `mode`, and
+  Seen data: `count`, `hash` (of the hub copy up to `upto`), `home_seq` (the node's head), `checked_ms`, `mode`,
+  the monitor fields `extra`, `prefix`, `dups` (`Polianka.Records.Monitors` CopyFromHome, CopyIsPrefix, NoDupRows), and
   `explained`/`held` (blocks whose holes are node ids the hub holds in another topic, `CopyCheck.check/1`): each pass
   hands the last `explained` back to the check, so those blocks are compared once.
 
@@ -114,7 +115,32 @@ defmodule Polianka.TopicLink.CopyChecker do
       explained: explained
     }
 
-    env |> CopyCheck.check() |> result() |> with_records(RecordsCopy.sync(env))
+    env |> CopyCheck.check() |> result() |> with_monitor(st.store, topic) |> with_records(RecordsCopy.sync(env))
+  end
+
+  # the fields the CopyFromHome, CopyIsPrefix and NoDupRows monitors read (`Polianka.Records.Monitors`): `extra` hub
+  # rows the home lacks at their seq, `prefix` false when a hub row differs from the home's (holes are a copy loss
+  # being filled, not a wrong row), `dups` rows repeating a seq or id
+  defp with_monitor({tag, reason, d}, store, topic) when tag in [:ok, :pending],
+    do: {tag, reason, monitor_fields(d, store, topic)}
+
+  defp with_monitor({:seen, state, reason, d}, store, topic),
+    do: {:seen, state, reason, monitor_fields(d, store, topic)}
+
+  defp with_monitor(other, _store, _topic), do: other
+
+  defp monitor_fields(d, store, topic) do
+    wrong = d["state"] in ["healed", "diverged"]
+    base = %{"extra" => d["extra"] || 0, "prefix" => not wrong}
+
+    case CopyCheck.dups(store, topic) do
+      {:ok, n} ->
+        Map.merge(d, Map.put(base, "dups", n))
+
+      {:error, e} ->
+        Logger.warning("copy check dups #{topic}: #{inspect(e, limit: 5)}")
+        Map.merge(d, base)
+    end
   end
 
   defp result({:ok, %{"state" => "same"} = r}),
@@ -125,11 +151,11 @@ defmodule Polianka.TopicLink.CopyChecker do
   defp result({:ok, %{"state" => state} = r}) when state in ["healed", "filled", "explained"],
     do:
       {:pending, "#{state} #{inspect(r["from_seq"] || r["seqs"] || r["held"], limit: 10)}",
-       data(r, ~w(state from_seq seqs not_filled held explained open))}
+       data(r, ~w(state from_seq seqs not_filled held explained open extra set_aside))}
 
   defp result({:ok, %{"state" => state} = r}) do
     Logger.warning("copy check #{inspect(r, limit: 10)}")
-    {:seen, "degraded", state, data(r, ~w(state from_seq seqs held explained))}
+    {:seen, "degraded", state, data(r, ~w(state from_seq seqs held explained extra))}
   end
 
   defp result({:error, :no_cap}), do: {:error, "the node cannot answer copy checks (no ask cap)"}

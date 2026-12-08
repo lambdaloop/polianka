@@ -88,7 +88,9 @@ defmodule Polianka.TopicLink.HomeRec do
       not ready?(w, s, me) -> {:block, {:wait, "waiting for #{c.from} to release the topic"}}
       closed?(w) -> closed_home(c)
       seen_at?(w, s, "running", me) -> {:allow, :skip}
-      true -> {:allow, {:seen, "running", "runs on #{me}", mine(me)}}
+      # running_on: the hosts this store sees running the topic, the OneHome monitor's per-store field (one by
+      # construction here; two machines running it shows across stores, `Polianka.Records.Monitors.check_across/1`)
+      true -> {:allow, {:seen, "running", "runs on #{me}", Map.put(mine(me), "running_on", [me])}}
     end
   end
 

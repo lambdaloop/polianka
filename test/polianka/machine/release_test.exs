@@ -41,7 +41,9 @@ defmodule Polianka.Machine.ReleaseTest do
     seen = await_seen(c.store, "release", @host, w.version)
     assert seen.state == "ok"
     assert seen.reason == "running v2"
-    assert seen.data == %{"version" => "v2"}
+    # installs: the OneInstallEach monitor's field, one install of v2
+    assert seen.data == %{"version" => "v2", "installs" => %{"v2" => 1}}
+    assert Polianka.Records.Monitors.check("OneInstallEach", [seen], %{}) == []
     assert FakeSteps.calls(c.fake) == [install: "v2", trial: "v2", commit: "v2", follow: "v2"]
   end
 

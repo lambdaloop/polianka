@@ -201,8 +201,9 @@ defmodule Polianka.Records.D2.ReconcilersTest do
 
       # the record goes on from try 2
       runner(store, log, WakeReconciler, ["wake"])
+      # the reconciler sends try 2 and then records it: wait for the record, not only the send
       eventually(fn -> calls(log, :attempt) != [] end)
-      assert %{"attempts" => 2} = Store.get(store, "wake", "card:a1", "request").data
+      eventually(fn -> Store.get(store, "wake", "card:a1", "request").data["attempts"] == 2 end)
 
       # a record that ended is not reused: the loop keeps going
       Store.advance(store, @node, "wake", "card:a1", "cancelled", %{reason: "test"})

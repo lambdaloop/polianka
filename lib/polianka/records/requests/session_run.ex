@@ -31,7 +31,8 @@ defmodule Polianka.Records.Requests.SessionRun do
   An ending record (the topic or the session ended, rule 8) stops the session and is seen `gone`.
 
   Effects (`state.fx`, default `World`): `status/1` (-> "running" | "paused" | "stopped" | "unknown"),
-  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, :busy}` | `{:error, why}`), `stop/2`.
+  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, :busy}` | `{:error, why}`), `stop/2`, optional `daemons/1` (seen
+  `data["daemons"]` after an apply, the SingleDaemon monitor's field).
   """
 
   use Polianka.Records.Reconciler
@@ -105,8 +106,11 @@ defmodule Polianka.Records.Requests.SessionRun do
   defp confirm_ms(%{confirm_ms: ms}) when is_integer(ms), do: ms
   defp confirm_ms(_state), do: @confirm_ms
 
+  # by construction: the apply goes through `Polianka.Machine.Daemon`, whose start refuses without the
+  # session's lease (StartOnlyLeased) and whose stop refuses while a tool runs (NoKillMidTool)
   # rule 5: write down that this command is being applied before applying it, so no later pass applies it again
   defp act(%Record{data: d} = w, s, fx, store) do
+    Polianka.Records.Monitors.watch(["NoKillMidTool", "StartOnlyLeased"])
     run = run_of(d)
     cmd = command(w, run)
     note = started_note(w, cmd)
@@ -125,7 +129,7 @@ defmodule Polianka.Records.Requests.SessionRun do
 
   defp apply_cmd(w, run, cmd, fx, unnote) do
     case fx.apply(w.id, run, cmd) do
-      {:ok, reply} -> {:ok, "applied " <> cmd["op"], Map.put(base(w), "reply", reply)}
+      {:ok, reply} -> {:ok, "applied " <> cmd["op"], base(w) |> Map.put("reply", reply) |> daemons(fx, w.id)}
       # canStop: a busy session is not stopped; nothing was applied, so the note goes and the next pass asks again
       {:error, :busy} -> unnote.(busy_why(cmd["op"]))
       {:error, why} -> {:seen, "refused", to_string(why), base(w)}
@@ -177,6 +181,12 @@ defmodule Polianka.Records.Requests.SessionRun do
   defp matches?(status, "stopped"), do: status in ["stopped", "unknown"]
   defp matches?(status, run), do: status == run
 
+  # daemons: how many daemons this machine runs for the session after the apply, the SingleDaemon monitor's field
+  # (`Polianka.Machine.Daemon` reserves one per session, so at most one by construction)
+  defp daemons(data, fx, sid) do
+    if function_exported?(fx, :daemons, 1), do: Map.put(data, "daemons", fx.daemons(sid)), else: data
+  end
+
   defp run_of(d), do: if(d["run"] in @runs, do: d["run"], else: "running")
   defp base(%Record{data: d}), do: %{"run" => run_of(d), "cmd_id" => d["cmd_id"]}
 
@@ -225,6 +235,22 @@ defmodule Polianka.Records.Requests.SessionRun.World do
       "paused" -> "paused"
       _ -> "stopped"
     end
+  end
+
+  @doc "Daemons running `sid` here: lane A's daemon entry when it is up, else the runtime row (0 or 1)."
+  def daemons(sid) do
+    daemon = Module.safe_concat(["Polianka", "Machine", "Daemon"])
+
+    cond do
+      is_pid(Process.whereis(daemon)) and daemon.running?(sid) -> 1
+      is_pid(Process.whereis(daemon)) -> 0
+      status(sid) == "running" -> 1
+      true -> 0
+    end
+  rescue
+    ArgumentError -> if status(sid) == "running", do: 1, else: 0
+  catch
+    :exit, _ -> 0
   end
 
   def apply(sid, "running", cmd),

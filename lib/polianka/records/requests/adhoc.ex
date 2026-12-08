@@ -109,7 +109,11 @@ defmodule Polianka.Records.Requests.Adhoc do
   # edge commands filled from the command log (`Requests.Fill`) are answered by the edge, never run or carded here
   def reconcile(%Record{data: %{"via" => "cmd_log"}}, _actual, _state), do: :unchanged
 
+  # by construction: a card is opened only for a `:lili` ask (`Auth.needs_card?/1`, NoLiliForDeclared) and closed in
+  # the pass that makes the ask final, on cancel and on topic close (`closed/2`, StaleCardNeverBlocks)
   def reconcile(%Record{} = r, _actual, state) do
+    Polianka.Records.Monitors.watch(["NoLiliForDeclared", "StaleCardNeverBlocks"])
+
     if Requests.acting?(state, @kind, r.topic),
       do: r |> pass(fx(state), Requests.store_of(state)) |> close_card(r, fx(state)),
       else: :unchanged
