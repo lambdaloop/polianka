@@ -552,16 +552,6 @@ proactive_floor = 0.40
 proactive_floor_tokens = 150000
 # Set proactive_floor_tokens = 0 to use only the percentage floor.
 
-[acp]
-# Agent Client Protocol adapter compatibility profile: standard, extended, or full.
-# standard emits only spec-compatible ACP messages.
-# extended/full additionally emit ignorable _jcode/* extension notifications.
-profile = "standard"
-# Tool profile requested when `jcode acp` starts the daemon itself.
-# Existing daemons keep their current server-wide tool config.
-# ACP clients get the same tools as the TUI. Use "minimal" to cut them down.
-tool_profile = "full"
-
 [provider]
 # Default model (optional, uses provider default if not set)
 # Set via /model picker with Ctrl+B to save as default

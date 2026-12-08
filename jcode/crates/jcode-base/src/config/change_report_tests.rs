@@ -15,16 +15,16 @@ fn keybinding_edit_reports_as_live() {
 }
 
 #[test]
-fn acp_edit_reports_as_needing_restart() {
+fn launch_hotkeys_edit_reports_as_needing_restart() {
     let report = summarize_toml_change(
-        "[acp]\nprofile = \"standard\"\n",
-        "[acp]\nprofile = \"full\"\n",
+        "[launch_hotkeys]\nenabled = false\n",
+        "[launch_hotkeys]\nenabled = true\n",
     )
     .expect("changed key should produce a report");
 
     assert!(report.contains("needs restart"), "{report}");
     assert!(
-        report.contains("Restart required for: acp.profile"),
+        report.contains("Restart required for: launch_hotkeys.enabled"),
         "{report}"
     );
 }
@@ -66,13 +66,13 @@ fn unparseable_previous_content_still_reports_the_new_values() {
 #[test]
 fn mixed_edits_report_restart_only_for_the_restart_keys() {
     let report = summarize_toml_change(
-        "[acp]\nprofile = \"standard\"\n\n[display]\ncentered = true\n",
-        "[acp]\nprofile = \"full\"\n\n[display]\ncentered = false\n",
+        "[launch_hotkeys]\nenabled = false\n\n[display]\ncentered = true\n",
+        "[launch_hotkeys]\nenabled = true\n\n[display]\ncentered = false\n",
     )
     .expect("report");
 
     assert!(
-        report.contains("Restart required for: acp.profile"),
+        report.contains("Restart required for: launch_hotkeys.enabled"),
         "{report}"
     );
     assert!(
@@ -101,7 +101,7 @@ fn nested_tables_and_arrays_flatten_to_dotted_keys() {
 fn the_restart_required_list_is_the_reviewed_set() {
     assert_eq!(
         RESTART_REQUIRED_SECTIONS,
-        &["acp", "launch_hotkeys"],
+        &["launch_hotkeys"],
         "changing which sections need a restart changes what users are told; \
          confirm the consuming code really snapshots the value at startup"
     );

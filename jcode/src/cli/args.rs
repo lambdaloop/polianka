@@ -193,9 +193,6 @@ pub(crate) enum Command {
         server_name: Option<String>,
     },
 
-    /// Run as an Agent Client Protocol (ACP) adapter backed by the Jcode daemon
-    Acp,
-
     /// Manage the background server daemon (e.g. `jcode server stop`).
     Server {
         #[command(subcommand)]

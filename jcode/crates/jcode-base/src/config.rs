@@ -132,8 +132,6 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_BROWSER_HANDOFF",
     "JCODE_SWARM_STALL_AFTER_SECS",
     "JCODE_SWARM_STALL_NUDGE",
-    "JCODE_ACP_PROFILE",
-    "JCODE_ACP_TOOL_PROFILE",
     "JCODE_ACTIVE_SESSIONS_MANAGER",
     "JCODE_EXTERNAL_SESSIONS",
     "JCODE_ANIMATION_FPS",
@@ -692,9 +690,6 @@ pub struct Config {
     /// Built-in tool exposure configuration
     pub tools: ToolConfig,
 
-    /// Agent Client Protocol adapter configuration
-    pub acp: AcpConfig,
-
     /// Auth trust / consent configuration
     pub auth: AuthConfig,
 
@@ -804,25 +799,6 @@ impl WakeMode {
 pub struct ServerConfig {
     /// Ownership model for autonomous wake requests.
     pub wake_mode: WakeMode,
-}
-
-/// Agent Client Protocol adapter configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AcpConfig {
-    /// Client compatibility profile: "standard" (default), "extended", or "full".
-    pub profile: String,
-    /// Tool profile to request when `jcode acp` starts a daemon itself.
-    pub tool_profile: String,
-}
-
-impl Default for AcpConfig {
-    fn default() -> Self {
-        Self {
-            profile: "standard".to_string(),
-            tool_profile: "full".to_string(),
-        }
-    }
 }
 
 /// Controls how MCP server tools are exposed to the model.

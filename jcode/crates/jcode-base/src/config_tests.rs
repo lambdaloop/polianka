@@ -734,13 +734,6 @@ fn tool_config_acp_profile_still_honors_explicit_lists() {
 }
 
 #[test]
-fn acp_config_defaults_to_standard_profile_and_full_tools() {
-    let cfg = Config::default();
-    assert_eq!(cfg.acp.profile, "standard");
-    assert_eq!(cfg.acp.tool_profile, "full");
-}
-
-#[test]
 fn tool_config_minimal_profile_allows_core_coding_tools() {
     let cfg = ToolConfig {
         profile: "minimal".to_string(),
@@ -846,10 +839,6 @@ fn test_generated_default_config_has_expected_user_defaults() {
     assert!(
         content.contains("[tools]") && content.contains("profile = \"full\""),
         "generated default config should document tool profiles"
-    );
-    assert!(
-        content.contains("[acp]") && content.contains("tool_profile = \"full\""),
-        "generated default config should document ACP profile settings"
     );
     assert!(
         content.contains("[agents]") && content.contains("swarm_spawn_mode = \"inline\""),
