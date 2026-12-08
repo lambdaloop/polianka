@@ -170,7 +170,6 @@ defmodule Polianka.Records.D2.ReconcilersTest do
       assert r.reason == "command dead after 3 retries"
       assert length(calls(log, :retry)) == 3
     end
-
   end
 
   describe "fallback loop" do

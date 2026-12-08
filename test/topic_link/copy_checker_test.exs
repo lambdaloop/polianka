@@ -183,5 +183,4 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
 
   defp ok_seen(%{state: "ok"} = r), do: r
   defp ok_seen(_), do: nil
-
 end

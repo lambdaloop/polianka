@@ -45,15 +45,13 @@ defmodule Polianka.Records.D2.AskAnswerReconciler do
   defp dead(r, d, s, fx) do
     n = d["retries"] || 0
 
-    cond do
-      n >= @retries ->
-        {:advance, "failed", "command #{s} after #{n} retries"}
-
-      true ->
-        case fx.retry.(r.topic, d["cmd"]) do
-          {:ok, _} -> {:advance, "running", "retry #{n + 1}", %{"retries" => n + 1}}
-          {:error, why} -> {:advance, "failed", "retry refused: " <> inspect(why, limit: 5)}
-        end
+    if n >= @retries do
+      {:advance, "failed", "command #{s} after #{n} retries"}
+    else
+      case fx.retry.(r.topic, d["cmd"]) do
+        {:ok, _} -> {:advance, "running", "retry #{n + 1}", %{"retries" => n + 1}}
+        {:error, why} -> {:advance, "failed", "retry refused: " <> inspect(why, limit: 5)}
+      end
     end
   end
 
