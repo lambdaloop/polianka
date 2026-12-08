@@ -30,6 +30,11 @@ defmodule Polianka.Records.Runner do
 
   alias Polianka.Records.{Kinds, Reconciler, Record, Store}
 
+  # data keys of the durable crash count: the count and the version it belongs to (seen.data for a wanted record,
+  # the request's own data for a request)
+  @crashes "runner_crashes"
+  @crashes_v "runner_crashes_v"
+
   @defaults [
     pull_ms: 5_000,
     sweep_ms: 60_000,
@@ -197,6 +202,10 @@ defmodule Polianka.Records.Runner do
         %Record{half: "seen"}, acc ->
           acc
 
+        # our own crash note on a request: the retry is already scheduled
+        %Record{half: "request", version: v, data: %{@crashes_v => v}}, acc ->
+          acc
+
         %Record{} = r, acc ->
           key = {r.kind, r.id}
           acc = %{acc | outstanding: Map.put(acc.outstanding, key, r.seq)}
@@ -204,7 +213,9 @@ defmodule Polianka.Records.Runner do
       end)
 
     s =
-      Enum.reduce(recs, s, fn r, acc -> if r.half == "seen", do: acc, else: enqueue(acc, :changed, {r.kind, r.id}) end)
+      Enum.reduce(recs, s, fn r, acc ->
+        if r.half == "seen" or crash_note?(r), do: acc, else: enqueue(acc, :changed, {r.kind, r.id})
+      end)
 
     s = save_cursor(s)
     if length(recs) >= s.o.limit, do: do_pull(s), else: s
@@ -316,10 +327,10 @@ defmodule Polianka.Records.Runner do
 
   defp crashed(s, key, why) do
     run = Map.fetch!(s.running, key)
-    n = Map.get(s.crashes, key, 0) + 1
+    item = load(s, key)
+    n = Map.get_lazy(s.crashes, key, fn -> stored_crashes(item) end) + 1
     why = String.slice(why, 0, 500)
     Logger.warning("records runner #{s.reader}: #{inspect(key)} crashed (#{n}/#{s.o.max_crashes}): #{why}")
-    item = load(s, key)
 
     s =
       if n >= s.o.max_crashes do
@@ -334,18 +345,43 @@ defmodule Polianka.Records.Runner do
     finished(s, key, run.taken)
   end
 
+  # Rule 9 across restarts (recs.qnt failStarts survives nodeRestart): the count of crashes in a row is kept in the
+  # crash seen record for this wanted version, so a restarted runner continues it instead of starting from 0.
+  defp stored_crashes(%{wanted: %Record{version: v}, seen: %Record{state: "error", reason: "crashed (" <> _} = seen}) do
+    case seen.data do
+      %{@crashes => n, @crashes_v => ^v} when is_integer(n) -> n
+      _ -> 0
+    end
+  end
+
+  defp stored_crashes(%Record{half: "request", version: v, data: %{@crashes => n, @crashes_v => v}}) when is_integer(n),
+    do: n
+
+  defp stored_crashes(_item), do: 0
+
+  defp crash_note?(%Record{half: "request", version: v, data: %{@crashes_v => v}}), do: true
+  defp crash_note?(_r), do: false
+
+  # the reconciler's own notes in seen.data (a failure count, a step, an expectation) survive the crash writes
+  defp crash_data(seen, w, n), do: Map.merge((seen && seen.data) || %{}, %{@crashes => n, @crashes_v => w.version})
+
   # Rule 2: a crash is written down too, without claiming the wanted version was reached.
   defp crash_seen(s, %{wanted: %Record{} = w, seen: seen}, n, why) do
     sv = (seen && seen.seen_version) || 0
     reason = "crashed (#{n}/#{s.o.max_crashes}): #{why}"
-    # the reconciler's own notes in seen.data (a failure count, a step) survive the crash write
-    fields = [seen_version: sv, state: "error", reason: reason] ++ if(seen, do: [data: seen.data], else: [])
+    fields = [seen_version: sv, state: "error", reason: reason, data: crash_data(seen, w, n)]
     write(s, fn -> Store.see(s.store, s.owner, w.kind, w.id, fields) end)
+  end
+
+  # a request has no seen half: the count goes into its own data, same state (the next version is the note's)
+  defp crash_seen(s, %Record{half: "request"} = r, n, _why) do
+    data = %{@crashes => n, @crashes_v => r.version + 1}
+    write(s, fn -> Store.advance(s.store, s.owner, r.kind, r.id, r.state, data: data) end)
   end
 
   defp crash_seen(_s, _item, _n, _why), do: :ok
 
-  defp quarantine(s, %{wanted: %Record{} = w}, n, why) do
+  defp quarantine(s, %{wanted: %Record{} = w, seen: seen}, n, why) do
     reason = "quarantined after #{n} crashes: #{why}"
 
     write(s, fn ->
@@ -353,7 +389,7 @@ defmodule Polianka.Records.Runner do
         seen_version: w.version,
         state: "quarantined",
         reason: reason,
-        data: %{"crashes" => n}
+        data: Map.put(crash_data(seen, w, n), "crashes", n)
       )
     end)
   end

@@ -267,6 +267,7 @@ Read values with `Polianka.Config.get/2`.
 | `page_message_mod` | module | `Polianka.Records.Message` | global | module the pages send messages through (default Polianka.Records.Message) |
 | `page_store` | module | `nil` | global | records store the topic-home pages read (default the topic store) |
 | `page_topic` | any | `nil` | global, user | topic this node is home of (default the topic node's id, nil on the hub) |
+| `persist_fsync` | bool | `true` | global, user | edge_state.db: fsync every commit (synchronous=FULL); off (tests) = synchronous=NORMAL, a commit may be lost on an OS crash |
 | `records_monitor_ms` | ms | `60000` | global, user | records monitors (c15 s2): how often the hub runs every monitor check (the /monitors page) |
 | `remote_edges` | bool | `false` | global, user | let a paired remote edge create topics over /ws/edge (POLIANKA_REMOTE_EDGES=1) |
 | `store_stop_strays` | bool | `true` | global, user | event store: at open, SIGTERM a stray of ours (agent ipython kernel, sqlite3, a scripts/ python) holding the file's lock |

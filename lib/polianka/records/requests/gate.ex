@@ -13,8 +13,11 @@ defmodule Polianka.Records.Requests.Gate do
   are the session's `session_run` want (`Polianka.Records.Requests.RunGate`).
 
   Everything else is applied directly: other ops, a command the runner itself applies (marked `records_request`),
-  a node without the topic store (the hub). A request that cannot be written is logged and applied directly, so a
-  records fault never blocks a command.
+  a node without the topic store (the hub). A request the store definitely did not write (a rejection, no store
+  process) is logged and applied directly, so a records fault never blocks a command. A write with an unknown
+  outcome (a timeout or a lost reply: it may still commit and the runner apply it) never runs the command here
+  (rule 7): the gate reads the request back and follows it, or answers that the outcome is unknown so the caller
+  resends with the same command id.
   """
 
   require Logger
@@ -39,11 +42,11 @@ defmodule Polianka.Records.Requests.Gate do
     kind = Map.fetch!(@ops, op)
     topic = cmd["topic"] || opts[:topic]
 
+    wait_ms = Keyword.get(opts, :wait_ms, @wait_ms)
+
     with store when store != nil <- Keyword.get_lazy(opts, :store, fn -> store_for(topic) end),
-         {:ok, req} <- request(kind, cmd, topic),
-         {:ok, id} <- write(store, kind, topic, req) do
-      Logger.info("#{kind} #{req.sid}: request #{kind}:#{id} written")
-      answer(kind, req.sid, Requests.wait(store, kind, id, Keyword.get(opts, :wait_ms, @wait_ms)), id)
+         {:ok, req} <- request(kind, cmd, topic) do
+      submit(store, kind, topic, req, wait_ms, fn -> apply_fun.(cmd) end)
     else
       _ -> apply_fun.(cmd)
     end
@@ -79,25 +82,93 @@ defmodule Polianka.Records.Requests.Gate do
 
   defp request(_kind, _cmd, _topic), do: :old
 
+  # only a definite "not written" runs the old op: an unknown outcome follows the request, never runs the command
+  defp submit(store, kind, topic, req, wait_ms, old) do
+    case write(store, kind, topic, req) do
+      {:ok, id} ->
+        Logger.info("#{kind} #{req.sid}: request #{kind}:#{id} written")
+        answer(kind, req.sid, Requests.wait(store, kind, id, wait_ms), id)
+
+      {:unknown, id, why} ->
+        follow(store, kind, req.sid, id, why, wait_ms)
+
+      :not_written ->
+        old.()
+    end
+  end
+
   defp cid(cmd), do: cmd["cmd_id"] || cmd["id"]
 
   defp write(store, kind, topic, req) do
+    # every handoff command is its own request: a later choice is not the earlier record
+    id = if kind == "spawn", do: req.sid, else: handoff_id(req.sid, req.cid)
+
     res =
       safe(fn ->
         case kind do
           "spawn" -> Spawn.submit(store, @writer, topic, req.sid, req.data)
-          # every handoff command is its own request: a later choice is not the earlier record
-          "handoff" -> Handoff.submit(store, @writer, topic, req.sid, req.data, id: handoff_id(req.sid, req.cid))
+          "handoff" -> Handoff.submit(store, @writer, topic, req.sid, req.data, id: id)
         end
       end)
 
     case res do
-      {:ok, {:ok, rec}} ->
-        {:ok, rec.id}
+      {:ok, {:ok, %{id: id}}} ->
+        {:ok, id}
 
       other ->
-        Logger.warning("#{kind} #{req.sid}: records write failed (#{inspect(other)}), running the old command")
-        :error
+        if written?(other) == false do
+          Logger.warning("#{kind} #{req.sid}: records write failed (#{inspect(other)}), running the old command")
+          :not_written
+        else
+          Logger.warning("#{kind} #{req.sid}: records write #{kind}:#{id} outcome unknown (#{inspect(other)})")
+          {:unknown, id, other}
+        end
+    end
+  end
+
+  # false only when the store answered that it wrote nothing (the rules rejected the op). Anything else may have
+  # committed and is followed, never re-run: a timeout (lost reply), `:id_taken` (the request already exists), a
+  # store that went down mid-call (`{:down, why}`, an exit, `:noproc`) or a raise.
+  defp written?({:ok, {:error, why}}) when why in [:timeout, :id_taken], do: :unknown
+  defp written?({:ok, {:error, {:down, _why}}}), do: :unknown
+  defp written?({:ok, {:error, _why}}), do: false
+  defp written?(_), do: :unknown
+
+  # the write may have committed: never run the command here (the runner may already run it); follow the request
+  # if it shows up, else tell the caller to resend with the same command id
+  defp follow(store, kind, sid, id, why, wait_ms) do
+    case await_request(store, kind, id, System.monotonic_time(:millisecond) + wait_ms) do
+      nil ->
+        %{
+          "accepted" => false,
+          "unknown" => true,
+          "error" => "#{kind}: request #{kind}:#{id} outcome unknown (#{inspect(why)}), resend with the same command id"
+        }
+
+      _rec ->
+        Logger.info("#{kind} #{sid}: request #{kind}:#{id} found after an unknown write")
+        answer(kind, sid, Requests.wait(store, kind, id, wait_ms), id)
+    end
+  end
+
+  defp await_request(store, kind, id, deadline) do
+    case safe(fn -> Requests.get(store, kind, id) end) do
+      {:ok, %Polianka.Records.Record{} = r} ->
+        r
+
+      _ ->
+        left = deadline - System.monotonic_time(:millisecond)
+
+        if left <= 0 do
+          nil
+        else
+          receive do
+          after
+            min(100, left) -> :ok
+          end
+
+          await_request(store, kind, id, deadline)
+        end
     end
   end
 

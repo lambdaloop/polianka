@@ -104,12 +104,16 @@ defmodule Polianka.Persist.Db do
     {:ok, db} = Sqlite3.open(path)
 
     Enum.each(
-      ["PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA locking_mode=EXCLUSIVE"],
+      ["PRAGMA journal_mode=WAL", "PRAGMA synchronous=#{sync_mode()}", "PRAGMA locking_mode=EXCLUSIVE"],
       &Sql.exec!(db, &1)
     )
 
     {:ok, %State{db: db}}
   end
+
+  # FULL: a `put/4` that replied survives an OS crash. Tests turn it off (config/test.exs): one fsync per put is
+  # ~11 ms, and a replay that writes the grant projection thousands of times spent its whole timeout in fsync.
+  defp sync_mode, do: if(Polianka.Config.get(:persist_fsync), do: "FULL", else: "NORMAL")
 
   @impl true
   def handle_call({:put, kind, key, v, body}, _from, st) do

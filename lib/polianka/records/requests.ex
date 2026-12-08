@@ -49,10 +49,11 @@ defmodule Polianka.Records.Requests do
       }
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
+    # a rules rejection names the op index; a store that went down (`{:down, why}`) stays as is: maybe written
     case Store.request(store, writer, kind, id, f) do
       {:ok, %Record{} = r} -> {:ok, r}
       {:ok, _} -> {:ok, get(store, kind, id)}
-      {:error, {_i, why}} -> {:error, why}
+      {:error, {i, why}} when is_integer(i) -> {:error, why}
       {:error, why} -> {:error, why}
     end
   end
@@ -82,7 +83,7 @@ defmodule Polianka.Records.Requests do
       {:ok, %Record{} = r} -> {:ok, r}
       {:ok, _} -> {:ok, :duplicate}
       {:error, {_i, {:final, _}}} -> {:ok, :duplicate}
-      {:error, {_i, why}} -> {:error, why}
+      {:error, {i, why}} when is_integer(i) -> {:error, why}
       {:error, why} -> {:error, why}
     end
   end
@@ -92,7 +93,7 @@ defmodule Polianka.Records.Requests do
     case Store.advance(store, writer, kind, id, "cancelled", %{reason: reason}) do
       {:ok, %Record{} = r} -> {:ok, tap(r, &closed(&1, opts))}
       {:ok, _} -> {:ok, get(store, kind, id)}
-      {:error, {_i, why}} -> {:error, why}
+      {:error, {i, why}} when is_integer(i) -> {:error, why}
       {:error, why} -> {:error, why}
     end
   end
@@ -107,9 +108,13 @@ defmodule Polianka.Records.Requests do
   @doc """
   Close a topic's open requests (rule 8): children (requests whose parent is another open request) first, then
   parents, each `cancelled` with `reason`, written by `owner`. Returns the ids cancelled, in order.
+
+  `filed_before: v` (a reopenable close at topic_home version `v`) spares the requests filed under
+  `topic_home:<topic>` version `v` or later (their `parent_v`): they were filed after the close, maybe after a
+  reopen whose copy has not arrived yet.
   """
   def close_topic(store, owner, topic, reason \\ "cancelled: topic closed", opts \\ []) do
-    recs = open(store, topic: topic)
+    recs = open(store, topic: topic) |> Enum.filter(&filed_before?(&1, topic, opts[:filed_before]))
     refs = MapSet.new(recs, &Record.ref/1)
     {kids, parents} = Enum.split_with(recs, &(&1.parent && MapSet.member?(refs, &1.parent)))
 
@@ -117,6 +122,15 @@ defmodule Polianka.Records.Requests do
         {:ok, %Record{} = done} <- [Store.advance(store, owner, r.kind, r.id, "cancelled", %{reason: reason})] do
       closed(done, opts)
       r.kind <> ":" <> r.id
+    end
+  end
+
+  defp filed_before?(_r, _topic, nil), do: true
+
+  defp filed_before?(%Record{parent: parent, data: data}, topic, v) do
+    case data do
+      %{"parent_v" => pv} when is_integer(pv) and parent == "topic_home:" <> topic -> pv < v
+      _ -> true
     end
   end
 
