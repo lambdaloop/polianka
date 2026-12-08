@@ -71,6 +71,15 @@ Each automatic exclusion prints a `NOTE:` line at the start of the run.
 | Land check | `scripts/land_check.sh` | `mix lint` plus the partitioned suite |
 | Full CI | `scripts/ci.sh` | compile with warnings as errors, xref, sobelow, lint, safety, harness contracts (with `JCODE_BIN`), fault injection (`test/fault`), suite |
 | Hot load | `scripts/hot_upgrade_check.sh PREV_REF` | state shapes that a hot load from `PREV_REF` would break |
+| Sandbox gate | `scripts/gate.sh [test files]` | lint plus the named test files (or the files this branch affects, else the full suite), run inside the session sandbox |
+
+### Sandbox gate: `scripts/gate.sh`
+
+Run it in your own worktree from a session sandbox. It needs no host command and raises no approval card. It copies `deps` and the seeded `var/mix` and `var/hex` into a writable local directory under `$TMPDIR` (`/tmp/polianka-gate-<hash>`), links `deps`, `_build` and `tmp` there, puts the pixi `mix` first on `PATH`, and sets `MIX_ENV=test`. Logs go to `tmp/gate-lint.log`, `tmp/gate-test.log`. Do not link the read-only checkout's `deps`: `mix` writes into it.
+
+Flow for one change: edit, `git commit` (one line), run `scripts/gate.sh`. A clean tree that passes writes `tmp/gate-stamp.json` with the commit sha. Then `git merge --ff-only <own branch>` in the main checkout runs with no card (`Polianka.Broker.AutoRun`, bound `own_merge`), but only when the stamp names the branch tip. A dirty tree still runs the gate and prints PASS, without a stamp.
+
+The first run compiles deps and `_build` (several minutes); later runs reuse the local copy. `--lint-only` runs lint alone.
 
 Pick by change: docs only, none; one module, its test file plus `mix lint`; process state, delivery or
 supervision, `mix safety` too; anything that ships, `scripts/land_check.sh`. `docs/adding-features.md`

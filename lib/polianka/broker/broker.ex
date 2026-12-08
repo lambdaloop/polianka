@@ -64,6 +64,7 @@ defmodule Polianka.Broker do
   require Logger
   alias Polianka.Actions.Runner
   alias Polianka.Broker.Audit
+  alias Polianka.Broker.AutoRun
   alias Polianka.Broker.Capture
   alias Polianka.Broker.Check
   alias Polianka.Broker.Confine
@@ -545,6 +546,9 @@ defmodule Polianka.Broker do
       # regenerable places are deleted at once, no card (the audit row still records it)
       r["regenerable"] ->
         {:reply, {:run, id}, start_run(st, Map.put(rec, "approver", "auto: regenerable"))}
+
+      bound = AutoRun.bound(r, session) ->
+        {:reply, {:run, id}, start_run(st, AutoRun.mark(rec, bound))}
 
       true ->
         spec = card(id, session, r)

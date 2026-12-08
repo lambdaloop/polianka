@@ -294,6 +294,8 @@ defmodule Polianka.Broker.Glue do
   defp run_why(ctx, id) do
     case Broker.get(ctx[:broker] || Broker, id) do
       %{"approver" => "auto: regenerable"} -> "Regenerable data, no approval needed"
+      %{"approver" => "auto: own_merge"} -> "Your own branch, fast-forwarded after a passing gate: no approval needed"
+      %{"approver" => "auto: " <> bound} -> "Bounded to your own worktree (#{bound}), no approval needed"
       _ -> "Covered by a standing grant"
     end
   end
