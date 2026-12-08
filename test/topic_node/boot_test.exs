@@ -129,6 +129,17 @@ defmodule Polianka.TopicNode.BootTest do
     assert opts[:window_epoch] == 0
   end
 
+  test "a node runs a session start guard before its runtime and hands it to the runtime", %{tmp_dir: dir} do
+    # records lane A: a topic node runs no Machine.Agent, so its launches once skipped the guard (old retries)
+    assert {:ok, {_, specs}} = TopicNode.init(id: "tg", topics_dir: dir)
+    ids = Enum.map(specs, & &1.id)
+    g = Enum.find_index(specs, &match?(%{start: {Polianka.Machine.Daemon, _, [[name: Polianka.TopicNode.Daemon]]}}, &1))
+    rt = Enum.find_index(ids, &(&1 == Polianka.Edge.Runtime))
+    assert g && rt && g < rt
+    %{start: {_, _, [o]}} = Enum.at(specs, rt)
+    assert o[:daemon] == Polianka.TopicNode.Daemon
+  end
+
   test "a node with a hub url points its records users at its own topic store", %{tmp_dir: dir} do
     # Records.Link once read Polianka.EventStore, which a topic node does not run: it crashed every tick and the
     # rest_for_one restarts took the whole node (runtime included) down every 8 s

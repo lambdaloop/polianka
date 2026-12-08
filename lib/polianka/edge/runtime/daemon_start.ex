@@ -1,24 +1,28 @@
 defmodule Polianka.Edge.Runtime.DaemonStart do
   @moduledoc "A session start through this machine's Machine.Daemon (split out of Launch)."
   require Logger
-  alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.{Launch, Lease}
   alias Polianka.Machine.Daemon
+  alias Polianka.Topic.Store, as: TopicStore
 
   # records lane A (issues 8/10): with a records store, a topic and this machine's Machine.Daemon running, the
   # start goes through its guards (lease, one daemon per session, failed starts counted and quarantined): one
   # attempt, no blind retry. No daemon here, or a daemon that does not answer: logged, and the old retries run.
+  # A topic node has no Machine.Agent: it runs its own guard (`Polianka.TopicNode.Daemon`, passed as `:daemon`)
+  # and its records store is the topic's file store (`Polianka.Topic.Store`).
   def start(st, s, attempt) do
     o = st.o
     old = fn -> Launch.launch_retry(s["id"], attempt, o[:launch_attempts] || 4, o[:launch_backoff_ms] || 5_000) end
 
     case daemon_for(st, s) do
       nil -> old.()
-      daemon -> daemon_start(daemon, s["id"], attempt, old)
+      daemon -> daemon_start(daemon, s["id"], attempt, old, fn -> Lease.attached?(st) end)
     end
   end
 
   defp daemon_for(st, s) do
     store = st.o |> List.wrap() |> Launch.records_store() |> Keyword.get(:records_store)
+    store = store || TopicStore.file?(s["topic"])
     daemon = Keyword.get(List.wrap(st.o), :daemon, Daemon)
 
     cond do
@@ -36,7 +40,7 @@ defmodule Polianka.Edge.Runtime.DaemonStart do
     kind, reason -> Polianka.Safe.fallback(:launch_daemon_for, kind, reason, nil)
   end
 
-  defp daemon_start(daemon, sid, attempt, old) do
+  defp daemon_start(daemon, sid, attempt, old, lease?) do
     key = {Launch, :launched, sid}
 
     start = fn ->
@@ -45,7 +49,7 @@ defmodule Polianka.Edge.Runtime.DaemonStart do
       r
     end
 
-    go = fn -> Daemon.start_session(sid, server: daemon, start: start) end
+    go = fn -> Daemon.start_session(sid, server: daemon, start: start, lease?: lease?) end
 
     r =
       case go.() do

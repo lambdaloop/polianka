@@ -908,6 +908,29 @@ defmodule Polianka.Edge.RuntimeTest do
       assert Polianka.Machine.Daemon.running?("dm3", c.daemon)
     end
 
+    test "a topic node (no core store, its topic on its own file) starts through its guard", c do
+      # a topic node runs no Polianka.EventStore: its records store is the topic file (Topic.Store)
+      me = self()
+      :ok = Polianka.Topic.Store.put_file("tn1", c.store)
+      on_exit(fn -> Polianka.Topic.Store.put_core("tn1") end)
+
+      {_, rt} =
+        start(c,
+          start: failing(me),
+          launch_attempts: 4,
+          launch_backoff_ms: 10,
+          records_store: nil,
+          daemon: c.daemon,
+          topics: ["tn1"]
+        )
+
+      Runtime.handle(rt, spawn_cmd("dm5", %{"topic" => "tn1"}))
+      wait_status(rt, "dm5", "failed", 300)
+      assert_received {:start, "dm5"}
+      refute_received {:start, "dm5"}
+      assert %{"dm5" => %{state: :down, fails: 1}} = Polianka.Machine.Daemon.info(c.daemon)
+    end
+
     test "no daemon here keeps the old retries", c do
       me = self()
 
