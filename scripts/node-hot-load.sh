@@ -38,13 +38,13 @@ new_structs() {
 # mark a node pending for NEW (args: topic dir, id, the release it runs, the reasons) and start its follower
 pending() {
   local dir=$1 id=$2 old=$3 why=$4 since
-  if [ $check = 1 ]; then log "node $id: check only: $why: it would follow $NEW when no session is live"; return 0; fi
+  if [ $check = 1 ]; then log "node $id: check only: $why: it would follow $NEW when idle or after the live-session grace"; return 0; fi
   since=$(jq -r --arg to "$NEW" 'select(.to == $to) | .since // empty' "$dir/follow.json" 2>/dev/null || true)
   since=${since:-$(date -u +%FT%TZ)}
   jq -n --arg from "$old" --arg to "$NEW" --arg why "$why" --arg s "$since" --arg t "$(date -u +%FT%TZ)" \
-    '{from: $from, to: $to, reasons: $why, state: "pending", reason: "waiting for the node to be idle", since: $s, updated: $t}' \
+    '{from: $from, to: $to, reasons: $why, state: "pending", reason: "waiting for the node to be idle or its live turns to pass the grace", since: $s, updated: $t}' \
     > "$dir/follow.json"
-  log "node $id: $why: not loaded, it follows $NEW when no session is live (scripts/node-follow.sh)"
+  log "node $id: $why: not loaded, it follows $NEW when idle or after the live-session grace (scripts/node-follow.sh)"
   echo "[hot-reload $(date -u +%H:%M:%SZ)] $why: not loaded, pending on $NEW (since $since)" >> "$dir/node.log"
   if [ "${POLIANKA_FOLLOW_SPAWN:-1}" = 1 ]; then
     POLIANKA_TOPICS_DIR="$TOPICS" HOT_RELOAD_LOG="$HR_LOG" setsid nohup "$ROOT/scripts/node-follow.sh" "$id" \

@@ -131,7 +131,7 @@ defmodule Polianka.Scripts.NodeFollowTest do
   end
 
   defp env(ctx, extra) do
-    [
+    base = [
       {"POLIANKA_TOPICS_DIR", ctx.base},
       {"HOT_RELOAD_LOG", Path.join(ctx.base, "hr.log")},
       {"POLIANKA_FOLLOW_LAUNCHER", ctx.launcher},
@@ -141,12 +141,17 @@ defmodule Polianka.Scripts.NodeFollowTest do
       {"CALL_T", "5"},
       {"FAKE_TOPICS", ctx.base},
       {"FAKE_HANDLER", ctx.handler},
-      {"POLIANKA_FOLLOW_ONCE", "1"} | extra
+      {"POLIANKA_FOLLOW_ONCE", "1"},
+      {"POLIANKA_FOLLOW_GRACE", "600"}
     ]
+
+    # extra comes first: its value wins over the default for the same name
+    Enum.uniq_by(extra ++ base, fn {k, _} -> k end)
   end
 
-  defp run_follow(ctx) do
-    {out, code} = System.cmd("bash", [@follow, "t1"], env: env(ctx, []), stderr_to_stdout: true)
+  # a follower run, killed by `timeout` if it hangs (60 s)
+  defp run_follow(ctx, extra \\ []) do
+    {out, code} = System.cmd("timeout", ["60", "bash", @follow, "t1"], env: env(ctx, extra), stderr_to_stdout: true)
     {code, out}
   end
 
@@ -217,9 +222,46 @@ defmodule Polianka.Scripts.NodeFollowTest do
 
     assert {0, _} = run_follow(ctx)
     assert %{"state" => "pending", "reason" => reason} = follow(ctx)
-    assert reason =~ "waiting: 1 live session(s)"
+    assert reason =~ "waiting up to 600s for 1 live session(s) to finish, then restarts mid-turn"
     refute requests(ctx) =~ "stop"
     assert read(ctx, "release") == old
+  end
+
+  test "a live session that ends within the grace is stopped as idle, not mid-turn", ctx do
+    old = release(ctx.base, "old", ctx.socat)
+    new = release(ctx.base, "new", ctx.socat)
+    write_marker(ctx, old)
+    holder_pid = holder(ctx.topic)
+    start_node(ctx, old, holder: holder_pid, live: 1)
+    write_follow(ctx, new)
+    fast = [{"POLIANKA_FOLLOW_GRACE", "10"}, {"POLIANKA_FOLLOW_GRACE_POLL", "0.2"}, {"POLIANKA_FOLLOW_ONCE", ""}]
+    task = Task.async(fn -> run_follow(ctx, fast) end)
+    Process.sleep(800)
+    File.write!(Path.join(ctx.topic, "fake.live"), "0")
+
+    assert {0, _} = Task.await(task, 90_000)
+    assert read(ctx, "release") == new
+    assert read(ctx, "node.log") =~ "idle: stopping the node on"
+    refute read(ctx, "node.log") =~ "mid-turn: "
+  end
+
+  test "a live session still running after the grace is stopped mid-turn and gets its holder back", ctx do
+    old = release(ctx.base, "old", ctx.socat)
+    new = release(ctx.base, "new", ctx.socat)
+    write_marker(ctx, old)
+    holder_pid = holder(ctx.topic)
+    start_node(ctx, old, holder: holder_pid, live: 1)
+    write_follow(ctx, new)
+    fast = [{"POLIANKA_FOLLOW_GRACE", "2"}, {"POLIANKA_FOLLOW_GRACE_POLL", "0.5"}, {"POLIANKA_FOLLOW_ONCE", ""}]
+
+    assert {0, _} = run_follow(ctx, fast)
+    assert read(ctx, "release") == new
+    assert read(ctx, "fake-launch.log") == "start #{new}\n"
+    assert read(ctx, "node.log") =~ "mid-turn: 1 live session(s) after"
+    assert read(ctx, "node.log") =~ "node now on #{new} (new00000), 1 holder(s) re-attached: done"
+    assert requests(ctx) =~ "stop"
+    assert requests(ctx) =~ "attach"
+    refute File.exists?(Path.join(ctx.topic, "follow.json"))
   end
 
   test "a node with no holder attached waits and is not stopped", ctx do

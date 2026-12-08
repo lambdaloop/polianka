@@ -40,7 +40,7 @@ survives the node stopping) when a live load is not safe. The decision is pure c
 Every decision and its reason goes to `var/hot-reload.log`. `--check` builds and compares only;
 `--no-restart` prints why a restart is needed and exits 3; `--dry-run-watch FILE` replays a watch verdict over
 a log file without touching the node. Before the hub, it loads the running topic nodes through
-`scripts/node-hot-load.sh` (`docs/topic-node.md`, "Hot reload"); a node that needs a restart is followed by `scripts/node-follow.sh`: it restarts that node onto NEW only when the node is idle, and records its state (see `docs/topic-node.md`, "Hot reload"). Never restarted while a session is live.
+`scripts/node-hot-load.sh` (`docs/topic-node.md`, "Hot reload"); a node that needs a restart is followed by `scripts/node-follow.sh`: it restarts that node onto NEW when the node is idle, or mid-turn once a live session has run for `POLIANKA_FOLLOW_GRACE` seconds (default 20), and records its state (see `docs/topic-node.md`, "Hot reload"). Sessions are detached daemons: they survive the stop and resume on NEW.
 
 A node restart does not abort turns: jcode daemons are detached and sessions reattach (see
 `docs/architecture.md` §5). It does cost about a minute of a degraded UI while topics boot (4 at a time)

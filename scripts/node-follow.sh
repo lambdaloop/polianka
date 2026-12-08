@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Moves a topic node onto the hub release when a hot reload could not load it in place. scripts/node-hot-load.sh marks
-# the node pending in topics/<id>/follow.json (`to`). While the node answers, this waits until no session of it is live
-# and it has a holder attached, then stops it (its sessions are detached daemons and keep running), starts `to` through
+# the node pending in topics/<id>/follow.json (`to`). While the node answers, this waits until it has a holder attached,
+# then stops it once it is idle, or once a live session has had GRACE seconds to finish its turn (its sessions are detached
+# daemons and keep running), starts `to` through
 # bin/polianka-node, attaches the old holders again and checks the new node: its process runs `to` and it is not
 # closing. A start that fails, or a node on the wrong release, is rolled back once to the release the node ran before,
 # and this stops (the next reload writes the target again). A node that does not answer is never started here: it stays
@@ -10,7 +11,8 @@
 # Usage: scripts/node-follow.sh TOPIC_ID
 # Environment: POLIANKA_TOPICS_DIR, HOT_RELOAD_LOG, POLIANKA_FOLLOW_POLL (s, default 10), POLIANKA_FOLLOW_ONCE=1 (one
 # decision, then exit: tests), POLIANKA_FOLLOW_STOP_WAIT (s, default 60), POLIANKA_FOLLOW_BOOT_WAIT (s, default 90),
-# POLIANKA_FOLLOW_LAUNCHER (default bin/polianka-node), CALL_T (s per request, default 20).
+# POLIANKA_FOLLOW_LAUNCHER (default bin/polianka-node), CALL_T (s per request, default 20), POLIANKA_FOLLOW_GRACE (s a live
+# session may run before a mid-turn restart, default 20), POLIANKA_FOLLOW_GRACE_POLL (s between checks in the grace, default 2).
 # Exit: 0 done or nothing to do (or the node is down), 1 the swap failed (rolled back or left down).
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -21,6 +23,7 @@ HR_LOG=${HOT_RELOAD_LOG:-$ROOT/var/hot-reload.log}
 DIR=$TOPICS/$id SOCK=$TOPICS/$id/cli.sock FOLLOW=$TOPICS/$id/follow.json MARK=$TOPICS/$id/release
 POLL=${POLIANKA_FOLLOW_POLL:-10} STOP_WAIT=${POLIANKA_FOLLOW_STOP_WAIT:-60} BOOT_WAIT=${POLIANKA_FOLLOW_BOOT_WAIT:-90}
 LAUNCHER=${POLIANKA_FOLLOW_LAUNCHER:-$ROOT/bin/polianka-node}
+GRACE=${POLIANKA_FOLLOW_GRACE:-20} GRACE_POLL=${POLIANKA_FOLLOW_GRACE_POLL:-2} BUSY_SINCE="" SLEEP_FOR=""
 
 # one follower per topic: a second one exits at once (the running one reads the target again on every round)
 [ -d "$DIR" ] || exit 1
@@ -119,13 +122,13 @@ rollback() {
   return 1
 }
 
-# the node is idle: stop it, start `to`, attach its holders again, check it (args: to, from, the status JSON)
+# stop the node, start `to`, attach its holders again, check it (args: to, from, the status JSON, how it was reached)
 restart() {
-  local to=$1 from=$2 held=$3 n vst cur
+  local to=$1 from=$2 held=$3 how=$4 n vst cur
   # shared locks on both releases while the swap runs: the release sweep keeps a locked release
   if touch "$to/.in-use" 2>/dev/null; then exec 7>>"$to/.in-use"; flock -s -w 5 7 || true; fi
   if [ -n "$from" ] && touch "$from/.in-use" 2>/dev/null; then exec 6>>"$from/.in-use"; flock -s -w 5 6 || true; fi
-  log "idle: stopping the node on ${from:-an unknown release} to start $to ($(commit_of "$to")), $(jq '(.holders // {}) | length' <<< "$held") holder(s)"
+  log "$how: stopping the node on ${from:-an unknown release} to start $to ($(commit_of "$to")), $(jq '(.holders // {}) | length' <<< "$held") holder(s)"
   set_state restarting "stopping the node on ${from:-an unknown release} to start $to"
   if ! stop_node "$(jq -r '.os_pid // empty' <<< "$held")"; then
     log "stop did not take within ${STOP_WAIT}s: still on ${from:-its release}; not restarted"
@@ -146,9 +149,16 @@ restart() {
   return 0
 }
 
-# one decision: 0 finished or nothing to do, 1 failed, 4 wait and poll again, 5 restarted: decide again
+# keep a pending reason in follow.json and the log (logged only when it changes)
+pending_reason() {
+  [ "$(jq -r '.reason // empty' "$FOLLOW" 2>/dev/null)" = "$1" ] || log "$1"
+  set_state pending "$1"
+}
+
+# one decision: 0 finished or nothing to do, 1 failed, 4 wait and poll again (SLEEP_FOR s), 5 restarted: decide again
 decide() {
-  local to st cur live holders why
+  local to st cur live holders elapsed
+  SLEEP_FOR=$POLL
   to=$(target)
   [ -n "$to" ] || return 0
   to=$(readlink -f "$to" 2>/dev/null || echo "$to")
@@ -167,14 +177,24 @@ decide() {
   fi
   live=$(jq -r '.live // 0' <<< "$st")
   holders=$(jq -r '(.holders // {}) | length' <<< "$st")
-  if [ "${live:-0}" -gt 0 ] || [ "${holders:-0}" -eq 0 ]; then
-    if [ "${live:-0}" -gt 0 ]; then why="waiting: $live live session(s)"; else why="waiting: no holder attached"; fi
-    why="$why; restarts on $to when idle (node runs ${cur:-an unknown release})"
-    [ "$(jq -r '.reason // empty' "$FOLLOW" 2>/dev/null)" = "$why" ] || log "$why"
-    set_state pending "$why"
+  if [ "${holders:-0}" -eq 0 ]; then
+    BUSY_SINCE=""
+    pending_reason "waiting: no holder attached; restarts on $to when one attaches (node runs ${cur:-an unknown release})"
     return 4
   fi
-  if restart "$to" "${cur:-$(cat "$MARK" 2>/dev/null || true)}" "$st"; then return 5; fi
+  if [ "${live:-0}" -eq 0 ]; then
+    BUSY_SINCE=""
+    if restart "$to" "${cur:-$(cat "$MARK" 2>/dev/null || true)}" "$st" "idle"; then return 5; fi
+    return 1
+  fi
+  [ -n "$BUSY_SINCE" ] || BUSY_SINCE=$(date +%s)
+  elapsed=$(( $(date +%s) - BUSY_SINCE ))
+  if [ "$elapsed" -lt "$GRACE" ]; then
+    SLEEP_FOR=$GRACE_POLL
+    pending_reason "waiting up to ${GRACE}s for $live live session(s) to finish, then restarts mid-turn on $to (node runs ${cur:-an unknown release})"
+    return 4
+  fi
+  if restart "$to" "${cur:-$(cat "$MARK" 2>/dev/null || true)}" "$st" "mid-turn: $live live session(s) after ${elapsed}s grace"; then return 5; fi
   return 1
 }
 
@@ -184,7 +204,7 @@ main() {
     decide
     rc=$?
     case $rc in
-      4) [ -n "${POLIANKA_FOLLOW_ONCE:-}" ] && exit 0; sleep "$POLL" ;;
+      4) [ -n "${POLIANKA_FOLLOW_ONCE:-}" ] && exit 0; sleep "$SLEEP_FOR" ;;
       5) ;;
       *) exit "$rc" ;;
     esac
