@@ -339,10 +339,9 @@ defmodule Polianka.Records.SettingsEdgeTest do
       assert ts["watches_paused"] == true and ts["auto_relaunch"] == false
     end
 
-    # shared-edits J: with watch and topic_settings new, archive records watches_paused and the runner pauses the hub
+    # shared-edits J: archive records watches_paused and the runner pauses the hub
     test "topic_watches writes watches_paused, the runner pauses and resumes the watch hub",
          %{rt: rt, store: store} do
-      mode!(store, "new", "watch")
       runner(store)
       hub = fake_watch_hub("t1")
 

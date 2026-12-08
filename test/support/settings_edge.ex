@@ -9,7 +9,7 @@ defmodule Polianka.Test.SettingsEdge do
 
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.{HostDeps, Mirror}
-  alias Polianka.Records.{ReconcilerKit, Settings, Switch}
+  alias Polianka.Records.{ReconcilerKit, Settings}
 
   @kind "session_settings"
 
@@ -132,8 +132,6 @@ defmodule Polianka.Test.SettingsEdge do
         kinds: [@kind, "topic_settings"],
         name: Settings.runner()
       )
-
-  def mode!(store, mode, kind \\ @kind), do: {:ok, _} = Switch.set(store, "lili", kind, "t1", mode)
 
   def row(sid \\ "s1") do
     {:ok, r} = Settings.in_edge("t1", fn st -> {Mirror.row(st, sid), st} end)
