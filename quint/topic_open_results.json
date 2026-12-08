@@ -1,0 +1,1268 @@
+[
+ {
+  "design": "proposed",
+  "scen": "live_bug",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "loading",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "starting",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "closing",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "stopping",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "close_race",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "complete",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "killed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "released",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "hub_homed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "node_hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "no_topic",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "several_noname",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "several_named",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "other_folder",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "same_name_other",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "proposed",
+  "scen": "slow_load",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "live_bug",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "loading",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "starting",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "closing",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "stopping",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "close_race",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "complete",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "killed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "released",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "hub_homed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "node_hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "no_topic",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "several_noname",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "several_named",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "other_folder",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "same_name_other",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_own_topic",
+  "scen": "slow_load",
+  "ok": false,
+  "violated": [
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "live_bug",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "loading",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "starting",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "closing",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "stopping",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "close_race",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "complete",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "killed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "released",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "hub_homed",
+  "ok": false,
+  "violated": [
+   "NoMisclassify",
+   "OneNamePerFolder"
+  ]
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "node_hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "no_topic",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "several_noname",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "several_named",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "other_folder",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "same_name_other",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_name_wait",
+  "scen": "slow_load",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "live_bug",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "loading",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "starting",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "closing",
+  "ok": false,
+  "violated": [
+   "NoAttachToClosing",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "stopping",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "close_race",
+  "ok": false,
+  "violated": [
+   "NoAttachToClosing",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "complete",
+  "ok": false,
+  "violated": [
+   "NoAttachToClosing",
+   "AllAnswered"
+  ]
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "killed",
+  "ok": false,
+  "violated": [
+   "NoAttachToClosing",
+   "AllAnswered"
+  ]
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "released",
+  "ok": false,
+  "violated": [
+   "NoAttachToClosing",
+   "AllAnswered"
+  ]
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "hub_homed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "node_hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "no_topic",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "several_noname",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "several_named",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "other_folder",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "same_name_other",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_closing_retry",
+  "scen": "slow_load",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "live_bug",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "loading",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "starting",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "closing",
+  "ok": false,
+  "violated": [
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "stopping",
+  "ok": false,
+  "violated": [
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "close_race",
+  "ok": false,
+  "violated": [
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "complete",
+  "ok": false,
+  "violated": [
+   "AllAnswered"
+  ]
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "killed",
+  "ok": false,
+  "violated": [
+   "AllAnswered"
+  ]
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "released",
+  "ok": false,
+  "violated": [
+   "AllAnswered"
+  ]
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "hub_homed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "node_hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "no_topic",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "several_noname",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "several_named",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "other_folder",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "same_name_other",
+  "ok": false,
+  "violated": [
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "no_launcher_retry",
+  "scen": "slow_load",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "live_bug",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "loading",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "starting",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "closing",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "stopping",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "close_race",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "complete",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "killed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "released",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "hub_homed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "node_hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "no_topic",
+  "ok": false,
+  "violated": [
+   "OneNamePerFolder"
+  ]
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "several_noname",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "several_named",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "other_folder",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "same_name_other",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_lock",
+  "scen": "slow_load",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "live_bug",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "loading",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "starting",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "closing",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "stopping",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "close_race",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "complete",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "killed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "released",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "hub_homed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "node_hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "no_topic",
+  "ok": false,
+  "violated": [
+   "NoSecondManager"
+  ]
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "several_noname",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "several_named",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "other_folder",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "same_name_other",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_create_serial",
+  "scen": "slow_load",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "live_bug",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "loading",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "starting",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "closing",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "stopping",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "close_race",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "complete",
+  "ok": false,
+  "violated": [
+   "NoMisclassify"
+  ]
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "killed",
+  "ok": false,
+  "violated": [
+   "NoMisclassify"
+  ]
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "released",
+  "ok": false,
+  "violated": [
+   "NoMisclassify"
+  ]
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "hub_homed",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "node_hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "no_topic",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "several_noname",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "several_named",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "other_folder",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "same_name_other",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "no_finished_answer",
+  "scen": "slow_load",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "today",
+  "scen": "live_bug",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "ready",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "today",
+  "scen": "loading",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "starting",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "running",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "today",
+  "scen": "closing",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches",
+   "NoAttachToClosing"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "stopping",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "close_race",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches",
+   "NoAttachToClosing"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "complete",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "NoAttachToClosing"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "killed",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "NoAttachToClosing"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "released",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "NoAttachToClosing"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "hub_homed",
+  "ok": false,
+  "violated": [
+   "NoMisclassify",
+   "OneNamePerFolder",
+   "NoSecondManager"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "hub_down",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "today",
+  "scen": "hub_flaky",
+  "ok": true,
+  "violated": []
+ },
+ {
+  "design": "today",
+  "scen": "node_hub_down",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "no_topic",
+  "ok": false,
+  "violated": [
+   "NoSecondManager"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "several_noname",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "several_named",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "other_folder",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "same_name_other",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ },
+ {
+  "design": "today",
+  "scen": "slow_load",
+  "ok": false,
+  "violated": [
+   "NoCreateError",
+   "NoMisclassify",
+   "AllAnswered",
+   "ExistingAttaches"
+  ]
+ }
+]
