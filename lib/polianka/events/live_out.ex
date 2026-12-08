@@ -10,6 +10,8 @@ defmodule Polianka.Events.LiveOut do
   @name :polianka_live_out
   @max_queue 500
   @kinds ~w(tool_start tool_exec tool_done)
+  # turn-end events close the page's live draft; the durable text_done row carries the text, so only the kind goes out
+  @done_kinds ~w(text_done turn_done turn_stopped turn_failed end done)
 
   @doc "Register the calling process as the live-event relay of this node."
   def register do
@@ -21,14 +23,18 @@ defmodule Polianka.Events.LiveOut do
   def kinds, do: @kinds
 
   @doc "Hand a live event of session `sid` to the link, when there is one and it keeps up."
-  def relay(sid, %{"ev" => k} = ev) when is_binary(sid) and (k == "text_delta" or k in @kinds) do
+  def relay(sid, %{"ev" => k} = ev) when is_binary(sid) and (k == "text_delta" or k in @kinds), do: hand(sid, ev, k)
+
+  def relay(sid, %{"ev" => k}) when is_binary(sid) and k in @done_kinds, do: hand(sid, %{"ev" => k}, k)
+
+  def relay(_, _), do: :ok
+
+  defp hand(sid, ev, k) do
     case :persistent_term.get(@name, nil) do
       pid when is_pid(pid) -> deliver(pid, sid, ev, k)
       _ -> :ok
     end
   end
-
-  def relay(_, _), do: :ok
 
   # a link that is busy or gone drops the event; counted as live_out:drop (the durable text_done and tool rows remain)
   defp deliver(pid, sid, ev, k) do

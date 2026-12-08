@@ -22,6 +22,15 @@ defmodule Polianka.Events.LiveOutTest do
     refute_receive {:live, _, %{"ev" => "status"}}, 50
   end
 
+  test "a turn-end event is relayed by kind only, so the page closes its live draft" do
+    assert LiveOut.register() == :ok
+    LiveOut.relay("s1", %{"ev" => "text_done", "text" => "full reply"})
+    LiveOut.relay("s1", %{"ev" => "turn_done"})
+    assert_receive {:live, "s1", %{"ev" => "text_done"} = done}
+    refute Map.has_key?(done, "text")
+    assert_receive {:live, "s1", %{"ev" => "turn_done"}}
+  end
+
   test "a link that does not keep up loses events instead of piling them up" do
     assert LiveOut.register() == :ok
     for _ <- 1..600, do: send(self(), :filler)
