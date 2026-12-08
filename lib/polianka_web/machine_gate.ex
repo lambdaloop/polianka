@@ -7,10 +7,12 @@ defmodule PoliankaWeb.MachineGate do
       (`PoliankaWeb.HomeReadController` refuses a session this machine does not serve);
     * a session page (`/n/:nid...`) of a topic this machine serves now (`Polianka.Machine.Pages.serves?/1`)
       is served here: its reads are the home reads of lane L (`PoliankaWeb.Read.Select`);
-    * a session page of a homed topic whose node does not run is a quick 503 saying so (a live navigation goes
-      to `/machine`, which marks the topic's node down): the hub would send it straight back;
-    * everything else goes to the hub (`config :page_hub_url`): cross-topic pages, and topic pages after the
-      topic moved away. The hub sends a moved topic on to its new home;
+    * the topic page (`/t/:tid`, `/t/:tid/overview`) of a topic this machine serves now is served here too: its
+      reads run in the topic's node (`PoliankaWeb.Read.HomeTopic` through `PoliankaWeb.Read.Select`);
+    * a session or topic page of a homed topic whose node does not run is a quick 503 saying so (a live navigation
+      goes to `/machine`, which marks the topic's node down): the hub would send it straight back;
+    * everything else goes to the hub (`config :page_hub_url`): cross-topic pages, the other topic pages, and the
+      pages of a topic after it moved away. The hub sends a moved topic on to its new home;
       the `from_home=<host>` query keeps the hub from sending the request straight back to this machine
       (`PoliankaWeb.HomeRedirect`).
   """
@@ -63,6 +65,7 @@ defmodule PoliankaWeb.MachineGate do
     cond do
       path in @local or String.starts_with?(path, "/machine/") or String.starts_with?(path, "/home/api/") -> :pass
       String.starts_with?(path, "/n/") and is_binary(params["nid"]) -> session(Pages.lookup(params["nid"]), path)
+      topic_page?(path, params["tid"]) -> session(homed(params["tid"]), path)
       true -> hub(path)
     end
   end
@@ -76,7 +79,16 @@ defmodule PoliankaWeb.MachineGate do
   end
 
   defp session({:down, tid}, _path), do: {:down, tid}
+  defp session(nil, path), do: hub(path)
   defp session(:none, path), do: hub(path)
+
+  # the topic page itself (manager redirect and overview); its other pages read cross-node data the hub holds
+  defp topic_page?(path, tid) when is_binary(tid),
+    do: path in ["/t/#{tid}", "/t/#{tid}/", "/t/#{tid}/overview", "/t/#{tid}/overview/"]
+
+  defp topic_page?(_, _), do: false
+
+  defp homed(tid), do: if(tid in Pages.topics(), do: {:ok, tid})
 
   defp hub(path) do
     case Polianka.Config.get(:page_hub_url) do

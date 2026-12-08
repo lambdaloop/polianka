@@ -6,7 +6,13 @@ defmodule Polianka.PagesNoLinkTest do
   """
   use ExUnit.Case, async: true
 
-  @modules [PoliankaWeb.Read.Home, Polianka.Pages.Views, Polianka.Pages.PageCursor, Polianka.Pages.Send]
+  @modules [
+    PoliankaWeb.Read.Home,
+    PoliankaWeb.Read.HomeTopic,
+    Polianka.Pages.Views,
+    Polianka.Pages.PageCursor,
+    Polianka.Pages.Send
+  ]
 
   @forbidden [
     {GenServer, :call},

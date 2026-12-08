@@ -27,6 +27,7 @@ defmodule Polianka.Machine.AgentTest do
          daemon: :agent_t_daemon,
          runners: :agent_t_runners,
          steps: FakeSteps,
+         pages: false,
          state: [fake: steps]}
       )
 

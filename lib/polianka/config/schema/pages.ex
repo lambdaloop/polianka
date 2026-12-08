@@ -5,8 +5,8 @@ defmodule Polianka.Config.Schema.Pages do
   @entries [
     {:machine_agent, :bool, false, :features, [:global, :user],
      "start the machine agent (releases, sandboxes) under the edge supervisor (never on a POLIANKA_ROLE=topic node)"},
-    {:machine_pages, :bool, false, :features, [:global, :user],
-     "the machine agent serves session pages of its homed topics (`Polianka.Machine.Pages`)"},
+    {:machine_pages, :bool, true, :features, [:global, :user],
+     "the machine agent serves the session and topic pages of its homed topics (`Polianka.Machine.Pages`, spec c15)"},
     {:machine_topics_dir, :any, nil, :paths, [:global, :user],
      "topics dir the machine pages scan for homed topics (default POLIANKA_TOPICS_DIR, else the topic node's)"},
     {:machine_pages_call_ms, :ms, 2_000, :timeouts, [:global, :user],

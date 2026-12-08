@@ -196,7 +196,7 @@ Read values with `Polianka.Config.get/2`.
 | `latency_probe` | bool | `true` | global, user | stamp each event's trip through the pipeline for the latency probe |
 | `launch_bind_check` | bool | `true` | global, user | refuse to launch a session whose sandbox does not bind writable a folder its access record grants for writing |
 | `machine_agent` | bool | `false` | global, user | start the machine agent (releases, sandboxes) under the edge supervisor (never on a POLIANKA_ROLE=topic node) |
-| `machine_pages` | bool | `false` | global, user | the machine agent serves session pages of its homed topics (`Polianka.Machine.Pages`) |
+| `machine_pages` | bool | `true` | global, user | the machine agent serves the session and topic pages of its homed topics (`Polianka.Machine.Pages`, spec c15) |
 | `require_child_sandbox` | bool | `false` | global, user | refuse to start a non-manager session without a sandbox |
 | `require_tool_gate` | bool | `false` | global, user | refuse to start an unsandboxed session on a daemon without the session tool gate |
 | `sandbox` | bool | `false` | global, user | default sandbox policy of a session daemon (access and worktree as repo) |

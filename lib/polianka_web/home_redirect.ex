@@ -49,15 +49,16 @@ defmodule PoliankaWeb.HomeRedirect do
   end
 
   @doc """
-  The url at the topic's home for `path` (a path with its query), or nil when the hub serves the page. A home that
-  serves session pages only (seen `scope: "sessions"`, a machine's pages endpoint) gets no topic page (`/t/...`).
+  The url at the topic's home for `path` (a path with its query), or nil when the hub serves the page. A machine's
+  pages endpoint (seen `scope: "topic"`) gets the session pages and the topic page (`/t/:tid`, `/t/:tid/overview`),
+  not the other topic pages; one on an older release (`scope: "sessions"`) gets no topic page (`/t/...`).
   """
   @spec target(Store.store(), String.t(), String.t()) :: String.t() | nil
   def target(store, tid, path) do
     with %{seen: %{state: "ok", data: %{"address" => a}}} = pair when is_binary(a) and a != "" <-
            Store.pair(store, @kind, tid),
          true <- Store.caught_up?(pair),
-         false <- pair.seen.data["scope"] == "sessions" and String.starts_with?(path, "/t/") do
+         true <- serves?(pair.seen.data["scope"], tid, path) do
       String.trim_trailing(a, "/") <> path
     else
       _ -> nil
@@ -65,6 +66,16 @@ defmodule PoliankaWeb.HomeRedirect do
   catch
     kind, reason -> Polianka.Safe.fallback(:home_redirect_target, kind, reason, nil)
   end
+
+  defp serves?(nil, _tid, _path), do: true
+  defp serves?("sessions", _tid, path), do: not String.starts_with?(path, "/t/")
+
+  defp serves?("topic", tid, path) do
+    p = path |> String.split("?", parts: 2) |> hd() |> String.trim_trailing("/")
+    not String.starts_with?(path, "/t/") or p in ["/t/#{tid}", "/t/#{tid}/overview"]
+  end
+
+  defp serves?(_, _tid, _path), do: false
 
   @serving_ttl_ms 5_000
 

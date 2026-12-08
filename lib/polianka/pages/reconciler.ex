@@ -27,8 +27,9 @@ defmodule Polianka.Pages.Reconciler do
          {:ok, seq} <- Views.seq(st) do
       a = address(state)
       data = %{"address" => a, "views_seq" => seq}
-      # a machine's pages endpoint serves session pages only: topic pages stay on the hub (`PoliankaWeb.HomeRedirect`)
-      {:ok, if(is_binary(a) and a == machine_url(), do: Map.put(data, "scope", "sessions"), else: data)}
+      # a machine's pages endpoint serves session pages and the topic page (`/t/:tid`, its overview); the other
+      # topic pages stay on the hub (`PoliankaWeb.HomeRedirect`). A machine on an older release says "sessions"
+      {:ok, if(is_binary(a) and a == machine_url(), do: Map.put(data, "scope", "topic"), else: data)}
     else
       {:error, r} when is_binary(r) -> {:error, r}
       {:error, r} -> {:error, "store: " <> inspect(r)}

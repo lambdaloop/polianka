@@ -10,6 +10,8 @@ defmodule PoliankaWeb.PageBudgetTest do
       pull and push)
     * a send acknowledged < 100 ms (the composer's submit on the page: its `message` record written into topic.db)
     * every page read (`GET /home/api/read/:fun`) < 50 ms
+    * every topic page read (`PoliankaWeb.Read.Select`: topic, manager, feed, table, overview, over the node's
+      `page` verb) < 50 ms, with 10,000 topic events and 2,000 posts; the topic page's first paint p95 < 300 ms
   """
   use ExUnit.Case, async: false
   import Phoenix.ConnTest
@@ -24,6 +26,8 @@ defmodule PoliankaWeb.PageBudgetTest do
   @tid "t_budget"
   @records 50_000
   @sessions 20
+  @events 10_000
+  @posts 2_000
 
   @doc false
   # the tailnet login `tailscale serve` would put on the request (`PoliankaWeb.TailscaleWhois`)
@@ -41,7 +45,9 @@ defmodule PoliankaWeb.PageBudgetTest do
       for(
         k <- 0..(@sessions - 1),
         do: {"sessions", nid(k), %{"id" => nid(k), "topic" => @tid, "status" => "idle", "title" => "S#{k}"}}
-      )
+      ) ++
+        [{"topics", @tid, %{"id" => @tid, "title" => "Budget topic", "root_session" => nid(0)}}] ++
+        for(i <- 1..@posts, do: {"posts", "p#{i}", post(i)})
     )
 
     prev = Application.get_env(:polianka, PoliankaWeb.HomeEndpoint)
@@ -67,7 +73,24 @@ defmodule PoliankaWeb.PageBudgetTest do
   defp seed(db) do
     Sql.exec!(db, "BEGIN")
     for i <- 1..@records, do: Fx.seed_entry(db, nid(rem(i, @sessions)), "e#{i}", i, "m#{i}")
+
+    # the topic's own events: posts with takeaways (the sessions' last update) and spawns (the overview)
+    q =
+      "INSERT INTO events (id, topic, seq, node, ts, received_at, type, class, takeaway, origin, v, payload) " <>
+        "VALUES (?1, ?2, ?3, ?4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?5, 'fact', ?6, 'test', 1, ?7)"
+
+    for i <- 1..@events do
+      {type, take} = if rem(i, 50) == 0, do: {"session.spawned", nil}, else: {"post.created", "take #{i}"}
+      payload = JSON.encode!(%{"session" => %{"id" => nid(rem(i, @sessions))}, "spawn" => %{"task" => "t#{i}"}})
+      {:ok, _} = Sql.all(db, q, ["ev#{i}", @tid, i, nid(rem(i, @sessions)), type, take, payload])
+    end
+
     Sql.exec!(db, "COMMIT")
+  end
+
+  defp post(i) do
+    ts = "2026-01-01T00:#{String.pad_leading("#{div(i, 60)}", 2, "0")}:#{String.pad_leading("#{rem(i, 60)}", 2, "0")}Z"
+    %{"id" => "p#{i}", "topic" => @tid, "node" => nid(rem(i, @sessions)), "created_at" => ts, "event_rowid" => i}
   end
 
   defp nid(k), do: "n_b#{k}"
@@ -101,6 +124,42 @@ defmodule PoliankaWeb.PageBudgetTest do
 
     report("page read", reads)
     assert p95(reads) < 50_000, "page read p95 #{ms(p95(reads))} ms"
+  end
+
+  test "every topic page read under 50 ms" do
+    sel = PoliankaWeb.Read.Select
+
+    reads =
+      for k <- 1..40,
+          {fun, args} <- [
+            {:topic, [@tid, []]},
+            {:manager, [@tid, []]},
+            {:feed, [@tid, [before: nil, limit: 50]]},
+            {:table, [@tid, "posts", []]},
+            {:overview, [@tid, []]}
+          ] do
+        {us, r} = :timer.tc(fn -> apply(sel, fun, args) end)
+        assert {:ok, v} = r, "#{fun}: #{inspect(r, limit: 5)}"
+        if fun == :topic and k == 1, do: assert(Enum.any?(v.sessions, &(&1["last_update"] =~ "take")))
+        if fun == :feed and k == 1, do: assert(length(v.items) == 50 and is_binary(v.cursor))
+        if fun == :overview and k == 1, do: assert(map_size(v.spawns) > 0)
+        us
+      end
+
+    report("topic page read", reads)
+    assert p95(reads) < 50_000, "topic page read p95 #{ms(p95(reads))} ms"
+  end
+
+  test "topic page first paint p95 under 300 ms" do
+    paints =
+      for _ <- 1..20 do
+        {us, {:ok, _lv, html}} = :timer.tc(fn -> live(authed(), "/t/#{@tid}/overview") end)
+        assert html =~ "Budget topic"
+        us
+      end
+
+    report("topic first paint", paints)
+    assert p95(paints) < 300_000, "topic first paint p95 #{ms(p95(paints))} ms"
   end
 
   test "session page first paint p95 under 300 ms" do

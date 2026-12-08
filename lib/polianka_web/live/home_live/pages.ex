@@ -15,8 +15,14 @@ defmodule PoliankaWeb.HomeLive.Pages do
   def read(fun, args \\ []) do
     # slow reads (> 200 ms) go to Polianka.SlowLog
     :telemetry.span([:polianka, :page_read], %{read: fun, via: :pages}, fn ->
-      {call(read_mod(), fun, args), %{read: fun, via: :pages}}
+      {call(mod_for(fun), fun, args), %{read: fun, via: :pages}}
     end)
+  end
+
+  # the topic page's reads on a machine serving the topic go to its node (Read.Select), unless a test stub reads
+  defp mod_for(fun) do
+    mod = read_mod()
+    if mod == PoliankaWeb.Read and fun in PoliankaWeb.Read.HomeTopic.funs(), do: PoliankaWeb.Read.Select, else: mod
   end
 
   def action(fun, args), do: call(actions_mod(), fun, args)
