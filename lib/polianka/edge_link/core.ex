@@ -511,7 +511,7 @@ defmodule Polianka.EdgeLink.Core do
   def handle_info({:blob_fallback, sha, ref}, st), do: {:noreply, blob_fallback(st, sha, ref)}
   def handle_info({:blob_timeout, sha, ref}, st), do: {:noreply, blob_finish(st, sha, ref, {:error, :timeout})}
 
-  # records path (lane C): want `grant` records for topics whose grant switch is not "old" (GrantFold.sync/2)
+  # records path (lane C): want a `grant` record for every grant of a hosted topic (GrantFold.sync/2)
   def handle_info(:grant_sync, st) do
     GrantFold.sync_async(st.store, st.grant_cache)
     grant_sync_tick()
@@ -755,9 +755,9 @@ defmodule Polianka.EdgeLink.Core do
 
   # The standing grants as core knows them (the fold of its `grant.changed` events, the same rows the core
   # `grants` table projects), sent in the welcome so a restored or fresh edge rebuilds `broker_grants.json`
-  # (`Polianka.Broker.Grants.restore/2`), limited to the topics that edge serves (`GrantFold.rows/2`). The
-  # fold is incremental (`GrantFold.advance/2` reads only events past the cached rowid) and runs in a task
-  # that replies to the register; a read failure sends no list, never an empty one.
+  # (`Polianka.Broker.Grants.restore/2`), for the topics that edge serves less those it reads as records
+  # (`GrantFold.rows/3`). The fold is incremental (`GrantFold.advance/2` reads only events past the cached
+  # rowid) and runs in a task that replies to the register; a read failure sends no list, never an empty one.
   defp grants_async(from, welcome, edge, info, st),
     do: GrantFold.reply_async(from, welcome, edge, st.store, st.grant_cache, GrantFold.hello_caps(info))
 

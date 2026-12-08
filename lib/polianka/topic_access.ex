@@ -27,7 +27,7 @@ defmodule Polianka.TopicAccess do
   def adds(topic, path \\ Grants.path())
 
   def adds(topic, path) when is_binary(topic) do
-    # read at call time through the grant switch (old: the projection file, as before; lane C)
+    # read at call time: the grant records when the topic has some, else the projection file (lane C)
     for g <- Grants.applied(topic, path: path),
         to_string(g["class"] || g["cls"]) == @class,
         g["topic"] == topic,

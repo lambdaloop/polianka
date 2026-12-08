@@ -370,7 +370,7 @@ defmodule Polianka.TopicLink.Hub do
     end
   end
 
-  # topic_home `new` for this link (c13 rule 5, the hello's caps): the records decide, else the catalog as today
+  # the topic_home records decide the home, then the single-owner check
   defp verdict(st, topic, h, last) do
     with :accept <- HomeRec.hello_verdict(st.store, topic, h, last), do: single_home(st, topic, h)
   end

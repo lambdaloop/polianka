@@ -4,7 +4,7 @@ defmodule Polianka.TopicLink.HomeShapeTest do
   use ExUnit.Case, async: false
 
   alias Polianka.EventStore
-  alias Polianka.Records.{Shadow, Store, Switch}
+  alias Polianka.Records.Store
   alias Polianka.TopicLink.{Catalog, HomeBackfill, HomeRec}
 
   @moduletag :tmp_dir
@@ -18,11 +18,10 @@ defmodule Polianka.TopicLink.HomeShapeTest do
       id: name
     )
 
-    for t <- ~w(t1 t2 t3 t4 t5), do: Shadow.reset("topic_home", t)
     {:ok, store: name, core: Catalog.core_host()}
   end
 
-  defp new(s, t), do: {:ok, _} = Switch.set(s, "lili", "topic_home", t, "new")
+  defp entity(s, t, row), do: EventStore.entity_put(s, "topic_owner", t, "hub:owners", row)
   defp rec(s, t), do: Store.get(s, "topic_home", t, "wanted")
 
   # the home lane G reads (catalog row) and lane H reads (`HomeRec.home/2`), as one pair
@@ -36,8 +35,6 @@ defmodule Polianka.TopicLink.HomeShapeTest do
   end
 
   test "records written by either path read back the same home", %{store: s, core: core} do
-    new(s, "t1")
-
     # lane G writes a moved row: both read its home
     :ok = Catalog.put(s, "t1", Catalog.moved_row("h1", 2, "one", "/w/one"))
     assert {"h1", "h1"} = homes(s, "t1", core)
@@ -64,7 +61,6 @@ defmodule Polianka.TopicLink.HomeShapeTest do
 
   test "a catalog write keeps lane H's state and is a compare-and-set", %{store: s, core: core} do
     row = fn we, slug -> Catalog.moved_row("h1", we, slug, nil) |> Map.put("moved_at", 1) end
-    new(s, "t1")
     :ok = Catalog.put(s, "t1", row.(0, nil))
     :ok = HomeRec.close(s, "hub", "t1")
     v = rec(s, "t1").version
@@ -80,7 +76,6 @@ defmodule Polianka.TopicLink.HomeShapeTest do
   end
 
   test "a lane H write between the catalog's read and write is merged by the compare-and-set retry", %{store: s} do
-    new(s, "t1")
     :ok = Catalog.put(s, "t1", Catalog.moved_row("h1", 1, nil, nil))
     stale = %{"t1" => rec(s, "t1")}
 
@@ -98,18 +93,16 @@ defmodule Polianka.TopicLink.HomeShapeTest do
     assert %{"owner" => "topic_node", "home" => "h2", "window_epoch" => 2} = Catalog.get(s, "t1")
   end
 
-  test "backfill brings both older shapes to the one shape, once, and shadow agrees", %{store: s, core: core} do
+  test "backfill brings both older shapes to the one shape, once, ", %{store: s, core: core} do
     # t1: lane G's first shape (the data is the row); t2: lane H's first shape; t3..t5: entity rows, no record
     # (t3 and t5 moved rows, t4 a live row: the bulk of the hub)
     g_row = Catalog.moved_row("h1", 1, "one", "/w/one")
     h_data = %{"home" => "h2", "slug" => nil, "cwd" => nil}
     {:ok, _} = Store.want(s, "hub", "topic_home", "t1", owner: "node:t1", topic: "t1", data: g_row)
     {:ok, _} = Store.want(s, "hub", "topic_home", "t2", owner: "node:t2", topic: "t2", data: h_data)
-    :ok = Catalog.put(s, "t3", Catalog.moved_row("h3", 0, nil, nil))
-    :ok = Catalog.put(s, "t4", %{"owner" => "live", "window_epoch" => 0})
-    :ok = Catalog.put(s, "t5", Catalog.moved_row("h5", 2, "five", "/w/five"))
-    for t <- ~w(t1 t2), do: new(s, t)
-    for t <- ~w(t3 t4 t5), do: {:ok, _} = Switch.set(s, "lili", "topic_home", t, "shadow")
+    entity(s, "t3", Catalog.moved_row("h3", 0, nil, nil))
+    entity(s, "t4", %{"owner" => "live", "window_epoch" => 0})
+    entity(s, "t5", Catalog.moved_row("h5", 2, "five", "/w/five"))
 
     assert {:ok, ["t1", "t2", "t3", "t4", "t5"]} = Catalog.backfill(s)
     assert {:ok, []} = Catalog.backfill(s)
@@ -124,17 +117,12 @@ defmodule Polianka.TopicLink.HomeShapeTest do
     assert {"h2", "h2"} = homes(s, "t2", core)
     assert %{"owner" => "topic_node", "home" => "h1", "window_epoch" => 1, "cwd" => "/w/one"} = Catalog.get(s, "t1")
 
-    # the backfilled shadow topics (live and moved rows) read their records as their entity rows
+    # the backfilled topics (live and moved rows) read their records as their entity rows
     assert %{"home" => ^core, "row" => %{"owner" => "live"}} = rec(s, "t4").data
     assert %{"owner" => "live", "window_epoch" => 0} = Catalog.get(s, "t4")
     assert %{"home" => "h3"} = Catalog.get(s, "t3")
     assert %{"home" => "h5", "slug" => "five", "moved_at" => _} = Catalog.get(s, "t5")
 
     assert %{"t3" => %{"home" => "h3"}, "t4" => %{"owner" => "live"}, "t5" => %{"home" => "h5"}} = Catalog.all(s)
-
-    for t <- ~w(t3 t4 t5) do
-      r = Shadow.report("topic_home", t)
-      assert r.differ == 0 and r.same > 0, "#{t}: #{inspect(r)}"
-    end
   end
 end

@@ -144,7 +144,7 @@ defmodule Polianka.Records.GrantReplayTest do
       })
 
     row = Grants.reduce(%{}, %{"topic" => @topic, "payload" => payload})[gid]
-    data = row |> Grants.record_data("new") |> Map.put("state", state)
+    data = row |> Grants.record_data() |> Map.put("state", state)
     {:ok, w} = Store.want(store, "hub", @k, gid, %{topic: @topic, owner: @owner, data: data})
     w
   end

@@ -1,8 +1,8 @@
 defmodule Polianka.Records.GrantSyncTest do
   @moduledoc """
-  Lane C hub side: `GrantFold.sync/2` wants a `grant` record (owner the topic's machine) for each grant of a topic
-  whose grant switch is not "old", and the welcome stops carrying grants of "new" topics (issue #4: no lapse
-  between welcome and records).
+  Lane C hub side: `GrantFold.sync/2` wants a `grant` record (owner the topic's machine) for each grant of a hosted
+  topic, and the welcome stops carrying grants of topics with records (issue #4: no lapse between welcome and
+  records).
   """
   use ExUnit.Case, async: false
 
@@ -56,17 +56,12 @@ defmodule Polianka.Records.GrantSyncTest do
 
   defp wanted(store, gid), do: Store.get(store, "grant", gid, "wanted")
 
-  test "old topics get no records; shadow and new topics get one per grant, owned by the topic's machine", %{store: s} do
+  test "hosted topics get one record per grant, owned by the topic's machine", %{store: s} do
     {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
     {:ok, _} = EventStore.append(s, "tb", [hello("edge2"), created("gb", "tb")])
     {:ok, _} = EventStore.append(s, "tc", [created("gc", "tc")])
 
     c = fold(s)
-    assert %{wanted: 0, errors: 0} = GrantFold.sync(s, c)
-    assert wanted(s, "ga") == nil
-
-    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "new")
-    {:ok, _} = Switch.set(s, "lili", "grant", "tb", "shadow")
     assert %{wanted: 2, errors: 0, skipped: 1} = GrantFold.sync(s, c)
 
     assert %{
@@ -77,7 +72,7 @@ defmodule Polianka.Records.GrantSyncTest do
            } =
              wanted(s, "ga")
 
-    assert %{owner: "machine:edge2", data: %{"mode" => "shadow"}} = wanted(s, "gb")
+    assert %{owner: "machine:edge2", data: %{"mode" => "new"}} = wanted(s, "gb")
     # unhosted topic: stays on the welcome path
     assert wanted(s, "gc") == nil
 
@@ -88,7 +83,6 @@ defmodule Polianka.Records.GrantSyncTest do
 
   test "a revoke and a host move are new versions of the same record", %{store: s} do
     {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
-    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "new")
     c = fold(s)
     GrantFold.sync(s, c)
 
@@ -103,39 +97,32 @@ defmodule Polianka.Records.GrantSyncTest do
     assert %{version: 3, data: %{"state" => "revoked"}} = wanted(s, "ga")
   end
 
-  test "rolling a topic back to old keeps writing the mode, so the machine stops applying", %{store: s} do
+  test "an edge that reads grant records is welcomed without the grants of recorded topics", %{store: s} do
+    # ta is hosted, so it gets a record; tb has no host and stays on the welcome path
     {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
-    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "new")
-    c = fold(s)
-    GrantFold.sync(s, c)
-    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "old")
-    assert %{wanted: 1} = GrantFold.sync(s, c)
-    assert %{data: %{"mode" => "old"}} = wanted(s, "ga")
-  end
-
-  test "an edge that reads grant records is welcomed without the grants of new topics", %{store: s} do
-    {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
-    {:ok, _} = EventStore.append(s, "tb", [hello("edge1"), created("gb", "tb")])
-    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "new")
+    {:ok, _} = EventStore.append(s, "tb", [created("gb", "tb")])
+    GrantFold.sync(s, fold(s))
     assert ["gb"] == welcome_ids(s, Switch.caps())
     # an edge without the grant cap keeps the welcome path for every topic
     assert ["ga", "gb"] == welcome_ids(s, ["records/1"])
   end
 
   test "register sends no caps today: an old edge keeps every grant in its welcome", %{store: s} do
+    # ta is hosted, so it gets a record; tb has no host and stays on the welcome path
     {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
-    {:ok, _} = EventStore.append(s, "tb", [hello("edge1"), created("gb", "tb")])
-    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "new")
+    {:ok, _} = EventStore.append(s, "tb", [created("gb", "tb")])
+    GrantFold.sync(s, fold(s))
     name = {:via, Registry, {Polianka.Registry, {:core_gsync, make_ref()}}}
     {:ok, _} = Core.start_link(name: name, store: s)
     assert {:ok, %{grants: rows}} = Core.register("edge1", self(), name)
     assert Enum.sort(Enum.map(rows, & &1["id"])) == ["ga", "gb"]
   end
 
-  test "register passes the hello caps: an edge that reads grant records skips new topics", %{store: s} do
+  test "register passes the hello caps: an edge that reads grant records skips recorded topics", %{store: s} do
+    # ta is hosted, so it gets a record; tb has no host and stays on the welcome path
     {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
-    {:ok, _} = EventStore.append(s, "tb", [hello("edge1"), created("gb", "tb")])
-    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "new")
+    {:ok, _} = EventStore.append(s, "tb", [created("gb", "tb")])
+    GrantFold.sync(s, fold(s))
     name = {:via, Registry, {Polianka.Registry, {:core_gsync, make_ref()}}}
     {:ok, _} = Core.start_link(name: name, store: s)
     assert {:ok, %{grants: rows}} = Core.register("edge1", self(), name, %{"caps" => Switch.caps()})
@@ -145,12 +132,8 @@ defmodule Polianka.Records.GrantSyncTest do
     assert Enum.sort(Enum.map(rows, & &1["id"])) == ["ga", "gb"]
   end
 
-  test "the hub tick does nothing until a grant switch record exists", %{store: s} do
+  test "the hub tick wants the records", %{store: s} do
     {:ok, _} = EventStore.append(s, "ta", [hello("edge1"), created("ga", "ta")])
-    {:ok, _} = GrantFold.sync_async(s, nil)
-    refute_receive {:grants_folded, _}, 300
-
-    {:ok, _} = Switch.set(s, "lili", "grant", "ta", "new")
     {:ok, _} = GrantFold.sync_async(s, nil)
     assert_receive {:grants_folded, %GrantFold{}}, 2_000
     assert eventually(fn -> wanted(s, "ga") != nil end)

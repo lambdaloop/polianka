@@ -141,7 +141,7 @@ defmodule Polianka.Records.NodeBackupTest do
       {:ok, hub: hub, opts: opts}
     end
 
-    test "reads the catalog without writing it: an old-mode record is not handed back", c do
+    test "reads the catalog without writing it", c do
       {:ok, _} = EventStore.append(c.hub, "away2", [%{"type" => "a.x", "payload" => %{}}])
       row = Polianka.TopicLink.Catalog.moved_row("elsewhere", 1, nil, nil)
       fields = [owner: "node:away2", topic: "away2", data: row]
@@ -149,7 +149,6 @@ defmodule Polianka.Records.NodeBackupTest do
 
       assert {:error, :node_not_local} = Migrate.backup_topic("away2", c.opts)
       assert EventStore.Reader.entity_get(c.hub, "topic_owner", "away2") == nil
-      assert EventStore.Reader.entity_get(c.hub, "topic_owner_handback", "away2") == nil
     end
 
     test "an unreadable catalog is a catalog error, a broken topic store a store error", c do
