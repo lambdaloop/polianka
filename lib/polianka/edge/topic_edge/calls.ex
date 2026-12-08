@@ -36,10 +36,11 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   end
 
   # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask. Records lane B:
-  # a model / thinking switch is a pick record, run as a command (no direct send)
+  # a model / thinking switch is a pick record, run as a command (no direct send): `{:record, session}` names the
+  # session to check a model against first
   defp do_call({:live_session, cmd}, f, st) do
     if Rpc.switch_type?(Roots.sync_rpc(cmd)),
-      do: {:reply, :record, st},
+      do: {:reply, {:record, live_session_reply(st, cmd)}, st},
       else: do_call_live(cmd, f, st)
   end
 
