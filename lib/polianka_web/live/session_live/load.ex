@@ -5,7 +5,7 @@ defmodule PoliankaWeb.SessionLive.Load do
   use Phoenix.Component
   import Phoenix.LiveView
   alias PoliankaWeb.Components.Data
-  alias PoliankaWeb.Read.Timeline
+  alias PoliankaWeb.Read.{Jobs, Timeline}
   alias PoliankaWeb.SessionLive.LiveText
   alias PoliankaWeb.SessionLive.{Model, Streaming, Transcript}
   import PoliankaWeb.Components.Data, only: [g: 2]
@@ -135,7 +135,7 @@ defmodule PoliankaWeb.SessionLive.Load do
     # records pages: a cursor on the home's transcript view, pulled on a timer (nothing when the switch is old)
     send(self(), {:page_cursor, nid})
     if resync? == true, do: send(self(), :resync)
-    if resync? == :late, do: late(nid, tid_of(node))
+    if resync? == :late, do: late(nid, node)
   end
 
   @doc "Reads a session's first page ahead of a visit (sidebar hover), unless a fresh snapshot exists."
@@ -151,24 +151,31 @@ defmodule PoliankaWeb.SessionLive.Load do
     with {:ok, node} <- Data.read(:node, [nid]) do
       tid = Model.topic_id(node)
       root = Model.truthy(g(node, :is_root))
-      no = fn -> {:error, :no_topic} end
-
-      jobs = [
-        # only the header facts: the full topic read (every session row) is megabytes on a big topic
-        topic: if(tid, do: fn -> Model.slim_topic(slim_topic_read(tid)) end, else: no),
-        watches: if(tid && not late?, do: fn -> Model.own_watches(Data.read(:watches, [tid]), nid) end, else: no),
-        page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
-        # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
-        asks: if(root, do: fn -> {:ok, []} end, else: fn -> Data.read(:open_asks, [nid]) end),
-        cards: fn -> memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid) end,
-        report: if(tid && not root && not late?, do: fn -> Model.report?(tid, nid) end, else: fn -> false end),
-        task: fn -> Data.read(:spawn_task, [nid]) end,
-        jb: if(tid, do: fn -> job_badge(nid, node, tid) end, else: fn -> nil end)
-      ]
-
-      d = gather(jobs, 5_000)
-      {:ok, d |> Map.put(:node, node) |> Map.update!(:cards, &Model.window_cards(&1, d.page))}
+      d = gather(jobs(nid, tid, root, late?), 5_000)
+      jb = badge(d, nid, node)
+      d = d |> Map.put(:topic, Model.slim_topic(d.topic)) |> Map.put(:jb, jb) |> Map.put(:node, node)
+      {:ok, Map.update!(d, :cards, &Model.window_cards(&1, d.page))}
     end
+  end
+
+  # the reads of the first paint, all at once (see `fetch/2`)
+  defp jobs(nid, tid, root, late?) do
+    no = fn -> {:error, :no_topic} end
+
+    [
+      # only the header facts: the full topic read (every session row) is megabytes on a big topic.
+      # The session rows stay until the badge is computed (`badge/3`), then `Model.slim_topic/1` drops them.
+      topic: if(tid, do: fn -> slim_topic_read(tid) end, else: no),
+      watches: if(tid && not late?, do: fn -> Model.own_watches(Data.read(:watches, [tid]), nid) end, else: no),
+      page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
+      # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
+      asks: if(root, do: fn -> {:ok, []} end, else: fn -> Data.read(:open_asks, [nid]) end),
+      cards: fn -> memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid) end,
+      report: if(tid && not root && not late?, do: fn -> Model.report?(tid, nid) end, else: fn -> false end),
+      task: fn -> Data.read(:spawn_task, [nid]) end,
+      # the subagent rows of the topic, read once: the badge is computed from them below
+      subs: if(tid, do: fn -> Jobs.subagents(tid) end, else: fn -> [] end)
+    ]
   end
 
   def all_cards(socket) do
@@ -178,23 +185,30 @@ defmodule PoliankaWeb.SessionLive.Load do
     memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid)
   end
 
-  # the header's job badge, from the memoized topic read (Jobs.pop/1 reads the whole topic again)
+  # the header's job badge (jobs tick): reads the topic, watches and subagents again
   def job_badge(nid, node, tid) do
     case slim_topic_read(tid) do
-      {:ok, %{} = m} ->
-        ws =
-          case Data.read(:watches, [tid]) do
-            {:ok, l} when is_list(l) -> l
-            _ -> []
-          end
-
-        alias PoliankaWeb.Read.Jobs
-        Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
+      {:ok, %{}} = topic ->
+        badge(%{topic: topic, watches: Data.read(:watches, [tid]), subs: Jobs.subagents(tid)}, nid, node)
 
       _ ->
         nil
     end
   end
+
+  # the badge from the topic, watches and subagents a page read already holds: no second read of any of them
+  defp badge(%{topic: {:ok, %{} = m}} = d, nid, node) do
+    ws =
+      case d.watches do
+        {:ok, l} when is_list(l) -> l
+        _ -> []
+      end
+
+    subs = if is_list(d.subs), do: d.subs, else: []
+    Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, subs).badge
+  end
+
+  defp badge(_, _, _), do: nil
 
   # the session rows without effective_access/sandbox/prompt (megabytes on a big topic); stub read modules
   # in tests may only have topic/1
@@ -246,14 +260,17 @@ defmodule PoliankaWeb.SessionLive.Load do
 
   defp tid_of(node), do: Model.topic_id(node)
 
-  defp late(nid, tid) do
+  defp late(nid, node) do
     me = self()
+    tid = tid_of(node)
 
+    # the header badge comes here too: computed off the LiveView process (Jobs.pop/1 read the whole topic in it)
     Task.start(fn ->
       if tid && snap_on?() do
         watches = Data.read(:watches, [tid])
         report = if(Model.report?(tid, nid), do: true, else: false)
-        send(me, {:late, nid, %{topic: nil, watches: watches, report: report}})
+        jb = badge(%{topic: slim_topic_read(tid), watches: watches, subs: Jobs.subagents(tid)}, nid, node)
+        send(me, {:late, nid, %{topic: nil, watches: watches, report: report, jb: jb}})
       end
     end)
   end

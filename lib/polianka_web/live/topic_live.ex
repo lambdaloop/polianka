@@ -20,7 +20,7 @@ defmodule PoliankaWeb.TopicLive do
 
     # /t/:tid opens the topic manager's session page, like the hub; this overview lives at /t/:tid/overview.
     with :manager <- socket.assigns[:live_action],
-         {:ok, %{manager: mgr}} when is_binary(mgr) <- Pages.read(:topic, [tid]) do
+         {:ok, %{manager: mgr}} when is_binary(mgr) <- Pages.read(:manager, [tid]) do
       {:ok, push_navigate(socket, to: "/n/#{mgr}", replace: true)}
     else
       _ -> mount_overview(tid, socket)
