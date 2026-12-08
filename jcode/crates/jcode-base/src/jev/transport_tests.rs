@@ -1,115 +1,6 @@
 use super::{tests::*, *};
 
 #[tokio::test]
-async fn browser_subscription_checks_browser_capability_and_posts_choice() {
-    let answer =
-        json!({"answers": {"action": {"type": "choice", "choice": "click", "confidence": 0.9}}});
-    let (base, worker) = mock_server(vec![
-        (
-            200,
-            json!({"capabilities": {"browser_jev": true, "memory_jev": false}}).to_string(),
-            vec![],
-        ),
-        (200, answer.to_string(), vec![]),
-    ]);
-    let mut client = mock_client(&base, JevProvider::Jcode);
-    client.purpose = JevPurpose::Browser;
-    assert_eq!(client.provider_name(), "jcode");
-    assert_eq!(client.model_id(), "typesafe/jev-1.13");
-    assert_eq!(
-        client
-            .evaluate(json!({"page": "private-page"}), browser_questions())
-            .await
-            .unwrap(),
-        answer
-    );
-    let requests = worker.join().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert!(requests[0].starts_with("GET /v1/me "));
-    assert!(!requests[0].contains("private-page"));
-    assert!(requests[1].starts_with("POST /v1/decisions "));
-    assert!(
-        requests[1]
-            .to_ascii_lowercase()
-            .contains("x-jcode-jev-purpose: browser\r\n"),
-        "browser decisions must use the gateway's separate browser budget"
-    );
-    let body: Value = serde_json::from_str(requests[1].split_once("\r\n\r\n").unwrap().1).unwrap();
-    assert_eq!(body["questions"], Value::Object(browser_questions()));
-    assert!(body["state"].is_string());
-}
-
-#[tokio::test]
-async fn browser_capability_denial_prevents_page_upload() {
-    for me in [
-        json!({"capabilities": {"memory_jev": true}}),
-        json!({"capabilities": {"browser_jev": false}}),
-        json!({"capabilities": {"browser_jev": "true"}}),
-    ] {
-        let (base, worker) = mock_server(vec![(200, me.to_string(), vec![])]);
-        let mut client = mock_client(&base, JevProvider::Jcode);
-        client.purpose = JevPurpose::Browser;
-        let error = client
-            .evaluate(json!("private-page"), browser_questions())
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("browser_jev"));
-        let requests = worker.join().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert!(requests[0].starts_with("GET /v1/me "));
-        assert!(!requests[0].contains("private-page"));
-    }
-}
-
-#[tokio::test]
-async fn browser_auth_billing_and_redirect_failures_never_retry_or_fallback() {
-    for provider in [JevProvider::Jcode, JevProvider::OpenRouter] {
-        for preflight in [false, true] {
-            if preflight && provider != JevProvider::Jcode {
-                continue;
-            }
-            for status in [401, 402, 403, 302, 307] {
-                let mut replies = Vec::new();
-                if provider == JevProvider::Jcode && !preflight {
-                    replies.push((
-                        200,
-                        json!({"capabilities": {"browser_jev": true}}).to_string(),
-                        vec![],
-                    ));
-                }
-                replies.push((
-                    status,
-                    "private-provider-error test-route-secret".into(),
-                    vec![("Location".into(), "http://127.0.0.1:1/never-follow".into())],
-                ));
-                let expected_requests = replies.len();
-                let (base, worker) = mock_server(replies);
-                let mut client = mock_client(&base, provider);
-                client.purpose = JevPurpose::Browser;
-                let error = client
-                    .evaluate(json!("private-page"), browser_questions())
-                    .await
-                    .unwrap_err();
-                let detail = format!("{error:#}");
-                assert!(detail.contains(&status.to_string()));
-                for secret in [
-                    "private-provider-error",
-                    "test-route-secret",
-                    "private-page",
-                ] {
-                    assert!(!detail.contains(secret));
-                }
-                let requests = worker.join().unwrap();
-                assert_eq!(requests.len(), expected_requests);
-                if preflight {
-                    assert!(!requests[0].contains("private-page"));
-                }
-            }
-        }
-    }
-}
-
-#[tokio::test]
 async fn subscription_requires_live_capability_then_sends_bound_bearer() {
     let (base, worker) = mock_server(vec![
         (
@@ -181,14 +72,14 @@ async fn transient_overload_is_retried_on_same_route_then_succeeds() {
 #[tokio::test]
 async fn gateway_plan_quota_is_not_retried_and_becomes_upgrade_prompt() {
     let quota = json!({"error": {
-        "code": "quota_exceeded", "message": "server text", "purpose": "browser", "scope": "day",
+        "code": "quota_exceeded", "message": "server text", "purpose": "memory", "scope": "day",
         "limit": 2000, "tier": "plus", "upgrade_tier": "pro",
         "upgrade_url": "https://jcode.sh/pricing", "resets_at": "2026-09-27T00:00:00.000Z"
     }});
     let (base, worker) = mock_server(vec![
         (
             200,
-            json!({"capabilities": {"browser_jev": true}}).to_string(),
+            json!({"capabilities": {"memory_jev": true}}).to_string(),
             vec![],
         ),
         (
@@ -197,14 +88,13 @@ async fn gateway_plan_quota_is_not_retried_and_becomes_upgrade_prompt() {
             vec![("Retry-After".into(), "80000".into())],
         ),
     ]);
-    let mut client = mock_client(&base, JevProvider::Jcode);
-    client.purpose = JevPurpose::Browser;
+    let client = mock_client(&base, JevProvider::Jcode);
     let error = client
-        .evaluate(json!({"page": "p"}), browser_questions())
+        .evaluate(json!({"page": "p"}), questions())
         .await
         .unwrap_err();
     let notice = crate::subscription_notice::from_error(&error).expect("typed quota notice");
-    assert_eq!(notice.feature, "browser");
+    assert_eq!(notice.feature, "memory");
     assert_eq!(notice.upgrade_tier.as_deref(), Some("pro"));
     assert!(error.to_string().contains("Upgrade to Pro"));
     assert!(error.to_string().contains("https://jcode.sh/pricing"));

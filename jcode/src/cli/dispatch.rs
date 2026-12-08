@@ -432,7 +432,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             no_open,
             no_spawn_terminal,
             no_lid,
-            no_browser_updates,
         }) => {
             commands::run_companion_command(
                 status,
@@ -445,7 +444,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
                     no_open,
                     no_spawn_terminal,
                     no_lid,
-                    no_browser_updates,
                 },
             )
             .await?;
@@ -468,9 +466,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
         }
         Some(Command::SetupLauncher) => {
             setup_hints::run_setup_launcher()?;
-        }
-        Some(Command::Browser { action, browser }) => {
-            commands::run_browser(&action, browser.as_deref()).await?;
         }
         Some(Command::Model(subcmd)) => match subcmd {
             ModelCommand::List { json, verbose } => {

@@ -61,9 +61,10 @@ pub(super) fn filter_cli_model_routes_for_choice(
     let keep = |route: &&crate::provider::ModelRoute| match choice {
         ProviderChoice::Claude => route.api_method_kind().is_anthropic_credential_route(),
         ProviderChoice::Openai => {
-            let method = route.api_method_kind();
-            matches!(method, crate::provider::ModelRouteApiMethod::OpenAIOAuth)
-                || matches!(method, crate::provider::ModelRouteApiMethod::Other(ref value) if value == "chatgpt-web")
+            matches!(
+                route.api_method_kind(),
+                crate::provider::ModelRouteApiMethod::OpenAIOAuth
+            )
         }
         ProviderChoice::OpenaiApi => matches!(
             route.api_method_kind(),

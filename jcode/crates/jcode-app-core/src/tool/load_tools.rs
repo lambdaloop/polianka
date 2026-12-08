@@ -23,7 +23,6 @@ pub(crate) const LOAD_TOOLS_NAME: &str = "load_tools";
 /// eager too: when it is hidden the model reads `SKILL.md` through `bash`,
 /// whose output cap silently drops the tail of a large skill.
 pub(crate) const RARELY_USED_TOOLS: &[&str] = &[
-    "browser",
     "conversation_search",
     "jcode_docs",
     "memory",
@@ -186,14 +185,14 @@ mod tests {
 
     #[test]
     fn defers_rare_tools_and_names_them_in_the_loader() {
-        let mut tools = vec![def("bash"), def("webfetch"), def("browser")];
+        let mut tools = vec![def("bash"), def("webfetch"), def("memory")];
         apply_deferral(&mut tools, true, true, |_| false);
-        assert_eq!(names(&tools, true), ["browser", "webfetch"]);
+        assert_eq!(names(&tools, true), ["memory", "webfetch"]);
         assert_eq!(names(&tools, false), ["bash", LOAD_TOOLS_NAME]);
         let loader = tools.iter().find(|t| t.name == LOAD_TOOLS_NAME).unwrap();
         assert_eq!(
             loader.description,
-            "Load these tools before first use: browser, webfetch."
+            "Load these tools before first use: memory, webfetch."
         );
         assert_eq!(loader.input_schema["required"], json!(["names", "intent"]));
     }

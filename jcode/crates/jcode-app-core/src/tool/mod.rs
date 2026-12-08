@@ -19,7 +19,6 @@ mod batch;
 mod bg;
 #[cfg(unix)]
 pub(crate) mod bridge_reload;
-mod browser;
 mod codemode;
 mod communicate;
 #[cfg(target_os = "macos")]
@@ -527,7 +526,6 @@ impl Registry {
                 apply_patch::ApplyPatchTool::new,
             );
             Self::insert_tool_timed(&mut m, &mut timings, "bash", bash::BashTool::new);
-            Self::insert_tool_timed(&mut m, &mut timings, "browser", browser::BrowserTool::new);
             Self::insert_tool_timed(&mut m, &mut timings, "open", open::OpenTool::new);
             Self::insert_tool_timed(
                 &mut m,

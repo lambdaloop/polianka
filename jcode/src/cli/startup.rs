@@ -196,14 +196,13 @@ pub fn register_external_provider_runtimes() {
         jcode_provider_openrouter_runtime::maybe_schedule_standard_openrouter_catalog_refresh,
     );
     // API-backed OpenAI routes use Codex/platform credentials. The runtime is
-    // still registered without them so browser-backed ChatGPT models remain
-    // usable through the logged-in Firefox session.
+    // still registered without them so a later login upgrades it in place.
     crate::provider::external::register_external_provider_fallible(
         crate::provider::external::OPENAI_RUNTIME,
         || {
             let provider = match crate::auth::codex::load_credentials() {
                 Ok(credentials) => jcode_provider_openai_runtime::OpenAIProvider::new(credentials),
-                Err(_) => jcode_provider_openai_runtime::OpenAIProvider::new_browser_only(),
+                Err(_) => jcode_provider_openai_runtime::OpenAIProvider::new_credentialless(),
             };
             Some(std::sync::Arc::new(provider) as std::sync::Arc<dyn crate::provider::Provider>)
         },

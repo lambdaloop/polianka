@@ -13,7 +13,6 @@ mod laya;
 use laya::{configured_laya_base, laya_endpoint, resolve_laya_with, should_bypass_proxy};
 
 const PROVIDER_ENV: &str = "JCODE_MEMORY_JEV_PROVIDER";
-const BROWSER_PROVIDER_ENV: &str = "JCODE_BROWSER_JEV_PROVIDER";
 const VOICE_PROVIDER_ENV: &str = "JCODE_VOICE_JEV_PROVIDER";
 const LAYA_BASE_URL_ENV: &str = "JCODE_LAYA_BASE_URL";
 const LAYA_DEFAULT_BASE: &str = "http://127.0.0.1:8080";
@@ -46,7 +45,6 @@ const VOICE_HEDGE_DELAYS: [Duration; 3] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum JevPurpose {
     Memory,
-    Browser,
     Voice,
 }
 
@@ -54,7 +52,6 @@ impl JevPurpose {
     fn name(self) -> &'static str {
         match self {
             Self::Memory => "memory",
-            Self::Browser => "browser",
             Self::Voice => "voice",
         }
     }
@@ -62,7 +59,6 @@ impl JevPurpose {
     fn capability(self) -> &'static str {
         match self {
             Self::Memory => "memory_jev",
-            Self::Browser => "browser_jev",
             // Voice uses the gateway's existing typed noul contract.
             Self::Voice => "memory_jev",
         }
@@ -75,14 +71,12 @@ impl JevPurpose {
     ) -> Result<String> {
         let key = match self {
             Self::Memory => PROVIDER_ENV,
-            Self::Browser => BROWSER_PROVIDER_ENV,
             Self::Voice => VOICE_PROVIDER_ENV,
         };
         match env(key) {
             Ok(value) => Ok(value),
             Err(std::env::VarError::NotPresent) => Ok(match self {
                 Self::Memory => memory_default(),
-                Self::Browser => "auto".into(),
                 Self::Voice => "auto".into(),
             }),
             Err(_) => bail!("{key} must contain a valid provider name"),
@@ -156,10 +150,6 @@ fn configured_model_override(purpose: JevPurpose) -> Option<String> {
             "JCODE_MEMORY_JEV_MODEL",
             crate::config::config().agents.memory_jev_model.clone(),
         ),
-        JevPurpose::Browser => (
-            "JCODE_BROWSER_JEV_MODEL",
-            crate::config::config().agents.browser_jev_model.clone(),
-        ),
         JevPurpose::Voice => (
             "JCODE_VOICE_JEV_MODEL",
             crate::config::config().agents.voice_jev_model.clone(),
@@ -180,11 +170,6 @@ fn resolve_model_override(
 
 fn resolve_jev_model(purpose: JevPurpose, provider: JevProvider) -> String {
     configured_model_override(purpose).unwrap_or_else(|| provider.model().to_string())
-}
-
-/// The browser fallback label is shown when no decision request can be created.
-pub fn browser_jev_model_label() -> String {
-    resolve_jev_model(JevPurpose::Browser, JevProvider::OpenRouter)
 }
 
 /// Do not derive Debug: this contains a provider secret.
@@ -213,15 +198,9 @@ impl JevClient {
         Self::for_purpose(JevPurpose::Memory)
     }
 
-    /// Browser routing is independent of memory configuration and defaults to
-    /// subscription-first auto selection. Evaluation never changes accounts.
-    pub fn for_browser() -> Result<Self> {
-        Self::for_purpose(JevPurpose::Browser)
-    }
-
     /// Voice uses included Jcode access (whose gateway uses Typesafe directly),
     /// then Typesafe BYOK when no Jcode credential exists. Other provider keys and
-    /// memory/browser configuration are ignored. JCODE_VOICE_JEV_PROVIDER may
+    /// memory configuration is ignored. JCODE_VOICE_JEV_PROVIDER may
     /// explicitly select typesafe or jcode. Evaluation never changes accounts.
     pub fn for_voice() -> Result<Self> {
         Self::for_purpose(JevPurpose::Voice)
@@ -321,13 +300,7 @@ impl JevClient {
         questions: Map<String, Value>,
         retry: bool,
     ) -> Result<Value> {
-        let body = request_body_with_model(
-            self.purpose,
-            self.provider,
-            &self.model_id,
-            state,
-            &questions,
-        )?;
+        let body = request_body_with_model(self.provider, &self.model_id, state, &questions)?;
         if let Some(endpoint) = &self.me_endpoint {
             let response = self
                 .client
@@ -481,17 +454,11 @@ impl JevClient {
         if !self.api_key.is_empty() {
             request = request.bearer_auth(&self.api_key);
         }
-        if self.provider == JevProvider::Jcode && self.purpose == JevPurpose::Browser {
-            // The gateway budgets browser handoffs separately so background
-            // memory recall cannot exhaust interactive browsing.
-            request = request.header("X-Jcode-Jev-Purpose", "browser");
-        }
         if self.provider == JevProvider::OpenRouter {
             request = request.header("HTTP-Referer", "https://jcode.sh").header(
                 "X-Title",
                 match self.purpose {
                     JevPurpose::Memory => "Jcode Memory",
-                    JevPurpose::Browser => "Jcode Browser",
                     JevPurpose::Voice => "Jcode Voice",
                 },
             );
@@ -557,42 +524,15 @@ fn request_body(
     state: Value,
     questions: &Map<String, Value>,
 ) -> Result<Vec<u8>> {
-    request_body_for(JevPurpose::Memory, provider, state, questions)
-}
-
-#[cfg(test)]
-fn request_body_for(
-    purpose: JevPurpose,
-    provider: JevProvider,
-    state: Value,
-    questions: &Map<String, Value>,
-) -> Result<Vec<u8>> {
-    request_body_with_model(purpose, provider, provider.model(), state, questions)
+    request_body_with_model(provider, provider.model(), state, questions)
 }
 
 fn request_body_with_model(
-    purpose: JevPurpose,
     provider: JevProvider,
     model: &str,
     state: Value,
     questions: &Map<String, Value>,
 ) -> Result<Vec<u8>> {
-    if purpose == JevPurpose::Browser {
-        ensure!(
-            questions.len() == 1
-                && questions.get("action").is_some_and(|question| {
-                    question["type"] == "choice"
-                        && question["instructions"]
-                            .as_str()
-                            .is_some_and(|s| !s.trim().is_empty())
-                        && question["criteria"].as_object().is_some_and(|criteria| {
-                            (2..=255).contains(&criteria.len())
-                                && criteria.values().all(Value::is_string)
-                        })
-                }),
-            "Browser Decisions requires exactly one action choice question with text instructions and 2 to 255 text criteria"
-        );
-    }
     ensure!(
         state.is_string() || state.is_object() || state.is_array(),
         "Jev state must be text, an object, or an array"
@@ -629,7 +569,7 @@ fn request_body_with_model(
             ),
             _ => bail!("Unsupported Jev question type; expected noul, choice, or score"),
         }
-        if provider == JevProvider::Jcode && purpose != JevPurpose::Browser {
+        if provider == JevProvider::Jcode {
             ensure!(
                 question["type"] == "noul"
                     && instructions.as_str().is_some_and(|s| !s.trim().is_empty())
@@ -782,11 +722,6 @@ mod tests {
         json!({"answers": {"m0": {"type": "noul", "noul": 0.91}}, "usage": {"input_tokens": 123, "output_tokens": 4}})
     }
 
-    pub(super) fn browser_questions() -> Map<String, Value> {
-        json!({"action": {"type": "choice", "instructions": "Choose the next browser action", "criteria": {"click": "Click the button", "stop": "Return control"}}})
-            .as_object().unwrap().clone()
-    }
-
     #[test]
     fn voice_routes_independently_to_subscription_or_typesafe_only() {
         let selector = JevPurpose::Voice
@@ -869,10 +804,10 @@ mod tests {
     }
 
     #[test]
-    fn purpose_selectors_are_independent_and_browser_defaults_to_subscription_first() {
+    fn purpose_selectors_are_independent_and_voice_defaults_to_subscription_first() {
         let env = |key: &str| match key {
             PROVIDER_ENV => Ok("typesafe".into()),
-            BROWSER_PROVIDER_ENV => Ok("openrouter".into()),
+            VOICE_PROVIDER_ENV => Ok("openrouter".into()),
             _ => panic!("unexpected configuration lookup"),
         };
         assert_eq!(
@@ -880,16 +815,16 @@ mod tests {
             "typesafe"
         );
         assert_eq!(
-            JevPurpose::Browser.selector_with(env, || panic!()).unwrap(),
+            JevPurpose::Voice.selector_with(env, || panic!()).unwrap(),
             "openrouter"
         );
-        let selector = JevPurpose::Browser
+        let selector = JevPurpose::Voice
             .selector_with(
                 |key| {
-                    assert_eq!(key, BROWSER_PROVIDER_ENV);
+                    assert_eq!(key, VOICE_PROVIDER_ENV);
                     Err(std::env::VarError::NotPresent)
                 },
-                || panic!("browser must not consult memory config"),
+                || panic!("voice must not consult memory config"),
             )
             .unwrap();
         assert_eq!(selector, "auto");
@@ -911,7 +846,7 @@ mod tests {
                 .unwrap(),
             "aimlapi"
         );
-        for purpose in [JevPurpose::Memory, JevPurpose::Browser] {
+        for purpose in [JevPurpose::Memory, JevPurpose::Voice] {
             assert!(
                 purpose
                     .selector_with(
@@ -921,58 +856,6 @@ mod tests {
                     .is_err()
             );
         }
-    }
-
-    #[test]
-    fn browser_choice_contract_is_distinct_from_memory_noul() {
-        let valid = browser_questions();
-        for provider in [
-            JevProvider::Jcode,
-            JevProvider::OpenRouter,
-            JevProvider::TypeSafe,
-            JevProvider::Aimlapi,
-        ] {
-            assert!(request_body_for(JevPurpose::Browser, provider, json!("page"), &valid).is_ok());
-            assert!(
-                request_body_for(JevPurpose::Browser, provider, json!("page"), &questions())
-                    .is_err()
-            );
-            for invalid in [
-                json!({}),
-                json!({"pick": valid["action"]}),
-                json!({"action": valid["action"], "extra": valid["action"]}),
-                json!({"action": {"type": "noul", "instructions": "Pick", "criteria": {"a": "A", "b": "B"}}}),
-                json!({"action": {"type": "choice", "instructions": {}, "criteria": {"a": "A", "b": "B"}}}),
-                json!({"action": {"type": "choice", "instructions": "  ", "criteria": {"a": "A", "b": "B"}}}),
-                json!({"action": {"type": "choice", "instructions": "Pick", "criteria": {"a": "A"}}}),
-                json!({"action": {"type": "choice", "instructions": "Pick", "criteria": {"a": "A", "b": null}}}),
-            ] {
-                assert!(
-                    request_body_for(
-                        JevPurpose::Browser,
-                        provider,
-                        json!("page"),
-                        invalid.as_object().unwrap()
-                    )
-                    .is_err(),
-                    "{invalid}"
-                );
-            }
-            for count in [255, 256] {
-                let mut q = valid.clone();
-                q.get_mut("action").unwrap()["criteria"] = Value::Object(
-                    (0..count)
-                        .map(|i| (i.to_string(), json!("option")))
-                        .collect(),
-                );
-                assert_eq!(
-                    request_body_for(JevPurpose::Browser, provider, json!("page"), &q).is_ok(),
-                    count == 255
-                );
-            }
-        }
-        assert!(request_body(JevProvider::Jcode, json!("state"), &valid).is_err());
-        assert!(request_body(JevProvider::Jcode, json!("state"), &questions()).is_ok());
     }
 
     #[test]
@@ -1428,7 +1311,6 @@ mod tests {
     #[test]
     fn request_body_uses_explicit_model_override() {
         let body = request_body_with_model(
-            JevPurpose::Memory,
             JevProvider::OpenRouter,
             "typesafe/jev-1.14",
             json!("query"),
@@ -1473,7 +1355,7 @@ mod tests {
         for entitled in [false, true] {
             let mut replies = vec![(
                 200,
-                json!({"capabilities": {"memory_jev": entitled, "browser_jev": false}}).to_string(),
+                json!({"capabilities": {"memory_jev": entitled}}).to_string(),
                 vec![],
             )];
             if entitled {
@@ -1498,7 +1380,7 @@ mod tests {
                     !requests[1]
                         .to_ascii_lowercase()
                         .contains("x-jcode-jev-purpose"),
-                    "only browser decisions use the browser budget"
+                    "no Jev purpose uses a separate gateway budget header"
                 );
             } else {
                 let error = result.unwrap_err().to_string();

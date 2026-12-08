@@ -1,8 +1,4 @@
 use crate::message::ToolCall;
-#[path = "ui_tools_browser_summary.rs"]
-mod browser_summary;
-use browser_summary::browser_summary;
-
 use super::{dim_color, rgb, tool_color, truncate_line_preserving_suffix_to_width};
 use ratatui::prelude::*;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -430,37 +426,6 @@ pub(super) fn truncate_path_display(path: &str, max_width: usize) -> String {
         format!("…/{}", truncate_middle_display(last, suffix_budget))
     } else {
         truncate_middle_display(path, max_width)
-    }
-}
-
-fn browser_target_summary(
-    tool: &ToolCall,
-    max_width: Option<usize>,
-    include_text_target: bool,
-) -> Option<String> {
-    let bounded = |preferred: usize| max_width.unwrap_or(preferred);
-
-    if let Some(selector) = tool.input.get("selector").and_then(|v| v.as_str()) {
-        return Some(truncate_middle_display(selector, bounded(36)));
-    }
-    if let Some(text) = tool.input.get("contains").and_then(|v| v.as_str()) {
-        return Some(format!(
-            "contains '{}'",
-            truncate_query_display(text, bounded(24).saturating_sub(11))
-        ));
-    }
-    if include_text_target && let Some(text) = tool.input.get("text").and_then(|v| v.as_str()) {
-        return Some(format!(
-            "'{}'",
-            truncate_query_display(text, bounded(26).saturating_sub(2))
-        ));
-    }
-    match (
-        tool.input.get("x").and_then(|v| v.as_f64()),
-        tool.input.get("y").and_then(|v| v.as_f64()),
-    ) {
-        (Some(x), Some(y)) => Some(format!("@{:.0},{:.0}", x, y)),
-        _ => None,
     }
 }
 
@@ -994,7 +959,6 @@ pub(super) fn get_tool_summary_with_budget(
                 )
             })
             .unwrap_or_default(),
-        "browser" => browser_summary(tool, max_width),
         "open" | "launch" => {
             let action = tool
                 .input

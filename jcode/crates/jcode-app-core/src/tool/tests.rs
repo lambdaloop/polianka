@@ -603,8 +603,6 @@ async fn tool_descriptions_stay_under_token_cap() {
     // swarm appends the user-tunable swarm-prompt.md by design.
     // batch carries a deliberate parallel-call example (2f4abae33, pinned by
     // batch_tests::description_includes_parallel_tool_call_example).
-    // browser carries the status-first and handoff-by-default routing policy
-    // (e1576e9e3 and earlier), pinned by browser_tests.
     // todo carries a deliberate "use it very often" directive requested by the
     // user, so planning happens proactively rather than only when prompted.
     // applet carries the whole view-node vocabulary inline, since the model has
@@ -621,7 +619,6 @@ async fn tool_descriptions_stay_under_token_cap() {
         "integration_tools",
         "swarm",
         "batch",
-        "browser",
         "todo",
         "applet",
         "codemode",
@@ -1781,7 +1778,7 @@ async fn only_the_known_open_world_tools_are_ineligible_for_openai_strict_mode()
     // todo's update items are open on purpose: repeating every item field a
     // third time cost ~230 tokens per request. apply_todo_patch rejects
     // unknown fields instead.
-    const KNOWN_OPEN_WORLD_TOOLS: &[&str] = &["batch", "browser", "todo"];
+    const KNOWN_OPEN_WORLD_TOOLS: &[&str] = &["batch", "todo"];
 
     let provider: Arc<dyn Provider> = Arc::new(MockProvider);
     let registry = Registry::new(provider).await;

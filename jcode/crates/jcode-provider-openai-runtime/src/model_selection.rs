@@ -5,16 +5,14 @@ use super::*;
 impl OpenAIProvider {
     pub(super) fn select_model(&self, model: &str) -> Result<()> {
         let model = model.trim();
-        if self.is_browser_only() && !is_chatgpt_web_model(model) {
+        if self.is_credentialless() {
             anyhow::bail!(
-                "OpenAI API credentials are not available for '{}'. The browser-only runtime can use '{}'; run `jcode login --provider openai` before selecting API models.",
+                "OpenAI API credentials are not available for '{}'; run `jcode login --provider openai` before selecting API models.",
                 model,
-                CHATGPT_WEB_MODEL,
             );
         }
         let scope = self.catalog_scope();
-        if !is_chatgpt_web_model(model)
-            && !jcode_base::provider::known_openai_model_ids_for_scope(&scope)
+        if !jcode_base::provider::known_openai_model_ids_for_scope(&scope)
                 .iter()
                 .any(|known| known == model)
         {
@@ -24,9 +22,7 @@ impl OpenAIProvider {
             );
         }
         let availability = jcode_base::provider::model_availability_for_scope(&scope, model);
-        if !is_chatgpt_web_model(model)
-            && availability.state
-                == jcode_base::provider::AccountModelAvailabilityState::Unavailable
+        if availability.state == jcode_base::provider::AccountModelAvailabilityState::Unavailable
         {
             let detail =
                 jcode_base::provider::format_account_model_availability_detail(&availability)

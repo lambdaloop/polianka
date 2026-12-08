@@ -418,10 +418,6 @@ pub(crate) enum Command {
         /// Do not apply the lid-close override (macOS/Windows)
         #[arg(long)]
         no_lid: bool,
-
-        /// Do not auto-update the browser bridge
-        #[arg(long)]
-        no_browser_updates: bool,
     },
 
     /// Run configured dictation: send to last-focused jcode client or type raw text
@@ -452,17 +448,6 @@ pub(crate) enum Command {
 
     /// Install platform launcher integration (Windows shortcut; macOS notification helper)
     SetupLauncher,
-
-    /// Browser automation setup and status
-    Browser {
-        /// Action (setup, status, detect)
-        #[arg(default_value = "setup")]
-        action: String,
-
-        /// Browser to target: auto (default: detect your browser), firefox,
-        /// chrome, chromium, edge, brave, or safari
-        browser: Option<String>,
-    },
 
     /// Model management commands
     #[command(subcommand)]

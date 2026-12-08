@@ -530,8 +530,6 @@ pub struct AgentsConfig {
     pub memory_jev_provider: String,
     /// Optional model override for memory Jev Decisions.
     pub memory_jev_model: Option<String>,
-    /// Optional model override for browser Jev Decisions.
-    pub browser_jev_model: Option<String>,
     /// Optional model override for voice Jev Decisions.
     pub voice_jev_model: Option<String>,
     /// Minimum Jev relevance probability. Invalid values fail closed.

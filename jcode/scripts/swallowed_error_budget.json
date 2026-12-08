@@ -466,16 +466,6 @@
       "let_underscore": 4,
       "unwrap_or_default": 0
     },
-    "crates/jcode-app-core/src/tool/browser.rs": {
-      "dot_ok": 0,
-      "let_underscore": 1,
-      "unwrap_or_default": 2
-    },
-    "crates/jcode-app-core/src/tool/browser_fast.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
-    },
     "crates/jcode-app-core/src/tool/codemode.rs": {
       "dot_ok": 3,
       "let_underscore": 3,
@@ -785,26 +775,6 @@
       "dot_ok": 2,
       "let_underscore": 0,
       "unwrap_or_default": 2
-    },
-    "crates/jcode-base/src/browser.rs": {
-      "dot_ok": 9,
-      "let_underscore": 6,
-      "unwrap_or_default": 2
-    },
-    "crates/jcode-base/src/browser_detect.rs": {
-      "dot_ok": 4,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-base/src/browser_session.rs": {
-      "dot_ok": 1,
-      "let_underscore": 3,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-base/src/browser_update.rs": {
-      "dot_ok": 1,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
     },
     "crates/jcode-base/src/bus.rs": {
       "dot_ok": 3,
@@ -1600,11 +1570,6 @@
       "dot_ok": 1,
       "let_underscore": 0,
       "unwrap_or_default": 0
-    },
-    "crates/jcode-provider-openai-runtime/src/chatgpt_web.rs": {
-      "dot_ok": 8,
-      "let_underscore": 5,
-      "unwrap_or_default": 8
     },
     "crates/jcode-provider-openai-runtime/src/lib.rs": {
       "dot_ok": 2,

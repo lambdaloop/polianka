@@ -11,7 +11,6 @@ impl Default for AgentsConfig {
             swarm_spawn_mode: SwarmSpawnMode::default(),
             memory_jev_provider: default_memory_jev_provider(),
             memory_jev_model: None,
-            browser_jev_model: None,
             voice_jev_model: None,
             memory_jev_threshold: default_memory_jev_threshold(),
             memory_model: None,

@@ -69,7 +69,7 @@ impl Provider for OpenAIProvider {
             .unwrap_or_else(|p| p.into_inner()) = label.map(str::to_owned);
         if let Some(selected) = selected {
             *credentials = selected;
-            self.browser_only.store(false, AtomicOrdering::Release);
+            self.credentialless.store(false, AtomicOrdering::Release);
         }
         drop(credentials);
         self.clear_persistent_ws_try("OpenAI account changed");
@@ -89,7 +89,7 @@ impl Provider for OpenAIProvider {
             return Some(label);
         }
         let credentials = self.credentials.try_read().ok()?;
-        if !Self::is_chatgpt_mode(&credentials) || self.is_browser_only() {
+        if !Self::is_chatgpt_mode(&credentials) || self.is_credentialless() {
             return None;
         }
         let accounts = jcode_base::auth::codex::list_accounts().ok()?;
@@ -106,7 +106,7 @@ impl Provider for OpenAIProvider {
                 return None;
             }
         };
-        if !Self::is_chatgpt_mode(&credentials) || self.is_browser_only() {
+        if !Self::is_chatgpt_mode(&credentials) || self.is_credentialless() {
             return None;
         }
         let accounts = match jcode_base::auth::codex::list_accounts() {
@@ -162,13 +162,6 @@ impl Provider for OpenAIProvider {
         if let Some(label) = self.oauth_account_label() {
             jcode_base::auth::codex::load_credentials_for_account(&label)?;
         }
-        let selected_model = self.model();
-        if is_chatgpt_web_model(&selected_model) {
-            return Arc::clone(&self.chatgpt_web)
-                .complete(messages, tools, system, &selected_model)
-                .await;
-        }
-
         let mut input = build_responses_input(messages);
         insert_additional_tools(&mut input, messages, tools);
         {
@@ -877,12 +870,12 @@ impl Provider for OpenAIProvider {
     }
 
     fn supports_image_input(&self) -> bool {
-        !is_chatgpt_web_model(&self.model())
+        true
     }
 
     fn supports_deferred_tools(&self) -> bool {
         let model = self.model();
-        !is_chatgpt_web_model(&model) && model_supports_additional_tools(&model)
+        model_supports_additional_tools(&model)
     }
 
     fn set_model(&self, model: &str) -> Result<()> {
@@ -890,22 +883,19 @@ impl Provider for OpenAIProvider {
     }
 
     fn available_models(&self) -> Vec<&'static str> {
-        if self.is_browser_only() {
-            return vec![CHATGPT_WEB_MODEL];
+        if self.is_credentialless() {
+            return Vec::new();
         }
         jcode_provider_core::ALL_OPENAI_MODELS.to_vec()
     }
 
     fn available_models_for_switching(&self) -> Vec<String> {
-        if self.is_browser_only() {
-            return vec![CHATGPT_WEB_MODEL.to_string()];
+        if self.is_credentialless() {
+            return Vec::new();
         }
         let mut models =
             jcode_base::provider::cached_openai_model_ids_for_scope(&self.catalog_scope())
                 .unwrap_or_else(|| vec![self.model()]);
-        if !models.iter().any(|model| model == CHATGPT_WEB_MODEL) {
-            models.insert(0, CHATGPT_WEB_MODEL.to_string());
-        }
         // Platform-API-only GPT Pro models are absent from the Codex OAuth
         // catalog by design; surface them whenever an OPENAI_API_KEY exists.
         if jcode_base::provider::openai_platform_api_key_configured() {
@@ -923,7 +913,7 @@ impl Provider for OpenAIProvider {
     }
 
     fn model_capabilities_need_refresh(&self) -> bool {
-        if self.is_browser_only()
+        if self.is_credentialless()
             || !self
                 .credentials
                 .try_read()
@@ -932,9 +922,6 @@ impl Provider for OpenAIProvider {
             return false;
         }
         let model = jcode_provider_core::model_id::canonical(&self.model());
-        if is_chatgpt_web_model(&model) {
-            return false;
-        }
         let tiers = self
             .model_service_tiers
             .read()
@@ -1071,9 +1058,6 @@ impl Provider for OpenAIProvider {
     }
 
     fn transport(&self) -> Option<String> {
-        if is_chatgpt_web_model(&self.model()) {
-            return Some("browser".to_string());
-        }
         match self.transport_mode.try_read() {
             Ok(mode) => Some(mode.as_str().to_string()),
             Err(error) => {
@@ -1086,15 +1070,6 @@ impl Provider for OpenAIProvider {
     }
 
     fn set_transport(&self, transport: &str) -> Result<()> {
-        if is_chatgpt_web_model(&self.model()) {
-            if transport.trim().eq_ignore_ascii_case("browser") {
-                return Ok(());
-            }
-            anyhow::bail!(
-                "The '{}' model always uses the browser transport; available transport: browser",
-                CHATGPT_WEB_MODEL
-            );
-        }
         let mode = match transport.trim().to_ascii_lowercase().as_str() {
             "auto" => OpenAITransportMode::Auto,
             "https" | "http" | "sse" => OpenAITransportMode::HTTPS,
@@ -1123,9 +1098,6 @@ impl Provider for OpenAIProvider {
     }
 
     fn available_transports(&self) -> Vec<&'static str> {
-        if is_chatgpt_web_model(&self.model()) {
-            return vec!["browser"];
-        }
         vec!["auto", "https", "websocket"]
     }
 
@@ -1134,8 +1106,7 @@ impl Provider for OpenAIProvider {
     }
 
     fn uses_jcode_compaction(&self) -> bool {
-        is_chatgpt_web_model(&self.model())
-            || self.native_compaction_mode != OpenAINativeCompactionMode::Auto
+        self.native_compaction_mode != OpenAINativeCompactionMode::Auto
     }
 
     async fn native_compact(
@@ -1230,8 +1201,7 @@ impl Provider for OpenAIProvider {
             websocket_failure_streaks: Arc::clone(&self.websocket_failure_streaks),
             persistent_ws: Arc::new(Mutex::new(None)),
             prewarm: Arc::new(openai_websocket_prewarm::PrewarmSlot::default()),
-            chatgpt_web: Arc::new(chatgpt_web::ChatGptWebState::new()),
-            browser_only: Arc::new(AtomicBool::new(self.is_browser_only())),
+            credentialless: Arc::new(AtomicBool::new(self.is_credentialless())),
         })
     }
 
@@ -1240,7 +1210,7 @@ impl Provider for OpenAIProvider {
         if let Ok(credentials) = self.load_selected_credentials(mode) {
             let mut guard = self.credentials.write().await;
             *guard = credentials;
-            self.browser_only.store(false, AtomicOrdering::Release);
+            self.credentialless.store(false, AtomicOrdering::Release);
             drop(guard);
             self.reload_cached_reasoning_efforts();
         }

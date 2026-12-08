@@ -28,7 +28,7 @@ pub use catalog::{
 };
 use catalog_service::{ModelCatalogService, RuntimeModelUnavailability};
 use jcode_provider_core::{
-    ALL_CLAUDE_MODELS, ALL_OPENAI_MODELS, CHATGPT_WEB_MODEL, ModelCapabilities,
+    ALL_CLAUDE_MODELS, ALL_OPENAI_MODELS, ModelCapabilities,
     OPENAI_API_ONLY_PRO_MODELS, context_limit_for_model_with_provider_and_cache,
     core_provider_for_model_with_hint, is_openai_api_only_pro_model, provider_key_from_hint,
     shared_http_client,
@@ -419,9 +419,6 @@ pub fn known_openai_model_ids_for_scope(scope: &str) -> Vec<String> {
 }
 
 fn finish_known_openai_model_ids(mut models: Vec<String>) -> Vec<String> {
-    if !models.iter().any(|model| model == CHATGPT_WEB_MODEL) {
-        models.push(CHATGPT_WEB_MODEL.to_string());
-    }
     // GPT Pro models never appear in the ChatGPT/Codex OAuth catalog (they are
     // platform-API-only), so a live OAuth catalog must not hide them when the
     // user has an OPENAI_API_KEY that can actually reach them.
@@ -484,15 +481,6 @@ pub fn model_availability_for_account(model: &str) -> AccountModelAvailability {
 /// Availability of `model` within one credential's catalog scope (see
 /// [`openai_catalog_scope_for_credential`]).
 pub fn model_availability_for_scope(scope: &str, model: &str) -> AccountModelAvailability {
-    if model.trim() == CHATGPT_WEB_MODEL {
-        return AccountModelAvailability {
-            state: AccountModelAvailabilityState::Unknown,
-            reason: Some("requires a logged-in ChatGPT web session".to_string()),
-            source: "browser-session",
-            observed_at: None,
-        };
-    }
-
     if let Some(runtime) = runtime_model_unavailability(scope, model) {
         return AccountModelAvailability {
             state: AccountModelAvailabilityState::Unavailable,

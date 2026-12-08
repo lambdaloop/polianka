@@ -2,7 +2,7 @@ use super::*;
 
 impl OpenAIProvider {
     pub(super) async fn prefetch_model_catalog(&self) -> Result<()> {
-        if self.is_browser_only() {
+        if self.is_credentialless() {
             return Ok(());
         }
         // The loaded credential's *shape* is authoritative for which catalog

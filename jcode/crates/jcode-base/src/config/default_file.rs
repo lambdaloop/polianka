@@ -493,9 +493,6 @@ bing_market = "en-US"
 # snippet_pointer = "/snippet"
 
 [tools]
-# Opt into Jev browser handoff. Default off, direct browser actions still work.
-# Env override: JCODE_BROWSER_HANDOFF=1 to enable.
-browser_handoff = false
 # Automatically hand long-running tool calls to the background after this many
 # milliseconds. Default: 3000 (3 seconds). Set 0 to disable automatic handoff.
 # Applies to streaming, nonstreaming, and SDK calls. bg wait stays foreground.
@@ -724,9 +721,8 @@ swarm_stall_after_secs = 600
 # memory_jev_provider = "auto"
 # Optional per-purpose Jev Decisions model overrides. Unset preserves the
 # selected provider's existing model. Environment overrides take precedence.
-# Env overrides: JCODE_MEMORY_JEV_MODEL, JCODE_BROWSER_JEV_MODEL, JCODE_VOICE_JEV_MODEL
+# Env overrides: JCODE_MEMORY_JEV_MODEL, JCODE_VOICE_JEV_MODEL
 # memory_jev_model = "typesafe/jev-1.14"
-# browser_jev_model = "typesafe/jev-1.14"
 # voice_jev_model = "typesafe/jev-1.14"
 # Minimum relevance probability (0.8..=1.0). Invalid values fail closed.
 # memory_jev_threshold = 0.8
@@ -931,8 +927,6 @@ open = true
 spawn_terminal = true
 # Lid-close override while agents work (macOS/Windows, see [power]).
 lid = true
-# Hourly browser bridge auto-update.
-browser_updates = true
 
 [menubar]
 # macOS only: show the jcode session count in the menu bar. Set to false to

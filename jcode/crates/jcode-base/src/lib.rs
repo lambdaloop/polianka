@@ -22,8 +22,6 @@ pub mod account_login;
 pub mod applets;
 pub mod auth;
 pub mod background;
-pub mod browser;
-pub mod browser_detect;
 pub mod bus;
 pub mod cache_invalidation;
 pub mod cache_tracker;

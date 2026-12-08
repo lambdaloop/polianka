@@ -99,7 +99,6 @@ fn agents_jev_models_parse_and_default_unset() {
     let config: AgentsConfig = toml::from_str(
         r#"
 memory_jev_model = "typesafe/jev-1.14"
-browser_jev_model = "typesafe/jev-1.14"
 voice_jev_model = "typesafe/jev-1.14"
 "#,
     )
@@ -108,14 +107,9 @@ voice_jev_model = "typesafe/jev-1.14"
         config.memory_jev_model.as_deref(),
         Some("typesafe/jev-1.14")
     );
-    assert_eq!(
-        config.browser_jev_model.as_deref(),
-        Some("typesafe/jev-1.14")
-    );
     assert_eq!(config.voice_jev_model.as_deref(), Some("typesafe/jev-1.14"));
     let defaults = AgentsConfig::default();
     assert!(defaults.memory_jev_model.is_none());
-    assert!(defaults.browser_jev_model.is_none());
     assert!(defaults.voice_jev_model.is_none());
 }
 
@@ -129,7 +123,6 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_RESUME_PROJECT_SCOPE",
     "JCODE_RESUME_TIME",
     "JCODE_BASH_TOOL",
-    "JCODE_BROWSER_HANDOFF",
     "JCODE_SWARM_STALL_AFTER_SECS",
     "JCODE_SWARM_STALL_NUDGE",
     "JCODE_ACTIVE_SESSIONS_MANAGER",
@@ -203,13 +196,11 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_MEMORY_EMBEDDING_MODEL",
     "JCODE_MEMORY_ENABLED",
     "JCODE_MEMORY_JEV_PROVIDER",
-    "JCODE_BROWSER_JEV_PROVIDER",
     "JCODE_VOICE_JEV_PROVIDER",
     "JCODE_LAYA_BASE_URL",
     "LAYA_BASE_URL",
     "LAYA_API_KEY",
     "JCODE_MEMORY_JEV_MODEL",
-    "JCODE_BROWSER_JEV_MODEL",
     "JCODE_VOICE_JEV_MODEL",
     "JCODE_ENABLE_MERMAID",
     "JCODE_MEMORY_MODEL",
@@ -841,8 +832,6 @@ impl McpToolsMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolConfig {
-    /// Opt into Jev browser handoff. Direct browser actions remain available.
-    pub browser_handoff: bool,
     /// Foreground time before automatic tool handoff, in milliseconds. Zero disables it.
     pub auto_background_timeout_ms: u64,
     /// Tool profile: "full" (default), "minimal"/"lite", or "none".
@@ -884,7 +873,6 @@ pub struct ToolConfig {
 impl Default for ToolConfig {
     fn default() -> Self {
         Self {
-            browser_handoff: false,
             auto_background_timeout_ms: 3_000,
             profile: String::new(),
             enabled: Vec::new(),
@@ -1042,8 +1030,6 @@ pub struct CompanionConfig {
     pub spawn_terminal: bool,
     /// Lid-close override while agents work (macOS/Windows).
     pub lid: bool,
-    /// Hourly browser bridge auto-update.
-    pub browser_updates: bool,
 }
 
 impl Default for CompanionConfig {
@@ -1060,7 +1046,6 @@ impl Default for CompanionConfig {
             open: true,
             spawn_terminal: true,
             lid: true,
-            browser_updates: true,
         }
     }
 }

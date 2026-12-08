@@ -12,9 +12,6 @@ impl Config {
             // rather than silently changing the selected voice to eSpeak.
             self.jarvis.speech.endpoint = Some(endpoint);
         }
-        if let Ok(value) = std::env::var("JCODE_BROWSER_HANDOFF") {
-            self.tools.browser_handoff = value == "1" || value.eq_ignore_ascii_case("true");
-        }
         // Server/operator behavior
         if let Ok(v) = std::env::var("JCODE_WAKE_MODE")
             && let Some(parsed) = WakeMode::parse(&v)
@@ -456,10 +453,6 @@ impl Config {
         }
         for (key, target) in [
             ("JCODE_MEMORY_JEV_MODEL", &mut self.agents.memory_jev_model),
-            (
-                "JCODE_BROWSER_JEV_MODEL",
-                &mut self.agents.browser_jev_model,
-            ),
             ("JCODE_VOICE_JEV_MODEL", &mut self.agents.voice_jev_model),
         ] {
             if let Ok(value) = std::env::var(key) {

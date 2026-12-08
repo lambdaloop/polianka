@@ -280,7 +280,7 @@ fn openai_credential_mode_runtime_provider_identity_round_trips() {
 
 #[tokio::test]
 async fn openai_available_efforts_follow_active_model_catalog_metadata() {
-    let provider = OpenAIProvider::new_browser_only();
+    let provider = OpenAIProvider::new_credentialless();
     *provider.model.write().await = "gpt-5.6".to_string();
     provider
         .model_reasoning_efforts

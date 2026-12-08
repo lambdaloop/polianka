@@ -394,7 +394,7 @@ fn websocket_nonempty_terminal_output_remains_authoritative() {
 
 #[test]
 fn max_and_swarm_efforts_are_preserved_at_the_strongest_api_level() {
-    let provider = OpenAIProvider::new_browser_only();
+    let provider = OpenAIProvider::new_credentialless();
     // The swarm sentinel is a valid stored effort...
     assert_eq!(
         OpenAIProvider::normalize_reasoning_effort("swarm").as_deref(),
@@ -597,7 +597,7 @@ fn test_build_response_request_passes_system_prompt_through_verbatim() {
 
 #[tokio::test]
 async fn configured_swarm_root_effort_resolves_without_changing_stored_mode() {
-    let provider = OpenAIProvider::new_browser_only();
+    let provider = OpenAIProvider::new_credentialless();
     *provider.model.write().await = "gpt-5.6".to_string();
     provider.model_reasoning_efforts.write().unwrap().insert(
         "gpt-5.6".to_string(),
@@ -686,7 +686,7 @@ fn configured_swarm_root_effort_reads_real_config() {
         );
         return;
     }
-    let provider = OpenAIProvider::new_browser_only();
+    let provider = OpenAIProvider::new_credentialless();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

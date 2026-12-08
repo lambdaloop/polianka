@@ -7,8 +7,7 @@ impl OpenAIProvider {
         }) {
             return;
         }
-        if self.is_browser_only()
-            || is_chatgpt_web_model(&self.model())
+        if self.is_credentialless()
             || std::env::var("JCODE_OPENAI_PREWARM").is_ok_and(|value| {
                 matches!(
                     value.trim().to_ascii_lowercase().as_str(),

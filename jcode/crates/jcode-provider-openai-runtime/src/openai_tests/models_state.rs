@@ -99,70 +99,19 @@ fn test_openai_scoped_future_model_is_available_for_switching_and_display() {
 }
 
 #[test]
-fn test_chatgpt_web_model_bypasses_live_api_catalog() {
+fn test_credentialless_runtime_rejects_api_models_and_lists_none() {
     let _guard = jcode_base::storage::lock_test_env();
-    let home = tempfile::TempDir::new().unwrap();
-    let _home = EnvVarGuard::set_path("JCODE_HOME", home.path());
-    let _model = EnvVarGuard::set("JCODE_OPENAI_MODEL", CHATGPT_WEB_MODEL);
+    let provider = OpenAIProvider::new_credentialless();
 
-    let provider = OpenAIProvider::new(CodexCredentials {
-        access_token: "catalog-web-model-test".to_string(),
-        refresh_token: String::new(),
-        id_token: None,
-        account_id: None,
-        expires_at: None,
-    });
-
-    jcode_base::provider::populate_account_models_for_scope(
-        &provider.catalog_scope(),
-        vec!["gpt-5.6-sol".to_string()],
-    );
-    assert_eq!(provider.model(), CHATGPT_WEB_MODEL);
-    assert_eq!(provider.transport().as_deref(), Some("browser"));
-    assert!(
-        provider
-            .available_models_for_switching()
-            .contains(&CHATGPT_WEB_MODEL.to_string())
-    );
-    provider.set_model("gpt-5.6-sol").unwrap();
-    provider.set_model(CHATGPT_WEB_MODEL).unwrap();
-    assert_eq!(provider.model(), CHATGPT_WEB_MODEL);
-}
-
-#[test]
-fn test_chatgpt_browser_only_runtime_rejects_api_models_and_uses_local_compaction() {
-    let _guard = jcode_base::storage::lock_test_env();
-    let provider = OpenAIProvider::new_browser_only();
-
-    assert_eq!(provider.model(), CHATGPT_WEB_MODEL);
-    assert_eq!(provider.available_models(), vec![CHATGPT_WEB_MODEL]);
-    assert_eq!(
-        provider.available_models_for_switching(),
-        vec![CHATGPT_WEB_MODEL.to_string()]
-    );
+    assert_eq!(provider.model(), DEFAULT_MODEL);
+    assert!(provider.available_models().is_empty());
+    assert!(provider.available_models_for_switching().is_empty());
     assert!(provider.supports_compaction());
-    assert!(provider.uses_jcode_compaction());
-    assert_eq!(provider.available_transports(), vec!["browser"]);
-    provider.set_transport("browser").unwrap();
-    assert!(provider.set_transport("auto").is_err());
+    assert_eq!(provider.available_transports(), vec!["auto", "https", "websocket"]);
     let err = provider
         .set_model("gpt-5.6-sol")
-        .expect_err("browser-only runtime must not expose API models");
+        .expect_err("credentialless runtime must not expose API models");
     assert!(err.to_string().contains("OpenAI API credentials"));
-}
-
-#[test]
-fn test_chatgpt_web_model_environment_override_is_trimmed() {
-    let _guard = jcode_base::storage::lock_test_env();
-    let _model = EnvVarGuard::set("JCODE_OPENAI_MODEL", "  gpt-5.6-pro[web]  ");
-    let provider = OpenAIProvider::new(CodexCredentials {
-        access_token: "test".to_string(),
-        refresh_token: String::new(),
-        id_token: None,
-        account_id: None,
-        expires_at: None,
-    });
-    assert_eq!(provider.model(), CHATGPT_WEB_MODEL);
 }
 
 #[test]
@@ -323,8 +272,8 @@ async fn test_set_model_clears_persistent_ws_state() {
 async fn test_switching_to_https_clears_persistent_ws_state() {
     // Serialize with the tests that set JCODE_OPENAI_MODEL via EnvVarGuard:
     // provider construction reads that process-global env var, so an
-    // unsynchronized overlap can construct this provider pinned to the
-    // browser-only web model and fail the HTTPS transport switch below.
+    // unsynchronized overlap can construct this provider pinned to another
+    // model and fail the HTTPS transport switch below.
     let _guard = jcode_base::storage::lock_test_env();
     let provider = OpenAIProvider::new(CodexCredentials {
         access_token: "test".to_string(),
@@ -722,7 +671,7 @@ fn service_tier_capability_refresh_only_for_unknown_oauth_metadata() {
         }
         *provider.model.try_write().unwrap() = "gpt-6.1-sol".into();
         assert_eq!(provider.model_capabilities_need_refresh(), expected);
-        provider.browser_only.store(true, AtomicOrdering::Release);
+        provider.credentialless.store(true, AtomicOrdering::Release);
         assert!(!provider.model_capabilities_need_refresh());
     }
 }
