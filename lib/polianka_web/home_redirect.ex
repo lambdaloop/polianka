@@ -1,14 +1,13 @@
 defmodule PoliankaWeb.HomeRedirect do
   @moduledoc """
   On the hub: a GET of a topic's page (`/t/:tid...`, `/n/:nid...`) is sent to the topic's home (lane L, spec
-  c15) once the home serves it: the `page` switch of the topic is `"new"` and the `page` record's seen half is
-  caught up, `"ok"` and names an address. Anything else (switch old or shadow, the home not caught up, an error,
-  the address being this host) and the hub serves the page as before.
+  c15) once the home serves it: the `page` record's seen half is caught up, `"ok"` and names an address. Anything
+  else (the home not caught up, an error, the address being this host) and the hub serves the page itself.
 
   The decision (`target/3`) reads only the hub's store; the plug adds the node -> topic lookup.
   """
   @behaviour Plug
-  alias Polianka.Records.{Store, Switch}
+  alias Polianka.Records.Store
 
   @kind "page"
 
@@ -42,7 +41,7 @@ defmodule PoliankaWeb.HomeRedirect do
     end
   end
 
-  # a machine that no longer serves the topic (switch flipped back there first, topic moved) sent the request
+  # a machine that no longer serves the topic (the topic moved) sent the request
   # here with `from_home=<its host>` (`PoliankaWeb.MachineGate`): never send it back to that machine
   defp sent_back?(url, conn) do
     from = Plug.Conn.fetch_query_params(conn).query_params["from_home"]
@@ -55,8 +54,7 @@ defmodule PoliankaWeb.HomeRedirect do
   """
   @spec target(Store.store(), String.t(), String.t()) :: String.t() | nil
   def target(store, tid, path) do
-    with "new" <- Switch.mode(store, @kind, tid),
-         %{seen: %{state: "ok", data: %{"address" => a}}} = pair when is_binary(a) and a != "" <-
+    with %{seen: %{state: "ok", data: %{"address" => a}}} = pair when is_binary(a) and a != "" <-
            Store.pair(store, @kind, tid),
          true <- Store.caught_up?(pair),
          false <- pair.seen.data["scope"] == "sessions" and String.starts_with?(path, "/t/") do
@@ -72,7 +70,7 @@ defmodule PoliankaWeb.HomeRedirect do
 
   @doc """
   The topics whose home reports serving pages (`%{tid => true}`), read from the store at most once per
-  #{@serving_ttl_ms} ms and kept in a persistent term: while no home serves (every old-mode GET) a hub GET
+  #{@serving_ttl_ms} ms and kept in a persistent term: while no home serves (most GETs) a hub GET
   costs one term lookup, and a node route resolves its topic only when some home serves.
   """
   @spec serving(Store.store(), integer) :: map

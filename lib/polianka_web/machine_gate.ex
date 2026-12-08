@@ -10,7 +10,7 @@ defmodule PoliankaWeb.MachineGate do
     * a session page of a homed topic whose node does not run is a quick 503 saying so (a live navigation goes
       to `/machine`, which marks the topic's node down): the hub would send it straight back;
     * everything else goes to the hub (`config :page_hub_url`): cross-topic pages, and topic pages after the
-      `page` switch was flipped back or the topic moved away. The hub sends a moved topic on to its new home;
+      topic moved away. The hub sends a moved topic on to its new home;
       the `from_home=<host>` query keeps the hub from sending the request straight back to this machine
       (`PoliankaWeb.HomeRedirect`).
   """

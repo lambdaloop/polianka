@@ -4,7 +4,7 @@ defmodule Polianka.PagesTest do
 
   alias Polianka.EventStore.Sql
   alias Polianka.Pages.{Checks, PageCursor, Views}
-  alias Polianka.Records.{ReconcilerKit, Store, Switch}
+  alias Polianka.Records.{ReconcilerKit, Store}
   alias PoliankaWeb.HomeRedirect
 
   @tid "t_home"
@@ -79,24 +79,19 @@ defmodule Polianka.PagesTest do
   end
 
   describe "page cursor" do
-    test "off while the page switch is old, then pulls changes only once each" do
+    test "pulls changes only once each" do
       st = store()
-      assert PageCursor.start(st, @tid, "n1") == nil
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "shadow")
       c = PageCursor.start(st, @tid, "n1")
       assert %PageCursor{cursor: 0} = c
       assert {:same, c} = PageCursor.pull(c)
       put(st, "n1", "e1", 1)
       put(st, "n2", "e1", 1)
       assert {:changed, c, [%{entry_id: "e1"}]} = PageCursor.pull(c)
-      assert {:same, c} = PageCursor.pull(c)
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "old")
-      assert PageCursor.pull(c) == :off
+      assert {:same, _} = PageCursor.pull(c)
     end
 
     test "no hole: a change written between pulls is read by the next pull, the cursor never goes back" do
       st = store()
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       c = PageCursor.start(st, @tid, "n1")
 
       {c, seen} =
@@ -115,7 +110,6 @@ defmodule Polianka.PagesTest do
 
     test "a failed read keeps the cursor" do
       {:conn, db} = st = store()
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       c = PageCursor.start(st, @tid, "n1")
       Sql.exec!(db, "DROP TABLE view_transcript")
       assert {:error, c2, _} = PageCursor.pull(c)
@@ -151,7 +145,6 @@ defmodule Polianka.PagesTest do
       end
 
       run_page(st, address, hint_filter: ReconcilerKit.drop_hints(:all))
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       {:ok, w} = Store.want(st, "hub", "page", @tid, topic: @tid, owner: "node:" <> @tid, data: %{"serve" => "home"})
 
       assert %{state: "ok", data: %{"address" => "http://home:4100"}} =
@@ -167,14 +160,11 @@ defmodule Polianka.PagesTest do
       assert %{state: "ok", data: %{"address" => "http://home:4100", "views_seq" => n}} = seen
       assert is_integer(n)
       assert Store.caught_up?(Store.pair(st, "page", @tid))
-      assert HomeRedirect.target(st, @tid, "/t/" <> @tid) == nil
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       assert HomeRedirect.target(st, @tid, "/t/x?a=1") == "http://home:4100/t/x?a=1"
     end
 
     test "a home with no address answers error and the hub keeps the page", %{st: st} do
       run_page(st, fn -> nil end)
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       {:ok, w} = Store.want(st, "hub", "page", @tid, topic: @tid, owner: "node:" <> @tid, data: %{"serve" => "home"})
 
       assert %{state: "error", reason: "home has no page address"} =
@@ -199,27 +189,22 @@ defmodule Polianka.PagesTest do
       if version_bump?, do: {:ok, _} = Store.want(st, "hub", "page", @tid, data: %{"serve" => "home", "n" => 2})
     end
 
-    test "only a new switch with a caught-up ok seen half redirects" do
+    test "only a caught-up ok seen half redirects" do
       st = store()
+      assert HomeRedirect.target(st, @tid, "/t/a") == nil
       seen_page(st, false, "http://home:4100/")
-      assert HomeRedirect.target(st, @tid, "/t/a") == nil
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "shadow")
-      assert HomeRedirect.target(st, @tid, "/t/a") == nil
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       assert HomeRedirect.target(st, @tid, "/t/a") == "http://home:4100/t/a"
       assert HomeRedirect.target(st, "t_other", "/t/a") == nil
     end
 
     test "a home not caught up keeps the page on the hub" do
       st = store()
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       seen_page(st, true, "http://home:4100")
       assert HomeRedirect.target(st, @tid, "/t/a") == nil
     end
 
     test "the plug redirects a topic GET, and never on a home or for other methods" do
       st = store()
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       seen_page(st, false, "http://home:4100")
       conn = fn m -> %{Plug.Test.conn(m, "/t/#{@tid}?x=1") | path_params: %{"tid" => @tid}} end
 
@@ -230,37 +215,7 @@ defmodule Polianka.PagesTest do
       refute HomeRedirect.call(conn.("GET"), store: store(), home?: fn -> false end).halted
     end
 
-    test "flip old -> shadow -> new -> old, and the rollback flag, hand the page back to the hub path" do
-      st = store()
-      put(st, "s_a", "e1", 1)
-      seen_page(st, false, "http://home:4100")
-      assert HomeRedirect.target(st, @tid, "/t/x") == nil
-      assert PageCursor.start(st, @tid, "s_a") == nil
-
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "shadow")
-      assert HomeRedirect.target(st, @tid, "/t/x") == nil
-      assert %PageCursor{} = PageCursor.start(st, @tid, "s_a")
-
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
-      assert HomeRedirect.target(st, @tid, "/t/x") == "http://home:4100/t/x"
-      c = PageCursor.start(st, @tid, "s_a")
-
-      # global rollback: the stored switch stays new, the mode in force is old
-      Polianka.Config.put_test(:records_rollback, true)
-      assert Switch.stored_mode(st, "page", @tid) == "new"
-      assert HomeRedirect.target(st, @tid, "/t/x") == nil
-      assert PageCursor.pull(c) == :off
-      Polianka.Config.delete_test(:records_rollback)
-      assert HomeRedirect.target(st, @tid, "/t/x") == "http://home:4100/t/x"
-
-      # per-topic rollback: flip back to old; the open page record stays, the hub serves
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "old")
-      assert HomeRedirect.target(st, @tid, "/t/x") == nil
-      assert PageCursor.pull(c) == :off
-      assert %{seen: %{state: "ok"}} = Store.pair(st, "page", @tid)
-    end
-
-    test "the serving set is read once per ttl, so an old-mode hub GET costs one term lookup" do
+    test "the serving set is read once per ttl, so a hub GET costs one term lookup" do
       st = store()
       assert HomeRedirect.serving(st, 0) == %{}
       seen_page(st, false, "http://home:4100")
@@ -293,7 +248,6 @@ defmodule Polianka.PagesTest do
     # The page pulls by cursor, so a lost hint costs at most one pull period and a fresh cursor reads everything.
     test "#1 lost hints and a lost cursor still end with every entry shown" do
       st = store()
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       c = PageCursor.start(st, @tid, "n1")
       for i <- 1..3, do: put(st, "n1", "e#{i}", i)
       # no hint was ever delivered: the timer pull alone finds all three
@@ -312,7 +266,6 @@ defmodule Polianka.PagesTest do
     # issue #9: bubbles out of order or doubled. An edited entry is one view row that moves to the new seq.
     test "#9 an edited or replayed entry is one row, in ord order" do
       st = store()
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       c = PageCursor.start(st, @tid, "n1")
       put(st, "n1", "e2", 2)
       put(st, "n1", "e1", 1)
@@ -336,7 +289,6 @@ defmodule Polianka.PagesTest do
       {:ok, _} = Sql.all(db, "BEGIN", [])
       for i <- 1..50_000, do: put(st, "n#{rem(i, 20)}", "e#{i}", i)
       {:ok, _} = Sql.all(db, "COMMIT", [])
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
 
       reads =
         for k <- 1..40 do

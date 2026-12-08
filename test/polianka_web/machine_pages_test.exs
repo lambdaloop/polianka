@@ -31,7 +31,6 @@ defmodule PoliankaWeb.MachinePagesTest do
     node = Fx.start(dir, @tid, &Fx.seed_entry(&1, @nid, "e1", 1, "hello"))
     st = node.store
     Fx.tables(@tid, [{"sessions", @nid, %{"id" => @nid, "topic" => @tid, "status" => "idle", "title" => "S"}}])
-    {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
 
     prev = Application.get_env(:polianka, PoliankaWeb.HomeEndpoint)
     Application.put_env(:polianka, PoliankaWeb.HomeEndpoint, secret_key_base: String.duplicate("k", 64))
@@ -108,18 +107,12 @@ defmodule PoliankaWeb.MachinePagesTest do
     assert File.read!(Pages.address_file(dir)) =~ ":4998"
   end
 
-  test "flipped back to old: the machine sends the page to the hub, marked so the hub keeps it", %{st: st} do
-    {:ok, _} = Switch.set(st, "lili", "page", @tid, "old")
-    refute Pages.serves?(@tid)
-    assert page() == {:to, @hub <> "/n/#{@nid}"}
-    conn = get(authed(), "/n/#{@nid}?x=1")
-    assert redirected_to(conn, 302) == @hub <> "/n/#{@nid}?x=1&from_home=m1"
-  end
-
   test "moved to another machine, or released here: the page goes to the hub", %{st: st, dir: dir, cli: cli} do
     {:ok, _} = Store.want(st, "hub", "topic_home", @tid, owner: "node:" <> @tid, topic: @tid, data: %{"home" => "m2"})
     refute Pages.serves?(@tid)
     assert page() == {:to, @hub <> "/n/#{@nid}"}
+    conn = get(authed(), "/n/#{@nid}?x=1")
+    assert redirected_to(conn, 302) == @hub <> "/n/#{@nid}?x=1&from_home=m1"
 
     {:ok, _} = Store.want(st, "hub", "topic_home", @tid, owner: "node:" <> @tid, topic: @tid, data: %{"home" => "m1"})
     assert Pages.serves?(@tid)
@@ -249,9 +242,8 @@ defmodule PoliankaWeb.MachinePagesTest do
       |> HomeRedirect.call(store: st, home?: fn -> false end)
     end
 
-    test "new: hub -> home; a request the old home sent back is kept; a moved topic follows its new home" do
+    test "hub -> home; a request the old home sent back is kept; a moved topic follows its new home" do
       st = hub_store()
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       home_seen(st, "http://m1:4410")
       assert redirected_to(hub_get(st, ""), 302) == "http://m1:4410/t/#{@tid}"
       refute hub_get(st, "?from_home=m1").halted
@@ -259,15 +251,10 @@ defmodule PoliankaWeb.MachinePagesTest do
       # the topic moved: the new home's node reports its machine's address, the old home's sent-back request goes on
       home_seen(st, "http://m2:4410")
       assert redirected_to(hub_get(st, "?from_home=m1"), 302) == "http://m2:4410/t/#{@tid}?from_home=m1"
-
-      # flipped back: the hub serves it
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "old")
-      refute hub_get(st, "").halted
     end
 
     test "a machine serving session pages only gets no topic page: /t stays on the hub" do
       st = hub_store()
-      {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
       {:ok, w} = Store.want(st, "hub", "page", @tid, topic: @tid, owner: "node:" <> @tid, data: %{})
       data = %{"address" => "http://m1:4410", "scope" => "sessions"}
 

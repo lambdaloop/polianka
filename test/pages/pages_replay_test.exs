@@ -15,7 +15,6 @@ defmodule Polianka.PagesReplayTest do
 
   alias Polianka.EventStore.Sql
   alias Polianka.Pages.{PageCursor, Views}
-  alias Polianka.Records.Switch
   alias Polianka.Test.QuintReplay
 
   @fixtures Path.wildcard(Path.expand("fixtures/pages_*.itf.json", __DIR__))
@@ -25,7 +24,6 @@ defmodule Polianka.PagesReplayTest do
     Enum.each(Sql.schema(), &Sql.exec!(db, &1))
     Sql.migrate!(db)
     st = {:conn, db}
-    {:ok, _} = Switch.set(st, "lili", "page", "t1", "new")
     {:ok, page} = Agent.start_link(fn -> %{cursor: nil, shown: 0, lost: false} end)
     %{store: st, db: db, page: page}
   end

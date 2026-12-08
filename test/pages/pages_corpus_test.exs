@@ -12,7 +12,6 @@ defmodule Polianka.PagesCorpusTest do
 
   alias Polianka.EventStore.Sql
   alias Polianka.Pages.{PageCursor, Views}
-  alias Polianka.Records.Switch
 
   @corpus Path.expand("fixtures/corpus_1000.json.gz", __DIR__)
   @external_resource @corpus
@@ -25,7 +24,6 @@ defmodule Polianka.PagesCorpusTest do
     drained =
       for %{"name" => name, "states" => states} <- traces do
         st = store()
-        {:ok, _} = Switch.set(st, "lili", "page", "t1", "new")
 
         final =
           states

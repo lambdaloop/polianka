@@ -45,7 +45,6 @@ defmodule PoliankaWeb.PageBudgetTest do
       )
     )
 
-    {:ok, _} = Switch.set(st, "lili", "page", @tid, "new")
     {:ok, _} = Switch.set(st, "lili", "message", @tid, "new")
 
     prev = Application.get_env(:polianka, PoliankaWeb.HomeEndpoint)

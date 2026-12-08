@@ -7,7 +7,7 @@ defmodule Polianka.Pages.Reconciler do
       wanted  page/<topic>  %{"serve" => "home"}                   (deciders lili, hub)
       seen    page/<topic>  %{"address" => url, "views_seq" => n}  (owner node:<topic>)
 
-  The hub redirects a page request to `address` only when the `page` switch is `"new"` and the seen half is
+  The hub redirects a page request to `address` only when the seen half is
   caught up and `"ok"` (`PoliankaWeb.HomeRedirect`). A home with no view tables or no address answers
   `"error"` with the reason, so the hub keeps serving the page itself.
 

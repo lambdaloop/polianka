@@ -25,17 +25,15 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   The records page cursor (`Polianka.Pages.PageCursor`, lane L): `{:page_cursor, nid}` starts it after a join,
   `{:page_tick, nid, ref}` pulls the view every `PageCursor.tick_ms/0` and applies what changed for this session
   (a hint the page missed shows within one tick). Changed rows are applied as a page delta; a deleted row reloads
-  the latest page. Nothing runs while the `page` switch is `old`.
+  the latest page.
 
   On a machine's pages endpoint (`Polianka.Machine.Pages`, lane L2, no topic node in this BEAM) the cursor reads
   the homed topic's `topic.db` (store `{:machine, tid}`, opened per pull) and also pulls on every change hint
   (`{:page_tick, :hint, tid}`, `Polianka.Machine.Pages.hint_topic/1`), so a new record shows within a hint poll.
   """
   def page_cursor({:page_tick, :hint, tid}, %{assigns: %{page_cursor: %{topic: tid} = c}} = socket) do
-    case pull(c) do
-      {:off, _} -> assign(socket, :page_cursor, nil)
-      {res, delta} -> page_pulled(res, delta, socket)
-    end
+    {res, delta} = pull(c)
+    page_pulled(res, delta, socket)
   end
 
   def page_cursor({:page_cursor, nid}, %{assigns: %{nid: nid}} = socket) do
@@ -52,14 +50,9 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   end
 
   def page_cursor({:page_tick, nid, ref}, %{assigns: %{nid: nid, page_cursor: %{} = c, page_tick: ref}} = socket) do
-    case pull(c) do
-      {:off, _} ->
-        assign(socket, :page_cursor, nil)
-
-      {res, delta} ->
-        Process.send_after(self(), {:page_tick, nid, ref}, PageCursor.tick_ms())
-        page_pulled(res, delta, socket)
-    end
+    {res, delta} = pull(c)
+    Process.send_after(self(), {:page_tick, nid, ref}, PageCursor.tick_ms())
+    page_pulled(res, delta, socket)
   end
 
   def page_cursor(_, socket), do: socket
@@ -101,7 +94,6 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   def pull_here(c) do
     case PageCursor.pull(c) do
       {:changed, c, changes} = res -> {res, page_delta(c, changes)}
-      :off -> {:off, nil}
       res -> {res, nil}
     end
   end
@@ -109,7 +101,6 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   defp put_store({:changed, c, ch}, m), do: {:changed, %{c | store: m}, ch}
   defp put_store({:same, c}, m), do: {:same, %{c | store: m}}
   defp put_store({:error, c, r}, m), do: {:error, %{c | store: m}, r}
-  defp put_store(:off, _), do: :off
 
   defp page_pulled({:changed, c, _}, delta, socket) do
     socket = socket |> assign(:page_cursor, c) |> PoliankaWeb.SessionLive.Refresh.refresh_node()

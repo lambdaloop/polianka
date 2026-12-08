@@ -1,8 +1,7 @@
 defmodule PoliankaWeb.HomeReadTest do
-  @moduledoc "Lane L (spec c15): the home reader answers like the old reader; Select routes by the page switch."
+  @moduledoc "Lane L (spec c15): the home reader answers like the old reader; Select routes by home."
   use ExUnit.Case, async: false
 
-  alias Polianka.Records.{Shadow, Switch}
   alias PoliankaWeb.{Fixtures, Read}
   alias PoliankaWeb.Read.{Home, Select}
 
@@ -18,8 +17,6 @@ defmodule PoliankaWeb.HomeReadTest do
 
     on_exit(fn ->
       Application.delete_env(:polianka, :page_topic)
-      Switch.set(store, "lili", "page", c.topic, "old")
-      Shadow.reset("page", c.topic)
     end)
 
     {:ok, Map.put(c, :store, store)}
@@ -40,23 +37,13 @@ defmodule PoliankaWeb.HomeReadTest do
     assert Home.node("s_nope", topic: c.topic) == {:error, :not_found}
   end
 
-  test "Select: old answers from the old reader, shadow compares, new answers from home", c do
-    assert Select.mode() == {"old", c.topic}
+  test "Select: a home answers from the home reader, equal to the old reader", c do
     old = Read.transcript(c.child, limit: 2)
-    assert Select.transcript(c.child, limit: 2) == old
-
-    {:ok, _} = Switch.set(c.store, "lili", "page", c.topic, "shadow")
-    assert Select.transcript(c.child, limit: 2) == old
-    assert Select.node(c.child) == Read.node(c.child)
-    assert %{same: 2, differ: 0} = Shadow.report("page", c.topic)
-
-    {:ok, _} = Switch.set(c.store, "lili", "page", c.topic, "new")
     assert Select.transcript(c.child, limit: 2) == old
   end
 
-  test "the hub (no home topic) is always old", c do
+  test "the hub (no home topic) answers from the hub reader", c do
     Application.delete_env(:polianka, :page_topic)
-    {:ok, _} = Switch.set(c.store, "lili", "page", c.topic, "new")
-    assert {"old", nil} = Select.mode()
+    assert Select.transcript(c.child, limit: 2) == Read.transcript(c.child, limit: 2)
   end
 end

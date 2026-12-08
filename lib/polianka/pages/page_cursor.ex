@@ -6,13 +6,10 @@ defmodule Polianka.Pages.PageCursor do
   seq for its session and moves the cursor to the last one read. A lost hint or a slow event only delays the
   page until the next pull: it never leaves a hole, because the cursor only moves past rows it has read.
 
-  Works only when the `page` switch for the session's topic is not `"old"` and the view tables exist; otherwise
-  `start/3` returns `nil` and the page keeps its event-driven refresh alone.
+  Works only when the view tables exist; otherwise `start/3` returns `nil` and the page keeps its event-driven
+  refresh alone.
   """
   alias Polianka.Pages.Views
-  alias Polianka.Records.Switch
-
-  @kind "page"
 
   defstruct [:store, :topic, :session, cursor: 0, pulls: 0, changes: 0]
 
@@ -32,12 +29,12 @@ defmodule Polianka.Pages.PageCursor do
   def store, do: Polianka.Config.get(:page_store) || Polianka.Topic.store_name()
 
   @doc """
-  A cursor at the view's current seq, or `nil` when `topic`'s page switch is `"old"`, the tables are missing or
-  the store does not answer. The caller has just read the page, so it starts from now.
+  A cursor at the view's current seq, or `nil` when `topic` is not a topic id, the tables are missing or the store
+  does not answer. The caller has just read the page, so it starts from now.
   """
   @spec start(term, String.t() | nil, String.t()) :: t | nil
   def start(store, topic, session) do
-    with true <- is_binary(topic) and on?(store, topic),
+    with true <- is_binary(topic),
          true <- Views.present?(store),
          {:ok, seq} <- Views.seq(store) do
       %__MODULE__{store: store, topic: topic, session: session, cursor: seq}
@@ -48,24 +45,16 @@ defmodule Polianka.Pages.PageCursor do
     kind, reason -> Polianka.Safe.fallback(:page_cursor_start, kind, reason, nil)
   end
 
-  @doc "True when `topic`'s page switch is shadow or new."
-  def on?(store, topic) do
-    Switch.mode(store, @kind, topic) != "old"
-  catch
-    kind, reason -> Polianka.Safe.fallback(:page_cursor_on, kind, reason, false)
-  end
-
   @doc """
   Read the changes after the cursor. `{:changed, cursor, changes}` when there were any (the caller re-reads its
   window), `{:same, cursor}` when none, `{:error, cursor, reason}` when the read failed (cursor unchanged: the
-  next pull reads the same rows again), `:off` once the switch went back to `"old"` (the page stops pulling).
+  next pull reads the same rows again).
   """
-  @spec pull(t, keyword) :: {:changed, t, [Views.change()]} | {:same, t} | {:error, t, term} | :off
+  @spec pull(t, keyword) :: {:changed, t, [Views.change()]} | {:same, t} | {:error, t, term}
   def pull(%__MODULE__{} = c, opts \\ []) do
     c = %{c | pulls: c.pulls + 1}
 
-    case on?(c.store, c.topic) && Views.since(c.store, c.session, c.cursor, opts) do
-      false -> :off
+    case Views.since(c.store, c.session, c.cursor, opts) do
       {:ok, [], _} -> {:same, c}
       {:ok, changes, next} -> {:changed, advance(c, changes, next), changes}
       {:error, r} -> {:error, c, r}
