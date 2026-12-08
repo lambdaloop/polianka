@@ -74,7 +74,7 @@ defmodule PoliankaWeb.Sidebar.Model do
     case Polianka.Topic.whereis(tid) do
       pid when is_pid(pid) ->
         try do
-          case GenServer.call(pid, :info, 300) do
+          case GenServer.call(pid, :info, 25) do
             {:ok, %{online: o}} -> o
             {:ok, %{connected: c}} -> c
             _ -> nil

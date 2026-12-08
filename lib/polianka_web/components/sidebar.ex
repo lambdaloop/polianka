@@ -66,7 +66,7 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   def side_refresh(:side_reload, s) do
-    s = s |> assign(:side_reload_pending, false) |> load_into(@shared_ms)
+    s = s |> assign(:side_reload_pending, false) |> refresh_side(@shared_ms)
     if Code.ensure_loaded?(s.view) and function_exported?(s.view, :handle_info, 2), do: {:cont, s}, else: {:halt, s}
   end
 
@@ -789,5 +789,9 @@ defmodule PoliankaWeb.Sidebar do
       <div :for={{{set, _label, _names}, i} <- Enum.with_index(@sets)} class="pk-grid" data-set={set} hidden={i != 0}></div>
     </div>
     """
+  end
+
+  defp refresh_side(s, max_age) do
+    PoliankaWeb.Sidebar.Fill.refresh(s, @cache, max_age, &fill/0, &load_into(&1, max_age))
   end
 end
