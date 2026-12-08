@@ -22,12 +22,15 @@ defmodule Polianka.Watches.Monitor do
     end
   end
 
-  defp false_done(d) do
+  @doc "Why the seen data `d` of a done typed job watch is not backed by its last check, or nil (NoFalseDone)."
+  def false_done(%{"typed" => "job"} = d) do
     case Verdict.decide(Verdict.parse(d["out"] || ""), d["outputs"] || 0) do
       :done -> nil
       other -> "said done but the last check reads #{inspect(other)}"
     end
   end
+
+  def false_done(_d), do: nil
 
   @doc "Active wanted watches past their deadline (ms, same clock as the records) with no end state seen."
   def watch_resolves(store, now) do
@@ -40,9 +43,10 @@ defmodule Polianka.Watches.Monitor do
     end
   end
 
-  defp ended?(%{data: %{"ended" => true}}), do: true
+  @doc "True when a watch's seen half shows an end state."
+  def ended?(%{data: %{"ended" => true}}), do: true
   # handed back to the old path by a rollback: the old path owns its end
-  defp ended?(%{data: %{"handed_back" => true}}), do: true
-  defp ended?(%{state: "gone"}), do: true
-  defp ended?(_), do: false
+  def ended?(%{data: %{"handed_back" => true}}), do: true
+  def ended?(%{state: "gone"}), do: true
+  def ended?(_), do: false
 end

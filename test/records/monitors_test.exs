@@ -28,6 +28,9 @@ defmodule Polianka.Records.MonitorsTest do
     %{store: {:conn, db}}
   end
 
+  @bad_job "jobs 1/1 finished: active=0 done=1 exit=0 lost=0\noutput /l: markers=2"
+  @ok_job "jobs 1/1 finished: active=0 done=1 exit=0 lost=0\noutput /l: markers=0"
+
   # {prop, records that break it, nearby records that do not}
   @cases [
     {"SeenNotAboveWanted", [w("watch", "a"), s("watch", "a", seen_version: 2)], [w("watch", "a"), s("watch", "a")]},
@@ -82,8 +85,15 @@ defmodule Polianka.Records.MonitorsTest do
        q("action", "a", state: "running", reason: "no output since x", data: %{"started_ms" => -1_000_000}),
        q("action", "b", state: "running", data: %{"last_output_ms" => 0})
      ]},
-    {"NoFalseDone", [s("watch", "w", state: "done", data: %{"outcome" => "failed"})],
-     [s("watch", "w", state: "done", data: %{"outcome" => "ok"})]}
+    # the real seen shape (`Polianka.Watches.Records`): a job watch done while its output shows a failure
+    {"NoFalseDone",
+     [
+       s("watch", "w",
+         state: "done",
+         data: %{"ended" => true, "typed" => "job", "verdict" => "done", "out" => @bad_job}
+       )
+     ],
+     [s("watch", "w", state: "done", data: %{"ended" => true, "typed" => "job", "verdict" => "done", "out" => @ok_job})]}
   ]
 
   for {prop, bad, good} <- @cases do

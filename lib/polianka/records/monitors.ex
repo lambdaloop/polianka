@@ -1,7 +1,8 @@
 defmodule Polianka.Records.Monitors do
   @moduledoc """
   Live monitors (spec c14 "Live monitors", c15 s2.5): one monitor per safety property of `recs.qnt`, plus generic
-  checks every record kind must pass, read over the real records stores.
+  checks every record kind must pass, read over the real records stores, and one deadline monitor per liveness
+  property (`source: :liveness`, see `@live`; shown, never blocking).
 
   A check is a map `%{prop, lane, source, kinds, doc}`:
 
@@ -18,11 +19,13 @@ defmodule Polianka.Records.Monitors do
   Data field names read here (build/answers.md G7 and the lane designs): `effect_key` on once-only requests;
   `copy_check` seen data `prefix` (false = copy not a prefix of home), `extra` (copy rows the home lacks), `dups`;
   `sandbox` seen `fail_starts`; `session_run` seen `daemons`; `release` seen `installs` (version => count);
-  `message` data `model_got`; `land` data `repo`; `watch` seen data `outcome`; `monitor` seen data `counts`
+  `message` data `model_got`; `land` data `repo`; `watch` seen data `typed`, `out`, `outputs` (NoFalseDone re-reads
+  the last check); `monitor` seen data `counts`
   (machine monitors run in lane A's agent and report with `report/3`).
   """
 
   alias Polianka.Records.{Kinds, Monitors.Log, Record, Store}
+  alias Polianka.Watches.Monitor, as: WatchMonitor
 
   @qmax 2
   @samples 5
@@ -79,15 +82,51 @@ defmodule Polianka.Records.Monitors do
     {"OnceEach", "D2", :records, ~w(ask_answer wake message), "one answer, wake or message delivered twice"}
   ]
 
-  @doc "The check table: one entry per property, in display order."
+  # Liveness (recs.qnt `eventually`): a deadline monitor per property over the kinds that carry it. A record is
+  # late when it is still unresolved past its own `deadline_ms`, or past `@live_ms` since its last write when it
+  # has none, plus the sweep grace. Unresolved: a request not final; a wanted half the seen half has not answered
+  # at its version (no seen, seen below it, or seen `pending`); a watch past its deadline with no end state.
+  # `(proxy)` marks a property about a display or a UI whose record is only the delivery under it.
+  @live [
+    {"CopyConverges", "G", ~w(copy_check), "hub copy check not answered at its version"},
+    {"DisplayCurrent", "L", ~w(page), "page record not answered at its version (proxy)"},
+    {"SendsDelivered", "D1", ~w(message), "message not delivered or failed"},
+    {"PageSaysDelivered", "D1", ~w(message), "message the page shows never resolved (proxy)"},
+    {"CfgConverges", "B", ~w(session_settings topic_settings), "settings not applied at their version"},
+    {"OneRelease", "A", ~w(release), "machine not running the wanted release"},
+    {"GrantConverges", "C", ~w(grant), "grant not applied at its version"},
+    {"SessionRuns", "E", ~w(session_run), "session run want not applied"},
+    {"LandsRecorded", "E", ~w(land), "land not final"},
+    {"NoLostLand", "E", ~w(land), "land neither merged nor failed with a reason"},
+    {"RequestsResolve", "0", :all, "request not final"},
+    {"ManagerSeesOutcome", "D2", ~w(wake), "outcome wake never delivered"},
+    {"CardResolves", "D2", ~w(ask_answer adhoc), "ask or its card never resolved"},
+    {"TuiWorks", "D2", ~w(message), "message sent from the TUI never resolved (proxy)"},
+    {"CloseStopsAll", "E", ~w(session_run topic_home), "closing topic: a stop or the home end not answered"},
+    {"QuarantineCleared", "A", ~w(sandbox), "sandbox want not answered (quarantine never cleared)"},
+    {"ChildRuns", "E", ~w(spawn), "spawn not final"},
+    {"TaskResolves", "F", ~w(task), "task not final"},
+    {"ScheduleFires", "F", ~w(schedule), "schedule want not answered"},
+    {"PruneDone", "E", ~w(prune), "prune not final"},
+    {"MovedRuns", "H", ~w(topic_move topic_home), "move not final or new home not running"},
+    {"WatchResolves", "J", ~w(watch), "watch past its deadline with no end state"},
+    {"TuiCurrent", "D2", ~w(message), "message the TUI shows never resolved (proxy)"}
+  ]
+  @live_ms 30 * 60_000
+  @live_kinds Map.new(@live, fn {prop, _, kinds, _} -> {prop, kinds} end)
+
+  @doc "The check table: one entry per property, in display order (safety, then liveness with `source: :liveness`)."
   def checks do
     Enum.map(@props, fn {prop, lane, source, kinds, doc} ->
       %{prop: prop, lane: lane, source: source, kinds: kinds, doc: doc}
-    end)
+    end) ++
+      Enum.map(@live, fn {prop, lane, kinds, doc} ->
+        %{prop: prop, lane: lane, source: :liveness, kinds: kinds, doc: doc}
+      end)
   end
 
   @doc "Property names."
-  def props, do: Enum.map(@props, &elem(&1, 0))
+  def props, do: Enum.map(@props, &elem(&1, 0)) ++ Enum.map(@live, &elem(&1, 0))
 
   # ---------------------------------------------------------------------------------------------------------------
   # pure checks
@@ -99,35 +138,8 @@ defmodule Polianka.Records.Monitors do
   @spec check(String.t(), [Record.t()], map()) :: [violation()]
   def check(prop, recs, ctx \\ %{})
 
-  def check("SeenNotAboveWanted", recs, ctx) do
-    {wanted, seen} = halves(recs)
-
-    Enum.flat_map(seen, fn s ->
-      case wanted[{s.kind, s.id}] do
-        nil ->
-          [v("SeenNotAboveWanted", ctx, s, "seen without wanted")]
-
-        w when s.seen_version > w.version ->
-          [v("SeenNotAboveWanted", ctx, s, "seen v#{s.seen_version} > wanted v#{w.version}")]
-
-        _ ->
-          []
-      end
-    end)
-  end
-
-  def check("FinalNeverChanges", recs, ctx) do
-    memo = Map.get(ctx, :memo, %{})
-    sid = Map.get(ctx, :store)
-
-    Enum.flat_map(requests(recs), fn r ->
-      case memo[{sid, r.kind, r.id}] do
-        nil -> []
-        {state, _} when r.state != state -> [v("FinalNeverChanges", ctx, r, "final #{state} became #{r.state}")]
-        {_, hash} -> if final_hash(r) == hash, do: [], else: [v("FinalNeverChanges", ctx, r, "final request changed")]
-      end
-    end)
-  end
+  def check("SeenNotAboveWanted", recs, ctx), do: seen_not_above(recs, ctx)
+  def check("FinalNeverChanges", recs, ctx), do: final_never_changes(recs, ctx)
 
   def check("DeadlineHasReason", recs, ctx) do
     now = Map.get(ctx, :now, System.system_time(:millisecond))
@@ -250,13 +262,47 @@ defmodule Polianka.Records.Monitors do
     end
   end
 
+  # a typed job watch's done re-read from its stored last check (`Polianka.Watches.Monitor.false_done/1`)
   def check("NoFalseDone", recs, ctx) do
-    for s <- seen(recs, "watch"), s.state == "done", s.data["outcome"] not in [nil, "ok"] do
-      v("NoFalseDone", ctx, s, "done, job #{s.data["outcome"]}")
+    for s <- seen(recs, "watch"), s.state == "done", why = WatchMonitor.false_done(s.data), why != nil do
+      v("NoFalseDone", ctx, s, why)
     end
   end
 
+  def check(prop, recs, ctx) when is_map_key(@live_kinds, prop),
+    do: late(prop, Map.fetch!(@live_kinds, prop), recs, ctx)
+
   def check(_prop, _recs, _ctx), do: []
+
+  defp seen_not_above(recs, ctx) do
+    {wanted, seen} = halves(recs)
+
+    Enum.flat_map(seen, fn s ->
+      case wanted[{s.kind, s.id}] do
+        nil ->
+          [v("SeenNotAboveWanted", ctx, s, "seen without wanted")]
+
+        w when s.seen_version > w.version ->
+          [v("SeenNotAboveWanted", ctx, s, "seen v#{s.seen_version} > wanted v#{w.version}")]
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  defp final_never_changes(recs, ctx) do
+    memo = Map.get(ctx, :memo, %{})
+    sid = Map.get(ctx, :store)
+
+    Enum.flat_map(requests(recs), fn r ->
+      case memo[{sid, r.kind, r.id}] do
+        nil -> []
+        {state, _} when r.state != state -> [v("FinalNeverChanges", ctx, r, "final #{state} became #{r.state}")]
+        {_, hash} -> if final_hash(r) == hash, do: [], else: [v("FinalNeverChanges", ctx, r, "final request changed")]
+      end
+    end)
+  end
 
   @doc """
   Violations across stores: a topic seen running by two machines (OneHome), counted from each store's own
@@ -294,6 +340,11 @@ defmodule Polianka.Records.Monitors do
   end
 
   def violations(store, ctx), do: violations(Store.list(store), Map.put_new(ctx, :store, Store.store_id(store)))
+
+  @doc "Liveness violations of `recs` (deadline monitors, see `@live`): shown on the page, never blocking a switch."
+  def late(recs, ctx \\ %{}) when is_list(recs) do
+    for %{prop: p, source: :liveness} <- checks(), x <- safe_check(p, recs, ctx), do: x
+  end
 
   # One check crashing (a record whose data is not a map, a field of an odd type) counts as one violation of that
   # check instead of taking every other monitor down with it.
@@ -362,7 +413,10 @@ defmodule Polianka.Records.Monitors do
         e -> [crashed("OneHome", %{}, Exception.message(e))]
       end
 
-    Enum.flat_map(ok, fn {sid, recs} -> violations(recs, %{store: sid, now: now, memo: memo}) end) ++ across
+    Enum.flat_map(ok, fn {sid, recs} ->
+      ctx = %{store: sid, now: now, memo: memo}
+      violations(recs, ctx) ++ late(recs, ctx)
+    end) ++ across
   end
 
   defp rows(ok, found, breaches, machines, all_unreadable) do
@@ -400,7 +454,10 @@ defmodule Polianka.Records.Monitors do
   def blocking(kind, topic, result) do
     lane = (Kinds.get(kind) || %{})[:lane]
 
-    for %{status: :nonzero} = row <- result.rows, touches?(row, kind, lane, topic), do: row.prop
+    for %{status: :nonzero} = row <- result.rows,
+        Map.get(row, :source) != :liveness,
+        touches?(row, kind, lane, topic),
+        do: row.prop
   end
 
   @doc "The server's last result, or nil before the first pass."
@@ -579,6 +636,49 @@ defmodule Polianka.Records.Monitors do
         nil
     end
   end
+
+  defp late(prop, kinds, recs, ctx) do
+    {now, due, late?} = clock(ctx)
+    of? = fn r -> kinds == :all or r.kind in kinds end
+    {wanted, seen} = halves(recs)
+    seen = Map.new(seen, &{{&1.kind, &1.id}, &1})
+    secs = fn r -> div(now - due.(r), 1000) end
+
+    reqs =
+      for r <- requests(recs),
+          of?.(r),
+          not Record.final?(r),
+          late?.(r),
+          do: v(prop, ctx, r, "#{r.state} #{secs.(r)} s past due")
+
+    wants =
+      for {key, w} <- wanted, kinds != :all, of?.(w), late_want?(w, seen[key], late?, now) do
+        v(prop, ctx, w, "v#{w.version} #{w.state} unanswered #{secs.(w)} s past due")
+      end
+
+    reqs ++ wants
+  end
+
+  # `{now, due, late?}`: a record is due at its deadline, else `live_ms` after its last write, late past due + grace
+  defp clock(ctx) do
+    now = Map.get(ctx, :now) || System.system_time(:millisecond)
+    bound = Map.get(ctx, :live_ms, @live_ms)
+    grace = Map.get(ctx, :grace_ms, @grace_ms)
+    due = fn r -> if is_integer(r.deadline_ms), do: r.deadline_ms, else: (r.updated_ms || 0) + bound end
+    {now, due, fn r -> due.(r) + grace < now end}
+  end
+
+  # a watch resolves when it ends (its seen half pending until then), and only its deadline makes it late
+  defp late_want?(%Record{kind: "watch"} = w, s, _late?, now),
+    do: w.state == "active" and is_integer(w.deadline_ms) and w.deadline_ms < now and not watch_ended?(s)
+
+  defp late_want?(w, s, late?, _now), do: late?.(w) and not answered?(w, s)
+
+  defp watch_ended?(nil), do: false
+  defp watch_ended?(s), do: WatchMonitor.ended?(%{state: s.state, data: s.data})
+
+  defp answered?(_w, nil), do: false
+  defp answered?(w, s), do: is_integer(s.seen_version) and s.seen_version >= w.version and s.state != "pending"
 
   defp installs(m), do: Map.to_list(map(m))
 
