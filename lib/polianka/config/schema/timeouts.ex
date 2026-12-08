@@ -31,7 +31,7 @@ defmodule Polianka.Config.Schema.Timeouts do
     {:live_text_grace_ms, :ms, nil, :timeouts, [:global, :user],
      "grace period before streamed text is replaced by the final message"},
     {:cmd_sweep_ms, :ms, 30000, :intervals, [:global, :test], "command queue expiry sweep"},
-    {:command_tick_ms, :ms, 10000, :intervals, [:global, :test], "command log tick"},
+    {:command_tick_ms, :ms, 10_000, :intervals, [:global, :test], "command log tick"},
     {:topic_idle_tick_ms, :ms, 5000, :intervals, [:global, :test], "topic cell idle check tick"},
     {:hibernate_after_ms, :ms, 60000, :intervals, [:global, :test],
      "idle time before a topic or session server hibernates"},
