@@ -75,7 +75,7 @@ defmodule JcodeProtocol.FixturesTest do
                  task.start task.status task.output task.wait task.cancel task.list task.progress
                  schedule.create schedule.cancel schedule.list
                  deliver reload.begin reload.cancel ping
-                 jcode.stop work.list jcode.state session.opened session.closed
+                 jcode.stop work.list jcode.state session.opened session.closed records.hint
                ))
     end
 
