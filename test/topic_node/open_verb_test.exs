@@ -57,6 +57,18 @@ defmodule Polianka.TopicNode.OpenVerbTest do
     assert e =~ "no create"
   end
 
+  # topic_open.qnt CLOSING_RETRY: a node closing its topic takes no new holder or open, it answers retry
+  test "open and attach on a closing node answer retry and add no holder", %{srv: srv} do
+    :sys.replace_state(srv, &%{&1 | closing: true})
+
+    for verb <- ~w(open attach) do
+      assert %{"ok" => false, "retry" => true, "closing" => true} =
+               CliSocket.dispatch(srv, %{"verb" => verb, "slug" => "proj", "cwd" => "/work", "pid" => 77})
+    end
+
+    assert :sys.get_state(srv).holders == %{}
+  end
+
   test "the node's own backend creates nothing without a topic id and never asks the hub" do
     assert {:error, text} = OpenApi.create("x", sessions_fun: fn -> [] end)
     assert text =~ "no topic id"

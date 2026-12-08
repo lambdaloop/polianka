@@ -104,6 +104,9 @@ defmodule Polianka.TopicNode.CliSocket do
   end
 
   # an open ended: the presence grace of the TUI holders starts now (the launcher writes its file after the reply)
+  # a closing node takes no new open (topic_open.qnt CLOSING_RETRY): the launcher retries on the next node
+  def handle_call({:opening, 1}, _from, %{closing: true} = st), do: {:reply, :closing, st}
+
   def handle_call({:opening, d}, _from, st) do
     n = max(Map.get(st, :opening, 0) + d, 0)
     holders = if d < 0, do: restamp(st.holders), else: st.holders
@@ -113,6 +116,8 @@ defmodule Polianka.TopicNode.CliSocket do
   def handle_call(:snapshot, _from, st) do
     {:reply, %{ctx: ctx(st), holders: st.holders, closing: st.closing}, st}
   end
+
+  def handle_call({:holder, :add, _pid, _kind}, _from, %{closing: true} = st), do: {:reply, :closing, st}
 
   def handle_call({:holder, :add, pid, kind}, _from, st) do
     holders = if pid, do: Map.put_new(st.holders, pid, %{"kind" => kind, "since" => now()}), else: st.holders
@@ -148,12 +153,17 @@ defmodule Polianka.TopicNode.CliSocket do
   defp verb(%{"verb" => "ping"}, _srv, _ctx, _snap), do: %{"ok" => true, "pong" => true}
   defp verb(%{"verb" => "status"}, _srv, ctx, snap), do: status(ctx, snap)
 
+  defp verb(%{"verb" => "attach"}, _srv, _ctx, %{closing: true}), do: closing_reply()
+
   defp verb(%{"verb" => "attach"} = req, srv, ctx, _snap) do
     pid = pid_of(req)
     kind = if req["kind"] == "headless", do: "headless", else: "tui"
     reply = Runtime.handle(ctx.runtime, op(ctx, "topic_attach", %{"args" => %{"topic" => ctx.id, "pid" => pid}}))
-    n = GenServer.call(srv, {:holder, :add, pid, kind}, @call_timeout)
-    Map.merge(%{"ok" => reply["accepted"] != false, "holders" => n}, Map.take(reply, ["error"]))
+
+    case GenServer.call(srv, {:holder, :add, pid, kind}, @call_timeout) do
+      :closing -> closing_reply()
+      n -> Map.merge(%{"ok" => reply["accepted"] != false, "holders" => n}, Map.take(reply, ["error"]))
+    end
   end
 
   defp verb(%{"verb" => "detach"} = req, srv, _ctx, _snap) do
@@ -170,13 +180,19 @@ defmodule Polianka.TopicNode.CliSocket do
     %{"ok" => true, "stopping" => true}
   end
 
-  defp verb(%{"verb" => "open", "cwd" => _} = req, srv, ctx, _snap) do
-    GenServer.call(srv, {:opening, 1}, @call_timeout)
+  defp verb(%{"verb" => "open"}, _srv, _ctx, %{closing: true}), do: closing_reply()
 
-    try do
-      open(req, ctx)
-    after
-      GenServer.call(srv, {:opening, -1}, @call_timeout)
+  defp verb(%{"verb" => "open", "cwd" => _} = req, srv, ctx, _snap) do
+    case GenServer.call(srv, {:opening, 1}, @call_timeout) do
+      :closing ->
+        closing_reply()
+
+      _ ->
+        try do
+          open(req, ctx)
+        after
+          GenServer.call(srv, {:opening, -1}, @call_timeout)
+        end
     end
   end
 
@@ -273,9 +289,14 @@ defmodule Polianka.TopicNode.CliSocket do
 
     case Polianka.CLI.Open.run(req["slug"], cwd, req["env"] || %{}, api: api) do
       {:exec, argv} -> %{"ok" => true, "exec" => argv}
+      {:retry, msg} -> %{"ok" => false, "retry" => true, "error" => msg}
       {:error, msg} -> %{"ok" => false, "error" => msg}
     end
   end
+
+  # the node is closing its topic and will exit: the launcher waits for it to go and opens on a fresh node
+  defp closing_reply,
+    do: %{"ok" => false, "retry" => true, "closing" => true, "error" => "polianka: the topic node is closing; try again"}
 
   # `polianka topic rename|undo rename|preview rename-undo` of this node's own topic (bin/polianka-node rename),
   # run here because the topic's events live in this node's topic.db. The request's `"actor"`/`"by"` say whose rename it
