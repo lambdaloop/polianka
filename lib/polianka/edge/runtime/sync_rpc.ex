@@ -72,8 +72,13 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
     if cleared == nil, do: ok(%{"cleared" => nil, "follow_ups" => "unsupported"}), else: ok(%{"cleared" => cleared})
   end
 
-  defp sync_more(%{"type" => "get_available_models"} = r, req, _ctx),
-    do: ok(%{"models" => H.live(req, refresh: r["refresh"] == true, wait_ms: Polianka.Config.get(:catalog_refresh_ms))})
+  # a catalog jcode did not list (or listed with no usable login) is a refusal with its reason, not an empty picker
+  defp sync_more(%{"type" => "get_available_models"} = r, req, _ctx) do
+    case H.live(req, refresh: r["refresh"] == true, wait_ms: Polianka.Config.get(:catalog_refresh_ms)) do
+      {:error, why} -> err(if(is_binary(why), do: why, else: inspect(why)))
+      rows -> ok(%{"models" => rows})
+    end
+  end
 
   defp sync_more(%{"type" => "set_thinking_level"} = r, req, ctx) do
     case level_of(r) do
@@ -204,7 +209,11 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
 
   @doc false
   def resolve_short({"jcode", id}, req) when is_binary(id) and id != "" do
-    rows = H.live(req)
+    rows =
+      case H.live(req) do
+        {:error, _why} -> []
+        rows -> rows
+      end
 
     case ToolModels.resolve(id, rows) do
       {:ok, %{"provider" => p, "id" => i}, _} -> {:ok, {H.provider_key(p), i}}

@@ -95,7 +95,11 @@ defmodule Polianka.Jcode.Catalog do
     end
   end
 
-  @doc "The rows jcode can switch to now; `refresh: true` re-discovers and waits up to `wait_ms` (4 s) for a changed list."
+  @doc """
+  The rows jcode can switch to now; `refresh: true` re-discovers and waits up to `wait_ms` (4 s) for a changed list.
+  `{:error, why}` when no model is usable (the list failed, is empty, or no listed model has a login), so an
+  empty picker always has a reason.
+  """
   def live(req, opts \\ []) do
     first = read(req)
 
@@ -114,21 +118,36 @@ defmodule Polianka.Jcode.Catalog do
     else
       Process.sleep(step)
       rows = read(req)
-      if rows != [] and keys(rows) != keys(first), do: rows, else: poll(req, first, deadline, step)
+      if is_list(rows) and keys(rows) != keys(first), do: rows, else: poll(req, first, deadline, step)
     end
   end
 
-  defp keys(rows), do: Enum.map(rows, &{&1["provider"], &1["id"]})
+  defp keys(rows) when is_list(rows), do: Enum.map(rows, &{&1["provider"], &1["id"]})
+  defp keys(_), do: []
 
   defp read(req) do
-    models =
+    listed =
       case req.(%{req: "list_models"}) do
-        {:ok, %{"models" => ms}} when is_list(ms) -> ms
-        _ -> []
+        {:ok, %{"models" => ms}} when is_list(ms) -> {:ok, ms}
+        {:error, why} -> {:error, why}
+        _ -> {:error, "jcode gave an unreadable model list"}
       end
 
-    catalog(models, routes(req))
+    models =
+      case listed do
+        {:ok, ms} -> ms
+        {:error, _} -> []
+      end
+
+    case catalog(models, routes(req)) do
+      [] -> {:error, empty_why(listed, models)}
+      rows -> rows
+    end
   end
+
+  defp empty_why({:error, why}, _models), do: why
+  defp empty_why(_listed, []), do: "jcode listed no models"
+  defp empty_why(_listed, _models), do: "jcode lists models but none has a usable login"
 
   @doc """
   The login check for a switch: nil when jcode can run provider/id. A missing login sends

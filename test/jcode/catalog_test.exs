@@ -39,6 +39,47 @@ defmodule Polianka.Jcode.CatalogTest do
              "bad model"
   end
 
+  test "no list and no login is an error that says why, not an empty picker" do
+    silent = fn _ -> {:error, :timeout} end
+    assert {:error, :timeout} = Catalog.live(silent)
+
+    empty = fn
+      %{req: "list_models"} -> {:ok, %{"models" => []}}
+      _ -> {:ok, %{}}
+    end
+
+    assert {:error, "jcode listed no models"} = Catalog.live(empty)
+
+    no_login = fn
+      %{req: "list_models"} ->
+        {:ok, %{"models" => ["claude-a"]}}
+
+      %{req: "get_runtime_info"} ->
+        {:ok,
+         %{"routes" => [%{"provider" => "Claude", "model" => "claude-a", "available" => false, "detail" => "expired"}]}}
+
+      _ ->
+        {:ok, %{}}
+    end
+
+    assert {:error, "jcode lists models but none has a usable login"} = Catalog.live(no_login)
+  end
+
+  test "a failed list falls back to the available routes" do
+    fallback = fn
+      %{req: "list_models"} ->
+        {:error, :timeout}
+
+      %{req: "get_runtime_info"} ->
+        {:ok, %{"routes" => [%{"provider" => "Claude", "model" => "claude-a", "available" => true}]}}
+
+      _ ->
+        {:ok, %{}}
+    end
+
+    assert [%{"id" => "claude-a"}] = Catalog.live(fallback)
+  end
+
   test "refresh waits for a changed list, else answers the old one" do
     {:ok, n} = Agent.start_link(fn -> 0 end)
 
