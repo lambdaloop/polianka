@@ -305,30 +305,39 @@ defmodule Polianka.Records.Settings do
   defp epoch(other), do: inspect(other)
 
   @doc """
-  The hold timer fired for `ref`: keep holding while the runner is up and works on this connect (re-queued each
-  time). Past four hold periods the session is still held and an error is logged once: a wrong-model turn is never
-  the fallback. With the runner down the old path releases.
+  The hold timer fired for `ref`: keep holding while this connect is not answered (re-queued each time while the
+  runner is up). A runner that is down holds too (recs.qnt VERSIONED_SEEN: no turn before cfgSeen == cfgWant, and
+  a connect resets cfgSeen): the restarted runner's sweep answers the connect, and `Polianka.Records.PickHold`
+  fails the held prompts as not sent after `pick_hold_ms`. Past four hold periods an error is logged once: a
+  wrong-model turn is never the fallback. False when no live connect matches `ref` (the old path releases).
   """
   def keep_hold?(sid, ref) do
-    with %{hold: {_, ^ref}} = e <- live(sid),
-         pid when is_pid(pid) <- Process.whereis(runner()) do
-      send(pid, {:enqueue, {@session_kind, sid}})
+    case live(sid) do
+      %{hold: {_, ^ref}} = e ->
+        with pid when is_pid(pid) <- Process.whereis(runner()), do: send(pid, {:enqueue, {@session_kind, sid}})
+        log_long_hold(sid, e)
+        true
 
-      if not e.logged and now() - e.at >= 4 * Polianka.Config.get(:model_hold_ms) do
-        Logger.error(
-          "records settings: session #{sid} still held, its model / effort is not confirmed (see its seen record)"
-        )
-
-        put_live(sid, %{e | logged: true})
-      end
-
-      true
-    else
-      _ -> false
+      _ ->
+        false
     end
   rescue
     e -> Polianka.Safe.fallback(:settings_keep_hold, :error, e, false)
   end
+
+  defp log_long_hold(sid, e) do
+    if not e.logged and now() - e.at >= 4 * Polianka.Config.get(:model_hold_ms) do
+      Logger.error(
+        "records settings: session #{sid} still held, its model / effort is not confirmed (see its seen record)"
+      )
+
+      put_live(sid, %{e | logged: true})
+    end
+  end
+
+  @doc "True while the connect hold `ref` of `sid` waits for the records runner (`keep_hold?/2` holds it)."
+  def connect_held?(sid, ref) when ref != nil, do: match?(%{hold: {_, ^ref}}, live(sid))
+  def connect_held?(_sid, _ref), do: false
 
   @doc "The connect the runner still has to answer for `sid`, or nil."
   def live(sid) do

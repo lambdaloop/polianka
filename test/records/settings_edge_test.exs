@@ -307,6 +307,38 @@ defmodule Polianka.Records.SettingsEdgeTest do
       assert Harness.state().model == "claude-opus-4-7"
     end
 
+    # VERSIONED_SEEN (recs.qnt gate L127, appear L260 resets cfgSeen): no turn before seen names this connect, also
+    # with the runner down; the held prompts are bounded by the pick hold
+    test "the runner gone: the connect still holds, and its held prompts get the pick hold deadline",
+         %{rt: rt, store: store} do
+      prev = Application.fetch_env(:polianka, :pick_hold_ms)
+      Application.put_env(:polianka, :pick_hold_ms, 300)
+
+      on_exit(fn ->
+        case prev do
+          {:ok, v} -> Application.put_env(:polianka, :pick_hold_ms, v)
+          :error -> Application.delete_env(:polianka, :pick_hold_ms)
+        end
+      end)
+
+      runner(store)
+      status!("live")
+      %{"record_version" => v} = pick(rt, "claude-opus-4-7")
+      seen_at(store, v)
+      Harness.put(model: "claude-haiku-5-5", refuse: true)
+      ref = HostDeps.connected("s1", :reused)
+      refute_receive {:model_hold_done, ^ref}, 500
+
+      Process.unregister(Settings.runner())
+      assert Settings.keep_hold?("s1", ref)
+      assert Settings.connect_held?("s1", ref)
+      refute Settings.connect_held?("s1", make_ref())
+
+      d = %{id: "s1", model_hold: ref, follow_ups: :queue.from_list(["held"])}
+      assert %{pick_held: %{"held" => _}} = Polianka.Records.PickHold.arm(d)
+      assert_receive :pick_hold_check, 2_000
+    end
+
     test "a session with no record is backfilled from its row at connect", %{store: store} do
       runner(store)
       status!("live", "anthropic/claude-opus-4-7", "low")

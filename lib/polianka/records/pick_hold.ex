@@ -1,7 +1,7 @@
 defmodule Polianka.Records.PickHold do
   @moduledoc """
   Lane B follow-up: a prompt held for an unconfirmed model or effort pick (records mode new,
-  `Polianka.Records.Settings` gate) waits at most `pick_hold_ms` from when it was first held
+  `Polianka.Records.Settings` gate, or a connect hold the records runner has not answered) waits at most `pick_hold_ms` from when it was first held
   (per prompt; a newer pick does not restart it). A pick the harness keeps refusing
   never confirms, so after that the held prompts fail as not sent: a `failed` `command.result` per prompt (the
   bubble shows not sent, with Resend), a `failed` delivery log line, and the reason on the session's status line.
@@ -48,8 +48,14 @@ defmodule Polianka.Records.PickHold do
     end
   end
 
-  defp held?(d),
-    do: Map.get(d, :model_hold) == nil and not :queue.is_empty(d.follow_ups) and Settings.gated?(d.id)
+  # held by the pick gate, or by a connect hold the records runner has not answered (it holds even while the
+  # runner is down, `Settings.keep_hold?/2`): both are bounded here
+  defp held?(d) do
+    hold = Map.get(d, :model_hold)
+
+    not :queue.is_empty(d.follow_ups) and
+      ((hold == nil and Settings.gated?(d.id)) or Settings.connect_held?(d.id, hold))
+  end
 
   # a deadline for each queued prompt not yet tracked; prompts that left the queue are forgotten
   defp track(d) do
