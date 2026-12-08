@@ -57,6 +57,16 @@ defmodule PoliankaWeb.ViewOnlyTest do
     assert ev |> inspect() =~ "n1"
   end
 
+  test "the topic link's view_cookie question mints on core's clock and refuses a bad ask" do
+    assert {:ok, c} = PoliankaWeb.ViewOnly.mint_for_topic(%{"viewer" => "n1", "minutes" => 500})
+    now = System.os_time(:second)
+    assert c["name"] == "_polianka_elixir"
+    assert c["exp"] <= now + 3600 and c["exp"] > now + 3500
+    assert {:error, _} = PoliankaWeb.ViewOnly.mint_for_topic(%{"viewer" => "", "minutes" => 5})
+    assert {:error, _} = PoliankaWeb.ViewOnly.mint_for_topic(%{"viewer" => "n1", "minutes" => 0})
+    assert {:error, _} = PoliankaWeb.ViewOnly.mint_for_topic(%{"minutes" => 5})
+  end
+
   test "the sidebar's own read events are allowed for a view-only viewer" do
     for ev <- ~w(prefetch side_done), do: assert(ev in PoliankaWeb.ViewOnly.read_events())
   end

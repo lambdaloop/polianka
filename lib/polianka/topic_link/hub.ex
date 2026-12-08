@@ -356,6 +356,9 @@ defmodule Polianka.TopicLink.Hub do
   defp serve_ask(_store, topic, q, args) when q in ["hub_run", "hub_run_status"],
     do: {:ok, Polianka.EdgeLink.HubRun.topic_res(topic, args)}
 
+  # `view_cookie`: a topic node has no endpoint secret, so core mints the read-only cookie for the viewer it names
+  defp serve_ask(_store, _topic, "view_cookie", args), do: PoliankaWeb.ViewOnly.mint_for_topic(args)
+
   defp serve_ask(store, topic, q, args), do: RecordsLink.serve(store, topic, q, args)
 
   # --- hello

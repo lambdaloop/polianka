@@ -73,6 +73,21 @@ defmodule PoliankaWeb.ViewOnly do
   end
 
   @doc """
+  The topic link's `view_cookie` question. A topic node has no endpoint secret, so core mints for the `viewer`
+  named in `args`, `minutes` from core's own clock (`mint/4` clamps to `now + #{@max_ttl}`). Returns
+  `{:ok, map}` as `mint/4` does, or `{:error, text}`. The map holds the cookie: callers must never log it.
+  """
+  def mint_for_topic(%{"viewer" => viewer, "minutes" => mins})
+      when is_binary(viewer) and viewer != "" and is_integer(mins) and mins > 0 do
+    now = System.os_time(:second)
+    {:ok, mint(viewer, now + mins * 60, now)}
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
+  def mint_for_topic(_), do: {:error, "view_cookie needs a viewer and minutes"}
+
+  @doc """
   The secret that signs the cookie. Phoenix keeps it in the endpoint's config table, which exists only while
   the endpoint runs; without it (no web endpoint in this role, or a restart in progress) the same value from
   the application env (config/runtime.exs) is used, counted as `ets_missing:endpoint_config`.

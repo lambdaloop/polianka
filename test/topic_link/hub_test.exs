@@ -353,5 +353,12 @@ defmodule Polianka.TopicLink.HubTest do
 
       assert text =~ "no record of \"hub-run-none\""
     end
+
+    test "a topic node's view cookie question is answered by core, and a bad ask is refused", c do
+      link!(c, %{"caps" => ["append", "ask"]})
+      Hub.asked(c.hub, @topic, self(), Proto.ask("vc1", "view_cookie", %{"viewer" => "", "minutes" => 5}))
+
+      assert_receive {:topic_push, %{"t" => "answer", "id" => "vc1", "error" => "view_cookie" <> _}}, 1_000
+    end
   end
 end

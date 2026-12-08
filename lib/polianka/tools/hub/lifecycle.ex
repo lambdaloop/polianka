@@ -345,6 +345,9 @@ defmodule Polianka.Tools.Hub.Lifecycle do
   defp thread_suffix(t) when t in [nil, ""], do: ""
   defp thread_suffix(t), do: " · " <> to_string(t)
 
+  @view_cookie_ask_ms 20_000
+  @view_cookie_io_ms 25_000
+
   # hub_view_cookie: a ≤1 h read-only `_polianka_elixir` cookie for this session's own look at the
   # live hub (playwright scripts read PE_COOKIE); PoliankaWeb.ViewOnly refuses every write with it.
   # The audit event never carries the cookie itself.
@@ -354,7 +357,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
     mins = a["minutes"]
     mins = if is_integer(mins) and mins > 0, do: min(mins, 60), else: 60
 
-    case safe_mint(ctx.session, now + mins * 60, now) do
+    case mint_cookie(ctx.session, mins, now) do
       {:ok, c} ->
         Logger.info("view_cookie.issued viewer=#{ctx.session} topic=#{ctx.topic} exp=#{c["expires_at"]}")
 
@@ -386,6 +389,48 @@ defmodule Polianka.Tools.Hub.Lifecycle do
   end
 
   defp safe_mint(_, _, _), do: {:error, "no session id"}
+
+  # A topic node has no endpoint secret (core alone mints), so it asks core over the topic link. The io parks the
+  # question like a slow file read: the build runs it in the topic's own process, with the answer cached.
+  defp mint_cookie(viewer, mins, now) do
+    if topic_node?() do
+      io(
+        {:view_cookie, viewer, mins},
+        {:error, :no_answer},
+        fn -> ask_core_cookie(viewer, mins) end,
+        @view_cookie_io_ms
+      )
+      |> view_cookie_reply()
+    else
+      safe_mint(viewer, now + mins * 60, now)
+    end
+  end
+
+  defp ask_core_cookie(viewer, mins) do
+    Polianka.TopicNode.Link.ask(
+      Polianka.TopicNode.Link,
+      "view_cookie",
+      %{"viewer" => viewer, "minutes" => mins},
+      @view_cookie_ask_ms
+    )
+  catch
+    :exit, _ -> {:error, :down}
+  end
+
+  # the reply holds the cookie: it is passed on as the mint result and never logged or put in an error text
+  defp view_cookie_reply({:ok, %{"cookie" => _} = c}), do: {:ok, c}
+  defp view_cookie_reply({:ok, _}), do: {:error, "core answered without a cookie"}
+
+  defp view_cookie_reply({:error, :down}),
+    do: {:error, "core cannot be reached: the topic link is down, retry once the node is synced"}
+
+  defp view_cookie_reply({:error, :timeout}),
+    do: {:error, "core did not answer within #{div(@view_cookie_ask_ms, 1000)} s"}
+
+  defp view_cookie_reply({:error, :no_answer}), do: {:error, "core did not answer (the question was lost or timed out)"}
+  defp view_cookie_reply(:no_cap), do: {:error, "this hub does not answer questions over the topic link"}
+  defp view_cookie_reply({:error, text}) when is_binary(text), do: {:error, "core refused: #{text}"}
+  defp view_cookie_reply(_), do: {:error, "core answered unexpectedly"}
 
   defp truthy_claim?(s), do: s["claimed_by"] not in [nil, ""]
 
