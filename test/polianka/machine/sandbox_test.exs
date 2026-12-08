@@ -1,14 +1,14 @@
 defmodule Polianka.Machine.SandboxTest do
   @moduledoc """
   Sandbox reconciler (records lane A, issues 8 and 10): kit + issue regression (SingleDaemon, StartOnlyLeased,
-  CrashLoopBounded, QuarantineCleared, NoKillMidTool) and the shadow flip / rollback.
+  CrashLoopBounded, QuarantineCleared, NoKillMidTool).
   """
   use ExUnit.Case, async: false
 
   import Polianka.Records.ReconcilerKit
 
   alias Polianka.Machine.{FakeSteps, Sandbox}
-  alias Polianka.Records.{Runner, Shadow, Store, Switch}
+  alias Polianka.Records.{Runner, Store}
 
   @owner "machine:h1"
   @t "t1"
@@ -17,15 +17,12 @@ defmodule Polianka.Machine.SandboxTest do
     store = start_store(:event_store)
     fake = FakeSteps.new(%{current: "v1", running: "v1"})
     on_exit(fn -> if Process.alive?(fake), do: Agent.stop(fake) end)
-    Shadow.reset("sandbox", @t)
     st = %{store: store, host: "h1", owner: @owner, steps: FakeSteps, fake: fake, expect_ms: 150}
     %{store: store, fake: fake, st: st}
   end
 
   defp runner(c, extra \\ %{}),
     do: start_runner(c.store, reconciler: Sandbox, state: Map.merge(c.st, extra), owner: @owner, kinds: ["sandbox"])
-
-  defp mode(c, m), do: {:ok, _} = Switch.set(c.store, "lili", "sandbox", @t, m)
 
   defp want(c, state) do
     {:ok, r} = Store.want(c.store, "hub", "sandbox", @t, owner: @owner, topic: @t, data: %{"state" => state})
@@ -35,7 +32,6 @@ defmodule Polianka.Machine.SandboxTest do
   defp seen(c), do: Store.get(c.store, "sandbox", @t, "seen")
 
   test "StartOnlyLeased: running is wanted but nothing starts until a TUI holds the lease", c do
-    mode(c, "new")
     %{runner: r} = runner(c)
     w = want(c, "running")
     wait_until(fn -> match?(%{reason: "running wanted, waiting for a TUI lease"}, seen(c)) end)
@@ -48,7 +44,6 @@ defmodule Polianka.Machine.SandboxTest do
   end
 
   test "SingleDaemon: an expectation stored before the start stops a second start while one is in flight", c do
-    mode(c, "new")
     FakeSteps.node(c.fake, @t, lease: true)
     FakeSteps.put(c.fake, :start_delay, 200)
     %{runner: r} = runner(c)
@@ -65,7 +60,6 @@ defmodule Polianka.Machine.SandboxTest do
   end
 
   test "CrashLoopBounded: two failed starts quarantine the sandbox with the exit code, no third start", c do
-    mode(c, "new")
     FakeSteps.node(c.fake, @t, lease: true)
     FakeSteps.put(c.fake, :start, %{@t => [{:error, 7, "node did not come up"}, {:error, 7, "node did not come up"}]})
     %{runner: r} = runner(c)
@@ -81,7 +75,6 @@ defmodule Polianka.Machine.SandboxTest do
   end
 
   test "a node that dies right after a good start counts as a failed start", c do
-    mode(c, "new")
     FakeSteps.node(c.fake, @t, lease: true)
     %{runner: r} = runner(c)
     w = want(c, "running")
@@ -101,7 +94,6 @@ defmodule Polianka.Machine.SandboxTest do
   end
 
   test "QuarantineCleared: a new release resets the count and the sandbox starts again", c do
-    mode(c, "new")
     FakeSteps.node(c.fake, @t, lease: true)
     FakeSteps.put(c.fake, :start, %{@t => [{:error, 7, "boom"}, {:error, 7, "boom"}]})
     %{runner: r} = runner(c)
@@ -124,7 +116,6 @@ defmodule Polianka.Machine.SandboxTest do
   end
 
   test "NoKillMidTool: stop waits while a session is busy", c do
-    mode(c, "new")
     FakeSteps.node(c.fake, @t, up: true, busy: true, lease: true)
     %{runner: r} = runner(c)
     w = want(c, "stopped")
@@ -138,36 +129,7 @@ defmodule Polianka.Machine.SandboxTest do
     assert FakeSteps.calls(c.fake, :stop) == [@t]
   end
 
-  test "old mode does nothing", c do
-    FakeSteps.node(c.fake, @t, lease: true)
-    runner(c)
-    want(c, "running")
-    Process.sleep(300)
-    assert FakeSteps.calls(c.fake) == []
-    assert seen(c) == nil
-  end
-
-  test "shadow compares, flip to new acts, rollback to old leaves the node alone", c do
-    mode(c, "shadow")
-    FakeSteps.node(c.fake, @t, lease: true)
-    %{runner: r} = runner(c)
-    want(c, "running")
-    wait_until(fn -> Shadow.report("sandbox", @t).differ > 0 end)
-    assert FakeSteps.calls(c.fake) == []
-
-    mode(c, "new")
-    sweep(r)
-    wait_until(fn -> match?(%{state: "ok"}, seen(c)) end)
-    assert FakeSteps.calls(c.fake, :start) == [@t]
-
-    mode(c, "old")
-    want(c, "stopped")
-    Process.sleep(300)
-    assert FakeSteps.calls(c.fake, :stop) == []
-  end
-
   test "a stale item (seen moved under the pass) never starts", c do
-    mode(c, "new")
     FakeSteps.node(c.fake, @t, lease: true)
     w = want(c, "running")
     stale = Store.pair(c.store, "sandbox", @t)
@@ -186,7 +148,6 @@ defmodule Polianka.Machine.SandboxTest do
   end
 
   test "no stored expectation, no start", c do
-    mode(c, "new")
     FakeSteps.node(c.fake, @t, lease: true)
     want(c, "running")
     # a writer that may not write this seen: the expectation write fails
@@ -200,7 +161,6 @@ defmodule Polianka.Machine.SandboxTest do
   end
 
   test "a failed read keeps the failure counts", c do
-    mode(c, "new")
     want(c, "running")
     data = %{"release" => "v1", "fail_starts" => 1, "last_failure" => "start failed (exit 7): x"}
     {:ok, _} = Store.see(c.store, @owner, "sandbox", @t, seen_version: 1, state: "pending", reason: "retry", data: data)
@@ -209,29 +169,6 @@ defmodule Polianka.Machine.SandboxTest do
 
     assert {:pending, "cannot read the node" <> _, ^data} =
              Sandbox.reconcile(item, Sandbox.fetch({"sandbox", @t}, c.st), c.st)
-  end
-
-  test "rollback hands an open start back to the old path through the real switch", c do
-    mode(c, "new")
-    %{runner: r} = runner(c)
-    w = want(c, "running")
-    wait_until(fn -> match?(%{reason: "running wanted, waiting for a TUI lease"}, seen(c)) end)
-
-    mode(c, "old")
-    sweep(r)
-    wait_until(fn -> match?(%{reason: "handed back to the old path"}, seen(c)) end)
-    FakeSteps.node(c.fake, @t, lease: true)
-    sweep(r)
-    Process.sleep(200)
-    assert FakeSteps.calls(c.fake, :start) == []
-    assert seen(c).reason == "handed back to the old path"
-
-    # the old path (bin/polianka-node ensure) brings the node up, then new takes over without a second start
-    FakeSteps.node(c.fake, @t, up: true)
-    mode(c, "new")
-    sweep(r)
-    assert await_seen(c.store, "sandbox", @t, w.version).reason == "running"
-    assert FakeSteps.calls(c.fake, :start) == []
   end
 
   test "backfill records a node already running at agent start", c do

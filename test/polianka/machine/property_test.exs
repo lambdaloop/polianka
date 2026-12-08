@@ -11,7 +11,7 @@ defmodule Polianka.Machine.PropertyTest do
   import Polianka.Records.ReconcilerKit
 
   alias Polianka.Machine.{FakeSteps, Release, Sandbox}
-  alias Polianka.Records.{Runner, Store, Switch}
+  alias Polianka.Records.{Runner, Store}
 
   @owner "machine:h1"
   @host "h1"
@@ -61,7 +61,6 @@ defmodule Polianka.Machine.PropertyTest do
   for fault <- @release_faults do
     @fault fault
     test "release reaches the wanted version with a crash at #{inspect(fault)}, no hints, repeated pulls", c do
-      {:ok, _} = Switch.set(c.store, "lili", "release", @host, "new")
       FakeSteps.put(c.fake, :faults, [@fault])
       %{runner: r} = runner(c, Release, "release")
       {:ok, _} = Store.want(c.store, "hub", "release", @host, owner: @owner, data: %{"version" => "v2"})
@@ -79,7 +78,6 @@ defmodule Polianka.Machine.PropertyTest do
   for fault <- @sandbox_faults do
     @fault fault
     test "sandbox runs one node with a crash at #{inspect(fault)}, no hints, repeated pulls", c do
-      {:ok, _} = Switch.set(c.store, "lili", "sandbox", @t, "new")
       FakeSteps.node(c.fake, @t, lease: true)
       FakeSteps.put(c.fake, :faults, [@fault])
       %{runner: r} = runner(c, Sandbox, "sandbox")
@@ -96,7 +94,6 @@ defmodule Polianka.Machine.PropertyTest do
   # crashes the pass before its result is written. The count survives the crash, so the next failure quarantines.
   # A crash write that dropped seen data would reset the count, and the fourth start (`:ok`) would bring a node up.
   test "sandbox: a crash right after a failed start does not lose the failure count", c do
-    {:ok, _} = Switch.set(c.store, "lili", "sandbox", @t, "new")
     FakeSteps.node(c.fake, @t, lease: true)
     err = {:error, 7, "node did not come up"}
     FakeSteps.put(c.fake, :start, %{@t => [err, {:crash, err}, err]})
@@ -109,7 +106,6 @@ defmodule Polianka.Machine.PropertyTest do
   end
 
   test "sandbox: wanted ends mid-start, the node is stopped and seen gone", c do
-    {:ok, _} = Switch.set(c.store, "lili", "sandbox", @t, "new")
     FakeSteps.node(c.fake, @t, lease: true)
     FakeSteps.put(c.fake, :start_delay, 150)
     runner(c, Sandbox, "sandbox")
@@ -123,7 +119,6 @@ defmodule Polianka.Machine.PropertyTest do
   end
 
   test "release: wanted ends mid-step, seen gone and no further step", c do
-    {:ok, _} = Switch.set(c.store, "lili", "release", @host, "new")
     # a busy session holds the release at the tool boundary, after commit and before follow
     FakeSteps.node(c.fake, @t, up: true, busy: true)
     runner(c, Release, "release")

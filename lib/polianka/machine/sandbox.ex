@@ -14,20 +14,16 @@ defmodule Polianka.Machine.Sandbox do
       quarantined: seen `"error"`, `"quarantined" => true`, reason with the exit code and output tail
       (CrashLoopBounded). A new release resets the count (QuarantineCleared);
     * stop only when stop is wanted (or the record is ending) and no session is busy (NoKillMidTool).
-
-  Switch `sandbox:<topic>`: `"old"` does nothing (bin/polianka-node ensure starts nodes), `"shadow"` compares whether
-  a node is up with whether records want one, `"new"` acts.
   """
 
   use Polianka.Records.Reconciler
 
   alias Polianka.Machine.Steps
-  alias Polianka.Records.{Shadow, Store, Switch}
+  alias Polianka.Records.Store
 
   @kind "sandbox"
   @qmax 2
   @expect_ms 90_000
-  @handed_back "handed back to the old path"
 
   def kind, do: @kind
 
@@ -43,36 +39,11 @@ defmodule Polianka.Machine.Sandbox do
   # A failed read is transient: keep the counts and the expectation (an error seen would wipe them), look again.
   def reconcile(%{seen: s}, {:error, why}, _st), do: {:pending, "cannot read the node: #{why}", (s && s.data) || %{}}
 
-  def reconcile(%{wanted: w} = pair, {:ok, actual}, st) do
-    case Switch.mode(st.store, @kind, w.id) do
-      "old" -> hand_back(pair)
-      "shadow" -> shadow(w, actual)
-      "new" -> act(pair, actual, st)
-    end
-  end
-
-  @doc """
-  Rollback (switch back to `old`, or `config :records_rollback`): an open start or stop is handed back once, as seen
-  pending `"handed back to the old path"` with the counts kept and the expectation dropped (the old path,
-  `bin/polianka-node ensure`, may start the node itself; that start is not this path's failure). Then nothing more
-  is written or run until the switch says `new` again.
-  """
-  def hand_back(%{seen: %{state: "pending", reason: r} = s}) when r != @handed_back,
-    do: {:pending, @handed_back, Map.drop(s.data || %{}, ["expect", "started"])}
-
-  def hand_back(_pair), do: :unchanged
+  def reconcile(pair, {:ok, actual}, st), do: act(pair, actual, st)
 
   @impl true
   def finish(_item, :unchanged, _ctx), do: {:ok, :unchanged}
   def finish(item, result, ctx), do: Polianka.Records.Reconciler.write_result(item, result, ctx)
-
-  defp shadow(w, actual) do
-    Shadow.compare(@kind, w.id, %{"up" => actual.up}, %{"up" => run?(w) and actual.lease},
-      explain: fn _ -> if actual.busy, do: "session busy" end
-    )
-
-    :unchanged
-  end
 
   defp act(%{wanted: w, seen: s}, a, st) do
     data = counts((s && s.data) || %{}, a.release)

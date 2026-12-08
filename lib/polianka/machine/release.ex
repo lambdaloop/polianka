@@ -12,21 +12,15 @@ defmodule Polianka.Machine.Release do
   booting: the record waits in the store (NoBootRefusal). Failure of install or trial is seen `"error"` with the
   reason and leaves `current` alone (roll back = keep the old release). Release actions run in the machine agent,
   never inside a topic sandbox (`bin/polianka-release` refuses `POLIANKA_ROLE=topic`).
-
-  Switch `release:<host>`: `"old"` does nothing (the old deploy/hot-reload path works); `"shadow"` acts on nothing
-  and compares the release the old path left current with the wanted one; `"new"` runs the step machine.
   """
 
   use Polianka.Records.Reconciler
 
   alias Polianka.Machine.Steps
-  alias Polianka.Records.{Shadow, Switch}
 
   @kind "release"
   @follow_retry_ms 120_000
   @follow_max 3
-  @handed_back "handed back to the old path"
-  @shadow_grace_ms 120_000
 
   def kind, do: @kind
 
@@ -45,30 +39,13 @@ defmodule Polianka.Machine.Release do
   # A failed read is transient: keep the seen record as it is (step note included) and look again.
   def reconcile(%{seen: s}, {:error, why}, _st), do: {:pending, "cannot read releases: #{why}", (s && s.data) || %{}}
 
-  def reconcile(%{wanted: w} = pair, {:ok, actual}, st) do
-    case Switch.mode(st.store, @kind, st.host) do
-      "old" -> hand_back(pair)
-      "shadow" -> shadow(w, actual, st)
-      "new" when w.state == "ending" -> {:seen, "gone", "release no longer wanted", %{}}
-      "new" -> step(pair, actual, st)
-    end
-  end
+  def reconcile(%{wanted: %{state: "ending"}}, {:ok, _actual}, _st), do: {:seen, "gone", "release no longer wanted", %{}}
+  def reconcile(pair, {:ok, actual}, st), do: step(pair, actual, st)
 
-  # Old and shadow modes write nothing: :unchanged must not become seen "ok unchanged".
+  # A final error writes nothing more: :unchanged must not become seen "ok unchanged".
   @impl true
   def finish(_item, :unchanged, _ctx), do: {:ok, :unchanged}
   def finish(item, result, ctx), do: Polianka.Records.Reconciler.write_result(item, result, ctx)
-
-  defp shadow(w, actual, st) do
-    grace = Map.get(st, :shadow_grace_ms, @shadow_grace_ms)
-    young? = now() - (w.updated_ms || 0) < grace
-
-    Shadow.compare(@kind, st.host, %{"current" => actual.current}, %{"current" => version(w)},
-      explain: fn _ -> if young?, do: "rollout in progress" end
-    )
-
-    :unchanged
-  end
 
   defp step(%{wanted: w, seen: s}, actual, st) do
     v = version(w)
@@ -81,17 +58,6 @@ defmodule Polianka.Machine.Release do
       true -> next_step(w, v, note(s, v), actual, st)
     end
   end
-
-  @doc """
-  Rollback (switch back to `old`, or `config :records_rollback`): a step the records path left open is handed back
-  once, as seen pending `"handed back to the old path"` with its step note kept; then nothing more is written or
-  run (the old deploy/hot-reload path does the work). Flipping to `new` again resumes from the note, so a release
-  the old path already installed or committed is not done twice (`installed?` and `current` are read first).
-  """
-  def hand_back(%{seen: %{state: "pending", reason: r} = s}) when r != @handed_back,
-    do: {:pending, @handed_back, s.data || %{}}
-
-  def hand_back(_pair), do: :unchanged
 
   defp note(s, v), do: if(s && s.state == "pending" && s.data["target"] == v, do: s.data, else: %{})
 

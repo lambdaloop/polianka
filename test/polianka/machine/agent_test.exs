@@ -2,7 +2,7 @@ defmodule Polianka.Machine.AgentTest do
   use ExUnit.Case, async: false
 
   alias Polianka.Machine.{Agent, FakeSteps}
-  alias Polianka.Records.{ReconcilerKit, Store, Switch}
+  alias Polianka.Records.{ReconcilerKit, Store}
 
   setup do
     prev = System.get_env("POLIANKA_ROLE")
@@ -36,7 +36,6 @@ defmodule Polianka.Machine.AgentTest do
     # topic access reads grant records from this store at call time
     assert Polianka.Broker.Grants.records_store() == :agent_t_store
     store = :agent_t_store
-    Switch.set(store, "lili", "release", "h1", "new")
     {:ok, _} = Store.want(store, "hub", "release", "h1", owner: "machine:h1", data: %{"version" => "v1"})
     assert ReconcilerKit.await_seen(store, "release", "h1", 1, 15_000).state == "ok"
   end
