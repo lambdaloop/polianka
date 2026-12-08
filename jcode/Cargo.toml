@@ -88,7 +88,6 @@ members = [
     "crates/jcode-terminal-launch",
     "crates/jcode-terminal-image",
     "crates/jcode-terminal-prompt",
-    "crates/jcode-voice",
     "crates/jcode-desktop-open",
     "crates/jcode-companion",
     "crates/jcode-tui-workspace",
@@ -194,7 +193,6 @@ jcode-docs-data = { path = "crates/jcode-docs-data" }
 # [features]).
 jcode-tui = { path = "crates/jcode-tui", default-features = false }
 jcode-terminal-prompt = { path = "crates/jcode-terminal-prompt" }
-jcode-voice = { path = "crates/jcode-voice" }
 jcode-companion = { path = "crates/jcode-companion" }
 jcode-provider-core = { path = "crates/jcode-provider-core" }
 # `jcode provider-doctor` / provider diagnostics; sits downstream of jcode-base

@@ -1685,5 +1685,3 @@ fn test_reload_recovery_turn_runs_before_user_queued_followups() {
     assert!(!app.reload_recovery_blocks_queue());
 }
 
-#[path = "part_01_additional_tests.rs"]
-mod additional_test_local_bus_dictation_completion_ignores_other_session;

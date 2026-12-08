@@ -544,7 +544,6 @@ pub(in super::super) fn draw_input(
         return None;
     }
 
-    let voice_preview = app.voice_composer_preview();
     let (all_lines, cursor_line, cursor_col) = wrap_input_text_with_ghost(
         input_text,
         cursor_pos,
@@ -553,18 +552,13 @@ pub(in super::super) fn draw_input(
         caret_color,
         prompt_len,
         &|number| app.input_image_attached(number),
-        voice_ghost(voice_preview.as_ref()),
+        None,
     );
 
     let mut lines: Vec<Line> = Vec::new();
     let mut hint_shown = false;
     let mut hint_line: Option<String> = None;
-    if let Some(preview) = voice_preview.as_ref() {
-        hint_shown = true;
-        let line = voice_waveform_line(preview, area.width as usize);
-        hint_line = Some(line.spans.iter().map(|s| s.content.as_ref()).collect());
-        lines.push(line);
-    } else if let Some(hint) = app.login_input_hint() {
+    if let Some(hint) = app.login_input_hint() {
         hint_shown = true;
         hint_line = Some(hint.to_string());
         lines.push(Line::from(Span::styled(
@@ -765,15 +759,6 @@ pub(in super::super) fn build_notification_spans(app: &dyn TuiState) -> Vec<Span
             spans.push(Span::styled(" · ", Style::default().fg(dim_color())));
         }
     };
-
-    if let Some((recording, text)) = app.voice_input_status() {
-        let color = if recording {
-            rgb(255, 110, 110)
-        } else {
-            rgb(140, 200, 255)
-        };
-        spans.push(Span::styled(text, Style::default().fg(color).bold()));
-    }
 
     if let Some(selection) = app.copy_selection_status() {
         let pane_label = selection.pane.label();

@@ -191,13 +191,6 @@ pub(super) async fn handle_remote_key_internal(
         return Ok(());
     }
 
-    if app.dictation_key_matches(code, modifiers) {
-        // The microphone belongs to this terminal. Completed transcripts use
-        // the same remote input path as typed prompts.
-        app.handle_dictation_trigger();
-        return Ok(());
-    }
-
     if app.new_terminal_key_matches(code, modifiers) {
         if crate::tui::is_ssh_remote() {
             app.set_status_notice(

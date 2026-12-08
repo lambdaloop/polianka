@@ -115,73 +115,9 @@ swarm_panel_focus = "alt+n"
 # Default: Cmd+B on macOS, Alt+R on Windows/Linux. Set "" to disable.
 # open_resume = "cmd+b"
 
-# Built-in voice input: press to record, press again to send the transcript.
-# Esc cancels. Needs a Nari API key (NARI_API_KEY or ~/.config/jcode/nari.env).
-# Default: Ctrl+Space. Set "" to disable.
-# voice_input = "ctrl+space"
-
 # /resume picker Enter behavior. Options: "current-terminal" or "new-terminal".
 # By default Enter resumes in this terminal; Ctrl+Enter performs the alternate action.
 session_picker_enter = "current-terminal"
-
-[jarvis.speech]
-# Optional external OpenAI-compatible speech endpoint used by `jcode --jarvis`.
-# POST {model, voice, input, response_format: "wav"}; returns audio/wav.
-# Model and voice installation belong to the service, never the Jcode repo.
-# Overrides: JCODE_JARVIS_SPEECH_ENDPOINT. Omit endpoint to use local eSpeak.
-# endpoint = "http://127.0.0.1:8765/v1/audio/speech"
-# model = "piper-jarvis"
-# voice = "jarvis"
-# api_key_env = "MY_SPEECH_API_KEY"
-
-# Experimental `jcode --jarvis-always-on` uses local voice detection, Nari,
-# and a single-shot Jev request gate. Settings alone never open the microphone.
-# [jarvis.listening]
-# max_audio_seconds_per_hour = 600
-# max_classifications_per_hour = 120
-# max_agent_turns_per_hour = 20
-# action_probability = 0.97  # 0.5..1; Fn tap sends recent speech without the gate
-# trigger_sound = "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"  # "" = silent
-# warm_nari = false  # keep one idle Nari connection ready (no audio sent while idle)
-
-[dictation]
-# External speech-to-text command.
-# The command should record/transcribe speech and print the final transcript to stdout.
-# You can include any tool-specific flags here too, for example a grammar target.
-# Examples:
-# command = "~/.local/bin/my-whisper-script"
-# command = "~/.local/bin/my-whisper-script --grammar-target code"
-command = ""
-
-# How to apply the transcript inside jcode: insert|append|replace|send
-mode = "send"
-
-# Optional in-app hotkey to trigger dictation. Set to "off" to disable.
-# Example: "alt+;"
-key = "off"
-
-# Max seconds to wait for the dictation command to finish (0 = no timeout)
-timeout_secs = 90
-
-# Extra names or terms to help built-in voice transcription recognize them.
-# Jcode's own product names are always included.
-# vocabulary = ["Kubernetes", "Alice Zhang"]
-
-# Microphone recorder for built-in voice input (keybindings.voice_input).
-# Empty auto-detects pw-record, parecord, arecord, rec (SoX), or ffmpeg.
-# A custom command must print raw mono 16 kHz signed 16-bit little-endian PCM.
-# recorder = "arecord -q -t raw -f S16_LE -r 16000 -c 1 -"
-
-# Copilot-key push-to-talk in `jcode companion` (Linux). List keyboard evdev
-# nodes to watch, e.g. ["/dev/input/by-id/usb-Foo-event-kbd"]. Holding the key
-# while a Jcode terminal is focused sends the transcript to that session, even
-# without Jcode Desktop. Empty falls back to the keyboards picked in Jcode
-# Desktop ([desktop.voice] global_devices), and disables it if there are none.
-# global_devices = []
-
-# Show live voice input inside the input box: a waveform row above the prompt
-# and the transcript streaming in as ghost text. false uses the status line.
-# composer_preview = true
 
 [display]
 # Diff display mode: "off", "inline" (default), "full-inline", or "file"
@@ -721,9 +657,8 @@ swarm_stall_after_secs = 600
 # memory_jev_provider = "auto"
 # Optional per-purpose Jev Decisions model overrides. Unset preserves the
 # selected provider's existing model. Environment overrides take precedence.
-# Env overrides: JCODE_MEMORY_JEV_MODEL, JCODE_VOICE_JEV_MODEL
+# Env override: JCODE_MEMORY_JEV_MODEL
 # memory_jev_model = "typesafe/jev-1.14"
-# voice_jev_model = "typesafe/jev-1.14"
 # Minimum relevance probability (0.8..=1.0). Invalid values fail closed.
 # memory_jev_threshold = 0.8
 # BYOK: OPENROUTER_API_KEY, TYPESAFE_API_KEY, or AIMLAPI_API_KEY.
@@ -901,26 +836,6 @@ block_lid_close = true
 # after changing them.
 # Start it in the background when a Jcode client launches and none is running.
 autostart = true
-# Copilot-key push-to-talk (Linux). Also needs [dictation] global_devices.
-voice = true
-# Live waveform and transcript in the focused Jcode CLI while recording.
-voice_waveform = true
-# Desktop notifications for voice state. When off, recording still needs the
-# waveform to be shown in a Jcode CLI as its visible indicator.
-voice_notifications = true
-# Hold the laptop Fn key to talk to the running always-on Jarvis session
-# (`jcode --jarvis-always-on`) from any window, without changing focus. Needs
-# Fn to reach Linux as KEY_FN on a [dictation] global_devices keyboard (on some
-# laptops via a udev hwdb remap). Fn shortcuts never record.
-jarvis_fn_key = false
-# Key for that: "fn" or "rightshift" (when Fn never reaches Linux). A bare
-# tap sends what Jarvis just heard; Right Shift with another key types normally.
-jarvis_key = "fn"
-# With jarvis_fn_key: when no always-on Jarvis is running, an Fn hold opens one
-# in a new terminal and sends what you said once it is ready.
-jarvis_fn_launch = true
-# Extra flags for that Jarvis, after --jarvis-always-on, e.g. ["--jarvis-screen"].
-jarvis_fn_launch_args = []
 # Open URLs and files for the server. Off: clients use their own opener.
 open = true
 # Open new terminal windows for the server. Off: clients launch locally.

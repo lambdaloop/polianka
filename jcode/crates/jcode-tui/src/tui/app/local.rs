@@ -313,30 +313,6 @@ pub(super) fn handle_bus_event(
             app.handle_session_update_status(status);
             true
         }
-        Ok(BusEvent::DictationCompleted {
-            dictation_id,
-            session_id,
-            text,
-            mode,
-        }) => {
-            if !app.owns_dictation_event(&dictation_id, session_id.as_deref()) {
-                return false;
-            }
-            app.handle_local_dictation_completed(text, mode);
-            true
-        }
-        Ok(BusEvent::DictationFailed {
-            dictation_id,
-            session_id,
-            message,
-        }) => {
-            if !app.owns_dictation_event(&dictation_id, session_id.as_deref()) {
-                return false;
-            }
-            app.handle_dictation_failure(message);
-            true
-        }
-        Ok(BusEvent::VoiceInputWake) => app.handle_voice_input_wake_local(),
         Ok(BusEvent::CompactionFinished) => app.poll_compaction_completion(),
         Ok(BusEvent::SidePanelUpdated(update)) => {
             if update.session_id == app.session.id {
@@ -468,10 +444,7 @@ fn apply_terminal_event(
             let before_release =
                 (key.kind == KeyEventKind::Release).then(|| app.key_release_visible_state());
             app.update_copy_badge_key_event(key);
-            app.observe_voice_key_release(&key);
-            if app.handle_voice_key_event(&key) {
-                // Voice keys work from every screen and never type.
-            } else if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
                 app.handle_key_press_event(key)?;
             }
             Ok(before_release.is_none_or(|before| before != app.key_release_visible_state()))

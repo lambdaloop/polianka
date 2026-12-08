@@ -90,8 +90,6 @@ impl App {
             || self.pending_background_client_reload.is_some()
             || self.pending_server_reload
             || self.pending_migration.is_some()
-            || self.voice_input.is_some()
-            || self.dictation_in_flight
             || self.remote_login.is_some()
             || self.pending_login.is_some()
             || self.usage_reset.is_running()
@@ -393,7 +391,6 @@ mod tests {
             |app| app.pending_transfer_request = true,
             |app| app.submit_input_on_startup = true,
             |app| app.remote_model_switch_in_flight = true,
-            |app| app.dictation_in_flight = true,
             |app| app.pending_soft_interrupts.push("pending".into()),
             |app| app.session_save_pending = true,
         ];

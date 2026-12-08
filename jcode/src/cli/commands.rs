@@ -1405,13 +1405,6 @@ pub async fn run_transcript_command(
         trimmed.to_string()
     };
 
-    // Focused-window lookup needs the user's compositor, so it happens here in
-    // the client rather than in the (possibly remote) server.
-    let session = session.or_else(|| {
-        jcode_voice::dictation::focused_jcode_session()
-            .ok()
-            .flatten()
-    });
     let mut client = crate::server::Client::connect_debug().await?;
     let request_id = client.send_transcript(&text, mode, session).await?;
 
@@ -1431,11 +1424,6 @@ pub async fn run_transcript_command(
 /// `[companion]` config. A flag can never turn on something config disables.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CompanionFlags {
-    pub no_voice: bool,
-    pub no_voice_waveform: bool,
-    pub no_voice_notifications: bool,
-    pub no_jarvis_fn_key: bool,
-    pub no_jarvis_fn_launch: bool,
     pub no_open: bool,
     pub no_spawn_terminal: bool,
     pub no_lid: bool,
@@ -1443,11 +1431,6 @@ pub struct CompanionFlags {
 
 impl CompanionFlags {
     pub fn apply(self, options: &mut jcode_companion::CompanionOptions) {
-        options.voice &= !self.no_voice;
-        options.voice_waveform &= !self.no_voice_waveform;
-        options.voice_notifications &= !self.no_voice_notifications;
-        options.jarvis_fn_key &= !self.no_jarvis_fn_key;
-        options.jarvis_fn_launch &= !self.no_jarvis_fn_launch;
         options.open &= !self.no_open;
         options.spawn_terminal &= !self.no_spawn_terminal;
         options.lid &= !self.no_lid;
@@ -1473,16 +1456,6 @@ pub async fn run_companion_command(status: bool, flags: CompanionFlags) -> Resul
     let mut options = jcode_companion::CompanionOptions::from_config();
     flags.apply(&mut options);
     jcode_companion::run(options).await
-}
-
-pub async fn run_dictate_command(type_output: bool) -> Result<()> {
-    let run = jcode_voice::dictation::run_configured().await?;
-
-    if type_output {
-        jcode_voice::dictation::type_text(&run.text)
-    } else {
-        run_transcript_command(Some(run.text), run.mode, None).await
-    }
 }
 
 #[derive(Serialize)]

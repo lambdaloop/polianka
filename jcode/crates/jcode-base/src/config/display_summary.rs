@@ -35,12 +35,6 @@ impl Config {
 - Workspace up: `{}`
 - Workspace right: `{}`
 
-**Dictation:**
-- Command: `{}`
-- Mode: `{}`
-- Hotkey: `{}`
-- Timeout: {}s
-
 **Display:**
 - Diff mode: {}
 - Centered: {}
@@ -135,19 +129,6 @@ impl Config {
             self.keybindings.workspace_down,
             self.keybindings.workspace_up,
             self.keybindings.workspace_right,
-            if self.dictation.command.trim().is_empty() {
-                "(disabled)"
-            } else {
-                self.dictation.command.as_str()
-            },
-            match self.dictation.mode {
-                crate::protocol::TranscriptMode::Insert => "insert",
-                crate::protocol::TranscriptMode::Append => "append",
-                crate::protocol::TranscriptMode::Replace => "replace",
-                crate::protocol::TranscriptMode::Send => "send",
-            },
-            self.dictation.key,
-            self.dictation.timeout_secs,
             self.display.diff_mode.label(),
             self.display.centered,
             self.display.markdown_spacing.label(),
@@ -283,31 +264,5 @@ impl Config {
                 "disabled"
             },
         )
-    }
-}
-
-impl Config {
-    /// Keyboards the companion watches for global push-to-talk.
-    ///
-    /// `[dictation] global_devices` wins. When it is empty, the keyboards
-    /// already chosen in Jcode Desktop (`[desktop.voice] global_devices`) are
-    /// used, so push-to-talk keeps working while Desktop is closed.
-    pub fn global_voice_devices(&self) -> Vec<std::path::PathBuf> {
-        if !self.dictation.global_devices.is_empty() {
-            return self.dictation.global_devices.clone();
-        }
-        self.desktop
-            .as_ref()
-            .and_then(|desktop| desktop.get("voice"))
-            .and_then(|voice| voice.get("global_devices"))
-            .and_then(|devices| devices.as_array())
-            // Missing legacy desktop devices means there are no configured
-            // devices, not a configuration read or parse failure.
-            .into_iter()
-            .flatten()
-            .filter_map(|device| device.as_str())
-            .filter(|device| !device.trim().is_empty())
-            .map(std::path::PathBuf::from)
-            .collect()
     }
 }

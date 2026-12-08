@@ -296,7 +296,7 @@ pub(crate) fn dim_command_color(color: Option<Color>) -> Color {
 }
 
 pub(super) fn input_hint_line_height(app: &dyn TuiState) -> u16 {
-    if app.login_input_hint().is_some() || app.voice_composer_preview().is_some() {
+    if app.login_input_hint().is_some() {
         return 1;
     }
     // Command suggestions render as an overlay (see
@@ -355,7 +355,6 @@ pub(super) fn wrapped_input_line_count(app: &dyn TuiState, area_width: u16) -> u
     }
 
     let (prompt_char, caret_color) = input_prompt(app);
-    let preview = app.voice_composer_preview();
     let (lines, _, _) = wrap_input_text_with_ghost(
         app.input(),
         app.cursor_pos(),
@@ -364,7 +363,7 @@ pub(super) fn wrapped_input_line_count(app: &dyn TuiState, area_width: u16) -> u
         caret_color,
         prompt_len,
         &|number| app.input_image_attached(number),
-        voice_ghost(preview.as_ref()),
+        None,
     );
     lines.len().max(1)
 }
@@ -971,65 +970,12 @@ pub(crate) fn openai_reset_status_hint(
     Some(format!("{count} {noun} available · {detail} · /reset"))
 }
 
-fn caption_line(row: &crate::tui::JarvisCaption, width: u16) -> Line<'static> {
-    let (prefix, color) = match row.score {
-        None => ("Heard: ".to_owned(), Color::DarkGray),
-        Some((p, accepted)) => {
-            let label = if accepted { "Trigger" } else { "Heard" };
-            let color = if accepted {
-                Color::Green
-            } else if p >= 0.5 {
-                Color::Yellow
-            } else {
-                Color::DarkGray
-            };
-            (format!("{:.0}% {label}: ", p * 100.0), color)
-        }
-    };
-    Line::styled(
-        truncate_cells(&format!("{prefix}{}", row.text), width as usize),
-        Style::default().fg(color),
-    )
-}
-
-#[cfg(test)]
-#[test]
-fn caption_cells_show_score_and_do_not_wrap() {
-    use ratatui::{Terminal, backend::TestBackend};
-    let mut terminal = Terminal::new(TestBackend::new(18, 2)).unwrap();
-    for (score, expected, prefix) in [
-        (None, Color::DarkGray, "Heard:"),
-        (Some((0.12, false)), Color::DarkGray, "12% Heard:"),
-        (Some((0.55, false)), Color::Yellow, "55% Heard:"),
-        (Some((0.94, false)), Color::Yellow, "94% Heard:"),
-        (Some((0.95, true)), Color::Green, "95% Trigger:"),
-    ] {
-        let row = crate::tui::JarvisCaption {
-            id: 1,
-            text: "界".repeat(40),
-            score,
-        };
-        terminal
-            .draw(|f| f.render_widget(Paragraph::new(caption_line(&row, 18)), f.area()))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        for (x, c) in prefix.chars().enumerate() {
-            assert_eq!(buffer[(x as u16, 0)].symbol(), c.to_string());
-            assert_eq!(buffer[(x as u16, 0)].fg, expected);
-        }
-        assert!((0..18).all(|x| buffer[(x, 1)].symbol() == " "));
-    }
-}
-
 fn notification_lines(app: &dyn TuiState, width: u16) -> Vec<Line<'static>> {
     let spans = build_notification_spans(app);
     if width == 0 {
         return Vec::new();
     }
     let mut lines = Vec::new();
-    for row in app.jarvis_transcript().into_iter().flatten() {
-        lines.push(caption_line(row, width));
-    }
     if !spans.is_empty() {
         lines.push(Line::from(spans));
     }
@@ -1053,7 +999,6 @@ pub(super) fn notification_height(app: &dyn TuiState, width: u16) -> u16 {
             .unwrap_or(u16::MAX)
     } else {
         u16::from(app.has_notification())
-            + app.jarvis_transcript().map_or(0, |rows| rows.len() as u16)
     }
 }
 
@@ -2108,12 +2053,6 @@ fn wrap_input_text_with_ghost<'a>(
 
     (lines, cursor_line, cursor_col)
 }
-
-/// Ghost text for the live voice transcript: italic and dim while
-/// recording, accent colored while the final pass runs.
-#[path = "ui_input/voice_preview.rs"]
-mod voice_preview;
-use voice_preview::{truncate_cells, voice_ghost, voice_waveform_line};
 
 fn send_mode_indicator(app: &dyn TuiState) -> (&'static str, Color) {
     let mode = composer_mode(app.input(), app.is_remote_mode());

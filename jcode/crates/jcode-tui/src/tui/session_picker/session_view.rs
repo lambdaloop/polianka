@@ -225,9 +225,6 @@ impl TuiState for SessionView<'_> {
     fn remote_startup_phase_active(&self) -> bool {
         false
     }
-    fn dictation_key_label(&self) -> Option<String> {
-        None
-    }
     fn animation_elapsed(&self) -> f32 {
         self.now_ms as f32 / 1000.0
     }

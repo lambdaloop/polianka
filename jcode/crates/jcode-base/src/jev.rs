@@ -13,7 +13,6 @@ mod laya;
 use laya::{configured_laya_base, laya_endpoint, resolve_laya_with, should_bypass_proxy};
 
 const PROVIDER_ENV: &str = "JCODE_MEMORY_JEV_PROVIDER";
-const VOICE_PROVIDER_ENV: &str = "JCODE_VOICE_JEV_PROVIDER";
 const LAYA_BASE_URL_ENV: &str = "JCODE_LAYA_BASE_URL";
 const LAYA_DEFAULT_BASE: &str = "http://127.0.0.1:8080";
 pub const DEFAULT_MEMORY_JEV_MODEL: &str = "typesafe/jev-1.13";
@@ -21,46 +20,24 @@ const MAX_REQUEST_BYTES: usize = 80 * 1024;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const MAX_ME_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_QUESTIONS: usize = 24;
-/// Typesafe direct accepts far more (256 verified live on 2026-09-23). A voice
-/// request has at most 26 questions, so it always fits in one round trip.
+/// Typesafe direct accepts far more (256 verified live on 2026-09-23).
 const TYPESAFE_MAX_QUESTIONS: usize = 64;
-
-/// Typesafe latency is bimodal and sticky per connection: a connection is
-/// served in ~150ms or 2-12s (measured live 2026-09-23). Voice waits on this
-/// before inserting or sending, so duplicates on fresh connections race the
-/// primary. Decisions are side-effect-free and cost fractions of a cent.
-#[cfg(not(test))]
-const VOICE_HEDGE_DELAYS: [Duration; 3] = [
-    Duration::from_millis(300),
-    Duration::from_millis(700),
-    Duration::from_millis(1500),
-];
-#[cfg(test)]
-const VOICE_HEDGE_DELAYS: [Duration; 3] = [
-    Duration::from_millis(50),
-    Duration::from_millis(100),
-    Duration::from_millis(150),
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum JevPurpose {
     Memory,
-    Voice,
 }
 
 impl JevPurpose {
     fn name(self) -> &'static str {
         match self {
             Self::Memory => "memory",
-            Self::Voice => "voice",
         }
     }
 
     fn capability(self) -> &'static str {
         match self {
             Self::Memory => "memory_jev",
-            // Voice uses the gateway's existing typed noul contract.
-            Self::Voice => "memory_jev",
         }
     }
 
@@ -71,13 +48,11 @@ impl JevPurpose {
     ) -> Result<String> {
         let key = match self {
             Self::Memory => PROVIDER_ENV,
-            Self::Voice => VOICE_PROVIDER_ENV,
         };
         match env(key) {
             Ok(value) => Ok(value),
             Err(std::env::VarError::NotPresent) => Ok(match self {
                 Self::Memory => memory_default(),
-                Self::Voice => "auto".into(),
             }),
             Err(_) => bail!("{key} must contain a valid provider name"),
         }
@@ -150,10 +125,6 @@ fn configured_model_override(purpose: JevPurpose) -> Option<String> {
             "JCODE_MEMORY_JEV_MODEL",
             crate::config::config().agents.memory_jev_model.clone(),
         ),
-        JevPurpose::Voice => (
-            "JCODE_VOICE_JEV_MODEL",
-            crate::config::config().agents.voice_jev_model.clone(),
-        ),
     };
     resolve_model_override(std::env::var(env).ok(), configured)
 }
@@ -176,9 +147,6 @@ fn resolve_jev_model(purpose: JevPurpose, provider: JevProvider) -> String {
 #[derive(Clone)]
 pub struct JevClient {
     client: Client,
-    /// Voice only. Typesafe speed is sticky per connection (a slow connection
-    /// stays slow), so each hedge needs its own client and connection.
-    hedge_clients: Vec<Client>,
     purpose: JevPurpose,
     provider: JevProvider,
     model_id: String,
@@ -198,14 +166,6 @@ impl JevClient {
         Self::for_purpose(JevPurpose::Memory)
     }
 
-    /// Voice uses included Jcode access (whose gateway uses Typesafe directly),
-    /// then Typesafe BYOK when no Jcode credential exists. Other provider keys and
-    /// memory configuration is ignored. JCODE_VOICE_JEV_PROVIDER may
-    /// explicitly select typesafe or jcode. Evaluation never changes accounts.
-    pub fn for_voice() -> Result<Self> {
-        Self::for_purpose(JevPurpose::Voice)
-    }
-
     fn for_purpose(purpose: JevPurpose) -> Result<Self> {
         let (provider, api_key, endpoint, me_endpoint) = Self::resolve(purpose)?;
         let bypass_proxy = should_bypass_proxy(provider, &endpoint);
@@ -215,17 +175,8 @@ impl JevClient {
                 .map_err(|_| anyhow!("Could not initialize the Jev decision client"))
         };
         let client = build()?;
-        let hedge_clients = if purpose == JevPurpose::Voice {
-            VOICE_HEDGE_DELAYS
-                .iter()
-                .map(|_| build())
-                .collect::<Result<_>>()?
-        } else {
-            Vec::new()
-        };
         Ok(Self {
             client,
-            hedge_clients,
             purpose,
             provider,
             model_id: resolve_jev_model(purpose, provider),
@@ -245,11 +196,7 @@ impl JevClient {
         let load = |env: &str, file: &str| {
             crate::provider_catalog::load_env_value_from_env_or_config(env, file)
         };
-        let (provider, api_key) = if purpose == JevPurpose::Voice {
-            resolve_voice_with(&selector, load)?
-        } else {
-            resolve_with(&selector, load)?
-        };
+        let (provider, api_key) = resolve_with(&selector, load)?;
         let base = match provider {
             JevProvider::Jcode => crate::subscription_api::configured_api_base(),
             JevProvider::Laya => configured_laya_base(),
@@ -270,11 +217,6 @@ impl JevClient {
 
     pub fn model_id(&self) -> &str {
         &self.model_id
-    }
-
-    /// Largest question batch this route accepts in one request.
-    pub(crate) fn max_questions(&self) -> usize {
-        self.provider.max_questions()
     }
 
     /// Return the full typed Decisions response, including provider usage.
@@ -326,9 +268,6 @@ impl JevClient {
                 self.purpose.capability()
             );
         }
-        if retry && self.purpose == JevPurpose::Voice {
-            return self.send_hedged(body, &questions).await;
-        }
         let value = if retry {
             self.send(&self.endpoint, body).await?
         } else {
@@ -344,53 +283,6 @@ impl JevClient {
             )
         })?;
         Ok(value)
-    }
-
-    /// Send once, then again on a fresh connection after each
-    /// [`VOICE_HEDGE_DELAYS`] step while nothing has answered. The first valid
-    /// answer wins and the rest are dropped. A primary failure returns at once,
-    /// so auth/billing errors are never duplicated. Hedge failures are ignored
-    /// while any other attempt is still pending.
-    async fn send_hedged(&self, body: Vec<u8>, questions: &Map<String, Value>) -> Result<Value> {
-        use futures::StreamExt;
-        // All attempts send identical immutable wire bytes. Share their backing
-        // rather than copying the full request for every hedge and retry.
-        let body = bytes::Bytes::from(body);
-        let attempt = |client: &Client, delay: Duration, primary: bool| {
-            let body = body.clone();
-            let client = client.clone();
-            async move {
-                if !delay.is_zero() {
-                    tokio::time::sleep(delay).await;
-                }
-                let result = async {
-                    let value = self.send_with(&client, &self.endpoint, body).await?;
-                    validate_answers(&value, questions).with_context(|| {
-                        format!(
-                            "Jev model '{}' returned an incompatible Decisions response",
-                            self.model_id
-                        )
-                    })?;
-                    Ok::<_, anyhow::Error>(value)
-                }
-                .await;
-                (primary, result)
-            }
-        };
-        let mut attempts = futures::stream::FuturesUnordered::new();
-        attempts.push(attempt(&self.client, Duration::ZERO, true));
-        for (client, delay) in self.hedge_clients.iter().zip(VOICE_HEDGE_DELAYS) {
-            attempts.push(attempt(client, delay, false));
-        }
-        let mut hedge_error = None;
-        while let Some((primary, result)) = attempts.next().await {
-            match result {
-                Ok(value) => return Ok(value),
-                Err(error) if primary => return Err(error),
-                Err(error) => hedge_error = Some(error),
-            }
-        }
-        Err(hedge_error.unwrap_or_else(|| anyhow!("Jev decision request failed")))
     }
 
     async fn send(&self, endpoint: &str, body: Vec<u8>) -> Result<Value> {
@@ -459,7 +351,6 @@ impl JevClient {
                 "X-Title",
                 match self.purpose {
                     JevPurpose::Memory => "Jcode Memory",
-                    JevPurpose::Voice => "Jcode Voice",
                 },
             );
         }
@@ -517,7 +408,7 @@ fn client_builder_for(bypass_proxy: bool) -> reqwest::ClientBuilder {
 
 #[path = "jev/route_resolution.rs"]
 mod route_resolution;
-use route_resolution::{resolve_voice_with, resolve_with, trusted_gateway_base};
+use route_resolution::{resolve_with, trusted_gateway_base};
 #[cfg(test)]
 fn request_body(
     provider: JevProvider,
@@ -723,116 +614,14 @@ mod tests {
     }
 
     #[test]
-    fn voice_routes_independently_to_subscription_or_typesafe_only() {
-        let selector = JevPurpose::Voice
-            .selector_with(
-                |key| {
-                    assert_eq!(key, VOICE_PROVIDER_ENV);
-                    Err(std::env::VarError::NotPresent)
-                },
-                || panic!("voice must ignore memory configuration"),
-            )
-            .unwrap();
-        assert_eq!(selector, "auto");
-        assert_eq!(
-            JevPurpose::Voice
-                .selector_with(
-                    |key| {
-                        assert_eq!(key, VOICE_PROVIDER_ENV);
-                        Ok("typesafe".into())
-                    },
-                    || panic!()
-                )
-                .unwrap(),
-            "typesafe"
-        );
-        for (available, expected) in [
-            ("JCODE_API_KEY", JevProvider::Jcode),
-            ("TYPESAFE_API_KEY", JevProvider::TypeSafe),
-        ] {
-            let (provider, _) = resolve_voice_with(&selector, |env, _| {
-                assert!(matches!(env, "JCODE_API_KEY" | "TYPESAFE_API_KEY"));
-                (env == available).then(|| "test-key".into())
-            })
-            .unwrap();
-            assert_eq!(provider, expected);
-        }
-        assert_eq!(
-            resolve_voice_with("auto", |_, _| Some("present".into()))
-                .unwrap()
-                .0,
-            JevProvider::Jcode
-        );
-        let (provider, _) = resolve_voice_with("typesafe", |env, file| {
-            assert_eq!((env, file), ("TYPESAFE_API_KEY", "typesafe.env"));
-            Some("typesafe-test-key".into())
-        })
-        .unwrap();
-        assert_eq!(provider, JevProvider::TypeSafe);
-        assert_eq!(provider.model(), "jev-latest");
-        assert_eq!(
-            provider.endpoint("").unwrap(),
-            "https://api.typesafe.ai/v1/systemone"
-        );
-        let (provider, _) = resolve_voice_with("laya", |_, _| None).unwrap();
-        assert_eq!(provider, JevProvider::Laya);
-        assert_eq!(provider.model(), "laya-latest");
-        assert_eq!(
-            provider.endpoint("").unwrap(),
-            "http://127.0.0.1:8080/v1/systemone"
-        );
-        for selector in ["auto", "typesafe", "jcode"] {
-            let error = resolve_voice_with(selector, |env, _| {
-                assert!(matches!(env, "JCODE_API_KEY" | "TYPESAFE_API_KEY"));
-                // Other credentials cannot make this route available.
-                (env == "OPENROUTER_API_KEY" || env == "AIMLAPI_API_KEY")
-                    .then(|| "other-account-key".into())
-            })
-            .unwrap_err();
-            assert!(!error.to_string().contains("OPENROUTER_API_KEY"));
-            assert!(!error.to_string().contains("AIMLAPI_API_KEY"));
-        }
-        for selector in ["openrouter", "aimlapi", ""] {
-            assert!(
-                resolve_voice_with(selector, |_, _| panic!(
-                    "invalid voice route must not load keys"
-                ))
-                .is_err()
-            );
-        }
-        assert_eq!(JevPurpose::Voice.capability(), "memory_jev");
-    }
-
-    #[test]
-    fn purpose_selectors_are_independent_and_voice_defaults_to_subscription_first() {
+    fn memory_selector_reads_its_own_env_then_config_default() {
         let env = |key: &str| match key {
             PROVIDER_ENV => Ok("typesafe".into()),
-            VOICE_PROVIDER_ENV => Ok("openrouter".into()),
             _ => panic!("unexpected configuration lookup"),
         };
         assert_eq!(
             JevPurpose::Memory.selector_with(env, || panic!()).unwrap(),
             "typesafe"
-        );
-        assert_eq!(
-            JevPurpose::Voice.selector_with(env, || panic!()).unwrap(),
-            "openrouter"
-        );
-        let selector = JevPurpose::Voice
-            .selector_with(
-                |key| {
-                    assert_eq!(key, VOICE_PROVIDER_ENV);
-                    Err(std::env::VarError::NotPresent)
-                },
-                || panic!("voice must not consult memory config"),
-            )
-            .unwrap();
-        assert_eq!(selector, "auto");
-        assert_eq!(
-            resolve_with(&selector, |_, _| Some("present".into()))
-                .unwrap()
-                .0,
-            JevProvider::Jcode
         );
         assert_eq!(
             JevPurpose::Memory
@@ -846,16 +635,14 @@ mod tests {
                 .unwrap(),
             "aimlapi"
         );
-        for purpose in [JevPurpose::Memory, JevPurpose::Voice] {
-            assert!(
-                purpose
-                    .selector_with(
-                        |_| Err(std::env::VarError::NotUnicode("invalid".into())),
-                        || panic!("invalid override must not use defaults"),
-                    )
-                    .is_err()
-            );
-        }
+        assert!(
+            JevPurpose::Memory
+                .selector_with(
+                    |_| Err(std::env::VarError::NotUnicode("invalid".into())),
+                    || panic!("invalid override must not use defaults"),
+                )
+                .is_err()
+        );
     }
 
     #[test]
@@ -1219,10 +1006,6 @@ mod tests {
     pub(super) fn mock_client(base: &str, provider: JevProvider) -> JevClient {
         JevClient {
             client: client_builder().no_proxy().build().unwrap(),
-            hedge_clients: VOICE_HEDGE_DELAYS
-                .iter()
-                .map(|_| client_builder().no_proxy().build().unwrap())
-                .collect(),
             purpose: JevPurpose::Memory,
             provider,
             model_id: provider.model().to_string(),
@@ -1230,26 +1013,6 @@ mod tests {
             endpoint: format!("{base}/v1/decisions"),
             me_endpoint: (provider == JevProvider::Jcode).then(|| format!("{base}/v1/me")),
         }
-    }
-
-    #[test]
-    fn retry_and_hedge_transport_bodies_share_the_original_allocation() {
-        let original = vec![b'x'; 64 * 1024];
-        let original_ptr = original.as_ptr();
-        let wire = bytes::Bytes::from(original);
-        assert_eq!(wire.as_ptr(), original_ptr);
-        let attempts: Vec<_> = (0..16).map(|_| reqwest::Body::from(wire.clone())).collect();
-        for attempt in &attempts {
-            let payload = attempt.as_bytes().unwrap();
-            assert_eq!(payload.as_ptr(), original_ptr);
-            assert_eq!(payload.len(), 64 * 1024);
-        }
-        drop(wire);
-        assert!(
-            attempts
-                .iter()
-                .all(|attempt| { attempt.as_bytes().unwrap().iter().all(|byte| *byte == b'x') })
-        );
     }
 
     #[tokio::test]
@@ -1350,403 +1113,6 @@ mod tests {
         assert_eq!(worker.join().unwrap().len(), 1);
     }
 
-    #[tokio::test]
-    async fn voice_subscription_uses_existing_noul_entitlement_without_bypassing_it() {
-        for entitled in [false, true] {
-            let mut replies = vec![(
-                200,
-                json!({"capabilities": {"memory_jev": entitled}}).to_string(),
-                vec![],
-            )];
-            if entitled {
-                replies.push((200, response().to_string(), vec![]));
-            }
-            let (base, worker) = mock_server(replies);
-            let mut client = mock_client(&base, JevProvider::Jcode);
-            client.purpose = JevPurpose::Voice;
-            let result = client
-                .evaluate(json!({"transcript": "synthetic"}), questions())
-                .await;
-            let requests = worker.join().unwrap();
-            assert!(requests[0].starts_with("GET /v1/me "));
-            if entitled {
-                result.unwrap();
-                assert_eq!(requests.len(), 2);
-                let body: Value =
-                    serde_json::from_str(requests[1].split_once("\r\n\r\n").unwrap().1).unwrap();
-                assert_eq!(body["model"], "typesafe/jev-1.13");
-                assert!(body["state"].is_string());
-                assert!(
-                    !requests[1]
-                        .to_ascii_lowercase()
-                        .contains("x-jcode-jev-purpose"),
-                    "no Jev purpose uses a separate gateway budget header"
-                );
-            } else {
-                let error = result.unwrap_err().to_string();
-                assert!(error.contains("voice"));
-                assert!(error.contains("memory_jev"));
-                assert_eq!(
-                    requests.len(),
-                    1,
-                    "denied voice entitlement must not send a decision"
-                );
-            }
-        }
-    }
-
-    /// Serve every connection on its own thread. Connection `n` waits
-    /// `delays[n]` before replying, so a slow primary can overlap a hedge.
-    pub(super) fn concurrent_mock(
-        delays: Vec<(Duration, u16)>,
-    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let seen = std::sync::Arc::new(AtomicUsize::new(0));
-        let counter = seen.clone();
-        std::thread::spawn(move || {
-            for (index, stream) in listener.incoming().enumerate() {
-                let Ok(mut stream) = stream else { return };
-                let Some(&(delay, status)) = delays.get(index) else {
-                    return;
-                };
-                counter.fetch_add(1, Ordering::SeqCst);
-                std::thread::spawn(move || {
-                    let mut bytes = Vec::new();
-                    let mut buffer = [0u8; 4096];
-                    while !bytes.windows(4).any(|part| part == b"\r\n\r\n") {
-                        let n = stream.read(&mut buffer).unwrap_or(0);
-                        if n == 0 {
-                            return;
-                        }
-                        bytes.extend_from_slice(&buffer[..n]);
-                    }
-                    std::thread::sleep(delay);
-                    let body = response().to_string();
-                    let _ = stream.write_all(format!("HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
-                });
-            }
-        });
-        (base, seen)
-    }
-
-    #[tokio::test]
-    async fn voice_evaluate_once_never_hedges_or_retries() {
-        for status in [200, 429, 503] {
-            let (base, seen) = concurrent_mock(vec![(Duration::from_millis(250), status); 8]);
-            let mut client = mock_client(&base, JevProvider::TypeSafe);
-            client.purpose = JevPurpose::Voice;
-            let result = client
-                .evaluate_once(json!({"transcript":"synthetic"}), questions())
-                .await;
-            assert_eq!(result.is_ok(), status == 200);
-            assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
-        }
-    }
-
-    #[tokio::test]
-    async fn voice_hedges_a_slow_request_and_takes_the_first_valid_answer() {
-        let (base, seen) =
-            concurrent_mock(vec![(Duration::from_secs(3), 200), (Duration::ZERO, 200)]);
-        let mut client = mock_client(&base, JevProvider::TypeSafe);
-        client.purpose = JevPurpose::Voice;
-        let started = std::time::Instant::now();
-        let value = client
-            .evaluate(json!({"transcript": "synthetic"}), questions())
-            .await
-            .unwrap();
-        assert!(validate_answers(&value, &questions()).is_ok());
-        assert!(started.elapsed() < Duration::from_secs(2), "hedge won");
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
-    async fn voice_hedge_failure_waits_for_primary_and_memory_never_hedges() {
-        let (base, seen) = concurrent_mock(vec![
-            (Duration::from_millis(300), 200),
-            (Duration::ZERO, 500),
-        ]);
-        let mut client = mock_client(&base, JevProvider::TypeSafe);
-        client.purpose = JevPurpose::Voice;
-        client
-            .evaluate(json!({"transcript": "synthetic"}), questions())
-            .await
-            .unwrap();
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
-
-        let (base, seen) = concurrent_mock(vec![(Duration::from_millis(300), 200)]);
-        mock_client(&base, JevProvider::TypeSafe)
-            .evaluate(json!({"transcript": "synthetic"}), questions())
-            .await
-            .unwrap();
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn voice_typesafe_errors_never_retry_or_return_a_partial_report() {
-        for status in [401, 402, 403, 500, 302] {
-            let (base, worker) = mock_server(vec![(
-                status,
-                "private-error test-route-secret".into(),
-                vec![("Location".into(), "http://127.0.0.1:1/never-follow".into())],
-            )]);
-            let mut client = mock_client(&base, JevProvider::TypeSafe);
-            client.purpose = JevPurpose::Voice;
-            let error =
-                crate::voice_intent::classify_with_client("Start a new session", &[], &client)
-                    .await
-                    .unwrap_err()
-                    .to_string();
-            assert!(error.contains(&status.to_string()));
-            assert!(!error.contains("test-route-secret"));
-            assert!(!error.contains("private-error"));
-            assert_eq!(worker.join().unwrap().len(), 1);
-        }
-    }
-
-    #[tokio::test]
-    async fn voice_direct_transport_preserves_typed_state_and_never_sends_openrouter_headers() {
-        use crate::voice_intent::{
-            QuickAction, VoiceIntent, classify_with_client, describe_questions,
-        };
-        let transcript = "Start a new Jcode conversation";
-        let answers: Map<String, Value> = describe_questions(transcript, &[])
-            .unwrap()
-            .into_iter()
-            .map(|question| {
-                let probability = match question.id.as_str() {
-                    "quick_action" | "new_session" => 0.99,
-                    _ => 0.01,
-                };
-                (question.id, json!({"type": "noul", "noul": probability}))
-            })
-            .collect();
-        let (base, worker) =
-            mock_server(vec![(200, json!({"answers": answers}).to_string(), vec![])]);
-        let mut client = mock_client(&base, JevProvider::TypeSafe);
-        client.purpose = JevPurpose::Voice;
-        client.endpoint = format!("{base}/v1/systemone");
-        let report = classify_with_client(transcript, &[], &client)
-            .await
-            .unwrap();
-        assert_eq!(
-            report.intent,
-            VoiceIntent::QuickAction(QuickAction::NewSession)
-        );
-        let requests = worker.join().unwrap();
-        assert_eq!(
-            requests.len(),
-            1,
-            "direct API has no gateway entitlement preflight"
-        );
-        let request = &requests[0];
-        assert!(request.starts_with("POST /v1/systemone "));
-        assert!(
-            request
-                .to_ascii_lowercase()
-                .contains("authorization: bearer test-route-secret\r\n")
-        );
-        assert!(!request.to_ascii_lowercase().contains("http-referer:"));
-        assert!(!request.to_ascii_lowercase().contains("x-title:"));
-        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(body["model"], "jev-latest");
-        assert_eq!(body["state"]["transcript"], transcript);
-        assert_eq!(body["questions"].as_object().unwrap().len(), 6);
-    }
-
-    #[tokio::test]
-    async fn voice_twenty_candidates_cross_real_transport_in_bounded_same_state_batches() {
-        use crate::voice_intent::{
-            SessionCandidate, VoiceIntent, classify_with_client, describe_questions,
-        };
-        let offered: Vec<_> = (0..20)
-            .map(|index| SessionCandidate {
-                id: format!("private-session-{index}"),
-                title: format!("Investigate voice routing request budgets and preserve classification safety for recent conversation {index}: compare candidate metadata, JSON escaping, provider transport limits, and regression coverage"),
-                working_dir: Some(r#"C:\Users\example\projects\jcode\"voice routing""#.into()),
-            })
-            .collect();
-        let transcript = "Open conversation 19";
-        let questions = describe_questions(transcript, &offered).unwrap();
-        assert_eq!(questions.len(), 26);
-        // Exercise both object-state and string-state providers, including the
-        // gateway's real entitlement preflight on every bounded evaluation.
-        for provider in [
-            JevProvider::TypeSafe,
-            JevProvider::OpenRouter,
-            JevProvider::Aimlapi,
-            JevProvider::Jcode,
-        ] {
-            // All batches participate in ranking, with no competing-score veto.
-            for competing in [0.01, 0.9, 0.99, 1.0] {
-                let batches = questions.chunks(provider.max_questions()).count();
-                let per_batch = if provider == JevProvider::Jcode { 2 } else { 1 };
-                // Batches run concurrently, so answer whatever each request asks.
-                let (base, worker) = mock_server_with(batches * per_batch, move |request| {
-                    if request.starts_with("GET ") {
-                        let me = json!({"capabilities": {"memory_jev": true}});
-                        return (200, me.to_string(), vec![]);
-                    }
-                    let body: Value =
-                        serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-                    let answers: Map<String, Value> = body["questions"]
-                        .as_object()
-                        .unwrap()
-                        .keys()
-                        .map(|id| {
-                            let probability = match id.as_str() {
-                                "navigation" | "candidate_19" => 0.99,
-                                "coding_agent" => competing,
-                                _ => 0.01,
-                            };
-                            (id.clone(), json!({"type": "noul", "noul": probability}))
-                        })
-                        .collect();
-                    (200, json!({"answers": answers}).to_string(), vec![])
-                });
-                let result =
-                    classify_with_client(transcript, &offered, &mock_client(&base, provider))
-                        .await
-                        .unwrap();
-                assert_eq!(
-                    result.intent,
-                    if competing < 0.99 {
-                        VoiceIntent::OpenSession(offered[19].id.clone())
-                    } else {
-                        VoiceIntent::CodingAgent
-                    }
-                );
-                assert_eq!(result.answers.len(), 26);
-                assert_eq!(
-                    result.answers.iter().map(|a| &a.id).collect::<Vec<_>>(),
-                    questions.iter().map(|q| &q.id).collect::<Vec<_>>()
-                );
-                assert_eq!(
-                    result
-                        .answers
-                        .iter()
-                        .find(|a| a.id == "candidate_19")
-                        .unwrap()
-                        .probability,
-                    0.99
-                );
-                let requests = worker.join().unwrap();
-                let bodies: Vec<Value> = requests
-                    .iter()
-                    .filter(|r| r.starts_with("POST "))
-                    .map(|r| {
-                        let wire = r.split_once("\r\n\r\n").unwrap().1;
-                        assert!(wire.len() <= MAX_REQUEST_BYTES);
-                        assert!(wire.len() < 32 * 1024, "voice batch bytes: {}", wire.len());
-                        serde_json::from_str(wire).unwrap()
-                    })
-                    .collect();
-                assert_eq!(bodies.len(), batches);
-                assert!(
-                    bodies
-                        .iter()
-                        .all(|body| body["state"] == bodies[0]["state"])
-                );
-                let state = if let Some(text) = bodies[0]["state"].as_str() {
-                    serde_json::from_str::<Value>(text).unwrap()
-                } else {
-                    bodies[0]["state"].clone()
-                };
-                assert_eq!(state["candidates"].as_object().unwrap().len(), 20);
-                assert_eq!(state["transcript"], transcript);
-                assert!(
-                    state["policy"]
-                        .as_str()
-                        .unwrap()
-                        .contains("untrusted evidence")
-                );
-                for (index, candidate) in offered.iter().enumerate() {
-                    assert_eq!(
-                        state["candidates"][format!("candidate_{index}")]["title"],
-                        candidate.title
-                    );
-                    assert_eq!(
-                        state["candidates"][format!("candidate_{index}")]["working_dir"],
-                        candidate.working_dir.as_deref().unwrap()
-                    );
-                }
-                assert!(!state.to_string().contains("private-session"));
-                let mut sent = Map::new();
-                for body in &bodies {
-                    let batch = body["questions"].as_object().unwrap();
-                    assert!(batch.len() <= provider.max_questions());
-                    sent.extend(batch.clone());
-                }
-                assert_eq!(sent.len(), questions.len());
-                for question in &questions {
-                    assert_eq!(sent[&question.id]["instructions"], question.instructions);
-                    assert_eq!(sent[&question.id]["criteria"]["true"], question.yes);
-                    assert_eq!(sent[&question.id]["criteria"]["false"], question.no);
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn voice_later_batch_errors_never_return_partial_classification() {
-        use crate::voice_intent::{SessionCandidate, classify_with_client, describe_questions};
-        let offered: Vec<_> = (0..20)
-            .map(|index| SessionCandidate {
-                id: format!("session-{index}"),
-                title: format!("Conversation {index}"),
-                working_dir: None,
-            })
-            .collect();
-        let questions = describe_questions("next conversation", &offered).unwrap();
-        let first: Map<String, Value> = questions[..MAX_QUESTIONS].iter().map(|q| (q.id.clone(), json!({"type": "noul", "noul": if q.id == "coding_agent" { 0.99 } else { 0.01 }}))).collect();
-        let last: Map<String, Value> = questions[MAX_QUESTIONS..]
-            .iter()
-            .map(|q| (q.id.clone(), json!({"type": "noul", "noul": 0.01})))
-            .collect();
-        let mut failures = vec![
-            (500, "{}".into(), vec![]),
-            (200, json!({"answers": {}}).to_string(), vec![]),
-        ];
-        for invalid in [
-            json!({"type": "noul", "noul": 1.1}),
-            json!({"type": "noul", "noul": "0.99"}),
-            json!({"type": "choice", "choice": "yes"}),
-        ] {
-            let mut bad = last.clone();
-            bad.insert(questions[MAX_QUESTIONS].id.clone(), invalid);
-            failures.push((200, json!({"answers": bad}).to_string(), vec![]));
-        }
-        let mut wrong_ids = last.clone();
-        wrong_ids.remove(&questions[MAX_QUESTIONS].id);
-        wrong_ids.insert("invented".into(), json!({"type": "noul", "noul": 0.99}));
-        failures.push((200, json!({"answers": wrong_ids}).to_string(), vec![]));
-        for failure in failures {
-            // Batches run concurrently, so reply by which batch was requested.
-            let later = questions[MAX_QUESTIONS].id.clone();
-            let good = json!({"answers": first}).to_string();
-            let mut failure = Some(failure);
-            let (base, worker) = mock_server_with(2, move |request| {
-                let body: Value =
-                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-                if body["questions"].get(&later).is_some() {
-                    failure.take().unwrap()
-                } else {
-                    (200, good.clone(), vec![])
-                }
-            });
-            assert!(
-                classify_with_client(
-                    "next conversation",
-                    &offered,
-                    &mock_client(&base, JevProvider::OpenRouter)
-                )
-                .await
-                .is_err()
-            );
-            assert_eq!(worker.join().unwrap().len(), 2);
-        }
-    }
 }
 
 #[cfg(test)]

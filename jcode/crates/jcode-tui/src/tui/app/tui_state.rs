@@ -1004,18 +1004,6 @@ impl crate::tui::TuiState for App {
         self.remote_client_count
     }
 
-    fn jarvis_transcript(&self) -> Option<&std::collections::VecDeque<crate::tui::JarvisCaption>> {
-        Some(self.jarvis_listener.captions())
-    }
-
-    fn voice_input_status(&self) -> Option<(bool, String)> {
-        self.voice_input_status_line()
-    }
-
-    fn voice_composer_preview(&self) -> Option<crate::tui::VoiceComposerPreview> {
-        self.voice_composer_preview_state()
-    }
-
     fn reset_hint_visible(&self, key: &str) -> bool {
         let mut seen = self.reset_hint_seen.borrow_mut();
         let now = Instant::now();
@@ -1078,10 +1066,6 @@ impl crate::tui::TuiState for App {
 
     fn remote_startup_phase_active(&self) -> bool {
         self.remote_startup_phase.is_some()
-    }
-
-    fn dictation_key_label(&self) -> Option<String> {
-        self.dictation_key_label().map(|s| s.to_string())
     }
 
     fn animation_elapsed(&self) -> f32 {

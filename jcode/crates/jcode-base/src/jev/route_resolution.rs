@@ -1,20 +1,5 @@
 use super::*;
 
-pub(super) fn resolve_voice_with(
-    selector: &str,
-    load: impl FnMut(&str, &str) -> Option<String>,
-) -> Result<(JevProvider, String)> {
-    match selector.trim().to_ascii_lowercase().as_str() {
-        "auto" => resolve_providers(&[JevProvider::Jcode, JevProvider::TypeSafe], load),
-        "typesafe" | "laya" | "jcode" | "subscription" | "jcode-subscription" => {
-            resolve_with(selector, load)
-        }
-        _ => bail!(
-            "Invalid voice Jev provider. Choose auto, typesafe, laya, or jcode; voice never uses OpenRouter or AIMLAPI"
-        ),
-    }
-}
-
 pub(super) fn resolve_with(
     selector: &str,
     mut load: impl FnMut(&str, &str) -> Option<String>,

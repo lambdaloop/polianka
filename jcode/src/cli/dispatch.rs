@@ -424,11 +424,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
         }
         Some(Command::Companion {
             status,
-            no_voice,
-            no_voice_waveform,
-            no_voice_notifications,
-            no_jarvis_fn_key,
-            no_jarvis_fn_launch,
             no_open,
             no_spawn_terminal,
             no_lid,
@@ -436,20 +431,12 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             commands::run_companion_command(
                 status,
                 commands::CompanionFlags {
-                    no_voice,
-                    no_voice_waveform,
-                    no_voice_notifications,
-                    no_jarvis_fn_key,
-                    no_jarvis_fn_launch,
                     no_open,
                     no_spawn_terminal,
                     no_lid,
                 },
             )
             .await?;
-        }
-        Some(Command::Dictate { r#type }) => {
-            commands::run_dictate_command(r#type).await?;
         }
         Some(Command::SetupHotkey {
             listen_macos_hotkey,

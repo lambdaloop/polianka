@@ -47,9 +47,6 @@ pub(super) fn ssh_presentation_command(input: &str) -> bool {
             | "/observe"
             | "/splitview"
             | "/split-view"
-            | "/voice"
-            | "/dictate"
-            | "/dictation"
             | "/terminal-setup"
             | "/debug-visual"
             | "/screenshot-mode"
@@ -82,7 +79,6 @@ pub(super) fn handle_ssh_presentation_command(app: &mut App, input: &str) -> boo
     }
     super::commands::handle_observe_command(app, input)
         || super::split_view::handle_split_view_command(app, input)
-        || super::commands::handle_dictation_command(app, input)
         || app.handle_terminal_setup_command(input)
         || super::debug::handle_debug_command(app, input)
         || super::support::handle_support_command(app, input)
@@ -284,7 +280,6 @@ fn dispatch_single_local_command(app: &mut App, trimmed: &str) -> bool {
         || super::commands::handle_session_command(app, trimmed)
         || super::commands::handle_extension_command(app, trimmed)
         || super::commands_desktop::handle_desktop_command(app, trimmed)
-        || super::commands::handle_dictation_command(app, trimmed)
         || super::commands::handle_config_command(app, trimmed)
         || super::commands::handle_latex_command(app, trimmed)
         || super::commands_colors::handle_colors_command(app, trimmed)
@@ -515,9 +510,6 @@ mod tests {
             "/observe status",
             "/splitview status",
             "/split-view status",
-            "/voice",
-            "/dictate",
-            "/dictation",
             "/terminal-setup",
             "/debug-visual off",
             "/screenshot-mode off",

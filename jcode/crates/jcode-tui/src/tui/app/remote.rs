@@ -64,8 +64,7 @@ pub(super) use input_dispatch::{
     apply_remote_transcript_event, apply_transcript_event, begin_remote_send,
     begin_remote_split_launch, finish_remote_split_launch, history_matches_pending_startup_prompt,
     route_prepared_input_to_new_remote_session, stage_turn_for_remote_tick_loop,
-    submit_prepared_remote_input, submit_remote_slash_input, submit_remote_voice_transcript,
-    submit_voice_transcript,
+    submit_prepared_remote_input, submit_remote_slash_input,
 };
 pub(super) use key_handling::{
     handle_remote_char_input, handle_remote_key, handle_remote_key_event, send_interleave_now,
@@ -118,8 +117,6 @@ pub(super) async fn handle_tick(app: &mut App, remote: &mut RemoteConnection) ->
     });
     let mut needs_redraw = crate::tui::periodic_redraw_required(app)
         | crate::tui::terminal_events::theme_redraw_pending();
-    needs_redraw |= app.poll_jarvis_speech_error();
-    needs_redraw |= app.poll_jarvis_listening(remote).await;
     needs_redraw |= app.poll_pending_startup_transcript();
     if remote.has_loaded_history()
         && let Err(error) = remote
@@ -690,10 +687,7 @@ async fn apply_terminal_event<B: Backend>(
             let before_release =
                 (key.kind == KeyEventKind::Release).then(|| app.key_release_visible_state());
             app.update_copy_badge_key_event(key);
-            app.observe_voice_key_release(&key);
-            if !app.handle_voice_key_event(&key)
-                && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-            {
+            if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
                 handle_remote_key_event(app, key, remote).await?;
                 if let Some(selection) = app.pending_route_selection.take() {
                     app.cancel_pending_provider_failover("Provider auto-switch canceled");
@@ -911,49 +905,6 @@ pub(super) async fn handle_bus_event(
             app.handle_session_update_status(status);
             true
         }
-        Ok(BusEvent::DictationCompleted {
-            dictation_id,
-            session_id,
-            text,
-            mode,
-        }) => {
-            if !app.owns_dictation_event(&dictation_id, session_id.as_deref()) {
-                return false;
-            }
-            match remote.send_transcript(text, mode).await {
-                Ok(()) => app.mark_dictation_delivered(),
-                Err(error) => app.handle_dictation_failure(error.to_string()),
-            }
-            true
-        }
-        Ok(BusEvent::DictationFailed {
-            dictation_id,
-            session_id,
-            message,
-        }) => {
-            if !app.owns_dictation_event(&dictation_id, session_id.as_deref()) {
-                return false;
-            }
-            app.handle_dictation_failure(message);
-            true
-        }
-        Ok(BusEvent::VoiceInputWake) if crate::tui::jarvis::always_on() => {
-            app.poll_jarvis_listening(remote).await
-        }
-        Ok(BusEvent::VoiceInputWake) => match app.poll_voice_input() {
-            super::voice_input::VoicePoll::Idle => false,
-            super::voice_input::VoicePoll::Changed => true,
-            super::voice_input::VoicePoll::Transcript(text) => {
-                if let Err(error) = submit_remote_voice_transcript(app, remote, &text).await {
-                    app.push_display_message(DisplayMessage::error(format!(
-                        "Failed to send voice transcript: {error}"
-                    )));
-                    app.set_status_notice("Voice transcript not sent");
-                }
-                process_remote_followups(app, remote).await;
-                true
-            }
-        },
         _ => false,
     }
 }
@@ -1073,10 +1024,7 @@ where
             let key = jcode_tui_core::korean_input::normalize_key_event(key);
             app.note_client_interaction();
             app.update_copy_badge_key_event(key);
-            app.observe_voice_key_release(&key);
-            if !app.handle_voice_key_event(&key)
-                && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-            {
+            if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
                 handle_disconnected_key_event(app, key)?;
             }
             needs_redraw = true;
@@ -1123,28 +1071,16 @@ pub(super) async fn handle_remote_event<B: Backend>(
     event: RemoteRead,
 ) -> Result<(RemoteEventOutcome, bool)> {
     match event {
-        RemoteRead::Event(ref event) if remote.handle_screen_control_event(event) => {
-            Ok((RemoteEventOutcome::Continue, false))
-        }
         RemoteRead::Event(ServerEvent::ToolCall {
             session_id,
             call_id,
             name,
             input,
         }) => {
-            if name == "speak" {
-                app.jarvis_call(remote, session_id, call_id, input);
-            } else if name == "screen_context" {
-                remote.screen_context_call(session_id, call_id, input);
-            } else {
-                app.cloud_environment_call(remote, session_id, call_id, name, input);
-            }
+            app.cloud_environment_call(remote, session_id, call_id, name, input);
             Ok((RemoteEventOutcome::Continue, false))
         }
         RemoteRead::Disconnected(reason) => {
-            remote.stop_screen_context();
-            app.cancel_jarvis_speech();
-            app.jarvis_listener.detach();
             app.revoke_cloud_environment();
             if let RemoteDisconnectReason::Protocol(error) = &reason {
                 let detail = format_disconnect_reason(&reason);

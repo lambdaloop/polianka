@@ -1408,7 +1408,6 @@ fn handle_server_event_inner(
             false
         }
         ServerEvent::SessionId { session_id } => {
-            app.jarvis_session_changed(&session_id);
             if app.remote_session_id.as_deref() != Some(session_id.as_str()) {
                 app.remote_available_service_tiers = None;
             }
@@ -1686,7 +1685,6 @@ fn handle_server_event_inner(
             }
 
             remote.set_session_id(session_id.clone());
-            app.jarvis_session_changed(&session_id);
             app.cloud_environment_session_changed(&session_id);
             app.remote_session_id = Some(session_id.clone());
             history_laps.push(("pre_set_session", history_lap.elapsed().as_millis()));
@@ -3179,10 +3177,7 @@ fn handle_server_event_inner(
             apply_transcript_event(app, text, mode);
             false
         }
-        ServerEvent::VoiceActivity { activity } => {
-            app.apply_external_voice_activity(activity);
-            false
-        }
+        ServerEvent::VoiceActivity { .. } => false,
         ServerEvent::InputShellResult { result } => {
             app.push_display_message(DisplayMessage::system(
                 crate::message::format_input_shell_result_markdown(&result),

@@ -641,11 +641,6 @@
       "let_underscore": 0,
       "unwrap_or_default": 0
     },
-    "crates/jcode-base/examples/voice_intent_latency.rs": {
-      "dot_ok": 2,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
-    },
     "crates/jcode-base/src/applets.rs": {
       "dot_ok": 3,
       "let_underscore": 0,
@@ -1289,11 +1284,6 @@
     "crates/jcode-codemode/src/engine.rs": {
       "dot_ok": 0,
       "let_underscore": 1,
-      "unwrap_or_default": 2
-    },
-    "crates/jcode-companion/src/screen.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
       "unwrap_or_default": 2
     },
     "crates/jcode-config-types/src/serde_lenient.rs": {
@@ -2131,11 +2121,6 @@
       "let_underscore": 4,
       "unwrap_or_default": 0
     },
-    "crates/jcode-tui/src/tui/app/dictation.rs": {
-      "dot_ok": 0,
-      "let_underscore": 5,
-      "unwrap_or_default": 1
-    },
     "crates/jcode-tui/src/tui/app/handterm_native_scroll.rs": {
       "dot_ok": 0,
       "let_underscore": 3,
@@ -2185,11 +2170,6 @@
       "dot_ok": 12,
       "let_underscore": 3,
       "unwrap_or_default": 3
-    },
-    "crates/jcode-tui/src/tui/app/jarvis_status.rs": {
-      "dot_ok": 0,
-      "let_underscore": 3,
-      "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/app/local.rs": {
       "dot_ok": 0,
@@ -2404,16 +2384,6 @@
     "crates/jcode-tui/src/tui/app/usage_reset.rs": {
       "dot_ok": 0,
       "let_underscore": 2,
-      "unwrap_or_default": 1
-    },
-    "crates/jcode-tui/src/tui/app/voice_input.rs": {
-      "dot_ok": 0,
-      "let_underscore": 1,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-tui/src/tui/backend_screen.rs": {
-      "dot_ok": 0,
-      "let_underscore": 1,
       "unwrap_or_default": 1
     },
     "crates/jcode-tui/src/tui/cloud_git.rs": {
@@ -2669,16 +2639,6 @@
     "crates/jcode-usage-types/src/lib.rs": {
       "dot_ok": 0,
       "let_underscore": 1,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-voice/src/speech.rs": {
-      "dot_ok": 0,
-      "let_underscore": 3,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-voice/src/speech/http.rs": {
-      "dot_ok": 3,
-      "let_underscore": 0,
       "unwrap_or_default": 0
     },
     "src/bin/memory_recall_bench.rs": {

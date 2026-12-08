@@ -22,7 +22,6 @@ fn local_tool_registration_error_is_visible_without_settling_active_turn() {
         &mut remote,
     ));
     assert!(remote.local_tools_request.is_none());
-    assert!(!remote.jarvis_tools_configured);
     assert!(app.is_processing);
     assert_eq!(app.current_message_id, Some(99));
     assert_eq!(app.input, "unsent draft");

@@ -16,7 +16,7 @@ pub(in crate::tui::app) async fn begin_remote_send(
     auto_retry: bool,
     retry_attempts: u8,
 ) -> Result<u64> {
-    if let Err(error) = app.prepare_local_tools(remote).await {
+    if let Err(error) = app.prepare_cloud_environment(remote).await {
         crate::logging::info(&format!(
             "RECOVERY_SEND_FAILED session_id={:?} previous_request_id={:?} request_id=unassigned phase=prepare content_bytes={} images={} retry_attempts={}",
             app.remote_session_id,
@@ -229,10 +229,6 @@ pub(in crate::tui::app) async fn submit_prepared_remote_input(
     }
 
     app.commit_pending_streaming_assistant_message();
-    // This typed turn supersedes any voice reply that is still being prepared.
-    if crate::tui::jarvis::always_on() {
-        app.cancel_jarvis_speech();
-    }
     // The user chose to continue differently, superseding any post-error fallback.
     app.clear_pending_fallback_offer();
     // Remember the typed prompt so we can restore it to the input box if this turn
@@ -651,67 +647,6 @@ pub(in crate::tui::app) fn apply_transcript_event(
     }
 
     app.follow_chat_bottom_for_typing();
-}
-
-/// Composer state set aside while a voice transcript is sent as its own
-/// prompt, so text the user already typed is neither sent nor lost.
-struct StashedDraft {
-    input: String,
-    cursor_pos: usize,
-    pasted_contents: Vec<String>,
-    pending_images: Vec<(String, String)>,
-    undo: Vec<(String, usize)>,
-}
-
-fn stash_draft_for_voice(app: &mut App, transcript: &str) -> StashedDraft {
-    let stash = StashedDraft {
-        input: std::mem::take(&mut app.input),
-        cursor_pos: std::mem::take(&mut app.cursor_pos),
-        pasted_contents: std::mem::take(&mut app.pasted_contents),
-        pending_images: std::mem::take(&mut app.pending_images),
-        undo: std::mem::take(&mut app.input_undo_stack),
-    };
-    app.input = jcode_session_types::wrap_transcription(transcript);
-    app.cursor_pos = app.input.len();
-    stash
-}
-
-fn restore_draft_after_voice(app: &mut App, stash: StashedDraft) {
-    // Submission consumes the composer. Anything left means it was kept (for
-    // example an oversized prompt), which must not be silently replaced.
-    if !app.input.is_empty() {
-        return;
-    }
-    app.input = stash.input;
-    app.cursor_pos = stash.cursor_pos.min(app.input.len());
-    app.pasted_contents = stash.pasted_contents;
-    app.pending_images = stash.pending_images;
-    app.input_undo_stack = stash.undo;
-    app.reset_tab_completion();
-    app.sync_model_picker_preview_from_input();
-}
-
-/// Send a built-in voice transcript from a local (in-process) session. It is
-/// wrapped in `<transcription>` tags, sent as soon as possible like Enter
-/// (steering an active turn), and the typed draft is left untouched.
-pub(in crate::tui::app) fn submit_voice_transcript(app: &mut App, transcript: &str) {
-    let stash = stash_draft_for_voice(app, transcript);
-    submit_transcript_input(app);
-    restore_draft_after_voice(app, stash);
-    app.follow_chat_bottom_for_typing();
-}
-
-/// Remote-session counterpart of [`submit_voice_transcript`].
-pub(in crate::tui::app) async fn submit_remote_voice_transcript(
-    app: &mut App,
-    remote: &mut RemoteConnection,
-    transcript: &str,
-) -> Result<()> {
-    let stash = stash_draft_for_voice(app, transcript);
-    let result = submit_remote_transcript_input(app, remote).await;
-    restore_draft_after_voice(app, stash);
-    app.follow_chat_bottom_for_typing();
-    result
 }
 
 pub(in crate::tui::app) async fn apply_remote_transcript_event(

@@ -2435,14 +2435,6 @@ pub(super) fn handle_pre_control_shortcuts(
         app.toggle_todo_card();
         return true;
     }
-    if app.dictation_key_matches(code, modifiers) {
-        if super::commands_dispatch::ssh_local_action_blocked(app, "Dictation setup") {
-            return true;
-        }
-        app.handle_dictation_trigger();
-        return true;
-    }
-
     // Alt+N toggles the dedicated swarm page. Passive worker status lives in
     // pinned todos rather than a separate inline controls strip.
     if app.toggle_keys.swarm_panel_focus.matches(code, modifiers) {
@@ -3251,18 +3243,13 @@ impl App {
     }
 
     /// Everything a key *release* can change on screen: the held-modifier and
-    /// held-key copy badges and the voice-input phase. Compared before and
+    /// held-key copy badges. Compared before and
     /// after a release so releases that change none of it skip the full
     /// frame. Under kitty's keyboard protocol every keystroke also reports a
     /// release, which doubled the frames drawn while typing.
     pub(super) fn key_release_visible_state(
         &self,
-    ) -> (
-        bool,
-        bool,
-        Option<char>,
-        Option<super::voice_input::VoicePhase>,
-    ) {
+    ) -> (bool, bool, Option<char>) {
         // Badges render only through the `*_is_active` gates (the held key
         // only shows under Alt+Shift), so compare those, not raw fields.
         let now = std::time::Instant::now();
@@ -3275,7 +3262,6 @@ impl App {
                 .key_active
                 .filter(|(_, expires_at)| shift && *expires_at > now)
                 .map(|(c, _)| c.to_ascii_lowercase()),
-            self.voice_input.as_ref().map(|voice| voice.phase),
         )
     }
 

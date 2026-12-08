@@ -86,9 +86,6 @@ jcode-terminal-launch = { path = "../jcode-terminal-launch" }
 jcode-terminal-image = { path = "../jcode-terminal-image" }
 jcode-usage-types = { path = "../jcode-usage-types" }
 
-# NOTE: microphone capture and transcription live in `jcode-voice`, a
-# client-only crate. The shared runtime never opens a microphone.
-
 # Streaming
 
 # NOTE: no terminal crates (crossterm, ratatui, qrcode). Interactive login

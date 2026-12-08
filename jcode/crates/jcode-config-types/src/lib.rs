@@ -530,8 +530,6 @@ pub struct AgentsConfig {
     pub memory_jev_provider: String,
     /// Optional model override for memory Jev Decisions.
     pub memory_jev_model: Option<String>,
-    /// Optional model override for voice Jev Decisions.
-    pub voice_jev_model: Option<String>,
     /// Minimum Jev relevance probability. Invalid values fail closed.
     #[serde(default = "default_memory_jev_threshold")]
     pub memory_jev_threshold: f32,
@@ -968,9 +966,6 @@ pub struct KeybindingsConfig {
     /// Open the `/resume` session picker (default: "cmd+b" on macOS, "alt+r"
     /// elsewhere). Set "" to disable.
     pub open_resume: String,
-    /// Start/stop built-in voice input (default: "ctrl+space"). Speech streams
-    /// to Nari and the transcript is sent as a prompt. Set "" to disable.
-    pub voice_input: String,
     /// Session picker Enter action: "current-terminal" (default) or "new-terminal".
     /// Ctrl+Enter performs the alternate action.
     pub session_picker_enter: SessionPickerResumeAction,
@@ -1027,7 +1022,6 @@ impl Default for KeybindingsConfig {
                     "alt+r"
                 },
             ),
-            voice_input: get("voice_input", "ctrl+space"),
             session_picker_enter: SessionPickerResumeAction::CurrentTerminal,
         }
     }

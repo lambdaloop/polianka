@@ -12,17 +12,13 @@ pub(in crate::tui::app) fn handle_server_event(
     if let ServerEvent::Ack { id } = &event
         && remote.finish_local_tools_request(*id, true)
     {
-        if crate::tui::jarvis::enabled() {
-            app.set_status_notice("Jarvis voice replies ready");
-            return true;
-        }
         return false;
     }
     if let ServerEvent::Error { id, message, .. } = &event
         && remote.finish_local_tools_request(*id, false)
     {
         app.push_display_message(DisplayMessage::error(format!(
-            "Local tool registration failed: {message}. Voice replies are not ready."
+            "Local tool registration failed: {message}."
         )));
         return true;
     }

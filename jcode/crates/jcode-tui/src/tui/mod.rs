@@ -1,8 +1,6 @@
 pub mod account_picker;
 pub(crate) mod app;
-pub mod jarvis;
 pub mod justrust_status;
-pub(crate) mod screen_context;
 
 #[derive(Clone)]
 pub struct ContextSnapshot {
@@ -695,13 +693,6 @@ pub(crate) fn hash_rendered_image_signature_fields(
     hash_rendered_image_anchor(image.anchor.as_ref(), hasher);
 }
 
-#[derive(Debug, Clone)]
-pub struct JarvisCaption {
-    pub id: u64,
-    pub text: String,
-    pub score: Option<(f64, bool)>,
-}
-
 /// Trait for TUI state consumed by the shared renderer.
 ///
 /// This is a wide (114-method) presentation interface: the read-only surface the
@@ -947,18 +938,6 @@ pub trait TuiState {
     fn connected_clients(&self) -> Option<usize>;
     /// Short-lived notice shown in the status line (e.g., model switch, toggle diff)
     fn status_notice(&self) -> Option<String>;
-    /// Built-in voice input status while recording or transcribing:
-    /// `(recording, text)`. Shown ahead of every other notice.
-    fn voice_input_status(&self) -> Option<(bool, String)> {
-        None
-    }
-    fn jarvis_transcript(&self) -> Option<&std::collections::VecDeque<crate::tui::JarvisCaption>> {
-        None
-    }
-    /// Voice input rendered in the composer instead of the status line.
-    fn voice_composer_preview(&self) -> Option<VoiceComposerPreview> {
-        None
-    }
     /// How long since the user last pressed a key, scrolled, or pasted, or
     /// `None` when they have not interacted yet.
     ///
@@ -998,8 +977,6 @@ pub trait TuiState {
     fn stream_reveal_pending(&self) -> bool {
         true
     }
-    /// Optional configured keybinding label for external dictation.
-    fn dictation_key_label(&self) -> Option<String>;
     /// Time since app started (for startup animations)
     fn animation_elapsed(&self) -> f32;
     /// Time remaining until rate limit resets (if rate limited)
@@ -1282,9 +1259,6 @@ pub trait TuiState {
     }
     /// Whether the notification line has content to show
     fn has_notification(&self) -> bool {
-        if self.voice_input_status().is_some() {
-            return true;
-        }
         if self.openai_reset_hint().is_some() {
             return true;
         }
@@ -1451,19 +1425,6 @@ pub enum PickerKind {
     Account,
     Login,
     Usage,
-}
-
-/// Live voice input shown inside the composer: a waveform row above the
-/// prompt and the in-progress transcript as ghost text after the cursor.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VoiceComposerPreview {
-    pub recording: bool,
-    pub elapsed_secs: u64,
-    /// Recent RMS levels, oldest first.
-    pub levels: Vec<f32>,
-    pub live: String,
-    /// Trailing key hint, e.g. `Ctrl+Space send · Esc cancel`.
-    pub hint: String,
 }
 
 /// Render snapshot of the Ctrl+R reverse prompt-history search overlay.

@@ -96,10 +96,8 @@ pub(super) struct RegistryInputs<'a> {
     pub centered: &'a CenteredToggleKeys,
     pub toggles: &'a ToggleKeys,
     pub workspace: &'a WorkspaceNavigationKeys,
-    pub dictation: &'a OptionalBinding,
     pub new_terminal: &'a OptionalBinding,
     pub open_resume: &'a OptionalBinding,
-    pub voice_input: &'a OptionalBinding,
     pub fallback_switch: &'a OptionalBinding,
     /// Workspace navigation only dispatches in remote/client mode.
     pub remote: bool,
@@ -186,11 +184,6 @@ pub(super) fn build_registry(inputs: &RegistryInputs<'_>) -> Vec<KnownHotkey> {
         "focus the swarm panel",
     );
     push(
-        inputs.dictation.binding.clone(),
-        "dictation",
-        "start or stop dictation",
-    );
-    push(
         inputs.new_terminal.binding.clone(),
         "new_terminal",
         "open a fresh session in a new terminal",
@@ -199,11 +192,6 @@ pub(super) fn build_registry(inputs: &RegistryInputs<'_>) -> Vec<KnownHotkey> {
         inputs.open_resume.binding.clone(),
         "open_resume",
         "open the session picker",
-    );
-    push(
-        inputs.voice_input.binding.clone(),
-        "voice_input",
-        "start or stop voice input",
     );
     // Context-armed accept key (fallback offer / update merge). Quiet: it only
     // acts when an offer is on screen, which already explains itself.
@@ -762,10 +750,8 @@ impl App {
             centered: &self.centered_toggle_keys,
             toggles: &self.toggle_keys,
             workspace: &self.workspace_navigation_keys,
-            dictation: &self.dictation_key,
             new_terminal: &self.new_terminal_key,
             open_resume: &self.open_resume_key,
-            voice_input: &self.voice_input_key,
             fallback_switch: &self.fallback_switch_key,
             remote,
             queue_mode: self.queue_mode,
@@ -929,7 +915,6 @@ mod tests {
             up: vec![alt('k')],
             right: vec![alt('l')],
         };
-        let dictation = OptionalBinding::default();
         // Bind the optional chords in the fixture so coverage tests can verify
         // they flow through build_registry when configured.
         let new_terminal = OptionalBinding {
@@ -944,10 +929,6 @@ mod tests {
             binding: Some(ctrl('y')),
             label: Some("Ctrl+Y".to_string()),
         };
-        let voice_input = OptionalBinding {
-            binding: Some(key(KeyCode::Char(' '), KeyModifiers::CONTROL)),
-            label: Some("Ctrl+Space".to_string()),
-        };
         build_registry(&RegistryInputs {
             model_switch: &model_switch,
             effort: &effort,
@@ -956,10 +937,8 @@ mod tests {
             centered: &centered,
             toggles: &toggles,
             workspace: &workspace,
-            dictation: &dictation,
             new_terminal: &new_terminal,
             open_resume: &open_resume,
-            voice_input: &voice_input,
             fallback_switch: &fallback_switch,
             remote,
             queue_mode: false,
@@ -1127,7 +1106,6 @@ mod tests {
             ("workspace_right", Some(&["workspace_right"])),
             ("new_terminal", Some(&["new_terminal"])),
             ("open_resume", Some(&["open_resume"])),
-            ("voice_input", Some(&["voice_input"])),
         ];
 
         let registry = test_inputs_registry(true);

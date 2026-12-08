@@ -7,11 +7,6 @@ impl Config {
         reason = "Environment override parsing is intentionally explicit and grouped by config area"
     )]
     pub(crate) fn apply_env_overrides(&mut self) {
-        if let Ok(endpoint) = std::env::var("JCODE_JARVIS_SPEECH_ENDPOINT") {
-            // Preserve an explicitly empty value so endpoint validation fails
-            // rather than silently changing the selected voice to eSpeak.
-            self.jarvis.speech.endpoint = Some(endpoint);
-        }
         // Server/operator behavior
         if let Ok(v) = std::env::var("JCODE_WAKE_MODE")
             && let Some(parsed) = WakeMode::parse(&v)
@@ -106,33 +101,6 @@ impl Config {
         }
         if let Ok(v) = std::env::var("JCODE_NEW_TERMINAL_KEY") {
             self.keybindings.new_terminal = v;
-        }
-        if let Ok(v) = std::env::var("JCODE_VOICE_INPUT_KEY") {
-            self.keybindings.voice_input = v;
-        }
-        if let Ok(v) = std::env::var("JCODE_DICTATION_RECORDER") {
-            self.dictation.recorder = v;
-        }
-
-        // Dictation
-        if let Ok(v) = std::env::var("JCODE_DICTATION_COMMAND") {
-            self.dictation.command = v;
-        }
-        if let Ok(v) = std::env::var("JCODE_DICTATION_MODE")
-            && let Ok(mode) = toml::from_str::<crate::protocol::TranscriptMode>(&format!(
-                "\"{}\"",
-                v.trim().to_ascii_lowercase()
-            ))
-        {
-            self.dictation.mode = mode;
-        }
-        if let Ok(v) = std::env::var("JCODE_DICTATION_KEY") {
-            self.dictation.key = v;
-        }
-        if let Ok(v) = std::env::var("JCODE_DICTATION_TIMEOUT_SECS")
-            && let Ok(parsed) = v.trim().parse::<u64>()
-        {
-            self.dictation.timeout_secs = parsed;
         }
 
         // Tools
@@ -451,14 +419,9 @@ impl Config {
         if let Ok(v) = std::env::var("JCODE_MEMORY_JEV_PROVIDER") {
             self.agents.memory_jev_provider = v.trim().to_ascii_lowercase();
         }
-        for (key, target) in [
-            ("JCODE_MEMORY_JEV_MODEL", &mut self.agents.memory_jev_model),
-            ("JCODE_VOICE_JEV_MODEL", &mut self.agents.voice_jev_model),
-        ] {
-            if let Ok(value) = std::env::var(key) {
-                let value = value.trim();
-                *target = (!value.is_empty()).then(|| value.to_string());
-            }
+        if let Ok(value) = std::env::var("JCODE_MEMORY_JEV_MODEL") {
+            let value = value.trim();
+            self.agents.memory_jev_model = (!value.is_empty()).then(|| value.to_string());
         }
         if let Ok(v) = std::env::var("JCODE_MEMORY_MODEL") {
             let trimmed = v.trim();

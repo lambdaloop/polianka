@@ -76,7 +76,6 @@ mod commands_review;
 mod conversation_state;
 mod copy_selection;
 mod debug;
-mod dictation;
 mod event_wrappers;
 mod handterm_native_scroll;
 pub(crate) mod helpers;
@@ -87,9 +86,6 @@ mod idle_hibernation;
 mod inline_interactive;
 mod input;
 mod input_help;
-mod jarvis;
-mod jarvis_listen;
-mod jarvis_status;
 mod local;
 mod misc_ui;
 mod model_context;
@@ -117,7 +113,6 @@ mod state_ui_input_helpers;
 mod update_rehearsal;
 mod update_sim;
 mod usage_reset;
-mod voice_input;
 pub(crate) use state_ui_input_helpers::{registered_command_entries, registered_command_names};
 mod binary_watch;
 mod justrust_status;
@@ -1457,8 +1452,6 @@ pub struct App {
     // Current session ID (from server in remote mode)
     remote_session_id: Option<String>,
     cloud_environment: cloud_environment::CloudEnvironment,
-    jarvis_speech: Option<jcode_voice::speech::SpeechPlayer>,
-    jarvis_listener: jarvis_listen::AlwaysListening,
     // All sessions on the server (remote mode only)
     remote_sessions: Vec<String>,
     remote_side_pane_images: Vec<crate::session::RenderedImage>,
@@ -1696,35 +1689,16 @@ pub struct App {
     toggle_keys: super::keybind::ToggleKeys,
     // Keybindings for Niri-style workspace navigation
     workspace_navigation_keys: WorkspaceNavigationKeys,
-    // Optional configured keybinding for external dictation
-    dictation_key: OptionalBinding,
     // Optional configured keybinding for spawning a fresh session in a new terminal
     new_terminal_key: OptionalBinding,
     // Optional configured keybinding for opening the /resume session picker
     open_resume_key: OptionalBinding,
-    // Keybinding that starts/stops built-in voice input (Ctrl+Space default)
-    voice_input_key: OptionalBinding,
-    // Active built-in voice input (Nari streaming), if recording or finishing
-    voice_input: Option<voice_input::VoiceInput>,
-    // Last voice key press, to tell a held key's auto-repeat from a new press
-    voice_input_last_press: Option<Instant>,
-    // Push-to-talk captured outside this client (`jcode companion`), with the
-    // time it was last updated so a vanished sender cannot leave it stuck.
-    external_voice: Option<(crate::protocol::VoiceActivity, Instant)>,
     // Optional configured keybinding for accepting the post-error fallback offer
     fallback_switch_key: OptionalBinding,
     // Config reload generation the keybinding snapshot above was parsed at.
     // Polled on idle ticks so config.toml keybinding edits hot-reload
     // without a restart.
     keybindings_config_generation: u64,
-    // Active external dictation session, if one is running
-    dictation_session: Option<dictation::ActiveDictation>,
-    // Whether an external dictation command is currently running
-    dictation_in_flight: bool,
-    // Ownership token for the current dictation request.
-    dictation_request_id: Option<String>,
-    // Session that owned the current dictation request when it was started.
-    dictation_target_session_id: Option<String>,
     // Keep the current chat viewport while typing instead of snapping to bottom.
     typing_scroll_lock: bool,
     // Scroll bookmark: stashed scroll position for quick teleport back
