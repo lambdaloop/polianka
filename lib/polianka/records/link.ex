@@ -10,7 +10,8 @@ defmodule Polianka.Records.Link do
     * push: node-store records owned by `node:<topic>` in the halves the node writes are sent to the hub, which
       stores them with the same copy op (writer `copy:node:<topic>`): `seen` halves the node wrote, and requests
       past `new` (a request keeps its sender as writer; the node, its owner, only moves it on, and a sender's
-      cancel copied from the hub goes back unchanged). A record the hub already has at the same version writes
+      cancel copied from the hub goes back unchanged), and a `reload` the node filed while the link was down, while
+      it is `new` (`Polianka.Records.Requests.Reload`; a refusal fails it here). A record the hub already has at the same version writes
       nothing, so copies going back and forth settle.
 
   Both run every `every_ms` (default 2 s) and on `poke/1`. When the hub lacks the `ask` cap (`:no_cap`) nothing is
@@ -30,6 +31,7 @@ defmodule Polianka.Records.Link do
   require Logger
 
   alias Polianka.Records.{Record, Store, Switch}
+  alias Polianka.Records.Requests.Reload
   alias Polianka.TopicNode.Link, as: TopicLink
 
   @reader "records_link"
@@ -185,7 +187,10 @@ defmodule Polianka.Records.Link do
         # unanswered push keeps the cursor and is sent again
         with {:ok, %{"acked" => acked} = ans} <- TopicLink.ask(st.link, "records_push", args),
              :ok <- Store.put_cursor(st.store, @reader, "local", next) do
-          for bad <- ans["refused"] || [], do: log_refused(st.topic, bad)
+          for bad <- ans["refused"] || [] do
+            log_refused(st.topic, bad)
+            settle_refused(st, bad)
+          end
 
           {:ok, length(acked)}
         else
@@ -207,7 +212,16 @@ defmodule Polianka.Records.Link do
 
   defp log_refused(topic, bad), do: Logger.warning("records link #{topic}: hub refused #{inspect(bad, limit: 5)}")
 
+  # a refused reload the node filed is failed here and its manager woken (the hub never runs it)
+  defp settle_refused(st, %{"ref" => "reload:" <> ref, "error" => err}) when is_binary(err) do
+    Reload.refused(st.store, st.topic, String.replace_suffix(ref, ":request", ""), err)
+  end
+
+  defp settle_refused(_st, _bad), do: :ok
+
   defp pushed?(%Record{half: "seen", writer: w}, me), do: w == me
+  # a reload the node filed goes to the hub while it is new; the node keeps its outcome
+  defp pushed?(%Record{kind: "reload", half: "request"} = r, _me), do: Reload.node_filed?(r)
   defp pushed?(%Record{half: "request", state: s}, _me), do: s != "new"
   defp pushed?(_r, _me), do: false
 end

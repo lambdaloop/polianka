@@ -144,6 +144,8 @@ defmodule Polianka.TopicLink.RecordsLink do
     with {:ok, %Record{} = r} <- Record.from_map(m) do
       cond do
         r.owner not in identities(topic) -> {:error, :not_yours}
+        # a reload the node filed while its link was down: run (or refused past its deadline), not stored as a copy
+        r.kind == "reload" and r.half == "request" -> Polianka.Records.Requests.Reload.arrived(topic, r)
         # a request keeps its sender as writer (the node only advances it): checked against the stored one
         r.half != "request" and r.writer not in identities(topic) -> {:error, :not_your_write}
         r.half not in ~w(seen request) -> {:error, :bad_half}
