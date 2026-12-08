@@ -2,9 +2,6 @@
   "id": "incident_motobs_1202_access_not_applied",
   "rule": "K4",
   "incident": "motobs 12-02: access approved but session kept waiting for a restart",
-  "modes": {
-    "grant": "new"
-  },
   "settings": {
     "access": [
       "read",

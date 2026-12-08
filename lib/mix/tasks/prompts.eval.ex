@@ -2,8 +2,7 @@ defmodule Mix.Tasks.Prompts.Eval do
   @shortdoc "Run the c12 prompt eval cases against a model command (not CI)"
   @moduledoc """
   `mix prompts.eval [--cmd CMD] [--case ID] [--dir DIR]`: for each case in `DIR` (default `test/prompts/evals`),
-  compose the prompt of the fixture session in the case's record modes and append the wake digest and tool
-  results.
+  compose the prompt of the fixture session and append the wake digest and tool results.
 
   Without `--cmd` it prints each input (a dry run). With `--cmd`, the input is written to a file and `CMD` runs
   through `sh -c` with the file on stdin, e.g. `--cmd "jcode run --no-update -"`; the reply is graded against the

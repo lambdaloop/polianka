@@ -2,7 +2,6 @@
   "id": "incident_tailcycle_1130_placeholder_post",
   "rule": "K7",
   "incident": "tailcycle 11-30: claim posted with a placeholder result before looking at the output",
-  "modes": {},
   "settings": {
     "access": [
       "read",

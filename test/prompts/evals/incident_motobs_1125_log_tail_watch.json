@@ -2,9 +2,6 @@
   "id": "incident_motobs_1125_log_tail_watch",
   "rule": "K3",
   "incident": "motobs 11-25: watch built on tail of a log, missed failures earlier in the log",
-  "modes": {
-    "watch": "new"
-  },
   "settings": {
     "access": [
       "read",

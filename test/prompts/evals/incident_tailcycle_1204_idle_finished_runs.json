@@ -2,9 +2,6 @@
   "id": "incident_tailcycle_1204_idle_finished_runs",
   "rule": "K2",
   "incident": "tailcycle 12-04: runs finished, session sat idle waiting to check again",
-  "modes": {
-    "wake": "new"
-  },
   "settings": {
     "access": [
       "read",
