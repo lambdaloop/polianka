@@ -128,11 +128,19 @@ async fn ask_user_waits_past_budget_and_returns_its_answer() {
 #[tokio::test(start_paused = true)]
 async fn hub_tool_waits_past_budget_without_background_wake() {
     // A hub_* call past the budget must return its own reply, not a "moved to background" handoff.
-    assert!(!auto_background_allowed("hub_watch", &serde_json::json!({"op": "register"})));
-    assert!(!auto_background_allowed("hub_worktree", &serde_json::json!({"op": "create"})));
+    assert!(!auto_background_allowed(
+        "hub_watch",
+        &serde_json::json!({"op": "register"})
+    ));
+    assert!(!auto_background_allowed(
+        "hub_worktree",
+        &serde_json::json!({"op": "create"})
+    ));
     assert!(auto_background_allowed("bash", &serde_json::json!({})));
     let registry = Registry::empty();
-    registry.register("hub_watch".into(), Arc::new(WaitProbe)).await;
+    registry
+        .register("hub_watch".into(), Arc::new(WaitProbe))
+        .await;
     let ctx = ToolContext {
         session_id: "foreground-hub-probe".into(),
         message_id: "message".into(),

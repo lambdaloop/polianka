@@ -8,27 +8,64 @@ struct FoldSummaryProvider {
 
 #[async_trait::async_trait]
 impl Provider for FoldSummaryProvider {
-    async fn complete(&self, _: &[Message], _: &[crate::message::ToolDefinition], _: &str, _: Option<&str>) -> Result<EventStream> {
+    async fn complete(
+        &self,
+        _: &[Message],
+        _: &[crate::message::ToolDefinition],
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<EventStream> {
         Ok(Box::pin(futures::stream::empty()))
     }
-    fn name(&self) -> &str { "mock-fold" }
-    fn fork(&self) -> Arc<dyn Provider> { Arc::new(FoldSummaryProvider { fail: self.fail }) }
+    fn name(&self) -> &str {
+        "mock-fold"
+    }
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(FoldSummaryProvider { fail: self.fail })
+    }
     async fn complete_simple(&self, _: &str, _: &str) -> Result<String> {
-        if self.fail { anyhow::bail!("summary model unavailable") }
+        if self.fail {
+            anyhow::bail!("summary model unavailable")
+        }
         Ok("Auto summary: paths and decisions kept.".into())
     }
-    async fn complete_simple_with_usage(&self, prompt: &str, system: &str) -> Result<(String, jcode_provider_core::SimpleCompletionUsage)> {
-        Ok((self.complete_simple(prompt, system).await?, jcode_provider_core::SimpleCompletionUsage::default()))
+    async fn complete_simple_with_usage(
+        &self,
+        prompt: &str,
+        system: &str,
+    ) -> Result<(String, jcode_provider_core::SimpleCompletionUsage)> {
+        Ok((
+            self.complete_simple(prompt, system).await?,
+            jcode_provider_core::SimpleCompletionUsage::default(),
+        ))
     }
 }
 
 /// `count` messages of `tokens` estimated tokens each, alternating roles.
 fn history(count: usize, tokens: usize) -> Vec<Message> {
-    (0..count).map(|i| {
-        let text = format!("{:04}{}", i % 10_000, "x".repeat((tokens - 1) * CHARS_PER_TOKEN));
-        Message { role: if i % 2 == 0 { Role::User } else { Role::Assistant },
-            content: vec![ContentBlock::Text { text, cache_control: None }].into(), timestamp: None, tool_duration_ms: None }
-    }).collect()
+    (0..count)
+        .map(|i| {
+            let text = format!(
+                "{:04}{}",
+                i % 10_000,
+                "x".repeat((tokens - 1) * CHARS_PER_TOKEN)
+            );
+            Message {
+                role: if i % 2 == 0 {
+                    Role::User
+                } else {
+                    Role::Assistant
+                },
+                content: vec![ContentBlock::Text {
+                    text,
+                    cache_control: None,
+                }]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            }
+        })
+        .collect()
 }
 
 fn manager(budget: usize) -> CompactionManager {
@@ -98,8 +135,18 @@ fn pressure_backstop_fires_at_sixty_percent_without_growth() {
 fn nudge_text_has_candidates_and_never_states_a_fill_ratio() {
     let mut manager = manager(200_000);
     let text = nudge(&mut manager, &history(30, 2_000)).unwrap();
-    assert!(text.contains("m00001–m00024  24 msgs  48.0K [tool 0% | text 100%]"), "{text}");
-    for banned in ["filling", "full", "% used", "usage", "of the window", "of context"] {
+    assert!(
+        text.contains("m00001–m00024  24 msgs  48.0K [tool 0% | text 100%]"),
+        "{text}"
+    );
+    for banned in [
+        "filling",
+        "full",
+        "% used",
+        "usage",
+        "of the window",
+        "of context",
+    ] {
         assert!(!text.contains(banned), "{banned}: {text}");
     }
     // Every percent sign belongs to the tool/text split.
@@ -111,8 +158,29 @@ fn nudge_text_has_candidates_and_never_states_a_fill_ratio() {
 #[test]
 fn tool_heavy_candidate_reports_its_split() {
     let mut messages = history(30, 100);
-    messages[2] = Message { role: Role::Assistant, content: vec![ContentBlock::ToolUse { id: "t".into(), name: "bash".into(), input: serde_json::json!({}), thought_signature: None }].into(), timestamp: None, tool_duration_ms: None };
-    messages[3] = Message { role: Role::User, content: vec![ContentBlock::ToolResult { tool_use_id: "t".into(), content: "o".repeat(200_000), is_error: None }].into(), timestamp: None, tool_duration_ms: None };
+    messages[2] = Message {
+        role: Role::Assistant,
+        content: vec![ContentBlock::ToolUse {
+            id: "t".into(),
+            name: "bash".into(),
+            input: serde_json::json!({}),
+            thought_signature: None,
+        }]
+        .into(),
+        timestamp: None,
+        tool_duration_ms: None,
+    };
+    messages[3] = Message {
+        role: Role::User,
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: "t".into(),
+            content: "o".repeat(200_000),
+            is_error: None,
+        }]
+        .into(),
+        timestamp: None,
+        tool_duration_ms: None,
+    };
     let mut manager = manager(200_000);
     let text = nudge(&mut manager, &messages).expect("growth nudge");
     assert!(text.contains("[tool 9"), "{text}");
@@ -135,7 +203,13 @@ fn fold_resets_growth_and_nudge_pending() {
     let messages = history(30, 2_000);
     assert!(nudge(&mut manager, &messages).is_some());
     assert!(manager.folding.nudge_pending);
-    manager.compress_context("m00001", "m00010", "Early setup and config reviewed in full.".into()).unwrap();
+    manager
+        .compress_context(
+            "m00001",
+            "m00010",
+            "Early setup and config reviewed in full.".into(),
+        )
+        .unwrap();
     assert!(!manager.folding.nudge_pending);
     assert_eq!(manager.context_fold_status()["tokens_since_last_fold"], 0);
 }
@@ -202,7 +276,6 @@ async fn auto_fold_fails_open_when_the_summary_model_errors() {
     assert!(manager.read().await.folding.folds.is_empty());
 }
 
-
 #[test]
 fn growth_nudge_uses_an_absolute_floor_on_a_1m_window() {
     // 60K foldable at 0.07 of a 1M window: worth folding, not "tiny".
@@ -211,10 +284,19 @@ fn growth_nudge_uses_an_absolute_floor_on_a_1m_window() {
 }
 
 /// Nudge, then let the model ignore it while the transcript grows.
-fn ignore_nudges(manager: &mut CompactionManager, start: usize, step: usize, rounds: usize) -> Vec<Message> {
+fn ignore_nudges(
+    manager: &mut CompactionManager,
+    start: usize,
+    step: usize,
+    rounds: usize,
+) -> Vec<Message> {
     let mut messages = history(start, 2_000);
     for _ in 0..rounds {
-        assert!(nudge(manager, &messages).is_some(), "nudge at {}", messages.len());
+        assert!(
+            nudge(manager, &messages).is_some(),
+            "nudge at {}",
+            messages.len()
+        );
         messages = history(messages.len() + step, 2_000);
     }
     messages
@@ -247,11 +329,16 @@ fn heeded_nudge_does_not_escalate() {
     let mut manager = manager(1_000_000);
     let messages = ignore_nudges(&mut manager, 40, 22, 2);
     manager.prepare_context_folds(&messages);
-    manager.compress_context("m00001", "m00030", "Work through message thirty was completed.".into()).unwrap();
+    manager
+        .compress_context(
+            "m00001",
+            "m00030",
+            "Work through message thirty was completed.".into(),
+        )
+        .unwrap();
     manager.seed_restored_messages_with(&messages);
     assert!(manager.auto_fold_plan().is_none());
     let more = history(messages.len() + 30, 2_000);
     let text = nudge(&mut manager, &more).expect("nudge");
     assert!(text.contains("efficiency nudge"), "{text}");
 }
-

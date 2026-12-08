@@ -49,7 +49,6 @@ pub(super) fn agent_model_target_label(target: AgentModelTarget) -> &'static str
         AgentModelTarget::Review => "Code review",
         AgentModelTarget::Judge => "Judge",
         AgentModelTarget::Memory => "Memory extraction",
-        AgentModelTarget::Ambient => "Ambient",
     }
 }
 
@@ -59,7 +58,6 @@ pub(super) fn agent_model_target_slug(target: AgentModelTarget) -> &'static str 
         AgentModelTarget::Review => "review",
         AgentModelTarget::Judge => "judge",
         AgentModelTarget::Memory => "memory",
-        AgentModelTarget::Ambient => "ambient",
     }
 }
 
@@ -69,7 +67,6 @@ pub(super) fn agent_model_target_config_path(target: AgentModelTarget) -> &'stat
         AgentModelTarget::Review => "autoreview.model",
         AgentModelTarget::Judge => "autojudge.model",
         AgentModelTarget::Memory => "agents.memory_model",
-        AgentModelTarget::Ambient => "ambient.model",
     }
 }
 
@@ -80,7 +77,6 @@ pub(super) fn load_agent_model_override(target: AgentModelTarget) -> Option<Stri
         AgentModelTarget::Review => cfg.autoreview.model,
         AgentModelTarget::Judge => cfg.autojudge.model,
         AgentModelTarget::Memory => cfg.agents.memory_model,
-        AgentModelTarget::Ambient => cfg.ambient.model,
     }
 }
 
@@ -98,7 +94,6 @@ pub(super) fn save_agent_model_override(
         AgentModelTarget::Review => cfg.autoreview.model = value,
         AgentModelTarget::Judge => cfg.autojudge.model = value,
         AgentModelTarget::Memory => cfg.agents.memory_model = value,
-        AgentModelTarget::Ambient => cfg.ambient.model = value,
     }
     cfg.save()
 }
@@ -203,10 +198,9 @@ pub(super) fn model_entry_saved_spec(entry: &PickerEntry) -> String {
 pub(super) fn agent_model_inherit_fallback_label(target: AgentModelTarget) -> &'static str {
     match target {
         AgentModelTarget::Memory => "extraction auto-select",
-        AgentModelTarget::Swarm
-        | AgentModelTarget::Review
-        | AgentModelTarget::Judge
-        | AgentModelTarget::Ambient => "provider default",
+        AgentModelTarget::Swarm | AgentModelTarget::Review | AgentModelTarget::Judge => {
+            "provider default"
+        }
     }
 }
 
@@ -246,7 +240,6 @@ pub(super) fn agent_model_default_summary(target: AgentModelTarget, app: &App) -
             .or_else(|| app.session.model.clone())
             .or_else(|| Some(app.provider.model())),
         AgentModelTarget::Memory => load_agent_model_override(target),
-        AgentModelTarget::Ambient => load_agent_model_override(target),
     };
 
     normalize_agent_model_summary(target, summary)

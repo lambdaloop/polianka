@@ -126,7 +126,6 @@ impl Config {
             "review" => cfg.autoreview.model = value,
             "judge" => cfg.autojudge.model = value,
             "memory" => cfg.agents.memory_model = value,
-            "ambient" => cfg.ambient.model = value,
             other => anyhow::bail!("Unknown agent model target: {other}"),
         }
         cfg.save()

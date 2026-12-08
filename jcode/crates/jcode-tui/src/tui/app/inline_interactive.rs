@@ -336,7 +336,7 @@ fn picker_is_runtime_model_picker(picker: &InlineInteractiveState) -> bool {
 /// Which `/agents` view is open, if any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgentModelsPickerView {
-    /// The role list (swarm, review, judge, memory, ambient).
+    /// The role list (swarm, review, judge, memory).
     Targets,
     /// The model list for one role.
     Models(crate::tui::AgentModelTarget),

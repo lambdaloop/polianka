@@ -170,7 +170,10 @@ mod ordering_tests {
     #[test]
     fn wayland_still_wins_when_wl_copy_works() {
         let _lock = crate::storage::lock_test_env();
-        let _stubs = StubPath::with(&[("wl-copy", "while IFS= read -r line; do :; done; exit 0"), ("xclip", "exit 0")]);
+        let _stubs = StubPath::with(&[
+            ("wl-copy", "while IFS= read -r line; do :; done; exit 0"),
+            ("xclip", "exit 0"),
+        ]);
         assert_eq!(first_helper_that_wins(), Some("wl-copy"));
     }
 

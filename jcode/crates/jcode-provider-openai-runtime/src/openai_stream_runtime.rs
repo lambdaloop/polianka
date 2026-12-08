@@ -255,7 +255,9 @@ pub(super) async fn openai_access_token(
         // provider alive. Never send or refresh the old cached copy, whether or
         // not an account label happens to be bound.
         let fresh = match account_label.as_deref() {
-            Some(label) => Some(jcode_base::auth::codex::load_credentials_for_account(label)?),
+            Some(label) => Some(jcode_base::auth::codex::load_credentials_for_account(
+                label,
+            )?),
             // Unbound account: adopt whatever the store resolves to now, but
             // never replace stored OAuth credentials with an API key.
             None => jcode_base::auth::codex::load_credentials()
@@ -2034,7 +2036,8 @@ mod store_reload_tests {
 
         assert_eq!(committed.access_token, "new-access");
         assert_eq!(committed.refresh_token, "new-refresh");
-        let on_disk = jcode_base::auth::codex::load_credentials_for_account("openai-otter").unwrap();
+        let on_disk =
+            jcode_base::auth::codex::load_credentials_for_account("openai-otter").unwrap();
         assert_eq!(on_disk.access_token, "new-access");
         assert_eq!(on_disk.refresh_token, "new-refresh");
     }

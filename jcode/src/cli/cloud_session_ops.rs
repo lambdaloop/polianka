@@ -505,9 +505,7 @@ mod tests {
         loop {
             match second.try_lock() {
                 Ok(()) => break,
-                Err(std::fs::TryLockError::WouldBlock)
-                    if std::time::Instant::now() < deadline =>
-                {
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 Err(error) => panic!("lock never released: {error:?}"),

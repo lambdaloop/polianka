@@ -74,9 +74,7 @@ pub fn runtime_id_for_login_provider(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider_catalog::{
-        AZURE_LOGIN_PROVIDER, OPENAI_COMPAT_LOGIN_PROVIDER,
-    };
+    use crate::provider_catalog::{AZURE_LOGIN_PROVIDER, OPENAI_COMPAT_LOGIN_PROVIDER};
     use std::collections::HashSet;
 
     #[test]

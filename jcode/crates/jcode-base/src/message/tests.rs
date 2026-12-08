@@ -890,7 +890,13 @@ fn parse_background_task_notification_markdown_extracts_fields() -> Result<()> {
 fn push_reasoning_blocks_always_captures_history() {
     // seal/claude-api (replay disabled) must still persist a history trace.
     let mut blocks = Vec::new();
-    push_reasoning_blocks(&mut blocks, ReasoningReplay::None, "thinking about X", None, false);
+    push_reasoning_blocks(
+        &mut blocks,
+        ReasoningReplay::None,
+        "thinking about X",
+        None,
+        false,
+    );
     assert_eq!(blocks.len(), 1);
     match &blocks[0] {
         ContentBlock::ReasoningTrace { text } => assert_eq!(text, "thinking about X"),
@@ -1018,7 +1024,13 @@ fn push_reasoning_blocks_prepends_thinking_before_text_and_tool_use() {
 #[test]
 fn push_reasoning_blocks_skips_empty() {
     let mut blocks = Vec::new();
-    push_reasoning_blocks(&mut blocks, ReasoningReplay::AnthropicThinking, "", None, false);
+    push_reasoning_blocks(
+        &mut blocks,
+        ReasoningReplay::AnthropicThinking,
+        "",
+        None,
+        false,
+    );
     assert!(blocks.is_empty());
 }
 
@@ -1181,11 +1193,17 @@ fn foreign_replay_blocks_become_history_traces_for_another_provider() {
         &messages[0].content[0],
         ContentBlock::ReasoningTrace { text } if text == "claude plan"
     ));
-    assert!(matches!(&messages[0].content[1], ContentBlock::OpenAIReasoning { .. }));
+    assert!(matches!(
+        &messages[0].content[1],
+        ContentBlock::OpenAIReasoning { .. }
+    ));
     assert_eq!(messages[0].content.len(), 3);
 
     let changed = drop_foreign_replay_blocks(&mut messages, ReasoningReplay::AnthropicThinking);
-    assert_eq!(changed, 1, "the encrypted OpenAI item is foreign to Anthropic");
+    assert_eq!(
+        changed, 1,
+        "the encrypted OpenAI item is foreign to Anthropic"
+    );
     assert!(
         !messages[0]
             .content
@@ -1216,20 +1234,35 @@ fn matching_replay_blocks_and_lone_foreign_blocks_are_left_alone() {
         0,
         "an emptied message is never produced"
     );
-    assert!(matches!(&messages[0].content[0], ContentBlock::AnthropicThinking { .. }));
-    assert!(matches!(&messages[1].content[0], ContentBlock::OpenAIReasoning { .. }));
+    assert!(matches!(
+        &messages[0].content[0],
+        ContentBlock::AnthropicThinking { .. }
+    ));
+    assert!(matches!(
+        &messages[1].content[0],
+        ContentBlock::OpenAIReasoning { .. }
+    ));
 }
 
 #[test]
 fn external_notice_summary_is_single_line_and_drops_boilerplate() {
     assert_eq!(
-        external_notice_summary("[polianka] message from kid (child; reply with hub_send to \"kid\"):\nfirst line\n\nsecond   line"),
+        external_notice_summary(
+            "[polianka] message from kid (child; reply with hub_send to \"kid\"):\nfirst line\n\nsecond   line"
+        ),
         "kid \u{203a} first line second line"
     );
     assert_eq!(
-        external_notice_summary("[polianka] Ledger update (binding like your ledger card):\n+ fact [L-1] a\n+ fact [L-2] b"),
+        external_notice_summary(
+            "[polianka] Ledger update (binding like your ledger card):\n+ fact [L-1] a\n+ fact [L-2] b"
+        ),
         "ledger \u{203a} + fact [L-1] a \u{b7} + fact [L-2] b"
     );
-    assert_eq!(external_notice_summary("[polianka] topic demo opened"), "topic demo opened");
-    assert!(!external_notice_summary("[polianka] a\nb\tc\u{1b}[0m").contains(['\n', '\t', '\u{1b}']));
+    assert_eq!(
+        external_notice_summary("[polianka] topic demo opened"),
+        "topic demo opened"
+    );
+    assert!(
+        !external_notice_summary("[polianka] a\nb\tc\u{1b}[0m").contains(['\n', '\t', '\u{1b}'])
+    );
 }

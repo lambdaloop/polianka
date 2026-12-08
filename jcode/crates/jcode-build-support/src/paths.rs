@@ -666,7 +666,10 @@ mod tests {
 
         assert!(is_jcode_repo(&jcode));
         assert!(!is_jcode_repo(mono.path()));
-        assert_eq!(find_repo_in_ancestors(&crate_dir).as_deref(), Some(jcode.as_path()));
+        assert_eq!(
+            find_repo_in_ancestors(&crate_dir).as_deref(),
+            Some(jcode.as_path())
+        );
     }
 
     #[test]
@@ -678,7 +681,12 @@ mod tests {
         )
         .expect("Cargo.toml");
         // /tmp itself is not inside a git work tree on a normal machine
-        if temp.path().ancestors().skip(1).any(|d| d.join(".git").exists()) {
+        if temp
+            .path()
+            .ancestors()
+            .skip(1)
+            .any(|d| d.join(".git").exists())
+        {
             return;
         }
         assert!(!is_jcode_repo(temp.path()));

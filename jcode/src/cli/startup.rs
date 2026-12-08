@@ -2,9 +2,7 @@ use anyhow::Result;
 use clap::Parser;
 use std::process::Command as ProcessCommand;
 
-use crate::{
-    build, logging, perf, server, setup_hints, startup_profile, storage, update,
-};
+use crate::{build, logging, perf, server, setup_hints, startup_profile, storage, update};
 
 use super::{
     args::{Args, Command},

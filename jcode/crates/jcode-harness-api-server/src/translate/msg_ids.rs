@@ -63,7 +63,11 @@ impl BridgeState {
             .unwrap_or_default();
         let mut open: Vec<String> = entry["open"]
             .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default();
         f(&mut seen, &mut open);
         while seen.len() > MAX_IDS {
@@ -87,7 +91,9 @@ impl BridgeState {
             .is_some_and(|a| {
                 a.iter().any(|p| {
                     p[0].as_str() == Some(id)
-                        && p[1].as_u64().is_some_and(|at| now.saturating_sub(at) < TTL_SECS)
+                        && p[1]
+                            .as_u64()
+                            .is_some_and(|at| now.saturating_sub(at) < TTL_SECS)
                 })
             })
     }
@@ -103,7 +109,9 @@ impl BridgeState {
     }
 
     pub(super) fn msg_register(&mut self, legacy_id: u64, client_msg_id: &str, kind: MsgKind) {
-        self.msgs.awaiting_ack.insert(legacy_id, (client_msg_id.to_string(), kind));
+        self.msgs
+            .awaiting_ack
+            .insert(legacy_id, (client_msg_id.to_string(), kind));
     }
 
     /// The daemon acked `legacy_id`: emit accepted (+ injected for plain turns).

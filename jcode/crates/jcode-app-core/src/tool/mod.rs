@@ -13,7 +13,6 @@ pub(crate) fn auto_handoff_wake() -> bool {
 }
 
 mod agentgrep;
-pub mod ambient;
 mod apply_patch;
 mod bash;
 mod batch;
@@ -38,6 +37,7 @@ mod file_diff;
 pub(crate) mod file_lock;
 mod ipython;
 mod registry_session_tools;
+pub mod schedule;
 // The initiative tool is intentionally unregistered (4928a1c92) but kept for re-enable.
 pub mod applet;
 #[allow(dead_code)]
@@ -54,6 +54,7 @@ mod panel;
 mod patch;
 mod read;
 pub mod remote_exec;
+mod scholar;
 pub(crate) mod sdk;
 pub mod selfdev;
 pub(crate) mod serde_coerce;
@@ -66,7 +67,6 @@ mod skill;
 mod test_http;
 mod todo;
 mod user_response;
-mod scholar;
 #[cfg(test)]
 mod web_live_tests;
 mod webfetch;
@@ -607,7 +607,12 @@ impl Registry {
             Self::insert_tool_timed(&mut m, &mut timings, "memory", memory::MemoryTool::new);
             // Initiative is temporarily unavailable. Keep its implementation and
             // saved data intact so it can be restored without a migration.
-            Self::insert_tool_timed(&mut m, &mut timings, "schedule", ambient::ScheduleTool::new);
+            Self::insert_tool_timed(
+                &mut m,
+                &mut timings,
+                "schedule",
+                schedule::ScheduleTool::new,
+            );
             Self::insert_tool_timed(&mut m, &mut timings, "selfdev", selfdev::SelfDevTool::new);
             Self::insert_tool_timed(
                 &mut m,
@@ -1741,33 +1746,6 @@ impl Registry {
         self.register(
             "debug_socket".to_string(),
             Arc::new(debug_socket_tool) as Arc<dyn Tool>,
-        )
-        .await;
-    }
-
-    /// Register ambient-mode tools (only for ambient sessions)
-    pub async fn register_ambient_tools(&self) {
-        self.register(
-            "end_ambient_cycle".to_string(),
-            Arc::new(ambient::EndAmbientCycleTool::new()) as Arc<dyn Tool>,
-        )
-        .await;
-
-        self.register(
-            "schedule_ambient".to_string(),
-            Arc::new(ambient::ScheduleAmbientTool::new()) as Arc<dyn Tool>,
-        )
-        .await;
-
-        self.register(
-            "request_permission".to_string(),
-            Arc::new(ambient::RequestPermissionTool::new()) as Arc<dyn Tool>,
-        )
-        .await;
-
-        self.register(
-            "send_message".to_string(),
-            Arc::new(ambient::SendChannelMessageTool::new()) as Arc<dyn Tool>,
         )
         .await;
     }

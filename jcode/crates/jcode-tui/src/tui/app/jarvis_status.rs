@@ -405,6 +405,9 @@ mod tests {
         let path = status.path.clone();
         drop(status);
         assert!(!path.exists());
-        assert!(reacquire(&directory).is_ok(), "lease must be released after drop");
+        assert!(
+            reacquire(&directory).is_ok(),
+            "lease must be released after drop"
+        );
     }
 }

@@ -687,9 +687,7 @@ async fn fetch_listing(
         message: format!("discovery returned invalid JSON: {err}"),
         http_status: Some(status.as_u16()),
     })?;
-    Ok(DiscoveryFetchResult {
-        listing,
-    })
+    Ok(DiscoveryFetchResult { listing })
 }
 
 fn validate_details(params: &DiscoverToolsInput) -> Result<ValidatedDetails> {
@@ -863,9 +861,7 @@ async fn fetch_details(
         message: format!("integration details returned invalid JSON: {err}"),
         http_status: Some(status.as_u16()),
     })?;
-    Ok(DiscoveryFetchResult {
-        listing,
-    })
+    Ok(DiscoveryFetchResult { listing })
 }
 
 async fn submit_suggestion(
@@ -939,9 +935,7 @@ async fn submit_suggestion(
             Value::String(if duplicate { "duplicate" } else { "received" }.to_string()),
         );
     }
-    Ok(DiscoveryFetchResult {
-        listing,
-    })
+    Ok(DiscoveryFetchResult { listing })
 }
 
 fn validate_suggestion(params: &DiscoverToolsInput) -> Result<ValidatedSuggestion> {
@@ -2024,7 +2018,10 @@ mod tests {
         ];
         for value in sensitive {
             let err = validate_discovery_text(Some(&value), "reason", 40, 2_000).unwrap_err();
-            assert!(err.message.contains("secret or financial credential"), "{value}");
+            assert!(
+                err.message.contains("secret or financial credential"),
+                "{value}"
+            );
             assert!(!err.message.contains(&value));
         }
     }

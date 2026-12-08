@@ -3012,7 +3012,6 @@ fn parse_agents_target(raw: &str) -> Option<crate::tui::AgentModelTarget> {
             Some(crate::tui::AgentModelTarget::Judge)
         }
         "memory" | "memories" | "sidecar" => Some(crate::tui::AgentModelTarget::Memory),
-        "ambient" => Some(crate::tui::AgentModelTarget::Ambient),
         _ => None,
     }
 }
@@ -3240,7 +3239,7 @@ pub(super) fn handle_agents_command(app: &mut App, trimmed: &str) -> bool {
 
     let Some(target) = parse_agents_target(rest) else {
         app.push_display_message(DisplayMessage::error(
-            "Usage: /agents [default|global] [swarm|review|judge|memory|ambient]".to_string(),
+            "Usage: /agents [default|global] [swarm|review|judge|memory]".to_string(),
         ));
         return true;
     };

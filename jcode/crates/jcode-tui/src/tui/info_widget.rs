@@ -37,7 +37,6 @@ mod tips;
 mod usage_render;
 use super::info_widget_overview::{InfoPageKind, compute_page_layout};
 use super::workspace_map::VisibleWorkspaceRow;
-use crate::ambient::AmbientStatus;
 pub use crate::memory_types::{
     InjectedMemoryItem, MemoryActivity, MemoryEvent, MemoryEventKind, MemoryState, PipelineState,
     StepResult, StepStatus,
@@ -112,8 +111,6 @@ pub enum WidgetKind {
     ModelInfo,
     /// Mermaid diagrams
     Diagrams,
-    /// Ambient mode status
-    AmbientMode,
     /// Rotating tips/shortcuts
     Tips,
     /// Changes: the dirty file list (the status line owns branch and counts)
@@ -144,7 +141,6 @@ impl WidgetKind {
             WidgetKind::CloudDirectories => 12,
             WidgetKind::Commits => 12,
             WidgetKind::SwarmStatus => 12, // Session list - lower priority
-            WidgetKind::AmbientMode => 13, // Scheduled agent - lower priority
             WidgetKind::Tips => 14,        // Did you know - lowest
         }
     }
@@ -159,7 +155,6 @@ impl WidgetKind {
             WidgetKind::SwarmStatus => Side::Left,
             WidgetKind::Compaction => Side::Left,
             WidgetKind::BackgroundTasks => Side::Left,
-            WidgetKind::AmbientMode => Side::Left,
             WidgetKind::UsageLimits => Side::Left,
             WidgetKind::KvCache => Side::Left,
             WidgetKind::ModelInfo => Side::Left,
@@ -181,7 +176,6 @@ impl WidgetKind {
             WidgetKind::SwarmStatus => 3,
             WidgetKind::Compaction => 3,
             WidgetKind::BackgroundTasks => 2,
-            WidgetKind::AmbientMode => 3,
             WidgetKind::UsageLimits => 3,
             WidgetKind::KvCache => 3,
             WidgetKind::ModelInfo => 1,
@@ -209,7 +203,6 @@ impl WidgetKind {
             WidgetKind::CloudDirectories,
             WidgetKind::Commits,
             WidgetKind::SwarmStatus,
-            WidgetKind::AmbientMode,
             WidgetKind::Tips,
         ]
     }
@@ -223,7 +216,6 @@ impl WidgetKind {
             WidgetKind::SwarmStatus => "swarm",
             WidgetKind::BackgroundTasks => "background",
             WidgetKind::Compaction => "compaction",
-            WidgetKind::AmbientMode => "ambient",
             WidgetKind::UsageLimits => "usage",
             WidgetKind::KvCache => "kv-cache",
             WidgetKind::ModelInfo => "model",
@@ -656,20 +648,11 @@ impl GitInfo {
     }
 }
 
-/// Ambient mode status data for the info widget
+/// Pending `schedule` reminders, shown in the status line.
 #[derive(Debug, Clone)]
-pub struct AmbientWidgetData {
-    pub show_widget: bool,
-    pub status: AmbientStatus,
-    pub queue_count: usize,
-    pub next_queue_preview: Option<String>,
+pub struct ScheduledTaskInfo {
     pub reminder_count: usize,
-    pub next_reminder_preview: Option<String>,
-    pub last_run_ago: Option<String>,
-    pub last_summary: Option<String>,
-    pub next_wake: Option<String>,
     pub next_reminder_wake: Option<String>,
-    pub budget_percent: Option<f32>,
 }
 
 const PAGE_SWITCH_SECONDS: u64 = 30;
@@ -728,8 +711,8 @@ pub struct InfoWidgetData {
     pub workspace_rows: Vec<VisibleWorkspaceRow>,
     /// Lightweight animation tick for workspace map rendering
     pub workspace_animation_tick: u64,
-    /// Ambient mode status
-    pub ambient_info: Option<AmbientWidgetData>,
+    /// Scheduled reminders
+    pub scheduled_info: Option<ScheduledTaskInfo>,
     /// Actual API-reported context tokens (from last streaming response)
     /// When available, this is more accurate than the char-based estimate in context_info
     pub observed_context_tokens: Option<u64>,
@@ -764,7 +747,7 @@ pub struct CompactionInfo {
 
 impl InfoWidgetData {
     fn widget_disabled(kind: WidgetKind) -> bool {
-        matches!(kind, WidgetKind::AmbientMode | WidgetKind::Tips)
+        matches!(kind, WidgetKind::Tips)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -850,7 +833,6 @@ impl InfoWidgetData {
                 .map(|b| b.has_content())
                 .unwrap_or(false),
             WidgetKind::Compaction => self.compaction_info.is_some(),
-            WidgetKind::AmbientMode => false,
             WidgetKind::UsageLimits => {
                 super::info_widget_overview::startup_usage_pending(self)
                     || self
@@ -1784,7 +1766,6 @@ fn render_widget_content(kind: WidgetKind, data: &InfoWidgetData, inner: Rect) -
         WidgetKind::SwarmStatus => render_swarm_widget(data, inner),
         WidgetKind::BackgroundTasks => render_background_widget(data, inner),
         WidgetKind::Compaction => render_compaction_widget(data, inner),
-        WidgetKind::AmbientMode => render_ambient_widget(data, inner),
         WidgetKind::UsageLimits if super::info_widget_overview::startup_usage_pending(data) => {
             Framed::body(
                 startup_usage_lines(inner.width)
@@ -1854,167 +1835,6 @@ mod cache_render;
 #[cfg(test)]
 use cache_render::render_kv_cache_summary_line;
 use cache_render::render_kv_cache_widget;
-
-/// Render ambient mode status widget
-fn render_ambient_widget(data: &InfoWidgetData, inner: Rect) -> Framed {
-    let Some(info) = &data.ambient_info else {
-        return Framed::default();
-    };
-    if !info.show_widget {
-        return Framed::default();
-    }
-
-    let mut lines: Vec<Line> = Vec::new();
-    let dim = rgb(100, 100, 110);
-    let label_color = rgb(140, 140, 150);
-    let max_w = inner.width.saturating_sub(2) as usize;
-    let next_due = if matches!(info.status, AmbientStatus::Disabled) && info.reminder_count > 0 {
-        info.next_reminder_wake.as_ref()
-    } else {
-        info.next_wake.as_ref()
-    };
-    let budget = info.budget_percent.filter(|pct| pct.is_finite());
-    let schedule_in_footer = budget.is_none();
-    let last_run_in_footer = schedule_in_footer && next_due.is_none();
-
-    // Status line with icon
-    let (icon, status_text, status_color) = match &info.status {
-        AmbientStatus::Idle => ("○", "Idle".to_string(), rgb(120, 120, 130)),
-        AmbientStatus::Running { detail } => {
-            ("●", format!("Running: {}", detail), rgb(100, 200, 100))
-        }
-        AmbientStatus::Scheduled { .. } => {
-            ("◐", "Waiting for next run".to_string(), rgb(140, 180, 255))
-        }
-        AmbientStatus::Paused { reason } => (
-            "⏸",
-            format!(
-                "Paused: {}",
-                clip(reason, inner.width.saturating_sub(12) as usize)
-            ),
-            rgb(255, 200, 100),
-        ),
-        AmbientStatus::Disabled if info.reminder_count > 0 => (
-            "⏰",
-            "Scheduled tasks active".to_string(),
-            rgb(140, 180, 255),
-        ),
-        AmbientStatus::Disabled => ("○", "Not running".to_string(), dim),
-    };
-
-    // Status is the headline: it lives on the top border.
-    let title = Line::from(vec![
-        Span::styled(format!("{} ", icon), Style::default().fg(status_color)),
-        Span::styled(status_text, Style::default().fg(rgb(180, 180, 190)).bold()),
-    ]);
-
-    // Scheduled tasks count
-    let queue_count = if matches!(info.status, AmbientStatus::Disabled) && info.reminder_count > 0 {
-        info.reminder_count
-    } else {
-        info.queue_count
-    };
-    let queue_preview = if matches!(info.status, AmbientStatus::Disabled) && info.reminder_count > 0
-    {
-        info.next_reminder_preview.as_ref()
-    } else {
-        info.next_queue_preview.as_ref()
-    };
-
-    if queue_count > 0 {
-        let count_text =
-            if matches!(info.status, AmbientStatus::Disabled) && info.reminder_count > 0 {
-                if queue_count == 1 {
-                    "1 scheduled task".to_string()
-                } else {
-                    format!("{} scheduled tasks", queue_count)
-                }
-            } else if queue_count == 1 {
-                "1 task queued".to_string()
-            } else {
-                format!("{} tasks queued", queue_count)
-            };
-        let mut spans = vec![Span::styled(count_text, Style::default().fg(label_color))];
-        if let Some(preview) = queue_preview {
-            spans.push(Span::styled(
-                clip(&format!(" ({})", preview), max_w.saturating_sub(16)),
-                Style::default().fg(dim),
-            ));
-        }
-        lines.push(Line::from(spans));
-    }
-
-    // Last run
-    if let Some(ref ago) = info.last_run_ago {
-        let mut spans = if last_run_in_footer {
-            Vec::new()
-        } else {
-            vec![Span::styled(
-                format!("Ran {}", ago),
-                Style::default().fg(label_color),
-            )]
-        };
-        if let Some(ref summary) = info.last_summary {
-            let remaining = if last_run_in_footer {
-                max_w
-            } else {
-                max_w.saturating_sub(4 + ago.len())
-            };
-            if remaining > 5 {
-                spans.push(Span::styled(
-                    clip(
-                        &if last_run_in_footer {
-                            summary.clone()
-                        } else {
-                            format!(" - {}", summary)
-                        },
-                        remaining,
-                    ),
-                    Style::default().fg(dim),
-                ));
-            }
-        }
-        if !spans.is_empty() {
-            lines.push(Line::from(spans));
-        }
-    }
-
-    // Next scheduled run
-    if let Some(next) = next_due.filter(|_| !schedule_in_footer) {
-        let prefix = if matches!(info.status, AmbientStatus::Disabled) && info.reminder_count > 0 {
-            "Next scheduled task"
-        } else {
-            "Next run"
-        };
-        lines.push(Line::from(vec![Span::styled(
-            format!("{} {}", prefix, next),
-            Style::default().fg(label_color),
-        )]));
-    }
-
-    let mut framed = Framed::body(lines).title(title);
-
-    // Budget meter rides the bottom border.
-    if let Some(budget) = budget {
-        let pct = (budget * 100.0).round().clamp(0.0, 100.0) as u8;
-        framed = framed.footer_right(render_usage_limit_bar(
-            "budget",
-            100 - pct,
-            pct,
-            None,
-            inner.width,
-            false,
-        ));
-    } else if let Some(next) = next_due {
-        framed = framed.footer(frame::dim(format!("next {next}")));
-    } else if let Some(ago) = &info.last_run_ago {
-        framed = framed.footer(frame::dim(format!("ran {ago}")));
-    } else {
-        framed = framed.footer(frame::dim("no run recorded"));
-    }
-
-    framed
-}
 
 /// Legacy render function - kept for backwards compatibility
 /// Renders the first available widget at the given rect

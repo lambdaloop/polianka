@@ -887,7 +887,7 @@ pub(in super::super) fn build_notification_spans(app: &dyn TuiState) -> Vec<Span
             spans.push(Span::styled(hint, Style::default().fg(rgb(255, 193, 7))));
         }
         if let Some(schedule_notice) =
-            crate::tui::scheduled_notification_text(info.ambient_info.as_ref())
+            crate::tui::scheduled_notification_text(info.scheduled_info.as_ref())
         {
             push_sep(&mut spans);
             spans.push(Span::styled(
@@ -1080,6 +1080,9 @@ mod topic_label_tests {
     fn no_label_when_unset_or_blank_and_whitespace_is_collapsed() {
         assert_eq!(label_from(None), None);
         assert_eq!(label_from(Some("  ".into())), None);
-        assert_eq!(label_from(Some(" my  topic ".into())), Some("my topic".into()));
+        assert_eq!(
+            label_from(Some(" my  topic ".into())),
+            Some("my topic".into())
+        );
     }
 }

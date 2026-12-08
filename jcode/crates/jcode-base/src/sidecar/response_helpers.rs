@@ -16,7 +16,10 @@ pub(super) fn resolve_openai_request_model(
             SIDECAR_OPENAI_OAUTH_FALLBACK_MODEL,
             Some(sidecar_openai_oauth_fallback_reasoning()),
         ),
-        _ => (SIDECAR_OPENAI_MODEL, Some(SIDECAR_OPENAI_REASONING.to_string())),
+        _ => (
+            SIDECAR_OPENAI_MODEL,
+            Some(SIDECAR_OPENAI_REASONING.to_string()),
+        ),
     }
 }
 
@@ -102,9 +105,7 @@ pub(super) fn is_openai_model_unavailable(status: StatusCode, body: &str) -> boo
 ///
 /// Parses `data: <json>` lines and accumulates text deltas from
 /// `response.output_text.delta` events, stopping on completion/done.
-pub(super) async fn collect_openai_sse_text(
-    response: reqwest::Response,
-) -> Result<String> {
+pub(super) async fn collect_openai_sse_text(response: reqwest::Response) -> Result<String> {
     use futures::StreamExt;
     let mut stream = response.bytes_stream();
     let mut text = String::new();

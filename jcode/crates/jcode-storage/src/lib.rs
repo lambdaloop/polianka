@@ -884,10 +884,16 @@ mod durable_state_dir_tests {
             PathBuf::from("/tmp/jcode-test-run-1/durable-state")
         );
         unsafe { std::env::set_var("JCODE_STATE_DIR", "/tmp/jcode-test-home/state") };
-        assert_eq!(durable_state_dir(), PathBuf::from("/tmp/jcode-test-home/state"));
+        assert_eq!(
+            durable_state_dir(),
+            PathBuf::from("/tmp/jcode-test-home/state")
+        );
         // A new runtime dir per launch keeps the same durable state.
         unsafe { std::env::set_var("JCODE_RUNTIME_DIR", "/tmp/jcode-test-run-2") };
-        assert_eq!(durable_state_dir(), PathBuf::from("/tmp/jcode-test-home/state"));
+        assert_eq!(
+            durable_state_dir(),
+            PathBuf::from("/tmp/jcode-test-home/state")
+        );
         unsafe { std::env::set_var("JCODE_STATE_DIR", "") };
         assert_eq!(
             durable_state_dir(),

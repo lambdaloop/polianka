@@ -379,31 +379,6 @@ fn public_diagram_footer_keeps_dimensions_when_image_is_not_cached() {
 }
 
 #[test]
-fn ambient_footer_moves_next_run_out_of_body() {
-    let data = InfoWidgetData {
-        ambient_info: Some(super::super::AmbientWidgetData {
-            show_widget: true,
-            status: crate::ambient::AmbientStatus::Idle,
-            queue_count: 1,
-            next_queue_preview: Some("check CI".into()),
-            reminder_count: 0,
-            next_reminder_preview: None,
-            last_run_ago: None,
-            last_summary: None,
-            next_wake: Some("in 3m".into()),
-            next_reminder_wake: None,
-            budget_percent: None,
-        }),
-        ..Default::default()
-    };
-    let framed =
-        super::super::render_widget_content(WidgetKind::AmbientMode, &data, Rect::new(0, 0, 40, 6));
-    assert_eq!(lines_text_concat(framed.footer.as_slice()), "next in 3m");
-    assert!(!lines_text_concat(&framed.lines).contains("3m"));
-    assert_eq!(framed.lines.len(), 1);
-}
-
-#[test]
 fn narrow_overview_background_row_keeps_progress_visible() {
     use crate::tui::{BackgroundTaskRow, BackgroundTaskRowStatus};
     use ratatui::{Terminal, backend::TestBackend};

@@ -55,7 +55,7 @@ fn scheduled_live_delivery_reaches_subscribed_client() {
             AmbientRunnerHandle::wait_for_request_done(&mut attached, subscribe_id)
                 .await
                 .expect("observer subscription ready");
-            let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+            let runner = AmbientRunnerHandle::new();
             let item = ScheduledItem {
                 id: "scheduled-live-regression".to_string(),
                 scheduled_for: chrono::Utc::now(),

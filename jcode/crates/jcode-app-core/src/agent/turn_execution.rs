@@ -273,15 +273,17 @@ impl Agent {
                 .display_summary
                 .clone()
                 .filter(|_| message.display_role == Some(crate::session::StoredDisplayRole::Notice))
-                .unwrap_or_else(|| message
-                .content
-                .iter()
-                .filter_map(|block| match block {
-                    ContentBlock::Text { text, .. } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n"));
+                .unwrap_or_else(|| {
+                    message
+                        .content
+                        .iter()
+                        .filter_map(|block| match block {
+                            ContentBlock::Text { text, .. } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                });
             if event_tx
                 .send(ServerEvent::SoftInterruptInjected {
                     content,

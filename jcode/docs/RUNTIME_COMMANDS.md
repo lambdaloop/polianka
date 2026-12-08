@@ -38,7 +38,7 @@ session's runtime host, including SSH and managed remote runtimes.
 - `memory`: toggle, explicit on/off/status, or schedule `extract`. Extraction
   replies mean scheduled, not completed.
 - `swarm`: status/on/off/toggle using native membership management.
-- `agents [global] [swarm|review|judge|memory|ambient] [model|inherit]`: read
+- `agents [global] [swarm|review|judge|memory] [model|inherit]`: read
   defaults and session overrides, or persist the requested policy scope.
 - `subagent_model`: show/set/inherit the spawned-worker policy.
 - `autoreview`, `autojudge`: show status and persist explicit on/off/toggle.

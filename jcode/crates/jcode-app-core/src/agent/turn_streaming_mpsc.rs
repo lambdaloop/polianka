@@ -1,7 +1,6 @@
 use super::response_recovery::MalformedToolCallInfo;
 use super::*;
 
-
 #[path = "tool_handoff.rs"]
 mod tool_handoff;
 pub(super) use tool_handoff::execute_with_background;
@@ -299,7 +298,9 @@ impl Agent {
                 "Request reasoning effort: session={} model={} effort={}",
                 self.session.id,
                 model_at_request_start,
-                provider.reasoning_effort().unwrap_or_else(|| "none".to_string()),
+                provider
+                    .reasoning_effort()
+                    .unwrap_or_else(|| "none".to_string()),
             ));
             let credential_at_request_start = provider.active_resolved_credential();
             let oauth_account_label_at_request_start = provider.serving_oauth_account_label();
@@ -1359,7 +1360,6 @@ impl Agent {
                 || usage_cache_read.is_some()
                 || usage_cache_creation.is_some()
             {
-
                 let input = usage_input.unwrap_or(0);
                 let output = usage_output.unwrap_or(0);
                 let total = self

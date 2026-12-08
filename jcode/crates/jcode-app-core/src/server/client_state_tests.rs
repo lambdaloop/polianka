@@ -311,10 +311,9 @@ fn provider_oauth_email_uses_exact_live_account() {
         credential: Some(jcode_provider_core::ResolvedCredential::Oauth),
         label: Some("work"),
     };
-    let email = super::selected_provider_oauth_email(&provider, || {
-        provider.active_oauth_account_email()
-    })
-    .unwrap();
+    let email =
+        super::selected_provider_oauth_email(&provider, || provider.active_oauth_account_email())
+            .unwrap();
     assert_eq!(email.as_str(), "work@example.test");
 }
 
@@ -338,19 +337,17 @@ fn provider_oauth_email_accepts_authoritative_oauth_only_and_skips_unknown_ident
         credential: None,
         label: Some("effective"),
     };
-    let email = super::selected_provider_oauth_email(&provider, || {
-        provider.active_oauth_account_email()
-    })
-    .unwrap();
+    let email =
+        super::selected_provider_oauth_email(&provider, || provider.active_oauth_account_email())
+            .unwrap();
     assert_eq!(email.as_str(), "effective@example.test");
     let unknown = IdentityProvider {
         credential: Some(jcode_provider_core::ResolvedCredential::Oauth),
         label: None,
     };
     assert!(
-        super::selected_provider_oauth_email(&unknown, || unknown
-            .active_oauth_account_email())
-        .is_none()
+        super::selected_provider_oauth_email(&unknown, || unknown.active_oauth_account_email())
+            .is_none()
     );
 }
 

@@ -6,14 +6,6 @@ impl App {
         &mut self,
         memory_prompt: Option<&str>,
     ) -> crate::prompt::SplitSystemPrompt {
-        // Ambient mode: use the full override prompt directly
-        if let Some(ref prompt) = self.ambient_system_prompt {
-            return crate::prompt::SplitSystemPrompt {
-                static_part: prompt.clone(),
-                dynamic_part: String::new(),
-            };
-        }
-
         let skills = self.current_skills_snapshot();
         // Announced once in the transcript on activation; never in the
         // system prompt, so skill changes cannot invalidate the cache.

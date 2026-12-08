@@ -5,7 +5,6 @@ mod await_members_state;
 pub use await_members_state::set_dependency_delivery as set_await_dependency_delivery;
 pub(crate) use await_members_state::subscribe_dependency as subscribe_await_dependency;
 mod background_tasks;
-mod host_wake;
 mod client_actions;
 mod client_api;
 mod client_comm;
@@ -19,6 +18,7 @@ mod client_lifecycle_logging;
 mod client_lightweight_control;
 mod client_session;
 mod client_state;
+mod host_wake;
 mod model_refresh;
 mod session_connections;
 pub(crate) use client_state::provider_oauth_email;
@@ -31,7 +31,6 @@ mod comm_sync;
 mod configured_name;
 use configured_name::normalize_configured_server_name;
 mod debug;
-mod debug_ambient;
 mod debug_command_exec;
 mod debug_events;
 mod debug_help;
@@ -633,7 +632,7 @@ pub struct Server {
     event_counter: Arc<std::sync::atomic::AtomicU64>,
     /// Broadcast channel for swarm event subscriptions (debug socket subscribers)
     swarm_event_tx: broadcast::Sender<SwarmEvent>,
-    /// Ambient mode runner handle (None if ambient is disabled)
+    /// Schedule delivery runner handle
     ambient_runner: Option<AmbientRunnerHandle>,
     /// Shared MCP server pool (processes shared across sessions), initialized lazily.
     mcp_pool: Arc<OnceCell<Arc<crate::mcp::SharedMcpPool>>>,
@@ -686,12 +685,10 @@ impl Server {
         };
         crate::process_title::set_server_title(&identity.name);
 
-        // Initialize the background runner even when ambient mode is disabled so
-        // session-targeted scheduled tasks still have a live delivery loop.
+        // The background runner delivers `schedule` tool items to sessions.
         let ambient_runner = {
-            let safety = Arc::new(crate::safety::SafetySystem::new());
-            let handle = AmbientRunnerHandle::new(safety);
-            crate::tool::ambient::init_schedule_runner(handle.clone());
+            let handle = AmbientRunnerHandle::new();
+            crate::tool::schedule::init_schedule_runner(handle.clone());
             Some(handle)
         };
 
@@ -1153,11 +1150,11 @@ impl Server {
             });
         }
 
-        // Spawn the background ambient/schedule loop.
+        // Spawn the background schedule delivery loop.
         if let Some(ref runner) = self.ambient_runner {
             let ambient_handle = runner.clone();
             let ambient_provider = Arc::clone(&self.provider);
-            crate::logging::info("Starting ambient/schedule background loop");
+            crate::logging::info("Starting schedule background loop");
             tokio::spawn(async move {
                 ambient_handle.run_loop(ambient_provider).await;
             });

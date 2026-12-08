@@ -396,8 +396,7 @@ fn test_parse_permission_reply_message() {
     let (_, message) = parse_permission_reply("yes");
     assert!(message.is_none());
 
-    let (_, message) =
-        parse_permission_reply("Approved, but please use a feature branch for this");
+    let (_, message) = parse_permission_reply("Approved, but please use a feature branch for this");
     assert!(message.is_some());
 }
 

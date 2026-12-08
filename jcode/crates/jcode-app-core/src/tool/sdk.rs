@@ -946,9 +946,10 @@ mod tests {
         complete("progress-owner", session, &call_id, "ok".into(), None).unwrap();
         assert_eq!(task.await.unwrap().unwrap().output, "ok");
         // Without progress the same tool times out.
-        let error = execute_with_timeout(session, "callback", Value::Null, Duration::from_secs(120))
-            .await
-            .unwrap_err();
+        let error =
+            execute_with_timeout(session, "callback", Value::Null, Duration::from_secs(120))
+                .await
+                .unwrap_err();
         assert!(error.to_string().contains("timed out"), "{error}");
         remove_session(session);
     }
@@ -957,8 +958,14 @@ mod tests {
         let session = "sdk-stale-test";
         let (tx, _rx) = mpsc::unbounded_channel();
         configure(session, "stale-owner", timeout_config(400, true), tx).unwrap();
-        let error = complete("stale-owner", session, "sdk-zzzzzzzz-1", String::new(), None)
-            .unwrap_err();
+        let error = complete(
+            "stale-owner",
+            session,
+            "sdk-zzzzzzzz-1",
+            String::new(),
+            None,
+        )
+        .unwrap_err();
         assert!(error.to_string().starts_with("stale_call"), "{error}");
         let error = complete("stale-owner", session, "sdk-99", String::new(), None).unwrap_err();
         assert!(error.to_string().contains("Unknown or expired"), "{error}");

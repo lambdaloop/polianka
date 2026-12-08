@@ -590,7 +590,11 @@ async fn wait_for_callback_async_surfaces_provider_error() -> Result<()> {
     Ok(())
 }
 
-fn synthetic_claude_account(label: &str, access: &str, refresh: &str) -> crate::auth::claude::AnthropicAccount {
+fn synthetic_claude_account(
+    label: &str,
+    access: &str,
+    refresh: &str,
+) -> crate::auth::claude::AnthropicAccount {
     crate::auth::claude::AnthropicAccount {
         label: label.to_string(),
         access: access.to_string(),
@@ -773,7 +777,10 @@ fn jcode_auth_file_override_names_the_store() -> Result<()> {
         !home.path().join("auth.json").exists(),
         "no per-home copy may be written"
     );
-    assert_eq!(stored_claude_account("claude-otter").access, "override-access");
+    assert_eq!(
+        stored_claude_account("claude-otter").access,
+        "override-access"
+    );
     Ok(())
 }
 
@@ -787,8 +794,16 @@ fn live_session_home_still_uses_the_shared_store() {
     assert!(!crate::auth::claude::store_is_private(false, false, None));
     assert!(crate::auth::claude::store_is_private(true, true, None));
     assert!(!crate::auth::claude::store_is_private(false, true, None));
-    assert!(!crate::auth::claude::store_is_private(true, true, Some(true)));
-    assert!(crate::auth::claude::store_is_private(false, false, Some(false)));
+    assert!(!crate::auth::claude::store_is_private(
+        true,
+        true,
+        Some(true)
+    ));
+    assert!(crate::auth::claude::store_is_private(
+        false,
+        false,
+        Some(false)
+    ));
 }
 
 #[test]
@@ -823,7 +838,10 @@ fn login_writes_the_shared_store() -> Result<()> {
     let shared = home.path().join(".jcode").join("auth.json");
     assert!(shared.exists(), "shared store written");
     assert_eq!(stored_claude_account("claude-otter").access, "sk-a");
-    assert!(!session.path().join("auth.json").exists(), "no private copy");
+    assert!(
+        !session.path().join("auth.json").exists(),
+        "no private copy"
+    );
     Ok(())
 }
 
@@ -833,7 +851,12 @@ fn write_store(path: &std::path::Path, accounts: Vec<crate::auth::claude::Anthro
     std::fs::write(path, serde_json::to_vec(&store).unwrap()).unwrap();
 }
 
-fn account_expiring(label: &str, access: &str, refresh: &str, expires_in_hours: i64) -> crate::auth::claude::AnthropicAccount {
+fn account_expiring(
+    label: &str,
+    access: &str,
+    refresh: &str,
+    expires_in_hours: i64,
+) -> crate::auth::claude::AnthropicAccount {
     let mut account = synthetic_claude_account(label, access, refresh);
     account.expires = chrono::Utc::now().timestamp_millis() + expires_in_hours * 3_600_000;
     account
@@ -852,7 +875,10 @@ fn private_copy_folds_into_the_shared_store_newest_wins() -> Result<()> {
 
     let shared_path = home.path().join(".jcode").join("auth.json");
     let private_path = session.path().join("auth.json");
-    write_store(&shared_path, vec![account_expiring("claude-otter", "sk-old", "rt-old", 1)]);
+    write_store(
+        &shared_path,
+        vec![account_expiring("claude-otter", "sk-old", "rt-old", 1)],
+    );
     write_store(
         &private_path,
         vec![
@@ -881,8 +907,14 @@ fn stale_private_copy_does_not_downgrade_the_shared_store() -> Result<()> {
 
     let shared_path = home.path().join(".jcode").join("auth.json");
     let private_path = session.path().join("auth.json");
-    write_store(&shared_path, vec![account_expiring("claude-otter", "sk-live", "rt-live", 8)]);
-    write_store(&private_path, vec![account_expiring("claude-otter", "sk-stale", "rt-stale", 1)]);
+    write_store(
+        &shared_path,
+        vec![account_expiring("claude-otter", "sk-live", "rt-live", 8)],
+    );
+    write_store(
+        &private_path,
+        vec![account_expiring("claude-otter", "sk-stale", "rt-stale", 1)],
+    );
 
     crate::auth::claude::load_auth_file()?;
 
@@ -900,7 +932,10 @@ fn uncreatable_store_lock_still_reads_credentials() -> Result<()> {
     let home = tempfile::TempDir::new().map_err(|e| anyhow!(e))?;
     let dir = tempfile::TempDir::new().map_err(|e| anyhow!(e))?;
     let store = dir.path().join("auth.json");
-    write_store(&store, vec![account_expiring("claude-otter", "sk-live", "rt-live", 8)]);
+    write_store(
+        &store,
+        vec![account_expiring("claude-otter", "sk-live", "rt-live", 8)],
+    );
     std::fs::create_dir(dir.path().join(".auth.json.lock")).map_err(|e| anyhow!(e))?;
     let _home = EnvVarGuard::set("HOME", home.path());
     let _store_env = EnvVarGuard::set("JCODE_AUTH_FILE", &store);
@@ -918,16 +953,23 @@ fn claude_store_reads_but_does_not_write_if_sidecar_cannot_open() -> Result<()> 
     let _home = EnvVarGuard::set("JCODE_HOME", dir.path());
     let _store = EnvVarGuard::set("JCODE_AUTH_FILE", &store);
     let label = crate::auth::claude::upsert_account(synthetic_claude_account(
-        "claude-otter", "access-before", "refresh-before",
+        "claude-otter",
+        "access-before",
+        "refresh-before",
     ))?;
 
     let sidecar = dir.path().join(".auth.json.lock");
     std::fs::remove_file(&sidecar)?;
     std::fs::create_dir(sidecar)?;
     assert_eq!(stored_claude_account(&label).access, "access-before");
-    assert!(crate::auth::claude::upsert_account(synthetic_claude_account(
-        &label, "access-after", "refresh-after",
-    )).is_err());
+    assert!(
+        crate::auth::claude::upsert_account(synthetic_claude_account(
+            &label,
+            "access-after",
+            "refresh-after",
+        ))
+        .is_err()
+    );
     assert_eq!(stored_claude_account(&label).access, "access-before");
     Ok(())
 }

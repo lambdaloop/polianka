@@ -71,6 +71,9 @@ impl BridgeState {
         } else {
             ErrorCode::Internal
         };
-        Some(ServerFrame::reply(api_id, ApiEvent::Error { code, message }))
+        Some(ServerFrame::reply(
+            api_id,
+            ApiEvent::Error { code, message },
+        ))
     }
 }

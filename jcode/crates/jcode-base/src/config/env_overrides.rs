@@ -708,34 +708,6 @@ impl Config {
             };
         }
 
-        // Ambient
-        if let Ok(v) = std::env::var("JCODE_AMBIENT_ENABLED") {
-            if let Some(parsed) = parse_env_bool(&v) {
-                self.ambient.enabled = parsed;
-            }
-        }
-        if let Ok(v) = std::env::var("JCODE_AMBIENT_PROVIDER") {
-            self.ambient.provider = Some(v);
-        }
-        if let Ok(v) = std::env::var("JCODE_AMBIENT_MODEL") {
-            self.ambient.model = Some(v);
-        }
-        if let Ok(v) = std::env::var("JCODE_AMBIENT_MIN_INTERVAL") {
-            if let Ok(parsed) = v.trim().parse::<u32>() {
-                self.ambient.min_interval_minutes = parsed;
-            }
-        }
-        if let Ok(v) = std::env::var("JCODE_AMBIENT_MAX_INTERVAL") {
-            if let Ok(parsed) = v.trim().parse::<u32>() {
-                self.ambient.max_interval_minutes = parsed;
-            }
-        }
-        if let Ok(v) = std::env::var("JCODE_AMBIENT_PROACTIVE") {
-            if let Some(parsed) = parse_env_bool(&v) {
-                self.ambient.proactive_work = parsed;
-            }
-        }
-
         // Safety / notifications
         if let Ok(v) = std::env::var("JCODE_NTFY_TOPIC") {
             self.safety.ntfy_topic = Some(v);
@@ -756,11 +728,6 @@ impl Config {
         if let Ok(v) = std::env::var("JCODE_DISCORD_REPLY_ENABLED") {
             if let Some(parsed) = parse_env_bool(&v) {
                 self.safety.discord_reply_enabled = parsed;
-            }
-        }
-        if let Ok(v) = std::env::var("JCODE_AMBIENT_VISIBLE") {
-            if let Some(parsed) = parse_env_bool(&v) {
-                self.ambient.visible = parsed;
             }
         }
 

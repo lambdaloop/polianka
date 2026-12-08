@@ -244,7 +244,9 @@ fn available_provider_base_readiness(provider: LoginProviderDescriptor) -> AuthR
         | crate::provider_catalog::LoginProviderTarget::OpenAi
         | crate::provider_catalog::LoginProviderTarget::Copilot
         | crate::provider_catalog::LoginProviderTarget::Gemini
-        | crate::provider_catalog::LoginProviderTarget::Antigravity => AuthReadinessLevel::Authenticated,
+        | crate::provider_catalog::LoginProviderTarget::Antigravity => {
+            AuthReadinessLevel::Authenticated
+        }
         _ => AuthReadinessLevel::CredentialPresent,
     }
 }

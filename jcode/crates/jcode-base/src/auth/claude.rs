@@ -345,7 +345,11 @@ fn shared_store_forced() -> Option<bool> {
 /// `JCODE_HOME` points at a session home — the hub's per-session directories, a
 /// self-dev sandbox — still shares the user's one login, which is the whole
 /// point: a login or refresh anywhere is the login everywhere.
-pub(crate) fn store_is_private(sandboxed_home: bool, test_harness: bool, forced: Option<bool>) -> bool {
+pub(crate) fn store_is_private(
+    sandboxed_home: bool,
+    test_harness: bool,
+    forced: Option<bool>,
+) -> bool {
     match forced {
         Some(shared) => !shared,
         None => sandboxed_home && test_harness,

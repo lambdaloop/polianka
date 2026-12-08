@@ -392,7 +392,9 @@ mod tests {
             let mut guard = manager.write().await;
             guard.set_mode(CompactionMode::ModelDriven);
             let messages: Vec<_> = (0..8)
-                .map(|i| crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(400))))
+                .map(|i| {
+                    crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(400)))
+                })
                 .collect();
             guard.prepare_context_folds(&messages);
         }
@@ -406,12 +408,22 @@ mod tests {
             .unwrap();
         assert!(crate::compaction::live_session::take_dirty(session));
         let before = manager.read().await.context_fold_status();
-        for summary in ["[folded: the summary is in the context-fold block]", "summary above", ""] {
+        for summary in [
+            "[folded: the summary is in the context-fold block]",
+            "summary above",
+            "",
+        ] {
             let error = compress
-                .execute(json!({"intent":"fold", "start":"m00001", "end":"m00002", "summary":summary}), ctx.clone())
+                .execute(
+                    json!({"intent":"fold", "start":"m00001", "end":"m00002", "summary":summary}),
+                    ctx.clone(),
+                )
                 .await
                 .unwrap_err();
-            assert!(error.to_string().contains("already folded as fold 1"), "{error}");
+            assert!(
+                error.to_string().contains("already folded as fold 1"),
+                "{error}"
+            );
             assert_eq!(manager.read().await.context_fold_status(), before);
         }
         assert!(!crate::compaction::live_session::take_dirty(session));

@@ -3378,5 +3378,8 @@ async fn manual_compaction_disabled_replies_with_compress_hint() {
         .set_standard_compaction_enabled(false);
     let (message, success) = agent.request_manual_compaction();
     assert!(!success);
-    assert_eq!(message, crate::compaction::STANDARD_COMPACTION_DISABLED_MESSAGE);
+    assert_eq!(
+        message,
+        crate::compaction::STANDARD_COMPACTION_DISABLED_MESSAGE
+    );
 }

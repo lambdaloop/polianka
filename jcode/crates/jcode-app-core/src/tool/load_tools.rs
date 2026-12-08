@@ -256,7 +256,10 @@ mod tests {
             execution_mode: super::super::ToolExecutionMode::Direct,
         };
         let output = LoadToolsTool::new()
-            .execute(json!({"names": ["webfetch", "bash", "webfetch"]}), ctx.clone())
+            .execute(
+                json!({"names": ["webfetch", "bash", "webfetch"]}),
+                ctx.clone(),
+            )
             .await
             .unwrap();
         assert_eq!(

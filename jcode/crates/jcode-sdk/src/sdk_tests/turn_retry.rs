@@ -198,7 +198,10 @@ fn cancellation_and_other_clients_drop_a_pending_retry() {
     retry.user_sent();
     retry.observe(&error("timed out"), now);
     let accepted = ApiEvent::MessageAccepted {
-        session_id: "s".into(), client_msg_id: None, disposition: None, duplicate: None,
+        session_id: "s".into(),
+        client_msg_id: None,
+        disposition: None,
+        duplicate: None,
     };
     assert_eq!(retry.observe(&accepted, now), RetryDecision::Cancelled);
     assert!(!retry.take_due(now + Duration::from_secs(60)));

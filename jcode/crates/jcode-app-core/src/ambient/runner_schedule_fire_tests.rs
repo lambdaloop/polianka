@@ -83,7 +83,7 @@ async fn fire_unknown_or_ambient_id_is_duplicate() {
         .schedule(request(ScheduleTarget::Ambient, chrono::Utc::now()))
         .expect("schedule");
     let provider: Arc<dyn Provider> = Arc::new(TestProvider);
-    let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
+    let runner = AmbientRunnerHandle::new();
 
     let unknown = runner
         .fire_scheduled(Arc::clone(&provider), "sched_unknown")

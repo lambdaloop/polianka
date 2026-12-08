@@ -23,9 +23,13 @@ fn state() -> StoredCompactionState {
 fn session() -> Session {
     let mut session = Session::create_with_id("session_fold_persistence".into(), None, None);
     for _ in 0..3 {
-        session.add_message(Role::User, vec![ContentBlock::Text {
-            text: "original transcript".into(), cache_control: None,
-        }]);
+        session.add_message(
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "original transcript".into(),
+                cache_control: None,
+            }],
+        );
     }
     session.compaction = Some(Arc::new(state()));
     session
@@ -74,9 +78,13 @@ fn folds_persist_through_snapshot_and_journal() -> anyhow::Result<()> {
     crate::env::set_var("JCODE_HOME", home.path());
     let mut session = session();
     Arc::make_mut(session.compaction.as_mut().unwrap()).folds[0].active = false;
-    session.add_message(Role::User, vec![ContentBlock::Text {
-        text: "x".repeat(1024 * 1024), cache_control: None,
-    }]);
+    session.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "x".repeat(1024 * 1024),
+            cache_control: None,
+        }],
+    );
     session.save()?;
     assert_eq!(Session::load(&session.id)?.compaction, session.compaction);
     Arc::make_mut(session.compaction.as_mut().unwrap()).folds[0].active = true;
@@ -102,8 +110,14 @@ fn fold_summaries_are_redacted_without_mutating_shared_source() {
     let secret = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123";
     Arc::make_mut(session.compaction.as_mut().unwrap()).folds[0].summary = secret.into();
     let exported = session.redacted_for_export();
-    assert_ne!(exported.compaction.as_ref().unwrap().folds[0].summary, secret);
-    assert_eq!(session.compaction.as_ref().unwrap().folds[0].summary, secret);
+    assert_ne!(
+        exported.compaction.as_ref().unwrap().folds[0].summary,
+        secret
+    );
+    assert_eq!(
+        session.compaction.as_ref().unwrap().folds[0].summary,
+        secret
+    );
 }
 
 #[test]
@@ -129,9 +143,14 @@ fn truncate_retains_only_fully_in_bounds_inclusive_ranges() {
     let mut removed = state().folds.remove(0);
     removed.id = 8;
     removed.end = 2;
-    Arc::make_mut(session.compaction.as_mut().unwrap()).folds.push(removed);
+    Arc::make_mut(session.compaction.as_mut().unwrap())
+        .folds
+        .push(removed);
     session.truncate_messages(2);
-    assert_eq!(session.compaction.as_ref().unwrap().folds, original.compaction.as_ref().unwrap().folds);
+    assert_eq!(
+        session.compaction.as_ref().unwrap().folds,
+        original.compaction.as_ref().unwrap().folds
+    );
     session.truncate_messages(1);
     assert!(session.compaction.as_ref().unwrap().folds.is_empty());
     assert_eq!(original.compaction.as_ref().unwrap().folds.len(), 1);

@@ -106,17 +106,6 @@ impl Config {
 - Judge: {}
 - Memory recall: Jev ({})
 - Memory extraction sidecar: {}
-- Ambient: {}
-
-**Ambient:**
-- Enabled: {}
-- Provider: {}
-- Model: {}
-- Interval: {}-{} minutes
-- Pause on active session: {}
-- Proactive work: {}
-- Work branch prefix: `{}`
-- Visible mode: {}
 
 **Notifications:**
 - ntfy.sh: {}
@@ -299,22 +288,6 @@ impl Config {
             } else {
                 "disabled"
             },
-            self.ambient
-                .model
-                .as_deref()
-                .unwrap_or("(provider default)"),
-            self.ambient.enabled,
-            self.ambient.provider.as_deref().unwrap_or("(auto)"),
-            self.ambient
-                .model
-                .as_deref()
-                .unwrap_or("(provider default)"),
-            self.ambient.min_interval_minutes,
-            self.ambient.max_interval_minutes,
-            self.ambient.pause_on_active_session,
-            self.ambient.proactive_work,
-            self.ambient.work_branch_prefix,
-            self.ambient.visible,
             self.safety
                 .ntfy_topic
                 .as_deref()

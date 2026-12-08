@@ -573,5 +573,11 @@ mod tests;
 
 #[test]
 fn cached_claude_login_rejection_is_permanent_even_with_transient_context() {
-    assert_eq!(classify_failure("Claude login expired: run `jcode login --provider claude` (refresh token was previously rejected) HTTP 503", None), FailureKind::Permanent);
+    assert_eq!(
+        classify_failure(
+            "Claude login expired: run `jcode login --provider claude` (refresh token was previously rejected) HTTP 503",
+            None
+        ),
+        FailureKind::Permanent
+    );
 }

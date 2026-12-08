@@ -274,10 +274,7 @@ mod escape_hatch_tests {
         });
         let out = ensure_intent_in_schema(mcp_shaped);
         assert!(out["properties"].get(ACCEPT_LARGE_OUTPUT_KEY).is_none());
-        assert_eq!(
-            out["properties"]["intent"],
-            intent_schema_property()
-        );
+        assert_eq!(out["properties"]["intent"], intent_schema_property());
         let required: Vec<&str> = out["required"]
             .as_array()
             .expect("required array")

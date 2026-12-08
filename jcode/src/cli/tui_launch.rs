@@ -5,9 +5,7 @@ use anyhow::Result;
 use std::io::{self, Write};
 use std::process::Command as ProcessCommand;
 
-use crate::{
-    build, id, logging, server, session, setup_hints, startup_profile, tui,
-};
+use crate::{build, id, logging, server, session, setup_hints, startup_profile, tui};
 
 use super::hot_exec::{execute_requested_action, has_requested_action};
 

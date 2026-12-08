@@ -135,7 +135,8 @@ mod tests {
         };
         assert!(hosted_tools_with_config(&off, "gpt-5.4", true, false, &tools).is_empty());
         assert!(
-            hosted_tools_with_config(&native_config(), "gpt-5.3-codex", true, false, &tools).is_empty()
+            hosted_tools_with_config(&native_config(), "gpt-5.3-codex", true, false, &tools)
+                .is_empty()
         );
         assert_eq!(
             hosted_tools_with_config(&native_config(), "gpt-5.4", true, false, &tools),
@@ -162,13 +163,18 @@ mod tests {
     #[test]
     fn hosted_tool_respects_session_policy_and_gateway() {
         let bash_only = vec![ToolDefinition::new("bash", "", json!({"type": "object"}))];
-        assert!(hosted_tools_with_config(&native_config(), "gpt-5.4", true, false, &bash_only).is_empty());
+        assert!(
+            hosted_tools_with_config(&native_config(), "gpt-5.4", true, false, &bash_only)
+                .is_empty()
+        );
         let tools = vec![ToolDefinition::new(
             "websearch",
             LOCAL_WEBSEARCH_DESCRIPTION,
             json!({"type": "object"}),
         )];
-        assert!(hosted_tools_with_config(&native_config(), "gpt-5.4", false, false, &tools).is_empty());
+        assert!(
+            hosted_tools_with_config(&native_config(), "gpt-5.4", false, false, &tools).is_empty()
+        );
     }
 
     #[test]
@@ -178,7 +184,9 @@ mod tests {
             "Search our internal index.",
             json!({"type": "object"}),
         )];
-        assert!(hosted_tools_with_config(&native_config(), "gpt-5.4", true, false, &tools).is_empty());
+        assert!(
+            hosted_tools_with_config(&native_config(), "gpt-5.4", true, false, &tools).is_empty()
+        );
         assert_eq!(
             without_local_websearch(&tools, &[json!({"type": "web_search"})]).len(),
             1

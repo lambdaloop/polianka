@@ -3599,11 +3599,15 @@ fn polianka_notices_render_as_one_row_that_fits_every_width() {
         "trace: Lili \u{2192} child \"hello\" [e_1]".to_string(),
     ];
     for notice in &notices {
-        assert!(crate::message::is_external_notice_content(notice), "{notice}");
+        assert!(
+            crate::message::is_external_notice_content(notice),
+            "{notice}"
+        );
         let msg = DisplayMessage::user(notice.clone());
         assert_eq!(msg.effective_role(), "background_task");
         for width in [1u16, 2, 5, 20, 40, 80, 120, 200] {
-            let lines = render_background_task_message(&msg, width, crate::config::DiffDisplayMode::Off);
+            let lines =
+                render_background_task_message(&msg, width, crate::config::DiffDisplayMode::Off);
             assert!(lines.len() <= 1, "{width}: {} rows", lines.len());
             for line in &lines {
                 let text = extract_line_text(line);
@@ -3613,7 +3617,11 @@ fn polianka_notices_render_as_one_row_that_fits_every_width() {
         }
     }
     // Ordinary prompts that merely resemble the prefixes stay prompts.
-    for text in ["trace: no arrow here", "polianka is a tool", "please fix [polianka] later"] {
+    for text in [
+        "trace: no arrow here",
+        "polianka is a tool",
+        "please fix [polianka] later",
+    ] {
         assert!(!crate::message::is_external_notice_content(text), "{text}");
         assert_eq!(DisplayMessage::user(text).effective_role(), "user");
     }
@@ -3622,7 +3630,9 @@ fn polianka_notices_render_as_one_row_that_fits_every_width() {
 #[test]
 fn typed_notices_render_one_row_by_kind_without_prefix_sniffing() {
     crate::tui::markdown::set_center_code_blocks(false);
-    let msg = DisplayMessage::external_notice("topic demo opened\n\tsecond \u{65e5}\u{672c}\u{8a9e} line ".to_string() + &"x".repeat(400));
+    let msg = DisplayMessage::external_notice(
+        "topic demo opened\n\tsecond \u{65e5}\u{672c}\u{8a9e} line ".to_string() + &"x".repeat(400),
+    );
     assert_eq!(msg.effective_role(), "external_notice");
     for width in [1u16, 2, 5, 20, 40, 80, 200] {
         let lines = render_typed_notice(&msg.content, width);
@@ -3632,7 +3642,10 @@ fn typed_notices_render_one_row_by_kind_without_prefix_sniffing() {
         assert!(!text.contains(['\n', '\r', '\t']), "{width}: {text:?}");
     }
     let wide = extract_line_text(&render_typed_notice("topic demo opened", 80)[0]);
-    assert!(wide.contains("topic demo opened") && !wide.contains("[polianka]"), "{wide:?}");
+    assert!(
+        wide.contains("topic demo opened") && !wide.contains("[polianka]"),
+        "{wide:?}"
+    );
     // A plain user prompt that carries the legacy prefix is not a typed notice.
     assert_eq!(DisplayMessage::user("hello").effective_role(), "user");
 }

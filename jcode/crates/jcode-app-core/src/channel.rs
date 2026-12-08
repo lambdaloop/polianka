@@ -286,17 +286,7 @@ impl MessageChannel for DiscordChannel {
                                     .await;
                             }
                         } else {
-                            let injected = runner.inject_message(trimmed, "discord").await;
-                            logging::info(&format!(
-                                "discord reply injected into session injected={}",
-                                injected
-                            ));
-                            let ack = if injected {
-                                format!("💬 Message sent to active session: *{}*", trimmed)
-                            } else {
-                                format!("📋 Message queued, waking agent: *{}*", trimmed)
-                            };
-                            let _ = self.send(&ack).await;
+                            logging::info("discord reply ignored: no active agent session target");
                         }
                     }
                 }

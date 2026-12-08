@@ -359,7 +359,6 @@ impl ServerRuntime {
                 self.swarm_event_tx.clone(),
                 self.server_identity.clone(),
                 server_start_time,
-                self.ambient_runner.clone(),
                 mcp_pool,
                 Arc::clone(&self.shutdown_signals),
                 Arc::clone(&self.soft_interrupt_queues),

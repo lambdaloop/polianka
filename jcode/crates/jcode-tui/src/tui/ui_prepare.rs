@@ -138,7 +138,13 @@ fn default_message_alignment(role: &str, centered: bool) -> ratatui::layout::Ali
     if centered
         && !matches!(
             role,
-            "tool" | "system" | "swarm" | "background_task" | "external_notice" | "overnight" | "todos"
+            "tool"
+                | "system"
+                | "swarm"
+                | "background_task"
+                | "external_notice"
+                | "overnight"
+                | "todos"
         )
     {
         ratatui::layout::Alignment::Center

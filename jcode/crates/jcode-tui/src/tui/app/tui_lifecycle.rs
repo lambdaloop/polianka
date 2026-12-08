@@ -682,7 +682,6 @@ impl App {
             reload_info: Vec::new(),
             debug_trace: DebugTrace::new(),
             streaming_md_renderer: RefCell::new(IncrementalMarkdownRenderer::new(None)),
-            ambient_system_prompt: None,
             pending_login: None,
             remote_login: None,
             remote_login_onboarding: Default::default(),
@@ -1199,7 +1198,6 @@ impl App {
             reload_info: Vec::new(),
             debug_trace: DebugTrace::new(),
             streaming_md_renderer: RefCell::new(IncrementalMarkdownRenderer::new(None)),
-            ambient_system_prompt: None,
             pending_login: None,
             remote_login: None,
             remote_login_onboarding: Default::default(),
@@ -1253,17 +1251,6 @@ impl App {
         app.is_remote = false;
         app.is_replay = false;
         app
-    }
-
-    /// Configure ambient mode: override system prompt and queue an initial message.
-    pub fn set_ambient_mode(&mut self, system_prompt: String, initial_message: String) {
-        self.ambient_system_prompt = Some(system_prompt);
-        crate::tool::ambient::register_ambient_session(self.session.id.clone());
-        self.queued_messages.push(initial_message);
-        self.is_processing = true;
-        self.status = ProcessingStatus::Sending;
-        self.processing_started = Some(Instant::now());
-        self.pending_turn = true;
     }
 
     /// Queue a startup message that should be auto-sent when the TUI starts.

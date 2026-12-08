@@ -66,19 +66,28 @@ impl MultiProvider {
     }
 
     pub(super) fn no_provider_available_error(&self, notes: &[String]) -> anyhow::Error {
-        if !crate::config::Config::load().provider.allow_cross_provider_failover {
-            if let Some(note) = notes.iter().find(|note| note.contains("Claude login expired:")) {
+        if !crate::config::Config::load()
+            .provider
+            .allow_cross_provider_failover
+        {
+            if let Some(note) = notes
+                .iter()
+                .find(|note| note.contains("Claude login expired:"))
+            {
                 let start = note.find("Claude login expired:").unwrap();
                 return anyhow::anyhow!(note[start..].to_string());
             }
             if self.active_provider() == ActiveProvider::Claude
                 && notes.iter().any(|note| {
                     let note = note.to_ascii_lowercase();
-                    note.contains("refresh token") && (note.contains("rejected") || note.contains("invalid"))
+                    note.contains("refresh token")
+                        && (note.contains("rejected") || note.contains("invalid"))
                         || note.contains("invalid_grant")
                 })
             {
-                return anyhow::anyhow!("Claude login expired: run `jcode login --provider claude`");
+                return anyhow::anyhow!(
+                    "Claude login expired: run `jcode login --provider claude`"
+                );
             }
         }
         let mut msg = "No tokens/providers left: no usable provider right now. Anthropic/OpenAI usage may be exhausted and GitHub Copilot is not authenticated or currently unavailable.".to_string();

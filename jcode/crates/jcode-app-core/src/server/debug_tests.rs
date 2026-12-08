@@ -107,7 +107,6 @@ mod tests {
             server.identity,
             Instant::now(),
             None,
-            None,
             server.shutdown_signals,
             server.soft_interrupt_queues,
         ));

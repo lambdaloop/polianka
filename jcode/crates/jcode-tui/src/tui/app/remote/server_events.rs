@@ -688,10 +688,7 @@ fn handle_server_event_inner(
                 _ if phase.starts_with("retrying on ") => {
                     let note = phase.trim_start_matches("retrying on ");
                     app.push_display_message(DisplayMessage::system(format!("✓ Serving {note}")));
-                    crate::message::ConnectionPhase::Retrying {
-                        attempt: 1,
-                        max: 1,
-                    }
+                    crate::message::ConnectionPhase::Retrying { attempt: 1, max: 1 }
                 }
                 _ if phase.starts_with("retrying (") && phase.ends_with(')') => {
                     let inner = &phase[10..phase.len() - 1];

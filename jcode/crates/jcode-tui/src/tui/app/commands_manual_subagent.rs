@@ -81,12 +81,8 @@ pub(super) fn launch_manual_subagent(app: &mut App, spec: ManualSubagentSpec) {
         let duration_ms = start.elapsed().as_millis() as u64;
 
         let (output, is_error, title, status) = match result {
-            Ok(output) => {
-                (output.output, false, output.title, ToolStatus::Completed)
-            }
-            Err(error) => {
-                (format!("Error: {}", error), true, None, ToolStatus::Error)
-            }
+            Ok(output) => (output.output, false, output.title, ToolStatus::Completed),
+            Err(error) => (format!("Error: {}", error), true, None, ToolStatus::Error),
         };
 
         Bus::global().publish(BusEvent::ToolUpdated(ToolEvent {

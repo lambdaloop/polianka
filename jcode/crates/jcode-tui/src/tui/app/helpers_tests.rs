@@ -1,6 +1,6 @@
 use super::{
     build_resume_command, effort_display_label, effort_display_label_with_root,
-    extract_bracketed_system_message, format_countdown_until, gather_ambient_info_inner,
+    extract_bracketed_system_message, format_countdown_until, gather_scheduled_info_inner,
     inferred_reasoning_efforts, partition_queued_messages, resume_invocation_args,
     resumed_window_title,
 };
@@ -375,7 +375,7 @@ fn format_countdown_until_handles_subminute_and_minutes() {
 }
 
 #[test]
-fn gather_ambient_info_filters_to_session_reminders_when_ambient_disabled() {
+fn gather_scheduled_info_counts_only_session_reminders() {
     let _env_lock = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("tempdir");
     let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
@@ -438,7 +438,7 @@ fn gather_ambient_info_filters_to_session_reminders_when_ambient_disabled() {
     // Read synchronously while the temporary JCODE_HOME and its files are pinned:
     // an unrelated in-flight cache refresh can otherwise overwrite the cleared
     // process-global cache with data loaded under another test's JCODE_HOME.
-    let info = gather_ambient_info_inner(false).unwrap_or_else(|| {
+    let info = gather_scheduled_info_inner().unwrap_or_else(|| {
         let queue_after = AmbientManager::new()
             .map(|manager| manager.queue().items().len())
             .unwrap_or(usize::MAX);
@@ -449,13 +449,7 @@ fn gather_ambient_info_filters_to_session_reminders_when_ambient_disabled() {
             queue_after
         );
     });
-    assert!(info.show_widget);
-    assert_eq!(info.queue_count, 3);
     assert_eq!(info.reminder_count, 2);
-    assert_eq!(
-        info.next_reminder_preview.as_deref(),
-        Some("first reminder")
-    );
     assert!(
         info.next_reminder_wake
             .as_deref()

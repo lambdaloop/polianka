@@ -2968,7 +2968,10 @@ fn settings_state_is_broadcast_as_the_applied_model_and_effort() {
     }));
     assert!(matches!(
         &frames[0].event,
-        ApiEvent::ModelInfo { reasoning_effort: None, .. }
+        ApiEvent::ModelInfo {
+            reasoning_effort: None,
+            ..
+        }
     ));
     assert!(state.current_effort.is_none());
 }
@@ -4109,7 +4112,8 @@ fn idempotent_create_reattaches_known_key_only_when_granted() {
     let _home = ScopedJcodeHome::new("idem");
     BridgeState::idem_record("key-1", "session_known");
 
-    let create = json!({"req":"create_session","id":1,"idempotency_key":"key-1","working_dir":"/tmp"});
+    let create =
+        json!({"req":"create_session","id":1,"idempotency_key":"key-1","working_dir":"/tmp"});
     // Cap not granted: byte-identical legacy behaviour, a fresh create.
     let mut legacy = BridgeState::default();
     let out = format!("{:?}", legacy.api_request_to_legacy(&create));
@@ -4118,14 +4122,19 @@ fn idempotent_create_reattaches_known_key_only_when_granted() {
     let mut granted = BridgeState::default();
     granted.idempotent_create = true;
     let out = format!("{:?}", granted.api_request_to_legacy(&create));
-    assert!(out.contains("target_session_id") && out.contains("session_known"), "{out}");
+    assert!(
+        out.contains("target_session_id") && out.contains("session_known"),
+        "{out}"
+    );
 
     // Unknown key: fresh create, key remembered for the state reply.
     let mut fresh = BridgeState::default();
     fresh.idempotent_create = true;
     let out = format!(
         "{:?}",
-        fresh.api_request_to_legacy(&json!({"req":"create_session","id":2,"idempotency_key":"key-2","working_dir":"/tmp"}))
+        fresh.api_request_to_legacy(
+            &json!({"req":"create_session","id":2,"idempotency_key":"key-2","working_dir":"/tmp"})
+        )
     );
     assert!(!out.contains("target_session_id"), "{out}");
     assert_eq!(fresh.pending_idem_key.as_deref(), Some("key-2"));
@@ -4149,12 +4158,25 @@ fn kinds(frames: &[ServerFrame]) -> Vec<String> {
     frames
         .iter()
         .map(|f| match &f.event {
-            ApiEvent::MessageAccepted { client_msg_id, disposition, duplicate, .. } => {
-                format!("accepted:{}:{}:{}", client_msg_id.clone().unwrap_or_default(),
-                    disposition.clone().unwrap_or_default(), duplicate.unwrap_or(false))
+            ApiEvent::MessageAccepted {
+                client_msg_id,
+                disposition,
+                duplicate,
+                ..
+            } => {
+                format!(
+                    "accepted:{}:{}:{}",
+                    client_msg_id.clone().unwrap_or_default(),
+                    disposition.clone().unwrap_or_default(),
+                    duplicate.unwrap_or(false)
+                )
             }
             ApiEvent::MessageInjected { client_msg_id, .. } => format!("injected:{client_msg_id}"),
-            ApiEvent::MessageDiscarded { client_msg_id, reason, .. } => format!("discarded:{client_msg_id}:{reason}"),
+            ApiEvent::MessageDiscarded {
+                client_msg_id,
+                reason,
+                ..
+            } => format!("discarded:{client_msg_id}:{reason}"),
             other => format!("{other:?}"),
         })
         .collect()
@@ -4163,16 +4185,25 @@ fn kinds(frames: &[ServerFrame]) -> Vec<String> {
 #[test]
 fn msg_ids_same_id_twice_injects_once() {
     let (_h, mut state) = msg_state("msgdup");
-    let send = json!({"req":"send_message","id":1,"session_id":"s1","content":"hi","client_msg_id":"m1"});
+    let send =
+        json!({"req":"send_message","id":1,"session_id":"s1","content":"hi","client_msg_id":"m1"});
     let out = state.api_request_to_legacy(&send);
     let id = legacy_id_of(&out);
     let frames = state.legacy_event_to_api(&json!({"type":"ack","id":id}));
-    assert_eq!(kinds(&frames), vec!["accepted:m1:turn:false", "injected:m1"]);
+    assert_eq!(
+        kinds(&frames),
+        vec!["accepted:m1:turn:false", "injected:m1"]
+    );
     state.observed_turn_active = false;
     let out = state.api_request_to_legacy(&send);
     assert_eq!(out.len(), 1);
-    let Outbound::Reply(frame) = &out[0] else { panic!("expected reply, got {out:?}") };
-    assert_eq!(kinds(std::slice::from_ref(frame)), vec!["accepted:m1:turn:true"]);
+    let Outbound::Reply(frame) = &out[0] else {
+        panic!("expected reply, got {out:?}")
+    };
+    assert_eq!(
+        kinds(std::slice::from_ref(frame)),
+        vec!["accepted:m1:turn:true"]
+    );
 }
 
 #[test]
@@ -4184,8 +4215,14 @@ fn msg_ids_steer_during_tool_call_is_accepted_then_injected() {
     );
     let id = legacy_id_of(&out);
     let frames = state.legacy_event_to_api(&json!({"type":"ack","id":id}));
-    assert!(kinds(&frames).contains(&"accepted:s1id:steer:false".to_string()), "{:?}", kinds(&frames));
-    let frames = state.legacy_event_to_api(&json!({"type":"soft_interrupt_injected","client_ids":["s1id"],"point":"B"}));
+    assert!(
+        kinds(&frames).contains(&"accepted:s1id:steer:false".to_string()),
+        "{:?}",
+        kinds(&frames)
+    );
+    let frames = state.legacy_event_to_api(
+        &json!({"type":"soft_interrupt_injected","client_ids":["s1id"],"point":"B"}),
+    );
     assert!(kinds(&frames).contains(&"injected:s1id".to_string()));
 }
 
@@ -4200,7 +4237,13 @@ fn msg_ids_cancel_discards_queued_follow_up() {
     let frames = state.legacy_event_to_api(&json!({"type":"ack","id":id}));
     assert_eq!(kinds(&frames), vec!["accepted:f1:follow_up:false"]);
     let out = state.api_request_to_legacy(&json!({"req":"cancel","id":4,"session_id":"s1"}));
-    let discarded: Vec<_> = out.iter().filter_map(|o| match o { Outbound::Reply(f) => Some(f.clone()), _ => None }).collect();
+    let discarded: Vec<_> = out
+        .iter()
+        .filter_map(|o| match o {
+            Outbound::Reply(f) => Some(f.clone()),
+            _ => None,
+        })
+        .collect();
     assert_eq!(kinds(&discarded), vec!["discarded:f1:cancelled"]);
 }
 
@@ -4214,7 +4257,10 @@ fn msg_ids_restart_between_accept_and_inject_ends_in_one_discard() {
     let id = legacy_id_of(&out);
     first.legacy_event_to_api(&json!({"type":"ack","id":id}));
     // Bridge restarts: a fresh state attaches to the same session.
-    let mut second = BridgeState { msg_ids: true, ..Default::default() };
+    let mut second = BridgeState {
+        msg_ids: true,
+        ..Default::default()
+    };
     let frames = second.msg_close_stale("s1");
     assert_eq!(kinds(&frames), vec!["discarded:r1:session_closed"]);
     assert!(second.msg_close_stale("s1").is_empty(), "exactly once");
@@ -4224,9 +4270,11 @@ fn msg_ids_restart_between_accept_and_inject_ends_in_one_discard() {
 fn msg_ids_concurrent_sends_each_get_their_own_ack() {
     let (_h, mut state) = msg_state("msgconc");
     let a = legacy_id_of(&state.api_request_to_legacy(
-        &json!({"req":"send_message","id":6,"session_id":"s1","content":"a","client_msg_id":"A"})));
+        &json!({"req":"send_message","id":6,"session_id":"s1","content":"a","client_msg_id":"A"}),
+    ));
     let b = legacy_id_of(&state.api_request_to_legacy(
-        &json!({"req":"send_message","id":7,"session_id":"s1","content":"b","client_msg_id":"B"})));
+        &json!({"req":"send_message","id":7,"session_id":"s1","content":"b","client_msg_id":"B"}),
+    ));
     let fb = state.legacy_event_to_api(&json!({"type":"ack","id":b}));
     let fa = state.legacy_event_to_api(&json!({"type":"ack","id":a}));
     assert!(kinds(&fb)[0].starts_with("accepted:B"));
@@ -4237,7 +4285,8 @@ fn msg_ids_concurrent_sends_each_get_their_own_ack() {
 fn msg_ids_off_keeps_bare_message_accepted() {
     let mut state = state_with_session();
     let id = legacy_id_of(&state.api_request_to_legacy(
-        &json!({"req":"send_message","id":8,"session_id":"s1","content":"a","client_msg_id":"A"})));
+        &json!({"req":"send_message","id":8,"session_id":"s1","content":"a","client_msg_id":"A"}),
+    ));
     let frames = state.legacy_event_to_api(&json!({"type":"ack","id":id}));
     let wire = serde_json::to_string(&frames[0]).unwrap();
     assert_eq!(wire, r#"{"v":1,"ev":"message_accepted","session_id":"s1"}"#);
@@ -4255,18 +4304,22 @@ fn tool_timeouts_rewrite_maps_per_tool_and_validates() {
     assert_eq!(out["call_ids_v2"], json!(true));
     assert!(out["custom"][0].get("timeout_ms").is_none());
     for bad in [0u64, 3_600_001] {
-        assert!(state
-            .rewrite_tool_config(&json!({"custom":[{"name":"x","timeout_ms":bad}]}))
-            .is_err());
+        assert!(
+            state
+                .rewrite_tool_config(&json!({"custom":[{"name":"x","timeout_ms":bad}]}))
+                .is_err()
+        );
     }
 }
 
 #[test]
 fn tool_timeouts_refused_without_cap_and_plain_config_untouched() {
     let state = state_with_session();
-    assert!(state
-        .rewrite_tool_config(&json!({"custom":[{"name":"x","timeout_ms":5000}]}))
-        .is_err());
+    assert!(
+        state
+            .rewrite_tool_config(&json!({"custom":[{"name":"x","timeout_ms":5000}]}))
+            .is_err()
+    );
     let plain = json!({"custom":[{"name":"x","description":"d","parameters":{}}]});
     assert_eq!(state.rewrite_tool_config(&plain).unwrap(), plain);
 }
@@ -4279,7 +4332,9 @@ fn wake_state(timeout_ms: u64) -> BridgeState {
 
 fn wake_id_of(frames: &[ServerFrame]) -> String {
     match &frames[0].event {
-        ApiEvent::WakeRequested { wake_id: Some(id), .. } => id.clone(),
+        ApiEvent::WakeRequested {
+            wake_id: Some(id), ..
+        } => id.clone(),
         other => panic!("expected wake_requested with id, got {other:?}"),
     }
 }
@@ -4287,7 +4342,9 @@ fn wake_id_of(frames: &[ServerFrame]) -> String {
 #[test]
 fn wake_ack_without_cap_is_byte_identical() {
     let mut state = state_with_session();
-    let frames = state.legacy_event_to_api(&json!({"type":"wake_requested","session_id":"s1","reason":"r","notification":"n"}));
+    let frames = state.legacy_event_to_api(
+        &json!({"type":"wake_requested","session_id":"s1","reason":"r","notification":"n"}),
+    );
     let wire = serde_json::to_string(&frames[0]).unwrap();
     assert!(!wire.contains("wake_id"), "{wire}");
     assert!(state.next_wake_deadline().is_none());
@@ -4296,7 +4353,9 @@ fn wake_ack_without_cap_is_byte_identical() {
 #[test]
 fn wake_ack_in_time_cancels_the_fallback() {
     let mut state = wake_state(30_000);
-    let id = wake_id_of(&state.legacy_event_to_api(&json!({"type":"wake_requested","session_id":"s1","reason":"r","notification":"n"})));
+    let id = wake_id_of(&state.legacy_event_to_api(
+        &json!({"type":"wake_requested","session_id":"s1","reason":"r","notification":"n"}),
+    ));
     let out = state.api_request_to_legacy(&json!({"req":"wake_ack","id":4,"wake_id":id}));
     assert_eq!(only_reply_event(out), ApiEvent::Ok);
     let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -4306,13 +4365,21 @@ fn wake_ack_in_time_cancels_the_fallback() {
 #[test]
 fn wake_without_ack_falls_back_once_and_late_ack_is_a_noop() {
     let mut state = wake_state(10);
-    let id = wake_id_of(&state.legacy_event_to_api(&json!({"type":"wake_requested","session_id":"s1","reason":"r","notification":"n"})));
+    let id = wake_id_of(&state.legacy_event_to_api(
+        &json!({"type":"wake_requested","session_id":"s1","reason":"r","notification":"n"}),
+    ));
     let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
     let expired = state.take_expired_wakes(later);
     assert_eq!(expired.len(), 1);
     assert_eq!(expired[0].wake_id, id);
     let (frame, legacy) = state.wake_fallback_outbound(&expired[0]);
-    assert_eq!(frame.event, ApiEvent::WakeFallback { session_id: "s1".into(), wake_id: id.clone() });
+    assert_eq!(
+        frame.event,
+        ApiEvent::WakeFallback {
+            session_id: "s1".into(),
+            wake_id: id.clone()
+        }
+    );
     assert_eq!(legacy["type"], "message");
     assert_eq!(legacy["content"], "n");
     assert!(state.take_expired_wakes(later).is_empty());
@@ -4370,10 +4437,15 @@ fn event_seq_off_adds_no_seq() {
 #[test]
 fn event_seq_resume_replays_only_missed_frames() {
     let (_h, mut state) = seq_state("seqresume");
-    let seqs: Vec<u64> = (0..5).map(|_| seq_of(&state.seq_stamp(&text_frame("x")))).collect();
+    let seqs: Vec<u64> = (0..5)
+        .map(|_| seq_of(&state.seq_stamp(&text_frame("x"))))
+        .collect();
     state.resume_after = Some(seqs[2]);
     let replay = state.take_resume_replay();
-    assert_eq!(replay.iter().map(seq_of).collect::<Vec<_>>(), vec![seqs[3], seqs[4]]);
+    assert_eq!(
+        replay.iter().map(seq_of).collect::<Vec<_>>(),
+        vec![seqs[3], seqs[4]]
+    );
     assert!(state.take_resume_replay().is_empty(), "replay happens once");
     state.resume_after = Some(seqs[4]);
     assert!(state.take_resume_replay().is_empty());
@@ -4390,7 +4462,10 @@ fn event_seq_resume_beyond_ring_requires_resync() {
     let out = state.take_resume_replay();
     assert_eq!(out.len(), 1);
     assert_eq!(out[0]["ev"], "resync_required");
-    assert_eq!(out[0]["latest_seq"].as_u64().unwrap(), first + event_seq::RING_CAPACITY as u64 + 5);
+    assert_eq!(
+        out[0]["latest_seq"].as_u64().unwrap(),
+        first + event_seq::RING_CAPACITY as u64 + 5
+    );
 }
 
 #[test]

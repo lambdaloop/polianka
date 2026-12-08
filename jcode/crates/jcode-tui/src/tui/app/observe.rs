@@ -152,10 +152,10 @@ impl App {
             self.note_todo_update_for_subscribe_nudge(&session_id);
         }
 
-        // The schedule tool queues/cancels ambient tasks, which the ambient panel
+        // The schedule tool queues/cancels scheduled tasks, which the status line
         // surfaces (queue count, next wake).
         if name == "schedule" {
-            super::helpers::invalidate_ambient_info_cache();
+            super::helpers::invalidate_scheduled_info_cache();
         }
     }
 

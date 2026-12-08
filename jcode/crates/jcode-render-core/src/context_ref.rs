@@ -25,7 +25,9 @@ pub fn strip_context_refs(text: &str) -> std::borrow::Cow<'_, str> {
         } else if after.starts_with(']') {
             Some(0)
         } else if after.starts_with(" · ") {
-            after.find([']', '\n', '[']).filter(|&i| after.as_bytes()[i] == b']' && i <= 48)
+            after
+                .find([']', '\n', '['])
+                .filter(|&i| after.as_bytes()[i] == b']' && i <= 48)
         } else {
             None
         };
@@ -48,11 +50,29 @@ mod tests {
     #[test]
     fn removes_tags_and_leaves_other_text() {
         assert_eq!(strip_context_refs("Done. [context-ref: m01379]"), "Done.");
-        assert_eq!(strip_context_refs("a [context-ref: m00001][context-ref: m00002]\nb"), "a\nb");
-        assert_eq!(strip_context_refs("keep [context-ref: mx] and [context-ref: m12"), "keep [context-ref: mx] and [context-ref: m12");
-        assert_eq!(strip_context_refs("out [context-ref: m00175 · 8.2K bash]"), "out");
-        assert_eq!(strip_context_refs("a [context-ref: m00175 · 120K thinking]\nb"), "a\nb");
-        assert_eq!(strip_context_refs("keep [context-ref: m00175 · 8.2K bash"), "keep [context-ref: m00175 · 8.2K bash");
-        assert!(matches!(strip_context_refs("plain"), std::borrow::Cow::Borrowed("plain")));
+        assert_eq!(
+            strip_context_refs("a [context-ref: m00001][context-ref: m00002]\nb"),
+            "a\nb"
+        );
+        assert_eq!(
+            strip_context_refs("keep [context-ref: mx] and [context-ref: m12"),
+            "keep [context-ref: mx] and [context-ref: m12"
+        );
+        assert_eq!(
+            strip_context_refs("out [context-ref: m00175 · 8.2K bash]"),
+            "out"
+        );
+        assert_eq!(
+            strip_context_refs("a [context-ref: m00175 · 120K thinking]\nb"),
+            "a\nb"
+        );
+        assert_eq!(
+            strip_context_refs("keep [context-ref: m00175 · 8.2K bash"),
+            "keep [context-ref: m00175 · 8.2K bash"
+        );
+        assert!(matches!(
+            strip_context_refs("plain"),
+            std::borrow::Cow::Borrowed("plain")
+        ));
     }
 }

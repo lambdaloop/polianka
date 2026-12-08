@@ -148,7 +148,9 @@ impl App {
         }
         let compaction = self.registry.compaction();
         if let Ok(mut manager) = compaction.try_write() {
-            if self.provider.uses_jcode_compaction() || manager.mode() == crate::config::CompactionMode::ModelDriven {
+            if self.provider.uses_jcode_compaction()
+                || manager.mode() == crate::config::CompactionMode::ModelDriven
+            {
                 manager.notify_message_added_with(&message);
             }
         };
@@ -271,7 +273,10 @@ impl App {
         match compaction.try_write() {
             Ok(mut manager) => {
                 let folding = manager.mode() == crate::config::CompactionMode::ModelDriven;
-                if !folding && !self.provider.supports_compaction() && self.session.compaction.is_none() {
+                if !folding
+                    && !self.provider.supports_compaction()
+                    && self.session.compaction.is_none()
+                {
                     return (base_messages, None);
                 }
                 let discarded_oversized_native =
@@ -304,19 +309,33 @@ impl App {
 
     /// Fold the oldest ranges ourselves when the model ignored the nudge and the
     /// window is nearly full. Fail-open: errors leave the transcript as is.
-    pub(super) async fn auto_fold_context(&mut self, tools: &[ToolDefinition], messages: &mut Vec<Message>) {
-        if self.is_remote || !tools.iter().any(|tool| tool.name == "compress") { return; }
+    pub(super) async fn auto_fold_context(
+        &mut self,
+        tools: &[ToolDefinition],
+        messages: &mut Vec<Message>,
+    ) {
+        if self.is_remote || !tools.iter().any(|tool| tool.name == "compress") {
+            return;
+        }
         let compaction = self.registry.compaction();
         let folded = crate::compaction::run_auto_fold(&compaction, self.provider.clone()).await;
         if folded > 0 {
             crate::compaction::live_session::mark_dirty(&self.session.id);
             *messages = self.messages_for_provider().0;
-            self.push_display_message(DisplayMessage::system(format!("Auto-folded {folded} consumed context range(s); decompress restores them.")));
+            self.push_display_message(DisplayMessage::system(format!(
+                "Auto-folded {folded} consumed context range(s); decompress restores them."
+            )));
         }
     }
 
-    pub(super) fn append_context_fold_nudge(&mut self, tools: &[ToolDefinition], messages: &mut Vec<Message>) {
-        if !tools.iter().any(|tool| tool.name == "compress") { return; }
+    pub(super) fn append_context_fold_nudge(
+        &mut self,
+        tools: &[ToolDefinition],
+        messages: &mut Vec<Message>,
+    ) {
+        if !tools.iter().any(|tool| tool.name == "compress") {
+            return;
+        }
         let compaction = self.registry.compaction();
         // A busy manager just skips this turn's nudge. It is advisory and retried next turn.
         let nudge = match compaction.try_write() {
@@ -325,7 +344,11 @@ impl App {
         };
         if let Some(nudge) = nudge {
             let message = Message::user(&nudge);
-            self.session.add_message_with_display_role(Role::User, message.content, Some(crate::session::StoredDisplayRole::System));
+            self.session.add_message_with_display_role(
+                Role::User,
+                message.content,
+                Some(crate::session::StoredDisplayRole::System),
+            );
             if let Some(stored) = self.session.messages.last() {
                 let message = stored.to_message();
                 self.add_provider_message(message.clone());

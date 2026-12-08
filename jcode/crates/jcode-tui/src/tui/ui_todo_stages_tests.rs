@@ -122,10 +122,7 @@ fn lane_live_status_omits_transport_and_preserves_stop_precedence() {
     });
     rows.clear();
     push_lane_status_lines(&mut rows, &[&item], &[worker], "", 160);
-    assert!(
-        rows.is_empty(),
-        "Complete blocker suppresses live metrics"
-    );
+    assert!(rows.is_empty(), "Complete blocker suppresses live metrics");
 }
 
 #[test]

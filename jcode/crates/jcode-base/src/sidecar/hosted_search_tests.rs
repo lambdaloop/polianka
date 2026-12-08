@@ -20,7 +20,10 @@ fn openai_body_attaches_hosted_tool_and_sources_include() {
         json!([{"type": "web_search", "filters": {"allowed_domains": ["docs.rs"]}}])
     );
     assert_eq!(body["include"], json!(["web_search_call.action.sources"]));
-    assert_eq!(body["input"][0]["content"][0]["text"], "rust 1.90 release date");
+    assert_eq!(
+        body["input"][0]["content"][0]["text"],
+        "rust 1.90 release date"
+    );
     let plain = openai_search_body(&request("q"), "gpt-5.4", false);
     assert_eq!(plain["tools"], json!([{"type": "web_search"}]));
     assert_eq!(plain["stream"], false);
@@ -31,11 +34,11 @@ fn openai_output_yields_answer_cited_sources_first_and_queries() {
     let output = vec![
         json!({"type": "reasoning", "summary": []}),
         json!({"type": "web_search_call", "status": "completed",
-            "action": {"type": "search", "query": "tokio release",
-                "sources": [
-                    {"type": "url", "url": "https://other.example/a"},
-                    {"type": "url", "url": "https://tokio.rs/blog"}
-                ]}}),
+        "action": {"type": "search", "query": "tokio release",
+            "sources": [
+                {"type": "url", "url": "https://other.example/a"},
+                {"type": "url", "url": "https://tokio.rs/blog"}
+            ]}}),
         json!({"type": "message", "role": "assistant", "content": [{
             "type": "output_text",
             "text": "Tokio 1.40 shipped in 2026 ([tokio.rs](https://tokio.rs/blog?utm_source=openai)).",
@@ -120,11 +123,15 @@ fn anthropic_search_error_and_missing_search_are_errors() {
         {"type": "web_search_tool_result", "content":
             {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}},
         {"type": "text", "text": "I could not search."}]});
-    let err = parse_anthropic_search_content(&failed).unwrap_err().to_string();
+    let err = parse_anthropic_search_content(&failed)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("max_uses_exceeded"), "{err}");
 
     let none = json!({"content": [{"type": "text", "text": "from memory"}]});
-    let err = parse_anthropic_search_content(&none).unwrap_err().to_string();
+    let err = parse_anthropic_search_content(&none)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("without running a web search"), "{err}");
 }
 

@@ -64,7 +64,8 @@ fn main() {
                 )
             })
             .or_else(|| {
-                git_output(&repo_root, ["status", "--porcelain", "--", "."]).map(|output| !output.is_empty())
+                git_output(&repo_root, ["status", "--porcelain", "--", "."])
+                    .map(|output| !output.is_empty())
             })
             .unwrap_or(false),
     };
@@ -84,7 +85,12 @@ fn main() {
     let raw_log = std::env::var("JCODE_BUILD_CHANGELOG_RAW")
         .ok()
         .or_else(|| metadata_value("changelog_raw"))
-        .or_else(|| git_output(&repo_root, ["log", "-700", "--format=%h|%ct|%D|%s", "--", "."]))
+        .or_else(|| {
+            git_output(
+                &repo_root,
+                ["log", "-700", "--format=%h|%ct|%D|%s", "--", "."],
+            )
+        })
         .unwrap_or_default();
 
     // Normalize to "hash<RS>tag<RS>timestamp<RS>subject" (see build_inputs).
@@ -253,7 +259,10 @@ fn commits_since_base_tag(base_version: (u32, u32, u32)) -> Option<u32> {
     let repo_root = repo_root();
     let tag = format!("v{}.{}.{}", base_version.0, base_version.1, base_version.2);
     let range = format!("{tag}..HEAD");
-    let out = git_output(&repo_root, ["rev-list", "--count", range.as_str(), "--", "."])?;
+    let out = git_output(
+        &repo_root,
+        ["rev-list", "--count", range.as_str(), "--", "."],
+    )?;
     out.trim().parse::<u32>().ok()
 }
 

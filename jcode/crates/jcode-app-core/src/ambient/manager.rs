@@ -1,66 +1,19 @@
 use anyhow::Result;
 use chrono::Utc;
 
-use super::paths::{ambient_dir, queue_path, transcripts_dir};
-use super::{
-    AmbientCycleResult, AmbientState, AmbientStatus, ScheduleRequest, ScheduledItem, ScheduledQueue,
-};
-use crate::config::config;
+use super::paths::queue_path;
+use super::{ScheduleRequest, ScheduledItem, ScheduledQueue};
 
-// ---------------------------------------------------------------------------
-// AmbientManager
-// ---------------------------------------------------------------------------
-
+/// Owner of the persisted schedule queue.
 pub struct AmbientManager {
-    state: AmbientState,
     queue: ScheduledQueue,
 }
 
 impl AmbientManager {
     pub fn new() -> Result<Self> {
-        // Ensure storage layout exists
-        let _ = ambient_dir()?;
-        let _ = transcripts_dir()?;
-
-        let state = AmbientState::load()?;
-        let queue = ScheduledQueue::load(queue_path()?);
-
-        Ok(Self { state, queue })
-    }
-
-    pub fn is_enabled() -> bool {
-        config().ambient.enabled
-    }
-
-    /// Check whether it's time to run a cycle based on current state and queue.
-    pub fn should_run(&self) -> bool {
-        if !Self::is_enabled() {
-            return false;
-        }
-
-        match &self.state.status {
-            AmbientStatus::Disabled | AmbientStatus::Paused { .. } => false,
-            AmbientStatus::Running { .. } => false, // already running
-            AmbientStatus::Idle => true,
-            AmbientStatus::Scheduled { next_wake } => Utc::now() >= *next_wake,
-        }
-    }
-
-    pub fn record_cycle_result(&mut self, result: AmbientCycleResult) -> Result<()> {
-        self.state.record_cycle(&result);
-        self.state.save()?;
-
-        // If the cycle produced a schedule request, enqueue it
-        if let Some(ref req) = result.next_schedule {
-            self.schedule(req.clone())?;
-        }
-
-        Ok(())
-    }
-
-    /// Remove and return all ready scheduled items.
-    pub fn take_ready_items(&mut self) -> Vec<ScheduledItem> {
-        self.queue.pop_ready()
+        Ok(Self {
+            queue: ScheduledQueue::load(queue_path()?),
+        })
     }
 
     /// Remove and return only ready items targeted at direct delivery into a
@@ -102,10 +55,6 @@ impl AmbientManager {
     /// Cancel a queued scheduled item by ID.
     pub fn cancel_schedule(&mut self, id: &str) -> Result<Option<ScheduledItem>> {
         self.queue.remove_by_id(id)
-    }
-
-    pub fn state(&self) -> &AmbientState {
-        &self.state
     }
 
     pub fn queue(&self) -> &ScheduledQueue {

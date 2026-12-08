@@ -1610,10 +1610,7 @@ fn compact_page_height_matches_for_cost_based_usage() {
 /// `justrust test -p jcode-tui --lib widget_gallery -- --nocapture`.
 #[test]
 fn widget_gallery() {
-    use super::{
-        AmbientWidgetData, CompactionInfo, DirtyFile, GitInfo, Side, WidgetPlacement,
-        render_single_widget,
-    };
+    use super::{CompactionInfo, DirtyFile, GitInfo, Side, WidgetPlacement, render_single_widget};
     let now = Instant::now();
     let agent_file = std::path::PathBuf::from("/repo/src/tui/info_widget.rs");
     let data = InfoWidgetData {
@@ -1715,21 +1712,6 @@ fn widget_gallery() {
             active_messages: 36,
             summary_chars: 9_800,
             mode: "semantic".into(),
-        }),
-        ambient_info: Some(AmbientWidgetData {
-            show_widget: true,
-            status: crate::ambient::AmbientStatus::Running {
-                detail: "triaging issues".into(),
-            },
-            queue_count: 3,
-            next_queue_preview: Some("check CI on master".into()),
-            last_run_ago: Some("12m ago".into()),
-            next_wake: Some("in 18m".into()),
-            budget_percent: Some(0.62),
-            reminder_count: 0,
-            next_reminder_preview: None,
-            last_summary: None,
-            next_reminder_wake: None,
         }),
         usage_info: Some(UsageInfo {
             provider: UsageProvider::Anthropic,
@@ -1864,7 +1846,6 @@ fn widget_gallery() {
         WidgetKind::SwarmStatus,
         WidgetKind::BackgroundTasks,
         WidgetKind::Compaction,
-        WidgetKind::AmbientMode,
         WidgetKind::UsageLimits,
         WidgetKind::KvCache,
         WidgetKind::ModelInfo,
@@ -1878,7 +1859,7 @@ fn widget_gallery() {
             let cap = if kind == WidgetKind::Overview { 40 } else { 12 };
             let mut h = calculate_widget_height(kind, &data, width, cap);
             if h <= 2 {
-                // Ambient/Tips are gated off in layout; draw them anyway.
+                // Tips are gated off in layout; draw them anyway.
                 h = 8;
             }
             let backend = ratatui::backend::TestBackend::new(width, h);

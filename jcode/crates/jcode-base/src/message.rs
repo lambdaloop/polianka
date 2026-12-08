@@ -63,7 +63,10 @@ fn is_legacy_notice_content(content: &str) -> bool {
     let trimmed = content.trim_start();
     trimmed.starts_with(LEGACY_NOTICE_PREFIX)
         || (trimmed.starts_with("trace: ")
-            && trimmed.lines().next().is_some_and(|line| line.contains(" → ")))
+            && trimmed
+                .lines()
+                .next()
+                .is_some_and(|line| line.contains(" → ")))
 }
 
 /// Single-line summary of a host notice for compact display. The full text
@@ -71,7 +74,10 @@ fn is_legacy_notice_content(content: &str) -> bool {
 /// the TUI is shortened. Never contains a newline or control character.
 pub fn external_notice_summary(content: &str) -> String {
     let trimmed = content.trim();
-    let body = trimmed.strip_prefix(LEGACY_NOTICE_PREFIX).unwrap_or(trimmed).trim_start();
+    let body = trimmed
+        .strip_prefix(LEGACY_NOTICE_PREFIX)
+        .unwrap_or(trimmed)
+        .trim_start();
     let (head, rest) = match body.split_once('\n') {
         Some((head, rest)) => (head.trim(), rest),
         None => (body.trim(), ""),

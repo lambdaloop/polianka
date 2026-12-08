@@ -980,10 +980,7 @@ mod render_markdown_tests {
         use super::ExternalAuthReviewCandidate;
         // The fixture points at the legacy Codex action -> OpenAI provider.
         let candidate = ExternalAuthReviewCandidate::fixture("OpenAI/Codex", "Codex auth.json");
-        assert_eq!(
-            candidate.imported_auth_labels(),
-            vec![("openai", "import")]
-        );
+        assert_eq!(candidate.imported_auth_labels(), vec![("openai", "import")]);
     }
 
     #[test]

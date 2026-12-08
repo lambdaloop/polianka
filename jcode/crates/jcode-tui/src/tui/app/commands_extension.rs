@@ -51,9 +51,7 @@ fn resolve_extensions(
     let mut out: Vec<ExtensionConfig> = Vec::new();
     for ext in configured {
         let command = ext.command.trim_start_matches('/');
-        if !command.is_empty()
-            && !ext.exec.is_empty()
-            && !out.iter().any(|e| e.command == command)
+        if !command.is_empty() && !ext.exec.is_empty() && !out.iter().any(|e| e.command == command)
         {
             let mut ext = ext.clone();
             ext.command = command.to_string();
@@ -162,9 +160,7 @@ fn fetch_rows(ext: &ExtensionConfig, cwd: &Path, timeout: Duration) -> Vec<Exten
     let ok = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.success(),
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10))
-            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -181,7 +177,11 @@ fn fetch_rows(ext: &ExtensionConfig, cwd: &Path, timeout: Duration) -> Vec<Exten
 }
 
 fn picker_entries(ext: &ExtensionConfig, rows: &[ExtensionRow], cwd: &Path) -> Vec<PickerEntry> {
-    let entry = |name: String, label: String, detail: String, cwd_text: String, row: Option<(String, Option<PathBuf>)>| {
+    let entry = |name: String,
+                 label: String,
+                 detail: String,
+                 cwd_text: String,
+                 row: Option<(String, Option<PathBuf>)>| {
         let (name_arg, row_cwd) = row.unzip();
         PickerEntry {
             name,
@@ -218,7 +218,11 @@ fn picker_entries(ext: &ExtensionConfig, rows: &[ExtensionRow], cwd: &Path) -> V
                 r.name.clone(),
                 r.label.clone(),
                 r.detail.clone(),
-                if r.cwd.is_empty() { cwd.display().to_string() } else { r.cwd.clone() },
+                if r.cwd.is_empty() {
+                    cwd.display().to_string()
+                } else {
+                    r.cwd.clone()
+                },
                 Some((r.name.clone(), row_cwd)),
             )
         })
@@ -437,7 +441,9 @@ mod tests {
 
     /// The `(name, help)` lines the slash-command registry would show.
     fn help_lines(exts: &[ExtensionConfig]) -> Vec<String> {
-        exts.iter().map(|e| format!("/{} - {}", e.command, e.help)).collect()
+        exts.iter()
+            .map(|e| format!("/{} - {}", e.command, e.help))
+            .collect()
     }
 
     #[test]

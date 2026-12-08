@@ -3717,14 +3717,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jcode-ambient-types"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
-]
-
-[[package]]
 name = "jcode-app-core"
 version = "0.1.0"
 dependencies = [
@@ -3742,7 +3734,6 @@ dependencies = [
  "global-hotkey",
  "htmd",
  "jcode-agent-runtime",
- "jcode-ambient-types",
  "jcode-applet-types",
  "jcode-base",
  "jcode-build-meta",

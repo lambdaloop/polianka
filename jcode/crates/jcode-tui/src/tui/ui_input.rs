@@ -4,11 +4,11 @@ use command_suggestions::*;
 #[path = "ui_input_status_rendering.rs"]
 mod status_rendering;
 pub(super) use status_rendering::build_notification_spans;
-pub(super) use status_rendering::{cache_hit_percent, composer_frame_inner, draw_composer_frame};
+pub(super) use status_rendering::draw_input;
 #[cfg(test)]
 pub(crate) use status_rendering::draw_preview_composer_frame;
-pub(super) use status_rendering::draw_input;
 pub(super) use status_rendering::draw_status;
+pub(super) use status_rendering::{cache_hit_percent, composer_frame_inner, draw_composer_frame};
 
 use super::inline_interactive_ui::format_elapsed;
 use super::selection_highlight::highlight_line_selection;
@@ -346,10 +346,7 @@ pub(crate) fn next_input_prompt_number(app: &dyn TuiState) -> usize {
         .saturating_add(1)
 }
 
-pub(super) fn wrapped_input_line_count(
-    app: &dyn TuiState,
-    area_width: u16,
-) -> usize {
+pub(super) fn wrapped_input_line_count(app: &dyn TuiState, area_width: u16) -> usize {
     let reserved_width = send_mode_reserved_width(app);
     let prompt_len = input_prompt_len(app);
     let line_width = (area_width as usize).saturating_sub(prompt_len + reserved_width);
@@ -1717,15 +1714,10 @@ pub(crate) fn draw_preview_input(frame: &mut Frame, area: Rect) {
     if area.height == 0 || line_width == 0 {
         return;
     }
-    let (lines, _, _) = wrap_input_text_with_images(
-        "",
-        0,
-        line_width,
-        prompt,
-        user_color(),
-        prompt_len,
-        &|_| false,
-    );
+    let (lines, _, _) =
+        wrap_input_text_with_images("", 0, line_width, prompt, user_color(), prompt_len, &|_| {
+            false
+        });
     frame.render_widget(Paragraph::new(lines), area);
 }
 
@@ -2174,10 +2166,7 @@ enum QueuedMsgType {
 /// The usable text width of one composer row, i.e. the width used by
 /// `wrap_input_segments` when the composer is rendered into `area_width`.
 /// Returns `None` when there is no room for text.
-pub(crate) fn composer_line_width(
-    app: &dyn TuiState,
-    area_width: u16,
-) -> Option<usize> {
+pub(crate) fn composer_line_width(app: &dyn TuiState, area_width: u16) -> Option<usize> {
     let prompt_len = input_prompt_len(app);
     let reserved = send_mode_reserved_width(app);
     let width = (area_width as usize).saturating_sub(prompt_len + reserved);

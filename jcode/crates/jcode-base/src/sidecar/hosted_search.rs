@@ -83,9 +83,11 @@ pub(super) fn openai_search_body(
     model: &str,
     stream: bool,
 ) -> Value {
-    let mut body =
-        build_openai_request(model, SEARCH_INSTRUCTIONS, request.query, stream, None);
-    let effort = crate::config::config().provider.effort_defaults.for_model(model);
+    let mut body = build_openai_request(model, SEARCH_INSTRUCTIONS, request.query, stream, None);
+    let effort = crate::config::config()
+        .provider
+        .effort_defaults
+        .for_model(model);
     body["reasoning"] = json!({ "effort": effort });
     let mut tool = json!({ "type": "web_search" });
     let allowed = clean_domains(&request.allowed_domains);
@@ -197,7 +199,11 @@ async fn openai_search_once(
             .await
             .context("Failed to parse OpenAI search response")
             .map_err(OpenAiSidecarError::other)?;
-        result.get("output").and_then(Value::as_array).cloned().unwrap_or_default()
+        result
+            .get("output")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
     };
     parse_openai_search_output(&output).map_err(OpenAiSidecarError::other)
 }
@@ -210,7 +216,9 @@ async fn collect_openai_search_output(response: reqwest::Response) -> Result<Vec
     let mut items: Vec<Value> = Vec::new();
     let mut completed: Option<Vec<Value>> = None;
     'read: while let Some(chunk) = stream.next().await {
-        buf.push_str(&String::from_utf8_lossy(&chunk.context("Error reading search stream")?));
+        buf.push_str(&String::from_utf8_lossy(
+            &chunk.context("Error reading search stream")?,
+        ));
         while let Some(pos) = buf.find('\n') {
             let line = buf[..pos].trim_end_matches('\r').to_string();
             buf.drain(..=pos);
@@ -313,7 +321,10 @@ pub(super) fn parse_openai_search_output(output: &[Value]) -> Result<HostedSearc
                             continue;
                         };
                         let span = |key: &str| {
-                            annotation.get(key).and_then(Value::as_u64).map(|n| n as usize)
+                            annotation
+                                .get(key)
+                                .and_then(Value::as_u64)
+                                .map(|n| n as usize)
                         };
                         // The citation follows the sentence it supports.
                         let snippet = match span("start_index") {
@@ -383,8 +394,7 @@ fn strip_markdown_links(text: &str) -> String {
             if let Some(close) = close {
                 let label_end = index + 1 + close;
                 if chars.get(label_end + 1) == Some(&'(')
-                    && let Some(paren) =
-                        chars[label_end + 2..].iter().position(|ch| *ch == ')')
+                    && let Some(paren) = chars[label_end + 2..].iter().position(|ch| *ch == ')')
                 {
                     let label: String = chars[index + 1..label_end].iter().collect();
                     // Drop a surrounding "(" ... ")" pair around a bare citation.
@@ -515,7 +525,10 @@ async fn anthropic_search_oauth(
         client
             .post(CLAUDE_API_URL)
             .header("Authorization", format!("Bearer {}", creds.access_token))
-            .header("User-Agent", crate::provider::anthropic::CLAUDE_CLI_USER_AGENT)
+            .header(
+                "User-Agent",
+                crate::provider::anthropic::CLAUDE_CLI_USER_AGENT,
+            )
             .header("anthropic-version", "2023-06-01")
             .header("anthropic-beta", OAUTH_BETA_HEADERS)
             .header("content-type", "application/json")

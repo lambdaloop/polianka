@@ -1756,11 +1756,11 @@ struct RemoteStartupSessionSnapshot {
 mod tests;
 
 #[cfg(test)]
-#[path = "session_tests/shared_compaction.rs"]
-mod shared_compaction_tests;
-#[cfg(test)]
 #[path = "session_tests/fold_persistence.rs"]
 mod fold_persistence_tests;
+#[cfg(test)]
+#[path = "session_tests/shared_compaction.rs"]
+mod shared_compaction_tests;
 
 #[cfg(test)]
 #[path = "session_tests/shared_payload.rs"]

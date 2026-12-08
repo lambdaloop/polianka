@@ -268,7 +268,9 @@ impl BridgeState {
                 self.resume_after = request["resume_after"].as_u64().filter(|_| self.event_seq);
                 if req == "create_session"
                     && self.idempotent_create
-                    && let Some(key) = request["idempotency_key"].as_str().filter(|k| !k.is_empty())
+                    && let Some(key) = request["idempotency_key"]
+                        .as_str()
+                        .filter(|k| !k.is_empty())
                 {
                     match Self::idem_lookup(key) {
                         Some(existing) => {
@@ -280,7 +282,11 @@ impl BridgeState {
                     }
                 }
                 let request = redirected.as_ref().unwrap_or(request);
-                let req = if redirected.is_some() { "attach_session" } else { req };
+                let req = if redirected.is_some() {
+                    "attach_session"
+                } else {
+                    req
+                };
                 let id = self.legacy_id();
                 let state_id = self.legacy_id();
                 let catalog_id = self.legacy_id();
@@ -443,9 +449,9 @@ impl BridgeState {
                 {
                     interrupt["images"] = json!(images);
                 }
-                let client_id = request["client_id"].as_str().or_else(|| {
-                    request["client_msg_id"].as_str().filter(|_| self.msg_ids)
-                });
+                let client_id = request["client_id"]
+                    .as_str()
+                    .or_else(|| request["client_msg_id"].as_str().filter(|_| self.msg_ids));
                 if let Some(client_id) = client_id {
                     // Older daemons ignore the field, which is harmless here.
                     interrupt["client_id"] = json!(client_id);

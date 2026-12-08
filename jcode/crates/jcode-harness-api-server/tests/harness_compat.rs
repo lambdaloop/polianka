@@ -163,7 +163,10 @@ async fn old_clients_get_byte_identical_hello_ok_from_a_new_daemon() {
 async fn old_client_against_an_old_daemon_is_unchanged_too() {
     let (new_daemon, _) = handshake(NEW_DAEMON, plain_hello("jcode-ios")).await;
     let (old_daemon, _) = handshake(&[], plain_hello("jcode-ios")).await;
-    assert_eq!(new_daemon, old_daemon, "v2 daemon caps must not leak into v1 hello_ok");
+    assert_eq!(
+        new_daemon, old_daemon,
+        "v2 daemon caps must not leak into v1 hello_ok"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -186,9 +189,18 @@ async fn new_client_against_an_old_daemon_has_daemon_backed_caps_refused() {
     let (hello_ok, _) = handshake(&[], hello).await;
     let got = granted(&hello_ok);
     for refused in ["tool_timeouts", "call_ids_v2", "wake_ack"] {
-        assert!(!got.iter().any(|c| c == refused), "{refused} granted by old daemon: {hello_ok}");
+        assert!(
+            !got.iter().any(|c| c == refused),
+            "{refused} granted by old daemon: {hello_ok}"
+        );
     }
-    for kept in ["ready", "lifetime", "idempotent_create", "msg_ids", "event_seq"] {
+    for kept in [
+        "ready",
+        "lifetime",
+        "idempotent_create",
+        "msg_ids",
+        "event_seq",
+    ] {
         assert!(got.iter().any(|c| c == kept), "{kept} missing: {hello_ok}");
     }
 }

@@ -18,7 +18,6 @@ impl ProviderEnvGuard {
             "JCODE_AUTOREVIEW_MODEL",
             "JCODE_AUTOJUDGE_MODEL",
             "JCODE_MEMORY_MODEL",
-            "JCODE_AMBIENT_MODEL",
         ];
         for profile in crate::provider_catalog::openai_compatible_profiles() {
             if !keys.contains(&profile.api_key_env) {

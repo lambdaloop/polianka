@@ -811,5 +811,8 @@ fn opus_default_effort_follows_injected_family_defaults_not_low() {
     });
     assert_eq!(configured.reasoning_effort().as_deref(), Some("high"));
     configured.set_reasoning_effort("default").unwrap();
-    assert_eq!(configured.fork().reasoning_effort().as_deref(), Some("high"));
+    assert_eq!(
+        configured.fork().reasoning_effort().as_deref(),
+        Some("high")
+    );
 }

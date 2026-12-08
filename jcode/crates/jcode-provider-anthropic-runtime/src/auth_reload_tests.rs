@@ -70,7 +70,11 @@ async fn unbound_provider_picks_up_token_stored_by_another_process() {
     provider
         .set_credential_mode(AnthropicCredentialMode::OAuth)
         .unwrap();
-    assert_eq!(provider.oauth_account_label(), None, "test wants no binding");
+    assert_eq!(
+        provider.oauth_account_label(),
+        None,
+        "test wants no binding"
+    );
     assert_eq!(provider.get_access_token().await.unwrap().0, "access-a");
 
     // `jcode login claude` in another process while this provider is alive.
@@ -112,7 +116,10 @@ async fn auth_error_adopts_token_stored_by_another_process() {
     assert_eq!(recovered, "access-b-login");
 
     // Cached, with the store's stamp, so the retry and later turns reuse it.
-    assert_eq!(provider.get_access_token().await.unwrap().0, "access-b-login");
+    assert_eq!(
+        provider.get_access_token().await.unwrap().0,
+        "access-b-login"
+    );
 }
 
 /// A token the server did not just reject and that is still fresh must not be

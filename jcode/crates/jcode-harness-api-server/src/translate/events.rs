@@ -21,7 +21,11 @@ impl BridgeState {
             "soft_interrupt_injected" => {
                 let ids: Vec<String> = event["client_ids"]
                     .as_array()
-                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let mut frames = self.legacy_event_to_api_base(event);
                 frames.extend(self.msg_on_injected(&ids));
@@ -30,7 +34,11 @@ impl BridgeState {
             "soft_interrupts_cancelled" => {
                 let ids: Vec<String> = event["cancelled"]
                     .as_array()
-                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let mut frames = self.legacy_event_to_api_base(event);
                 frames.extend(self.msg_discard_ids(&ids, "cancelled"));

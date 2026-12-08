@@ -393,8 +393,10 @@ impl Sidecar {
             resolve_openai_request_model(&self.model, is_chatgpt_mode);
         // An explicit reasoning override (e.g. benchmark judge pinning GPT-5.5
         // to no-thinking) always wins over the per-model default.
-        let primary_reasoning: Option<&str> =
-            self.reasoning_override.as_deref().or(resolved_reasoning.as_deref());
+        let primary_reasoning: Option<&str> = self
+            .reasoning_override
+            .as_deref()
+            .or(resolved_reasoning.as_deref());
 
         match self
             .complete_openai_with_model(
@@ -424,10 +426,7 @@ impl Sidecar {
                 let fallback_reasoning = sidecar_openai_oauth_fallback_reasoning();
                 crate::logging::info(&format!(
                     "Sidecar fallback: {} unavailable in ChatGPT OAuth mode; retrying {} with reasoning={} ({})",
-                    primary_model,
-                    SIDECAR_OPENAI_OAUTH_FALLBACK_MODEL,
-                    fallback_reasoning,
-                    reason
+                    primary_model, SIDECAR_OPENAI_OAUTH_FALLBACK_MODEL, fallback_reasoning, reason
                 ));
 
                 let fallback = self

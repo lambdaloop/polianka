@@ -128,12 +128,7 @@ impl NotificationDispatcher {
             Priority::Default
         };
 
-        self.send_all(
-            &title,
-            &safe_body,
-            &detailed_body,
-            priority,
-        );
+        self.send_all(&title, &safe_body, &detailed_body, priority);
     }
 
     /// Send a permission request notification (high priority).

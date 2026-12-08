@@ -61,7 +61,7 @@ impl Session {
         let _guard = UPDATE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !matches!(target, "swarm" | "review" | "judge" | "memory" | "ambient") {
+        if !matches!(target, "swarm" | "review" | "judge" | "memory") {
             bail!("Unknown agent model target: {target}");
         }
         self.refresh_agent_model_overrides()?;

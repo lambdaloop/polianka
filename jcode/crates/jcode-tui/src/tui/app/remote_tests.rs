@@ -43,7 +43,7 @@ impl Provider for MockProvider {
 fn create_test_app() -> crate::tui::app::App {
     ensure_test_jcode_home_if_unset();
     // Reset the process-wide ambient cache to isolate redraw assertions.
-    crate::tui::app::helpers::clear_ambient_info_cache_for_tests();
+    crate::tui::app::helpers::clear_scheduled_info_cache_for_tests();
     let provider: Arc<dyn Provider> = Arc::new(MockProvider);
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let registry = rt.block_on(crate::tool::Registry::new(provider.clone()));

@@ -42,18 +42,9 @@ fn buffer_rows(terminal: &Terminal<TestBackend>) -> Vec<String> {
 
 fn fact_test_state(input: String, scheduled: bool) -> TestState {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/home/test".to_string());
-    let ambient_info = scheduled.then(|| info_widget::AmbientWidgetData {
-        show_widget: false,
-        status: crate::ambient::AmbientStatus::Idle,
-        queue_count: 1,
-        next_queue_preview: Some("check the build".to_string()),
+    let scheduled_info = scheduled.then(|| info_widget::ScheduledTaskInfo {
         reminder_count: 1,
-        next_reminder_preview: Some("check the build".to_string()),
-        last_run_ago: None,
-        last_summary: None,
-        next_wake: None,
         next_reminder_wake: Some("in 4m".to_string()),
-        budget_percent: None,
     });
     let info_widget_data = info_widget::InfoWidgetData {
         model: Some("gpt-5.6-sol".to_string()),
@@ -62,7 +53,7 @@ fn fact_test_state(input: String, scheduled: bool) -> TestState {
         provider_name: Some("openai".to_string()),
         auth_method: info_widget::AuthMethod::OpenAIOAuth,
         observed_context_tokens: Some(74_000),
-        ambient_info,
+        scheduled_info,
         ..Default::default()
     };
     TestState {

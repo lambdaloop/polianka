@@ -524,7 +524,10 @@ pub fn save_claude_tokens_if_current(
 
 /// Build the stored account record for `tokens`, preserving the metadata
 /// (email, subscription, scopes) a refresh response does not carry.
-fn claude_account_from_tokens(tokens: &OAuthTokens, label: &str) -> Result<claude_auth::AnthropicAccount> {
+fn claude_account_from_tokens(
+    tokens: &OAuthTokens,
+    label: &str,
+) -> Result<claude_auth::AnthropicAccount> {
     let existing = claude_auth::list_accounts()?
         .into_iter()
         .find(|account| account.label == label);

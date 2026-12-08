@@ -47,7 +47,7 @@ fn scheduled_queue_stale_managers_preserve_add_remove_and_claim() {
     let claimed = first.take_ready_direct_items();
     assert_eq!(claimed.len(), 1);
     assert_eq!(claimed[0].id, b);
-    assert!(second.take_ready_items().is_empty());
+    assert!(second.take_ready_direct_items().is_empty());
     second.schedule(request("later", false)).unwrap();
     assert_eq!(AmbientManager::new().unwrap().queue().len(), 1);
     assert!(first.take_ready_direct_items().is_empty());

@@ -765,7 +765,6 @@ async fn production_transport_inspect_prepare_abort_with_unrelated_active_sessio
         server.identity,
         std::time::Instant::now(),
         None,
-        None,
         server.shutdown_signals,
         server.soft_interrupt_queues,
     ));

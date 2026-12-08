@@ -2,8 +2,7 @@ use super::{
     CacheTtlInfo, KvCacheProblemKind, connection_type_icon, detect_kv_cache_problem,
     keyboard_enhancement_flags, resolve_subscribe_metadata, scheduled_notification_text,
 };
-use crate::ambient::AmbientStatus;
-use crate::tui::info_widget::AmbientWidgetData;
+use crate::tui::info_widget::ScheduledTaskInfo;
 use crossterm::event::KeyboardEnhancementFlags;
 
 fn warm_cache_ttl() -> CacheTtlInfo {
@@ -234,19 +233,10 @@ fn connection_type_icons_avoid_vs16_sequences() {
 }
 
 #[test]
-fn scheduled_notification_text_uses_session_reminder_count_only() {
-    let info = AmbientWidgetData {
-        show_widget: false,
-        status: AmbientStatus::Disabled,
-        queue_count: 88,
-        next_queue_preview: Some("ambient backlog".to_string()),
+fn scheduled_notification_text_reports_count_and_next_wake() {
+    let info = ScheduledTaskInfo {
         reminder_count: 2,
-        next_reminder_preview: Some("follow up".to_string()),
-        last_run_ago: None,
-        last_summary: None,
-        next_wake: Some("in 0s".to_string()),
         next_reminder_wake: Some("in 5m".to_string()),
-        budget_percent: None,
     };
 
     assert_eq!(

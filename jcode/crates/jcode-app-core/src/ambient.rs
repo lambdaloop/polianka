@@ -1,86 +1,22 @@
-use anyhow::Result;
+//! Persistent queue of scheduled tasks. The `schedule` tool and the supervisor
+//! link enqueue items here, and the schedule runner delivers them when due.
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
-mod directives;
+mod format;
 mod manager;
 mod paths;
 mod persistence;
-mod prompt;
 pub mod runner;
-pub mod scheduler;
 
-pub use directives::{
-    UserDirective, add_directive, has_pending_directives, load_directives, take_pending_directives,
-};
+pub use format::{format_minutes_human, format_scheduled_session_message};
 pub use manager::AmbientManager;
-pub use persistence::{AmbientLock, ScheduledQueue};
-#[cfg(test)]
-pub(crate) use prompt::format_duration_rough;
-pub use prompt::{
-    MemoryGraphHealth, RecentSessionInfo, ResourceBudget, build_ambient_system_prompt,
-    format_minutes_human, format_scheduled_session_message, gather_feedback_memories,
-    gather_memory_graph_health, gather_recent_sessions,
-};
-
-use crate::storage;
+pub use persistence::ScheduledQueue;
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-/// Context passed from the ambient runner to a visible TUI cycle.
-/// Saved to `~/.jcode/ambient/visible_cycle.json`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VisibleCycleContext {
-    pub system_prompt: String,
-    pub initial_message: String,
-}
-
-impl VisibleCycleContext {
-    pub fn context_path() -> Result<PathBuf> {
-        Ok(storage::jcode_dir()?
-            .join("ambient")
-            .join("visible_cycle.json"))
-    }
-
-    pub fn save(&self) -> Result<()> {
-        let path = Self::context_path()?;
-        if let Some(parent) = path.parent() {
-            storage::ensure_dir(parent)?;
-        }
-        storage::write_json(&path, self)
-    }
-
-    pub fn load() -> Result<Self> {
-        let path = Self::context_path()?;
-        storage::read_json(&path)
-    }
-
-    pub fn result_path() -> Result<PathBuf> {
-        Ok(storage::jcode_dir()?
-            .join("ambient")
-            .join("cycle_result.json"))
-    }
-}
-
-/// Ambient mode status
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub enum AmbientStatus {
-    #[default]
-    Idle,
-    Running {
-        detail: String,
-    },
-    Scheduled {
-        next_wake: DateTime<Utc>,
-    },
-    Paused {
-        reason: String,
-    },
-    Disabled,
-}
 
 /// Priority for scheduled items
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -94,7 +30,7 @@ pub enum Priority {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScheduleTarget {
-    /// Wake the ambient agent and hand it the queued task.
+    /// Legacy target of the removed ambient mode. Never delivered.
     #[default]
     Ambient,
     /// Deliver the reminder back into a specific interactive session.
@@ -109,7 +45,7 @@ impl ScheduleTarget {
     }
 }
 
-/// A scheduled ambient task
+/// A scheduled task
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ScheduledItem {
     pub id: String,
@@ -130,40 +66,6 @@ pub struct ScheduledItem {
     pub git_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additional_context: Option<String>,
-}
-
-/// Persistent ambient state
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct AmbientState {
-    pub status: AmbientStatus,
-    pub last_run: Option<DateTime<Utc>>,
-    pub last_summary: Option<String>,
-    pub last_compactions: Option<u32>,
-    pub last_memories_modified: Option<u32>,
-    pub total_cycles: u64,
-}
-
-/// Result from an ambient cycle
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AmbientCycleResult {
-    pub summary: String,
-    pub memories_modified: u32,
-    pub compactions: u32,
-    pub proactive_work: Option<String>,
-    pub next_schedule: Option<ScheduleRequest>,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: DateTime<Utc>,
-    pub status: CycleStatus,
-    /// Full conversation transcript (markdown) for email notifications
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum CycleStatus {
-    Complete,
-    Interrupted,
-    Incomplete,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

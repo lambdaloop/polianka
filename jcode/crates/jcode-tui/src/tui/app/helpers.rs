@@ -10,19 +10,19 @@ use crate::todo::TodoItem;
 #[path = "helpers_environment.rs"]
 mod environment;
 pub(super) use environment::clipboard_image;
-use environment::gather_ambient_info_inner;
 pub(crate) use environment::gather_git_info_in;
+use environment::gather_scheduled_info_inner;
 
-use crate::tui::info_widget::{AmbientWidgetData, GitInfo};
+use crate::tui::info_widget::{GitInfo, ScheduledTaskInfo};
 use crate::tui::session_picker::ResumeTarget;
 use crossterm::event::{KeyCode, KeyModifiers};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-type AmbientInfoCacheEntry = (std::time::Instant, bool, Option<AmbientWidgetData>, bool);
+type ScheduledInfoCacheEntry = (std::time::Instant, Option<ScheduledTaskInfo>, bool);
 
-static AMBIENT_INFO_CACHE: Mutex<Option<AmbientInfoCacheEntry>> = Mutex::new(None);
+static SCHEDULED_INFO_CACHE: Mutex<Option<ScheduledInfoCacheEntry>> = Mutex::new(None);
 
 /// Stale-while-revalidate cache for the git status widget. Module-level so the
 /// app can force a refresh the moment it mutates the repo (commit, shell, file
@@ -171,14 +171,14 @@ pub(crate) fn invalidate_todos_cache(session_id: &str) {
     }
 }
 
-/// Force the ambient widget cache to refetch on its next read.
+/// Force the scheduled-reminder cache to refetch on its next read.
 ///
-/// Call this after the app changes ambient state (e.g. the `schedule` tool
-/// queues or cancels a task) so the ambient panel reflects the new queue/next
+/// Call this after the app changes scheduler state (e.g. the `schedule` tool
+/// queues or cancels a task) so the status line reflects the new queue/next
 /// wake immediately rather than after the 2s TTL.
-pub(crate) fn invalidate_ambient_info_cache() {
-    if let Ok(mut guard) = AMBIENT_INFO_CACHE.lock()
-        && let Some((ts, _enabled, _cached, refreshing)) = guard.as_mut()
+pub(crate) fn invalidate_scheduled_info_cache() {
+    if let Ok(mut guard) = SCHEDULED_INFO_CACHE.lock()
+        && let Some((ts, _cached, refreshing)) = guard.as_mut()
     {
         *ts = backdated_now(Duration::from_secs(3600));
         *refreshing = false;
@@ -1571,83 +1571,70 @@ pub(super) fn gather_todos_and_goals_for_session(
     (Vec::new(), Vec::new())
 }
 
-pub(super) fn gather_ambient_info(ambient_enabled: bool) -> Option<AmbientWidgetData> {
+pub(super) fn gather_scheduled_info() -> Option<ScheduledTaskInfo> {
     if crate::tui::is_ssh_remote() {
         // The cache and queue are laptop-local. The native protocol does not
-        // currently carry remote scheduler state, so leave both widget/footer
+        // currently carry remote scheduler state, so leave the status line
         // absent instead of displaying unrelated local tasks.
         return None;
     }
     const TTL: Duration = Duration::from_secs(2);
 
-    let refresh = if let Ok(mut guard) = AMBIENT_INFO_CACHE.lock() {
-        if let Some((ts, cached_enabled, cached, refreshing)) = guard.as_mut() {
-            if *cached_enabled == ambient_enabled && ts.elapsed() < TTL {
+    let refresh = if let Ok(mut guard) = SCHEDULED_INFO_CACHE.lock() {
+        if let Some((ts, cached, refreshing)) = guard.as_mut() {
+            if ts.elapsed() < TTL || *refreshing {
                 return cached.clone();
             }
-            if *cached_enabled == ambient_enabled && *refreshing {
-                return cached.clone();
-            }
-            let stale = if *cached_enabled == ambient_enabled {
-                cached.clone()
-            } else {
-                None
-            };
+            let stale = cached.clone();
             *refreshing = true;
-            *cached_enabled = ambient_enabled;
             // Refresh after the guard is dropped: the synchronous test path
             // re-locks the cache when storing the result, so refreshing while
             // the guard is still alive would self-deadlock.
-            Some((stale, false))
+            Some(stale)
         } else {
-            *guard = Some((
-                backdated_now(TTL + Duration::from_secs(1)),
-                ambient_enabled,
-                None,
-                true,
-            ));
-            Some((None, true))
+            *guard = Some((backdated_now(TTL + Duration::from_secs(1)), None, true));
+            Some(None)
         }
     } else {
         None
     };
 
-    let (stale, _first_fill) = refresh?;
-    spawn_ambient_info_refresh(ambient_enabled);
+    let stale = refresh?;
+    spawn_scheduled_info_refresh();
     stale
 }
 
-/// Refresh the ambient cache off the render path.
+/// Refresh the scheduled-reminder cache off the render path.
 ///
 /// Under `cfg(test)` there is no render loop to serve, and the background
 /// refresh is exactly what makes the suite parallel-unsafe: it re-reads the
 /// queue under whatever `JCODE_HOME` is current when the thread runs, not when
 /// it was queued, so an in-flight refresh can overwrite the cleared process
 /// cache with data loaded from another test's temp home (upstream #596). The
-/// synchronous tests read via `gather_ambient_info_inner` directly, so keeping
+/// synchronous tests read via `gather_scheduled_info_inner` directly, so keeping
 /// the refresh inline under tests is both correct and deterministic.
-fn spawn_ambient_info_refresh(ambient_enabled: bool) {
+fn spawn_scheduled_info_refresh() {
     #[cfg(test)]
     {
-        let result = gather_ambient_info_inner(ambient_enabled);
-        if let Ok(mut guard) = AMBIENT_INFO_CACHE.lock() {
-            *guard = Some((std::time::Instant::now(), ambient_enabled, result, false));
+        let result = gather_scheduled_info_inner();
+        if let Ok(mut guard) = SCHEDULED_INFO_CACHE.lock() {
+            *guard = Some((std::time::Instant::now(), result, false));
         }
     }
     #[cfg(not(test))]
     {
         std::thread::spawn(move || {
-            let result = gather_ambient_info_inner(ambient_enabled);
-            if let Ok(mut guard) = AMBIENT_INFO_CACHE.lock() {
-                *guard = Some((std::time::Instant::now(), ambient_enabled, result, false));
+            let result = gather_scheduled_info_inner();
+            if let Ok(mut guard) = SCHEDULED_INFO_CACHE.lock() {
+                *guard = Some((std::time::Instant::now(), result, false));
             }
         });
     }
 }
 
 #[cfg(test)]
-pub(crate) fn clear_ambient_info_cache_for_tests() {
-    if let Ok(mut guard) = AMBIENT_INFO_CACHE.lock() {
+pub(crate) fn clear_scheduled_info_cache_for_tests() {
+    if let Ok(mut guard) = SCHEDULED_INFO_CACHE.lock() {
         *guard = None;
     }
 }

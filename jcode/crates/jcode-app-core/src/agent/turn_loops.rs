@@ -285,7 +285,9 @@ impl Agent {
                 "Request reasoning effort: session={} model={} effort={}",
                 self.session.id,
                 self.provider.model(),
-                self.provider.reasoning_effort().unwrap_or_else(|| "none".to_string()),
+                self.provider
+                    .reasoning_effort()
+                    .unwrap_or_else(|| "none".to_string()),
             ));
             let api_start = Instant::now();
 

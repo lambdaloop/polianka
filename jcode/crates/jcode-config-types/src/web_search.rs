@@ -372,12 +372,24 @@ mod tests {
 
     #[test]
     fn openai_and_anthropic_engines_parse_and_are_local() {
-        assert_eq!(WebSearchEngine::parse("openai"), Some(WebSearchEngine::Openai));
-        assert_eq!(WebSearchEngine::parse("ChatGPT"), Some(WebSearchEngine::Openai));
-        assert_eq!(WebSearchEngine::parse("claude"), Some(WebSearchEngine::Anthropic));
+        assert_eq!(
+            WebSearchEngine::parse("openai"),
+            Some(WebSearchEngine::Openai)
+        );
+        assert_eq!(
+            WebSearchEngine::parse("ChatGPT"),
+            Some(WebSearchEngine::Openai)
+        );
+        assert_eq!(
+            WebSearchEngine::parse("claude"),
+            Some(WebSearchEngine::Anthropic)
+        );
         assert_eq!(WebSearchEngine::Anthropic.as_str(), "anthropic");
         assert!(WebSearchEngine::Openai.is_local());
-        assert_eq!(NativeSearchMode::parse("OFF"), Some(NativeSearchMode::Never));
+        assert_eq!(
+            NativeSearchMode::parse("OFF"),
+            Some(NativeSearchMode::Never)
+        );
         assert_eq!(NativeSearchMode::parse("x"), None);
     }
 
@@ -398,15 +410,25 @@ mod tests {
             serde_json::json!({"engine": "searxng", "fallback_engines": ["bing"], "prefer_native": true}),
         ] {
             let mut config: WebSearchConfig = serde_json::from_value(choice).unwrap();
-            let before = (config.engine, config.fallback_engines.clone(), config.prefer_native);
+            let before = (
+                config.engine,
+                config.fallback_engines.clone(),
+                config.prefer_native,
+            );
             assert!(!config.upgrade_legacy_defaults());
-            assert_eq!(before, (config.engine, config.fallback_engines, config.prefer_native));
+            assert_eq!(
+                before,
+                (config.engine, config.fallback_engines, config.prefer_native)
+            );
         }
     }
 
     #[test]
     fn deepseek_engine_is_opt_in_and_parses() {
-        assert_eq!(WebSearchEngine::parse("DeepSeek"), Some(WebSearchEngine::Deepseek));
+        assert_eq!(
+            WebSearchEngine::parse("DeepSeek"),
+            Some(WebSearchEngine::Deepseek)
+        );
         assert_eq!(WebSearchEngine::Deepseek.as_str(), "deepseek");
         assert!(WebSearchEngine::Deepseek.is_local());
     }

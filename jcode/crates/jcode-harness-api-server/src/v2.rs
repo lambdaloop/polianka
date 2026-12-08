@@ -105,19 +105,34 @@ mod tests {
 
     #[test]
     fn all_caps_wanted_grants_only_supported() {
-        let all = ["msg_ids","tool_timeouts","call_ids_v2","lifetime","ready","event_seq","wake_ack","idempotent_create"];
+        let all = [
+            "msg_ids",
+            "tool_timeouts",
+            "call_ids_v2",
+            "lifetime",
+            "ready",
+            "event_seq",
+            "wake_ack",
+            "idempotent_create",
+        ];
         let n = Negotiated::from_hello(&serde_json::json!({"caps_wanted": all}), &[]);
         assert_eq!(n.granted.len(), SUPPORTED_CAPS.len() - DAEMON_GATED.len());
         assert!(!n.has("tool_timeouts") && !n.has("wake_ack") && !n.has("call_ids_v2"));
-        let daemon = ["harness_v2_tools".to_string(), "host_wake_owner".to_string()];
+        let daemon = [
+            "harness_v2_tools".to_string(),
+            "host_wake_owner".to_string(),
+        ];
         let n = Negotiated::from_hello(&serde_json::json!({"caps_wanted": all}), &daemon);
         assert_eq!(n.granted.len(), SUPPORTED_CAPS.len());
     }
 
     #[test]
     fn unknown_caps_are_dropped_and_lifetime_parsed() {
-        let n = Negotiated::from_hello(&json!({"caps_wanted":["ready","bogus","lifetime","ready"],
-            "lifetime":{"on_disconnect":"crash"}}), &[]);
+        let n = Negotiated::from_hello(
+            &json!({"caps_wanted":["ready","bogus","lifetime","ready"],
+            "lifetime":{"on_disconnect":"crash"}}),
+            &[],
+        );
         assert_eq!(n.granted, vec!["ready", "lifetime"]);
         assert_eq!(n.on_disconnect, Some(OnDisconnect::Crash));
     }

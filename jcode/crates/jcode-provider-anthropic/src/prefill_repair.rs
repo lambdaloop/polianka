@@ -66,7 +66,10 @@ pub fn repair_rejected_prefill(messages: &mut Vec<ApiMessage>, error: &str) -> b
         Some(tail)
             if tail.role == "user"
                 && !tail.content.is_empty()
-                && tail.content.iter().all(|block| matches!(block, ApiContentBlock::ToolResult { .. })) =>
+                && tail
+                    .content
+                    .iter()
+                    .all(|block| matches!(block, ApiContentBlock::ToolResult { .. })) =>
         {
             tail.content.push(continuation);
             true
@@ -74,4 +77,3 @@ pub fn repair_rejected_prefill(messages: &mut Vec<ApiMessage>, error: &str) -> b
         _ => false,
     }
 }
-

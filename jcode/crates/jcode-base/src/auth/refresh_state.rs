@@ -109,7 +109,9 @@ pub fn ensure_refresh_allowed(
 ) -> Result<()> {
     if refresh_token_is_known_rejected(provider_id, refresh_token) {
         if provider_id == "anthropic" || provider_id == "claude" {
-            anyhow::bail!("Claude login expired: run `jcode login --provider claude` (refresh token was previously rejected)");
+            anyhow::bail!(
+                "Claude login expired: run `jcode login --provider claude` (refresh token was previously rejected)"
+            );
         }
         anyhow::bail!(
             "{provider_id} refresh token was previously rejected by the provider and cannot be refreshed. {relogin_hint}"
@@ -504,7 +506,9 @@ mod tests {
 
         let dead = "dead-token";
         record_permanent_rejection("claude", dead, "invalid_grant").unwrap();
-        let err = ensure_refresh_allowed("claude", dead, "hint").unwrap_err().to_string();
+        let err = ensure_refresh_allowed("claude", dead, "hint")
+            .unwrap_err()
+            .to_string();
         assert!(err.starts_with("Claude login expired: run `jcode login --provider claude`"));
         assert!(ensure_refresh_allowed("claude", "fresh-token", "hint").is_ok());
         assert!(ensure_refresh_allowed("openai", dead, "hint").is_ok());

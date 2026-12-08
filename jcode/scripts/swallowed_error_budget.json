@@ -76,11 +76,6 @@
       "let_underscore": 0,
       "unwrap_or_default": 0
     },
-    "crates/jcode-app-core/src/ambient/directives.rs": {
-      "dot_ok": 2,
-      "let_underscore": 1,
-      "unwrap_or_default": 1
-    },
     "crates/jcode-app-core/src/ambient/manager.rs": {
       "dot_ok": 0,
       "let_underscore": 2,
@@ -95,11 +90,6 @@
       "dot_ok": 0,
       "let_underscore": 14,
       "unwrap_or_default": 1
-    },
-    "crates/jcode-app-core/src/ambient/scheduler.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 3
     },
     "crates/jcode-app-core/src/catchup.rs": {
       "dot_ok": 2,
@@ -249,11 +239,6 @@
     "crates/jcode-app-core/src/server/comm_sync.rs": {
       "dot_ok": 0,
       "let_underscore": 16,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-app-core/src/server/debug_ambient.rs": {
-      "dot_ok": 0,
-      "let_underscore": 1,
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/server/debug_command_exec.rs": {
@@ -455,11 +440,6 @@
       "dot_ok": 17,
       "let_underscore": 1,
       "unwrap_or_default": 4
-    },
-    "crates/jcode-app-core/src/tool/ambient.rs": {
-      "dot_ok": 4,
-      "let_underscore": 2,
-      "unwrap_or_default": 1
     },
     "crates/jcode-app-core/src/tool/applet.rs": {
       "dot_ok": 1,
@@ -1230,11 +1210,6 @@
       "dot_ok": 1,
       "let_underscore": 0,
       "unwrap_or_default": 3
-    },
-    "crates/jcode-base/src/transcript_sample.rs": {
-      "dot_ok": 8,
-      "let_underscore": 0,
-      "unwrap_or_default": 2
     },
     "crates/jcode-base/src/usage.rs": {
       "dot_ok": 2,

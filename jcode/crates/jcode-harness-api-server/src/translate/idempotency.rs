@@ -45,8 +45,15 @@ impl BridgeState {
         };
         let now = now_secs();
         let mut map = Self::idem_load();
-        map.retain(|_, v| v["at"].as_u64().is_some_and(|at| now.saturating_sub(at) < TTL_SECS));
-        map.insert(key.to_string(), json!({"session_id": session_id, "at": now}));
+        map.retain(|_, v| {
+            v["at"]
+                .as_u64()
+                .is_some_and(|at| now.saturating_sub(at) < TTL_SECS)
+        });
+        map.insert(
+            key.to_string(),
+            json!({"session_id": session_id, "at": now}),
+        );
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }

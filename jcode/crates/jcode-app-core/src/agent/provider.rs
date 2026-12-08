@@ -373,10 +373,9 @@ impl Agent {
             // A saved value is never replaced by the provider's own default. If
             // the provider does not confirm the target, the saved value stays on
             // the session and is applied again on the next restore or request.
-            let target = Self::nearest_available_effort(&saved, &available)
-                .unwrap_or_else(|| saved.clone());
-            let applied = if self.provider.reasoning_effort().as_deref() == Some(target.as_str())
-            {
+            let target =
+                Self::nearest_available_effort(&saved, &available).unwrap_or_else(|| saved.clone());
+            let applied = if self.provider.reasoning_effort().as_deref() == Some(target.as_str()) {
                 true
             } else {
                 match self.provider.set_reasoning_effort(&target) {
@@ -415,7 +414,9 @@ impl Agent {
                 "Reasoning effort applied: session={} model={} effort={} (was {})",
                 self.session.id,
                 self.provider.model(),
-                self.provider.reasoning_effort().unwrap_or_else(|| "none".to_string()),
+                self.provider
+                    .reasoning_effort()
+                    .unwrap_or_else(|| "none".to_string()),
                 before.as_deref().unwrap_or("none"),
             ));
         }

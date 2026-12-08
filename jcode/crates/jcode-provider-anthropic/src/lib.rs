@@ -941,7 +941,10 @@ mod cache_prefix_invariant_tests {
         ];
         let out = format_messages(&messages, false);
         let json = serde_json::to_string(&out).unwrap();
-        assert!(!json.contains(r#""text":"""#) && !json.contains(r#""text":"  "#), "{json}");
+        assert!(
+            !json.contains(r#""text":"""#) && !json.contains(r#""text":"  "#),
+            "{json}"
+        );
         assert!(out.iter().all(|m| !m.content.is_empty()));
     }
 

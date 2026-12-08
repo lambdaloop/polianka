@@ -255,11 +255,7 @@ pub(crate) fn registered_command_entries() -> impl Iterator<Item = (&'static str
         .iter()
         .filter(|command| !command.hidden)
         .map(|command| (command.name, command.help))
-        .chain(
-            super::commands::extension_command_entries()
-                .iter()
-                .copied(),
-        )
+        .chain(super::commands::extension_command_entries().iter().copied())
 }
 
 pub(crate) fn registered_command_names() -> impl Iterator<Item = &'static str> {
@@ -630,10 +626,6 @@ impl App {
                         "Configure optional memory extraction model",
                     ),
                     (
-                        "/agents ambient".into(),
-                        "Configure ambient model [session]",
-                    ),
-                    (
                         "/agents default".into(),
                         "Configure saved global agent defaults",
                     ),
@@ -898,7 +890,10 @@ impl App {
                 ),
                 ("/compact mode reactive".into(), "Use reactive compaction"),
                 ("/compact mode proactive".into(), "Use proactive compaction"),
-                ("/compact mode model_driven".into(), "Use model-driven folding"),
+                (
+                    "/compact mode model_driven".into(),
+                    "Use model-driven folding",
+                ),
                 ("/compact mode fold".into(), "Alias for model_driven"),
                 ("/compact mode semantic".into(), "Use semantic compaction"),
             ];

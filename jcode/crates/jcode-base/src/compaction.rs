@@ -399,7 +399,8 @@ impl CompactionManager {
         self.restore_context_folds(state);
         // Folds alone are not a summary: an empty summary message in front of the
         // transcript would be sent to the provider on every request.
-        let has_summary = !state.summary_text.is_empty() || state.openai_encrypted_content.is_some();
+        let has_summary =
+            !state.summary_text.is_empty() || state.openai_encrypted_content.is_some();
         self.active_summary = has_summary.then(|| Summary {
             text: state.summary_text.clone(),
             openai_encrypted_content: state.openai_encrypted_content.clone(),
@@ -839,7 +840,8 @@ impl CompactionManager {
     pub fn token_estimate_with(&self, all_messages: &[Message]) -> usize {
         estimate_compaction_tokens(
             self.active_summary.as_ref(),
-            self.active_message_chars_with(all_messages).saturating_sub(self.folded_chars_saved()),
+            self.active_message_chars_with(all_messages)
+                .saturating_sub(self.folded_chars_saved()),
             self.token_budget,
         )
     }
@@ -1373,7 +1375,9 @@ impl CompactionManager {
 
     /// Change the active compaction mode for this session at runtime.
     pub fn set_mode(&mut self, mode: crate::config::CompactionMode) {
-        if mode == crate::config::CompactionMode::ModelDriven && let Some(task) = self.pending_task.take() {
+        if mode == crate::config::CompactionMode::ModelDriven
+            && let Some(task) = self.pending_task.take()
+        {
             task.abort();
             self.pending_cutoff = 0;
             self.pending_trigger = None;

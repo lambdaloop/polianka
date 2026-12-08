@@ -4,7 +4,11 @@ use std::sync::Arc;
 impl Session {
     fn retain_transcript_folds(&mut self, len: usize) {
         if let Some(state) = self.compaction.as_mut() {
-            if state.folds.iter().any(|fold| fold.start >= len || fold.end >= len) {
+            if state
+                .folds
+                .iter()
+                .any(|fold| fold.start >= len || fold.end >= len)
+            {
                 Arc::make_mut(state)
                     .folds
                     .retain(|fold| fold.start < len && fold.end < len);

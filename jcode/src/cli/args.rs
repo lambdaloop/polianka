@@ -365,10 +365,6 @@ pub(crate) enum Command {
     #[command(subcommand)]
     Session(SessionCommand),
 
-    /// Ambient mode management
-    #[command(subcommand)]
-    Ambient(AmbientCommand),
-
     /// Optional Jcode Cloud/Jade integration commands
     #[command(subcommand)]
     Cloud(CloudCommand),
@@ -1022,7 +1018,6 @@ mod restart;
 pub(crate) use restart::RestartCommand;
 #[path = "args_management.rs"]
 mod management;
-pub(crate) use management::AmbientCommand;
 pub(crate) use management::AuthCommand;
 pub(crate) use management::MemoryCommand;
 pub(crate) use management::ModelCommand;

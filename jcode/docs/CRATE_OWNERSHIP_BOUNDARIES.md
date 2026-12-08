@@ -110,7 +110,7 @@ Known broad-filter hazards observed during modularization:
 - `side_panel` selects unrelated pinned UI/layout and latency benchmark tests.
 - `usage` selects app-display tests in addition to pure usage tests.
 - `session::` selects live-attach server tests and picker behavior beyond session persistence.
-- `ambient` selects TUI/helper integration tests with config and schedule state beyond ambient module persistence/runtime tests.
+- `ambient` selects TUI/helper integration tests with config and schedule state beyond schedule queue persistence/runtime tests.
 
 Document precise filters next to each domain crate/module. Broad filters are still useful for periodic sweeps, but they should not block a DTO-only extraction when precise tests and compile checks pass.
 
@@ -119,8 +119,6 @@ Focused validation matrix after the current DTO splits:
 | Area | Fast compile check | Focused root tests used during split | Notes |
 | --- | --- | --- | --- |
 | Usage DTOs | `cargo check --profile selfdev -p jcode-usage-types -p jcode --bin jcode` | Prefer exact tests under usage/copilot usage modules. Avoid bare `usage` as a required gate because it selects display/UI tests too. | DTO crate owns report and local counter contracts. Runtime fetch/cache/display stay root. |
-| Ambient DTOs | `cargo check --profile selfdev -p jcode-ambient-types -p jcode --bin jcode` | Scheduler/type consumers only. | Ambient DTO crate owns usage records only. Queue/runtime/prompt behavior stays root. |
-| Ambient behavior modules | `cargo check --profile selfdev -p jcode --bin jcode` | `cargo test --profile selfdev -p jcode ambient::ambient_tests --lib`; `cargo test --profile selfdev -p jcode ambient::scheduler::tests --lib`; `cargo test --profile selfdev -p jcode ambient::runner::runner_tests --lib` | Avoid bare `ambient` as a required gate for module-only refactors because it selects cross-module TUI/config state tests. |
 | Memory activity DTOs | `cargo check --profile selfdev -p jcode-memory-types -p jcode-core -p jcode --bin jcode` | `cargo test --profile selfdev -p jcode runtime_memory_log --lib`; `cargo test --profile selfdev -p jcode tui::info_widget::tests --lib` | `memory::activity` currently matches no tests, so use consumer tests. |
 | Goal/todo/catchup core DTOs | `cargo check --profile selfdev -p jcode-core -p jcode --bin jcode` | Exact goal/todo/catchup filters if behavior changes. | Currently small/stable enough to leave in `jcode-core`; revisit if churn grows. |
 
@@ -156,7 +154,6 @@ Compile-speed priority from this audit:
 
 | Module | Current contents | Preferred long-term home | Notes |
 | --- | --- | --- | --- |
-| `ambient_usage_types` | Ambient scheduler usage records/rate limit DTOs | moved to `jcode-ambient-types` | Compatibility re-export remains in root module. |
 | `catchup_types` | Catch-up persisted state and rendered brief DTOs | `jcode-catchup-types` or stay in core | Small and low churn. Split only if catch-up grows. |
 | `copilot_usage_types` | Local Copilot usage counters | moved to `jcode-usage-types` | Compatibility re-export remains in root module. |
 | `goal_types` | Goal state, milestones, status, updates | `jcode-goal-types` or `jcode-task-types` | Larger domain. Worth splitting if goal/tool work grows. |
@@ -177,10 +174,6 @@ Completed/high-value domain type splits:
    - `usage_types`
    - `copilot_usage_types`
    - pure account usage DTOs if/when separated from root formatting/runtime helpers
-
-2. `jcode-ambient-types`
-   - `ambient_usage_types`
-   - ambient state/request/result DTOs, but only after root-only `AmbientState::load/save/record_cycle` methods are separated into root free functions or a persistence layer
 
 3. `jcode-memory-types`
    - `memory_types`
@@ -206,18 +199,9 @@ Target split:
 - rendering lives in existing `session/render.rs`
 - crash recovery lives in existing `session/crash.rs`
 
-### `src/ambient.rs`
+### `ambient` (schedule queue and delivery)
 
-Target split:
-
-- visible cycle context I/O
-- state persistence
-- directive persistence
-- schedule queue and locking
-- prompt building
-- manager/runtime orchestration
-
-Do not move `AmbientState` as a DTO until load/save/record behavior is separated from the struct.
+Only the schedule queue (`ambient/persistence.rs`, locking), the queue manager and the delivery loop (`ambient/runner.rs`) remain. The autonomous ambient mode (cycles, prompts, directives, safety) was removed.
 
 ### `src/usage.rs`
 

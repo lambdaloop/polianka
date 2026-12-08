@@ -107,12 +107,17 @@ impl App {
             // Never let an excluded preferred route hide an approved later one.
             let approved = ranked.iter().map(|index| &routes[*index]).find(|route| {
                 let selection = crate::provider::RouteSelection::from_model_route(route);
-                (crate::config::Config::load().provider.allow_cross_provider_failover
+                (crate::config::Config::load()
+                    .provider
+                    .allow_cross_provider_failover
                     || jcode_provider_core::model_route_provider_labels_match(
-                        &route.provider, &current_provider,
-                    )) && crate::provider::MultiProvider::is_failover_route_pool_approved(
-                    &selection.routed_model_spec(),
-                ) && Self::fallback_pool_identity(&route.api_method) != source_identity
+                        &route.provider,
+                        &current_provider,
+                    ))
+                    && crate::provider::MultiProvider::is_failover_route_pool_approved(
+                        &selection.routed_model_spec(),
+                    )
+                    && Self::fallback_pool_identity(&route.api_method) != source_identity
             });
             if let Some(route) = approved {
                 let target_route =

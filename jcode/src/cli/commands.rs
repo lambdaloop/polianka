@@ -8,8 +8,6 @@ use std::process::{Command as ProcessCommand, Stdio};
 
 use crate::{browser, memory, session, storage};
 
-mod ambient;
-
 mod menubar;
 mod provider_setup;
 mod report_info;
@@ -30,8 +28,6 @@ pub use restart::{
     maybe_run_pending_restart_restore_on_startup, run_restart_clear_command,
     run_restart_restore_command, run_restart_save_command, run_restart_status_command,
 };
-
-pub use ambient::{AmbientSubcommand, run_ambient_command};
 
 pub enum CloudSubcommand {
     Sessions(CloudSessionsSubcommand),

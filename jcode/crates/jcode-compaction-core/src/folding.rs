@@ -17,7 +17,9 @@ pub struct ContextFold {
     pub auto: bool,
 }
 
-fn is_false(value: &bool) -> bool { !*value }
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 /// Messages below this size keep the short `[context-ref: mNNNNN]` tag.
 pub const SIZED_REF_MIN_TOKENS: usize = 2_000;
@@ -37,17 +39,27 @@ pub struct FoldCandidate {
 }
 
 impl FoldCandidate {
-    pub fn msgs(&self) -> usize { self.end - self.start + 1 }
+    pub fn msgs(&self) -> usize {
+        self.end - self.start + 1
+    }
     pub fn tool_percent(&self) -> usize {
         let total = self.tool_chars + self.text_chars;
-        if total == 0 { 0 } else { (self.tool_chars * 100 + total / 2) / total }
+        if total == 0 {
+            0
+        } else {
+            (self.tool_chars * 100 + total / 2) / total
+        }
     }
 }
 
 /// `8.2K` style size, one decimal below 100K.
 pub fn format_tokens(tokens: usize) -> String {
-    if tokens < 1_000 { return tokens.to_string(); }
-    if tokens < 100_000 { return format!("{:.1}K", tokens as f64 / 1_000.0); }
+    if tokens < 1_000 {
+        return tokens.to_string();
+    }
+    if tokens < 100_000 {
+        return format!("{:.1}K", tokens as f64 / 1_000.0);
+    }
     format!("{}K", (tokens + 500) / 1_000)
 }
 
@@ -68,19 +80,31 @@ pub fn parse_ref(value: &str) -> Result<usize, String> {
     }
 }
 
-pub fn message_ref(index: usize) -> String { format!("m{:05}", index + 1) }
+pub fn message_ref(index: usize) -> String {
+    format!("m{:05}", index + 1)
+}
 
 /// Expand a range until every included tool call and result stays together.
 /// Run only when the model requests a fold, never on the append-only hot path.
-pub fn safe_range(messages: &[Message], mut start: usize, mut end: usize) -> Result<(usize, usize), String> {
-    if start > end || end >= messages.len() { return Err("Invalid message range".into()); }
+pub fn safe_range(
+    messages: &[Message],
+    mut start: usize,
+    mut end: usize,
+) -> Result<(usize, usize), String> {
+    if start > end || end >= messages.len() {
+        return Err("Invalid message range".into());
+    }
     let mut uses = HashMap::new();
     let mut results = HashMap::new();
     for (index, message) in messages.iter().enumerate() {
         for block in &message.content {
             match block {
-                ContentBlock::ToolUse { id, .. } => { uses.insert(id.as_str(), index); }
-                ContentBlock::ToolResult { tool_use_id, .. } => { results.insert(tool_use_id.as_str(), index); }
+                ContentBlock::ToolUse { id, .. } => {
+                    uses.insert(id.as_str(), index);
+                }
+                ContentBlock::ToolResult { tool_use_id, .. } => {
+                    results.insert(tool_use_id.as_str(), index);
+                }
                 _ => {}
             }
         }
@@ -89,7 +113,9 @@ pub fn safe_range(messages: &[Message], mut start: usize, mut end: usize) -> Res
         let previous = (start, end);
         for (id, &index) in &uses {
             if (start..=end).contains(&index) {
-                let result = results.get(id).ok_or("Cannot fold an unfinished tool call")?;
+                let result = results
+                    .get(id)
+                    .ok_or("Cannot fold an unfinished tool call")?;
                 start = start.min(*result);
                 end = end.max(*result);
             }
@@ -101,7 +127,9 @@ pub fn safe_range(messages: &[Message], mut start: usize, mut end: usize) -> Res
                 end = end.max(*call);
             }
         }
-        if previous == (start, end) { return Ok(previous); }
+        if previous == (start, end) {
+            return Ok(previous);
+        }
     }
 }
 
@@ -110,52 +138,128 @@ pub fn safe_range(messages: &[Message], mut start: usize, mut end: usize) -> Res
 /// to the fold ("summary above") and a stub of fewer than three words. Such text
 /// would hide the range and keep nothing of it.
 pub fn summary_problem(summary: &str) -> Option<String> {
-    const GUIDE: &str = "Write what the range contained: paths with line numbers, decisions, open TODOs.";
+    const GUIDE: &str =
+        "Write what the range contained: paths with line numbers, decisions, open TODOs.";
     const POINTERS: [&str; 12] = [
-        "summary above", "summary below", "summary is above", "summary is below",
-        "see above", "see below", "as above", "same as above", "see summary",
-        "see the summary", "summarized above", "context-fold block",
+        "summary above",
+        "summary below",
+        "summary is above",
+        "summary is below",
+        "see above",
+        "see below",
+        "as above",
+        "same as above",
+        "see summary",
+        "see the summary",
+        "summarized above",
+        "context-fold block",
     ];
     let text = summary.trim();
-    if text.is_empty() { return Some(format!("Summary is empty. {GUIDE}")); }
-    if text.len() > 64 * 1024 { return Some("Summary must be at most 64 KiB.".into()); }
+    if text.is_empty() {
+        return Some(format!("Summary is empty. {GUIDE}"));
+    }
+    if text.len() > 64 * 1024 {
+        return Some("Summary must be at most 64 KiB.".into());
+    }
     if text.starts_with('[') {
         let head = text.chars().take(80).collect::<String>().to_lowercase();
-        if ["fold", "summar", "context"].iter().any(|word| head.contains(word)) {
-            return Some(format!("Summary is a placeholder tag, not the range's contents. {GUIDE}"));
+        if ["fold", "summar", "context"]
+            .iter()
+            .any(|word| head.contains(word))
+        {
+            return Some(format!(
+                "Summary is a placeholder tag, not the range's contents. {GUIDE}"
+            ));
         }
     }
     let lower = text.to_lowercase();
-    let words = lower.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).count();
+    let words = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .count();
     if words <= 30 && POINTERS.iter().any(|pointer| lower.contains(pointer)) {
-        return Some(format!("Summary points back to a fold instead of stating its contents. {GUIDE}"));
+        return Some(format!(
+            "Summary points back to a fold instead of stating its contents. {GUIDE}"
+        ));
     }
-    if words < 3 { return Some(format!("Summary is too short to keep the range ({words} word(s)). {GUIDE}")); }
+    if words < 3 {
+        return Some(format!(
+            "Summary is too short to keep the range ({words} word(s)). {GUIDE}"
+        ));
+    }
     None
 }
 
-pub fn compress(folds: &mut Vec<ContextFold>, messages: &[Message], start: usize, end: usize, min_start: usize, summary: String) -> Result<u64, String> {
+pub fn compress(
+    folds: &mut Vec<ContextFold>,
+    messages: &[Message],
+    start: usize,
+    end: usize,
+    min_start: usize,
+    summary: String,
+) -> Result<u64, String> {
     let (start, end) = safe_range(messages, start, end)?;
-    if start < min_start { return Err("Tool-pair expansion would cross the fallback compaction boundary".into()); }
+    if start < min_start {
+        return Err("Tool-pair expansion would cross the fallback compaction boundary".into());
+    }
     // Never hide the current request or the tool call executing this mutation.
-    if end + 2 >= messages.len() { return Err("Keep the latest two messages verbatim".into()); }
+    if end + 2 >= messages.len() {
+        return Err("Keep the latest two messages verbatim".into());
+    }
     // A range inside an active fold already has a stored summary. Replacing it
     // would drop that summary without a word, so the fold is decompressed first.
-    if let Some(fold) = folds.iter().find(|f| f.active && f.start <= start && end <= f.end) {
-        return Err(format!("already folded as fold {} (this range is nested inside it). Decompress fold {} first to replace its summary.", fold.id, fold.id));
+    if let Some(fold) = folds
+        .iter()
+        .find(|f| f.active && f.start <= start && end <= f.end)
+    {
+        return Err(format!(
+            "already folded as fold {} (this range is nested inside it). Decompress fold {} first to replace its summary.",
+            fold.id, fold.id
+        ));
     }
-    if folds.iter().any(|f| f.active && f.start <= end && start <= f.end && !(start <= f.start && f.end <= end)) {
+    if folds.iter().any(|f| {
+        f.active && f.start <= end && start <= f.end && !(start <= f.start && f.end <= end)
+    }) {
         return Err("Include the whole active fold or decompress it first.".into());
     }
-    if let Some(problem) = summary_problem(&summary) { return Err(problem); }
+    if let Some(problem) = summary_problem(&summary) {
+        return Err(problem);
+    }
     let original_chars: usize = messages[start..=end].iter().map(message_char_count).sum();
-    let already_saved: usize = folds.iter().filter(|f| f.active && start <= f.start && f.end <= end)
-        .map(|f| messages[f.start..=f.end].iter().map(message_char_count).sum::<usize>().saturating_sub(f.summary.len() + 128)).sum();
-    if summary.len() + 128 >= original_chars.saturating_sub(already_saved) { return Err("Summary must be smaller than the currently visible range".into()); }
-    let id = folds.iter().map(|f| f.id).max().unwrap_or(0).checked_add(1).ok_or("Fold ID exhausted")?;
+    let already_saved: usize = folds
+        .iter()
+        .filter(|f| f.active && start <= f.start && f.end <= end)
+        .map(|f| {
+            messages[f.start..=f.end]
+                .iter()
+                .map(message_char_count)
+                .sum::<usize>()
+                .saturating_sub(f.summary.len() + 128)
+        })
+        .sum();
+    if summary.len() + 128 >= original_chars.saturating_sub(already_saved) {
+        return Err("Summary must be smaller than the currently visible range".into());
+    }
+    let id = folds
+        .iter()
+        .map(|f| f.id)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or("Fold ID exhausted")?;
     folds.retain(|f| !(start <= f.start && f.end <= end));
     let at = folds.partition_point(|fold| fold.start <= start);
-    folds.insert(at, ContextFold { id, start, end, summary, active: true, auto: false });
+    folds.insert(
+        at,
+        ContextFold {
+            id,
+            start,
+            end,
+            summary,
+            active: true,
+            auto: false,
+        },
+    );
     Ok(id)
 }
 
@@ -165,32 +269,61 @@ pub fn compress(folds: &mut Vec<ContextFold>, messages: &[Message], start: usize
 pub fn ref_tag(messages: &[Message], index: usize) -> String {
     let message = &messages[index];
     let tokens = message_char_count(message) / CHARS_PER_TOKEN;
-    if tokens < SIZED_REF_MIN_TOKENS { return format!("[context-ref: {}]", message_ref(index)); }
-    format!("[context-ref: {} · {} {}]", message_ref(index), format_tokens(tokens), message_kind(messages, index))
+    if tokens < SIZED_REF_MIN_TOKENS {
+        return format!("[context-ref: {}]", message_ref(index));
+    }
+    format!(
+        "[context-ref: {} · {} {}]",
+        message_ref(index),
+        format_tokens(tokens),
+        message_kind(messages, index)
+    )
 }
 
 fn message_kind(messages: &[Message], index: usize) -> String {
     let message = &messages[index];
     for block in &message.content {
         if let ContentBlock::ToolResult { tool_use_id, .. } = block {
-            let name = messages[..index].iter().rev().take(32).flat_map(|m| m.content.iter()).find_map(|b| match b {
-                ContentBlock::ToolUse { id, name, .. } if id == tool_use_id => Some(name.as_str()),
-                _ => None,
-            });
+            let name = messages[..index]
+                .iter()
+                .rev()
+                .take(32)
+                .flat_map(|m| m.content.iter())
+                .find_map(|b| match b {
+                    ContentBlock::ToolUse { id, name, .. } if id == tool_use_id => {
+                        Some(name.as_str())
+                    }
+                    _ => None,
+                });
             return clean_label(name.unwrap_or("tool"));
         }
     }
-    if let Some(ContentBlock::ToolUse { name, .. }) = message.content.iter().find(|b| matches!(b, ContentBlock::ToolUse { .. })) {
+    if let Some(ContentBlock::ToolUse { name, .. }) = message
+        .content
+        .iter()
+        .find(|b| matches!(b, ContentBlock::ToolUse { .. }))
+    {
         return clean_label(name);
     }
-    if message.content.iter().all(|b| matches!(b, ContentBlock::Reasoning { .. } | ContentBlock::ReasoningTrace { .. } | ContentBlock::AnthropicThinking { .. } | ContentBlock::OpenAIReasoning { .. })) {
+    if message.content.iter().all(|b| {
+        matches!(
+            b,
+            ContentBlock::Reasoning { .. }
+                | ContentBlock::ReasoningTrace { .. }
+                | ContentBlock::AnthropicThinking { .. }
+                | ContentBlock::OpenAIReasoning { .. }
+        )
+    }) {
         return "thinking".into();
     }
     "text".into()
 }
 
 fn clean_label(name: &str) -> String {
-    name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).take(24).collect()
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .take(24)
+        .collect()
 }
 
 const FOLDED_SUMMARY_STUB: &str = "[folded: the summary is in the context-fold block]";
@@ -200,35 +333,68 @@ const FOLDED_SUMMARY_STUB: &str = "[folded: the summary is in the context-fold b
 /// result (so tool pairs stay intact) but stub the summary text.
 fn hide_consumed_compress_calls(message: &mut Message, messages: &[Message], index: usize) {
     for block in message.content.iter_mut() {
-        let ContentBlock::ToolUse { id, name, input, .. } = block else { continue };
-        if name != "compress" { continue; }
+        let ContentBlock::ToolUse {
+            id, name, input, ..
+        } = block
+        else {
+            continue;
+        };
+        if name != "compress" {
+            continue;
+        }
         let succeeded = messages.iter().skip(index + 1).take(2).flat_map(|m| m.content.iter()).any(|b| {
             matches!(b, ContentBlock::ToolResult { tool_use_id, is_error, content } if tool_use_id == id && !is_error.unwrap_or(false) && content.contains("fold_id"))
         });
-        if !succeeded { continue; }
-        if let Some(summary) = input.get_mut("summary") { *summary = serde_json::Value::String(FOLDED_SUMMARY_STUB.into()); }
+        if !succeeded {
+            continue;
+        }
+        if let Some(summary) = input.get_mut("summary") {
+            *summary = serde_json::Value::String(FOLDED_SUMMARY_STUB.into());
+        }
         if let Some(ranges) = input.get_mut("ranges").and_then(|r| r.as_array_mut()) {
             for range in ranges {
-                if let Some(summary) = range.get_mut("summary") { *summary = serde_json::Value::String(FOLDED_SUMMARY_STUB.into()); }
+                if let Some(summary) = range.get_mut("summary") {
+                    *summary = serde_json::Value::String(FOLDED_SUMMARY_STUB.into());
+                }
             }
         }
     }
 }
 
 fn block_is_tool(block: &ContentBlock) -> bool {
-    matches!(block, ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. })
+    matches!(
+        block,
+        ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. }
+    )
 }
 
 /// Chars of `messages[from..to]` that are not already hidden by an active fold.
-pub fn unfolded_chars(messages: &[Message], folds: &[ContextFold], from: usize, to: usize) -> usize {
+pub fn unfolded_chars(
+    messages: &[Message],
+    folds: &[ContextFold],
+    from: usize,
+    to: usize,
+) -> usize {
     let to = to.min(messages.len());
-    (from..to).filter(|i| !folds.iter().any(|f| f.active && f.start <= *i && *i <= f.end))
-        .map(|i| message_char_count(&messages[i])).sum()
+    (from..to)
+        .filter(|i| {
+            !folds
+                .iter()
+                .any(|f| f.active && f.start <= *i && *i <= f.end)
+        })
+        .map(|i| message_char_count(&messages[i]))
+        .sum()
 }
 
 /// Runs of consecutive unfolded messages in `from..to`, oldest first, trimmed
 /// so every tool call stays with its result and dropped when under `min_tokens`.
-pub fn foldable_candidates(messages: &[Message], folds: &[ContextFold], from: usize, to: usize, min_tokens: usize) -> Vec<FoldCandidate> {
+pub fn foldable_candidates(
+    messages: &[Message],
+    folds: &[ContextFold],
+    from: usize,
+    to: usize,
+    min_tokens: usize,
+) -> Vec<FoldCandidate> {
     let to = to.min(messages.len());
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut run_start: Option<usize> = None;
@@ -236,29 +402,51 @@ pub fn foldable_candidates(messages: &[Message], folds: &[ContextFold], from: us
         let hidden = folds.iter().any(|f| f.active && f.start <= i && i <= f.end);
         match (hidden, run_start) {
             (false, None) => run_start = Some(i),
-            (true, Some(start)) => { runs.push((start, i - 1)); run_start = None; }
+            (true, Some(start)) => {
+                runs.push((start, i - 1));
+                run_start = None;
+            }
             _ => {}
         }
     }
-    if let Some(start) = run_start { runs.push((start, to - 1)); }
+    if let Some(start) = run_start {
+        runs.push((start, to - 1));
+    }
     let mut out = Vec::new();
     for (start, mut end) in runs {
         let mut trims = 0;
         while safe_range(messages, start, end) != Ok((start, end)) {
-            if end == start || trims >= 16 { end = start; break; }
+            if end == start || trims >= 16 {
+                end = start;
+                break;
+            }
             end -= 1;
             trims += 1;
         }
-        if safe_range(messages, start, end) != Ok((start, end)) { continue; }
+        if safe_range(messages, start, end) != Ok((start, end)) {
+            continue;
+        }
         let (mut tool, mut text) = (0, 0);
         for message in &messages[start..=end] {
             for block in &message.content {
                 let chars = crate::content_char_count(std::slice::from_ref(block));
-                if block_is_tool(block) { tool += chars } else { text += chars }
+                if block_is_tool(block) {
+                    tool += chars
+                } else {
+                    text += chars
+                }
             }
         }
         let tokens = (tool + text) / CHARS_PER_TOKEN;
-        if tokens >= min_tokens { out.push(FoldCandidate { start, end, tokens, tool_chars: tool, text_chars: text }); }
+        if tokens >= min_tokens {
+            out.push(FoldCandidate {
+                start,
+                end,
+                tokens,
+                tool_chars: tool,
+                text_chars: text,
+            });
+        }
     }
     out
 }
@@ -273,11 +461,24 @@ pub fn render_nudge(candidates: &[FoldCandidate], growth_tokens: usize, urgent: 
         text.push_str("This is an efficiency nudge to fold consumed context early and keep it lean, not an overflow warning.\n");
     }
     if candidates.is_empty() {
-        text.push_str("Foldable ranges: none large enough yet; fold finished work as it accumulates.\n");
+        text.push_str(
+            "Foldable ranges: none large enough yet; fold finished work as it accumulates.\n",
+        );
     } else {
-        text.push_str(&format!("Foldable ranges (oldest first, ~{} tokens added since your last fold):\n", format_tokens(growth_tokens)));
+        text.push_str(&format!(
+            "Foldable ranges (oldest first, ~{} tokens added since your last fold):\n",
+            format_tokens(growth_tokens)
+        ));
         for c in candidates {
-            text.push_str(&format!("  {}–{}  {} msgs  {} [tool {}% | text {}%]\n", message_ref(c.start), message_ref(c.end), c.msgs(), format_tokens(c.tokens), c.tool_percent(), 100 - c.tool_percent()));
+            text.push_str(&format!(
+                "  {}–{}  {} msgs  {} [tool {}% | text {}%]\n",
+                message_ref(c.start),
+                message_ref(c.end),
+                c.msgs(),
+                format_tokens(c.tokens),
+                c.tool_percent(),
+                100 - c.tool_percent()
+            ));
         }
     }
     text.push_str("Fold a range once you have extracted what you need from it: finished tool outputs, dead-end exploration, repeated reads, resolved threads, completed phases. Fold by need, not by percentage. Do not avoid tools to save context: fold consumed outputs instead. Keep content the current step is actively using, and keep recent work verbatim. If you are mid-debug and need it all, skip and fold at the next boundary. Several ranges can go in one compress call.\n");
@@ -294,7 +495,9 @@ pub fn build_fold_summary_prompt(range: &[Message], max_prompt_chars: usize) -> 
     let budget = max_prompt_chars.saturating_sub(INSTRUCTIONS.len() + 50);
     if text.len() > budget && budget > 0 {
         let mut cut = budget;
-        while !text.is_char_boundary(cut) { cut -= 1; }
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
         text.truncate(cut);
         text.push_str("\n... [range truncated]\n");
     }
@@ -302,16 +505,28 @@ pub fn build_fold_summary_prompt(range: &[Message], max_prompt_chars: usize) -> 
 }
 
 impl FoldRenderer {
-    pub fn clear(&mut self) { *self = Self::default(); }
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
 
-    pub fn render(&mut self, messages: &[Message], folds: &[ContextFold], offset: usize, refs: bool) -> Vec<Message> {
+    pub fn render(
+        &mut self,
+        messages: &[Message],
+        folds: &[ContextFold],
+        offset: usize,
+        refs: bool,
+    ) -> Vec<Message> {
         self.generation = self.generation.wrapping_add(1);
-        let active = folds.iter().filter(|f| f.active && f.start >= offset && f.start <= f.end && f.end < messages.len());
+        let active = folds.iter().filter(|f| {
+            f.active && f.start >= offset && f.start <= f.end && f.end < messages.len()
+        });
         let mut output = Vec::new();
         let mut index = offset.min(messages.len());
         let mut visible_summaries = HashSet::new();
         for fold in active {
-            if fold.start < index { continue; }
+            if fold.start < index {
+                continue;
+            }
             while index < fold.start {
                 output.push(self.tagged_message(messages, index, refs));
                 index += 1;
@@ -329,31 +544,60 @@ impl FoldRenderer {
             output.push(self.tagged_message(messages, index, refs));
             index += 1;
         }
-        self.tagged.retain(|_, (_, _, seen)| *seen == self.generation);
-        self.summaries.retain(|id, _| visible_summaries.contains(id));
+        self.tagged
+            .retain(|_, (_, _, seen)| *seen == self.generation);
+        self.summaries
+            .retain(|id, _| visible_summaries.contains(id));
         output
     }
 
     fn tagged_message(&mut self, messages: &[Message], index: usize, refs: bool) -> Message {
         let original = &messages[index];
-        if !refs || original.is_internal_system_reminder() { return original.clone(); }
+        if !refs || original.is_internal_system_reminder() {
+            return original.clone();
+        }
         if let Some((source, tagged, seen)) = self.tagged.get_mut(&index) {
-            if source.content.shares_storage_with(&original.content) && source.timestamp == original.timestamp && source.tool_duration_ms == original.tool_duration_ms && source.role == original.role { *seen = self.generation; return tagged.clone(); }
+            if source.content.shares_storage_with(&original.content)
+                && source.timestamp == original.timestamp
+                && source.tool_duration_ms == original.tool_duration_ms
+                && source.role == original.role
+            {
+                *seen = self.generation;
+                return tagged.clone();
+            }
         }
         let mut tagged = original.clone();
         hide_consumed_compress_calls(&mut tagged, messages, index);
         let reference = ref_tag(messages, index);
-        if let Some(ContentBlock::ToolResult { content, .. }) = tagged.content.iter_mut().find(|b| matches!(b, ContentBlock::ToolResult { .. })) {
+        if let Some(ContentBlock::ToolResult { content, .. }) = tagged
+            .content
+            .iter_mut()
+            .find(|b| matches!(b, ContentBlock::ToolResult { .. }))
+        {
             content.push('\n');
             content.push_str(&reference);
-        } else if let Some(at) = tagged.content.iter().position(|b| matches!(b, ContentBlock::ToolUse { .. })) {
+        } else if let Some(at) = tagged
+            .content
+            .iter()
+            .position(|b| matches!(b, ContentBlock::ToolUse { .. }))
+        {
             // tool_use must close the assistant turn, or Anthropic reads the
             // following tool_result turn as a prefill continuation.
-            tagged.content.insert(at, ContentBlock::Text { text: reference, cache_control: None });
+            tagged.content.insert(
+                at,
+                ContentBlock::Text {
+                    text: reference,
+                    cache_control: None,
+                },
+            );
         } else {
-            tagged.content.push(ContentBlock::Text { text: reference, cache_control: None });
+            tagged.content.push(ContentBlock::Text {
+                text: reference,
+                cache_control: None,
+            });
         }
-        self.tagged.insert(index, (original.clone(), tagged.clone(), self.generation));
+        self.tagged
+            .insert(index, (original.clone(), tagged.clone(), self.generation));
         tagged
     }
 }

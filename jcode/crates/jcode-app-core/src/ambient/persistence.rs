@@ -2,57 +2,12 @@ use anyhow::Result;
 use chrono::Utc;
 use std::path::PathBuf;
 
-use super::paths::{lock_path, state_path};
-use super::{AmbientCycleResult, AmbientState, AmbientStatus, CycleStatus, ScheduledItem};
+use super::ScheduledItem;
 use crate::storage;
 
 #[cfg(test)]
 #[path = "queue_transaction_tests.rs"]
 mod queue_transaction_tests;
-
-// ---------------------------------------------------------------------------
-// AmbientState persistence
-// ---------------------------------------------------------------------------
-
-impl AmbientState {
-    pub fn load() -> Result<Self> {
-        let path = state_path()?;
-        if path.exists() {
-            storage::read_json(&path)
-        } else {
-            Ok(Self::default())
-        }
-    }
-
-    pub fn save(&self) -> Result<()> {
-        storage::write_json(&state_path()?, self)
-    }
-
-    pub fn record_cycle(&mut self, result: &AmbientCycleResult) {
-        self.last_run = Some(result.ended_at);
-        self.last_summary = Some(result.summary.clone());
-        self.last_compactions = Some(result.compactions);
-        self.last_memories_modified = Some(result.memories_modified);
-        self.total_cycles += 1;
-
-        match result.status {
-            CycleStatus::Complete => {
-                if let Some(ref req) = result.next_schedule {
-                    let next = req.wake_at.unwrap_or_else(|| {
-                        Utc::now()
-                            + chrono::Duration::minutes(req.wake_in_minutes.unwrap_or(30) as i64)
-                    });
-                    self.status = AmbientStatus::Scheduled { next_wake: next };
-                } else {
-                    self.status = AmbientStatus::Idle;
-                }
-            }
-            CycleStatus::Interrupted | CycleStatus::Incomplete => {
-                self.status = AmbientStatus::Idle;
-            }
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // ScheduledQueue
@@ -195,58 +150,4 @@ impl ScheduledQueue {
     pub fn items(&self) -> &[ScheduledItem] {
         &self.items
     }
-}
-
-// ---------------------------------------------------------------------------
-// AmbientLock  (single-instance guard)
-// ---------------------------------------------------------------------------
-
-pub struct AmbientLock {
-    pub(crate) lock_path: PathBuf,
-}
-
-impl AmbientLock {
-    /// Try to acquire the ambient lock.
-    /// Returns `Ok(Some(lock))` if acquired, `Ok(None)` if another instance
-    /// already holds it, or `Err` on I/O failure.
-    pub fn try_acquire() -> Result<Option<Self>> {
-        let path = lock_path()?;
-
-        // Check existing lock
-        if path.exists() {
-            if let Ok(contents) = std::fs::read_to_string(&path)
-                && let Ok(pid) = contents.trim().parse::<u32>()
-                && is_pid_alive(pid)
-            {
-                return Ok(None); // Another instance is running
-            }
-            let _ = std::fs::remove_file(&path);
-        }
-
-        // Write our PID
-        let pid = std::process::id();
-        if let Some(parent) = path.parent() {
-            storage::ensure_dir(parent)?;
-        }
-        std::fs::write(&path, pid.to_string())?;
-
-        Ok(Some(Self { lock_path: path }))
-    }
-
-    pub fn release(self) -> Result<()> {
-        let _ = std::fs::remove_file(&self.lock_path);
-        // Drop runs, but we already cleaned up
-        std::mem::forget(self);
-        Ok(())
-    }
-}
-
-impl Drop for AmbientLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.lock_path);
-    }
-}
-
-fn is_pid_alive(pid: u32) -> bool {
-    crate::platform::is_process_running(pid)
 }

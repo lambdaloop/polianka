@@ -417,7 +417,10 @@ async fn providers_without_native_deferral_keep_every_builtin_eager() {
 async fn an_allowlist_without_the_loader_defers_nothing() {
     let _guard = crate::storage::lock_test_env();
     let mut agent = native_deferred_agent(crate::config::McpToolsMode::Auto).await;
-    agent.allowed_tools = Some(HashSet::from(["ipython".to_string(), "webfetch".to_string()]));
+    agent.allowed_tools = Some(HashSet::from([
+        "ipython".to_string(),
+        "webfetch".to_string(),
+    ]));
     let tools = agent.tool_definitions().await;
     assert_eq!(eager_names(&tools), ["ipython", "webfetch"]);
 }

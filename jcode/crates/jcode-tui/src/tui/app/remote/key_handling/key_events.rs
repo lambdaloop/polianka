@@ -146,7 +146,6 @@ pub(super) async fn handle_remote_key_internal(
                             crate::tui::AgentModelTarget::Review => "review",
                             crate::tui::AgentModelTarget::Judge => "judge",
                             crate::tui::AgentModelTarget::Memory => "memory",
-                            crate::tui::AgentModelTarget::Ambient => "ambient",
                         }
                         .to_string(),
                         (!clear_override).then(|| {

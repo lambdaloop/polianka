@@ -290,11 +290,7 @@ pub(super) async fn start_processing_message(
         return;
     }
 
-    agent_guard.set_pending_notice(
-        display
-            .filter(|d| d.kind == "notice")
-            .map(|d| d.summary),
-    );
+    agent_guard.set_pending_notice(display.filter(|d| d.kind == "notice").map(|d| d.summary));
     if let Some(reminder) = system_reminder.as_deref()
         && let Err(error) = super::super::reload_recovery::mark_delivered_if_matching_continuation(
             client_session_id,

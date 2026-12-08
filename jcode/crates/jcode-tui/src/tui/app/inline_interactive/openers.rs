@@ -21,7 +21,6 @@ impl App {
             AgentModelTarget::Review,
             AgentModelTarget::Judge,
             AgentModelTarget::Memory,
-            AgentModelTarget::Ambient,
         ]
         .into_iter()
         .map(|target| {

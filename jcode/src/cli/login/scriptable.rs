@@ -666,12 +666,7 @@ pub(super) fn pending_login_path_in(
     anyhow::ensure!(
         matches!(
             key,
-            "claude"
-                | "openai"
-                | "gemini"
-                | "antigravity"
-                | "copilot"
-                | "muse-subscription"
+            "claude" | "openai" | "gemini" | "antigravity" | "copilot" | "muse-subscription"
         ),
         "Unsupported scriptable login provider."
     );

@@ -102,7 +102,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub(crate) fn scheduled_notification_text(
-    info: Option<&info_widget::AmbientWidgetData>,
+    info: Option<&info_widget::ScheduledTaskInfo>,
 ) -> Option<String> {
     let info = info?;
     if info.reminder_count == 0 {
@@ -1311,7 +1311,7 @@ pub trait TuiState {
         }
         if !self.is_processing() {
             let info = self.info_widget_data();
-            if scheduled_notification_text(info.ambient_info.as_ref()).is_some() {
+            if scheduled_notification_text(info.scheduled_info.as_ref()).is_some() {
                 return true;
             }
             if let Some(cache_info) = self.cache_ttl_status()
@@ -1695,7 +1695,6 @@ pub enum AgentModelTarget {
     Review,
     Judge,
     Memory,
-    Ambient,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
