@@ -6,8 +6,12 @@ defmodule Polianka.Actions.HubRelease do
   node has no edge link), and core runs its own fixed script
   (`Polianka.EdgeLink.HubRun`) with its node name and cookie. The cookie never leaves core.
 
-  A start that never left this node (the link was down) is sent again within the start window; a run core has no
-  record of is sent again while the topic waits, since core starts a run only when it has no record.
+  A start that never left this node (the link was down) is filed as a `reload` request in the topic store
+  (`Polianka.Records.Requests.Reload`), pushed to core by `Polianka.Records.Link` when the link is back and run
+  there under the same id, or refused once it is older than the start window (`link down past the reload
+  deadline`), which fails it and wakes the session that asked. A node without the topic store sends the start
+  again within the window. A run core has no record of is sent again while the topic waits, since core starts a
+  run only when it has no record.
 
   Core keeps a durable verdict per request id. A forwarded run whose reply was lost (the link dropped, or core
   restarted with the release) waits for that verdict (`_hub_run_status`) instead of being reported as failed.
@@ -18,6 +22,8 @@ defmodule Polianka.Actions.HubRelease do
   """
 
   alias Polianka.Actions.Decl
+  alias Polianka.Records.{Record, Requests}
+  alias Polianka.Records.Requests.Reload
   require Logger
 
   @names ~w(hot-reload-polianka-elixir restart-polianka-elixir deploy)
@@ -85,8 +91,12 @@ defmodule Polianka.Actions.HubRelease do
       began: System.monotonic_time(:millisecond),
       tool_req: tool_req,
       o: o,
-      first: nil
+      first: nil,
+      topic: opts[:topic] || boot_topic(),
+      manager: opts[:manager]
     }
+
+    run = Map.put(run, :store, Map.get_lazy(Map.new(opts), :records_store, fn -> node_store(run.topic) end))
 
     Logger.info("hub run #{rid} (#{decl.name}): start sent to core over the topic link")
     start(run)
@@ -98,6 +108,9 @@ defmodule Polianka.Actions.HubRelease do
     reply = call(run.frame, run.wait, run.tool_req)
 
     cond do
+      reply == {:error, :not_sent} and run.store != nil ->
+        filed(run)
+
       reply == {:error, :not_sent} and elapsed(run) < run.window ->
         Logger.warning("hub run #{run.rid}: start not sent, the topic link to core is not up; retry in #{run.retry} ms")
         pause(run.retry)
@@ -117,6 +130,70 @@ defmodule Polianka.Actions.HubRelease do
           :wait -> await(%{run | first: reply})
         end
     end
+  end
+
+  # The link is down: the run is filed as a reload request in this node's store (recs.qnt `file`, REQ_RECORDS),
+  # which `Polianka.Records.Link` pushes when the link is back; core runs it under the same id, or refuses it past
+  # its deadline (the window), and the node fails it and wakes the manager. Nothing is sent again from here: the
+  # step follows the record and core's verdict until the wait is over.
+  defp filed(run) do
+    deadline_ms = System.os_time(:millisecond) + run.window - elapsed(run)
+
+    case Reload.file_on_node(run.store, run.topic, run.rid, run.frame["args"], deadline_ms, run.manager) do
+      {:ok, _} ->
+        Logger.warning("hub run #{run.rid}: the topic link to core is not up, filed as request reload:#{run.rid}")
+        follow(run, System.monotonic_time(:millisecond) + run.wait)
+
+      e ->
+        Logger.warning("hub run #{run.rid}: filing the reload request failed (#{inspect(e)}), retrying the start")
+        pause(run.retry)
+        start(%{run | store: nil})
+    end
+  end
+
+  defp follow(run, deadline) do
+    case Requests.get(run.store, "reload", run.rid) do
+      %Record{state: s} = r when s in ~w(failed cancelled) -> refused(r.reason || "reload request #{s}")
+      _ -> follow_core(run, deadline)
+    end
+  end
+
+  defp follow_core(run, deadline) do
+    case poll(run.rid, run.tool_req) do
+      {:done, d} ->
+        Reload.settle(run.store, run.topic, run.rid, d)
+        result(d, run.o)
+
+      _ ->
+        follow_on(run, deadline)
+    end
+  end
+
+  defp follow_on(run, deadline) do
+    if System.monotonic_time(:millisecond) < deadline do
+      pause(run.poll)
+      follow(run, deadline)
+    else
+      msg = "core did not report back before the deadline (request reload:#{run.rid} is still open on this node)"
+      Logger.warning("hub run #{run.rid}: #{msg}")
+      refused(msg)
+    end
+  end
+
+  defp boot_topic, do: Polianka.TopicNode.Boot.config()[:id]
+
+  # the topic store when this node holds it (a topic node), else nil: then a start that never left is only retried
+  defp node_store(topic) do
+    case Polianka.Config.get(:test_reload_records_store) do
+      f when is_function(f, 1) ->
+        f.(topic)
+
+      _ ->
+        if is_binary(topic) and Registry.lookup(Polianka.Topic.StoreRegistry, topic) != [],
+          do: Polianka.Topic.Stores.via(topic)
+    end
+  rescue
+    ArgumentError -> nil
   end
 
   # core's answer to a start or a resend: `{:final, result}` ends the step, `:wait` means core has it running
