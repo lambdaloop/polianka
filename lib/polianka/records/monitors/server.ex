@@ -9,7 +9,14 @@ defmodule Polianka.Records.Monitors.Server do
   Options: `:name`, `:interval_ms`, `:stores` (list or 0-arity fun; default hub + open topic stores),
   `:log` (breach file, default
   `<data_dir>/monitors.log`; `false` = memory only), `:keep_ms` (3 days), `:slow_dir` (default `:data_dir`),
-  `:first_ms` (delay of the first pass, default 1 s).
+  `:first_ms` (delay of the first pass, default 1 s), `:home` (see `Monitors.run/1`).
+
+  Counts from topic nodes (answers I Q5): on a topic node (`:report` = `"node:<topic>"`, `:stores` = its store,
+  `home: :topic`) each pass writes its counts and watched properties as the seen half of `monitor:node:<topic>`
+  (`Monitors.report/3`), which `Polianka.Records.Link` pushes to the hub like any seen half the node writes. On the
+  hub each pass wants that record for every topic node the hub link knows (`Monitors.want_report/2`; `:report_nodes`,
+  a 0-arity fun returning topics, overrides `TopicLink.Hub.links/0`), so the link pulls it to the node; the hub pass
+  then adds the node's counts to its rows. This server is the only writer of both halves.
   """
 
   use GenServer
@@ -82,7 +89,10 @@ defmodule Polianka.Records.Monitors.Server do
   defp pass(state) do
     now = System.system_time(:millisecond)
     run_opts = [now: now, memo: state.memo] ++ stores_opt(state.opts)
+    run_opts = if home = state.opts[:home], do: [{:home, home} | run_opts], else: run_opts
+    want_reports(state.opts)
     r = Monitors.run(run_opts)
+    report(state.opts, r)
     state = slow(state, now)
     Log.prune(state.keep, now)
 
@@ -107,6 +117,38 @@ defmodule Polianka.Records.Monitors.Server do
       require Logger
       Logger.warning("monitors pass failed: #{kind} #{inspect(why, limit: 5)}")
       {result(), state}
+  end
+
+  # topic node: the seen half of monitor:<owner> in the node store (no wanted yet = the hub has not asked: skip)
+  defp report(opts, r) do
+    with owner when is_binary(owner) <- opts[:report],
+         [store | _] <- List.wrap(Keyword.get(opts, :stores)),
+         {:error, why} when why != :no_wanted <- Monitors.report(store, owner, r) do
+      require Logger
+      Logger.warning("monitors report #{owner}: #{inspect(why, limit: 5)}")
+    end
+
+    :ok
+  end
+
+  # hub: one wanted monitor:node:<topic> per topic node the link knows (written once, then only read)
+  defp want_reports(opts) do
+    store = Keyword.get(opts, :report_store, Polianka.EventStore)
+
+    if opts[:report] == nil and (is_pid(store) or Process.whereis(store)) do
+      for t <- report_nodes(opts), is_binary(t), do: Monitors.want_report(store, "node:" <> t)
+    end
+
+    :ok
+  end
+
+  defp report_nodes(opts) do
+    case Keyword.get(opts, :report_nodes) do
+      f when is_function(f, 0) -> f.()
+      nil -> if Process.whereis(Polianka.TopicLink.Hub), do: Map.keys(Polianka.TopicLink.Hub.links()), else: []
+    end
+  catch
+    :exit, _ -> []
   end
 
   defp slow(%{slow_at: at} = state, now) when is_integer(at) and now - at < @slow_every, do: state

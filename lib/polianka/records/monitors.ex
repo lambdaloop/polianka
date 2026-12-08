@@ -382,13 +382,14 @@ defmodule Polianka.Records.Monitors do
   `%{at, rows, stores, machines, quarantined, memo}`: `rows` one per property `%{prop, lane, source, status,
   count, breaches, samples, doc}`.
 
-  Options: `:stores`, `:now`, `:memo`, `:window_ms` (breach window, default 24 h).
+  Options: `:stores`, `:now`, `:memo`, `:window_ms` (breach window, default 24 h), `:home` (`:topic` on a topic
+  node: check only the records of the kinds the node is the home of).
   """
   def run(opts \\ []) do
     now = Keyword.get(opts, :now, System.system_time(:millisecond))
     memo = Keyword.get(opts, :memo, %{})
     stores = Keyword.get_lazy(opts, :stores, &default_stores/0)
-    read = Enum.map(stores, &read_store/1)
+    read = Enum.map(stores, &(&1 |> read_store() |> only_home(opts[:home])))
     ok = for {:ok, sid, recs} <- read, do: {sid, recs}
     machines = Enum.flat_map(ok, fn {sid, recs} -> machine_reports(sid, recs) end)
     breaches = Log.counts(Keyword.get(opts, :window_ms, 86_400_000), now)
@@ -512,9 +513,25 @@ defmodule Polianka.Records.Monitors do
         state = if counts == %{}, do: "ok", else: "nonzero"
         at = Map.get_lazy(result, :at, fn -> System.system_time(:millisecond) end)
         data = %{"counts" => counts, "at" => at, "watched" => Enum.sort(watched())}
-        Store.see(store, owner, "monitor", owner, %{seen_version: w.version, state: state, data: data, reason: "pass"})
+        old = Store.get(store, "monitor", owner, "seen")
+
+        # an unchanged pass writes nothing, so the link does not push a row a minute per node
+        if same_report?(old, w.version, state, data),
+          do: {:ok, old},
+          else:
+            Store.see(store, owner, "monitor", owner, %{
+              seen_version: w.version,
+              state: state,
+              data: data,
+              reason: "pass"
+            })
     end
   end
+
+  defp same_report?(%Record{seen_version: v, state: st, data: d}, v, st, data),
+    do: Map.delete(d, "at") == Map.delete(data, "at")
+
+  defp same_report?(_old, _v, _state, _data), do: false
 
   @doc "Hub side: want a `monitor:<owner>` record so the machine `owner` (e.g. `machine:h1`) reports into it."
   def want_report(store, owner) do
@@ -558,6 +575,13 @@ defmodule Polianka.Records.Monitors do
       :exit, cause -> {:error, sid, inspect(cause, limit: 5)}
     end
   end
+
+  # a topic node checks only the kinds it is the home of: the hub checks its own records (and their copies on the
+  # node) itself, so a node report never counts a hub record twice
+  defp only_home({:ok, sid, recs}, home) when is_atom(home) and home != nil,
+    do: {:ok, sid, Enum.filter(recs, &match?(%{home: ^home}, Kinds.get(&1.kind)))}
+
+  defp only_home(read, _home), do: read
 
   defp store_row({:ok, sid, recs}), do: %{id: sid, status: :ok, records: length(recs)}
   defp store_row({:error, sid, cause}), do: %{id: sid, status: :unreadable, error: String.slice(cause, 0, 200)}

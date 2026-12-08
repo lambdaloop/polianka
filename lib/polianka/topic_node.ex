@@ -98,9 +98,24 @@ defmodule Polianka.TopicNode do
         children ++
           [
             {nil, {Link, link_opts(cfg, rt, url)}},
-            {nil, {Polianka.Records.Link, store: records_store(cfg), topic: cfg[:id]}}
+            {nil, {Polianka.Records.Link, store: records_store(cfg), topic: cfg[:id]}},
+            # the node's live monitors; their counts ride the records link to the hub as monitor:node:<topic>
+            {Polianka.Records.Monitors.Server, {Polianka.Records.Monitors.Server, monitor_opts(cfg)}}
           ]
     end
+  end
+
+  @doc false
+  def monitor_opts(cfg) do
+    dir = Boot.paths(cfg).dir
+
+    [
+      stores: [records_store(cfg)],
+      home: :topic,
+      report: "node:" <> cfg[:id],
+      log: Path.join(dir, "monitors.log"),
+      slow_dir: dir
+    ]
   end
 
   @doc false
