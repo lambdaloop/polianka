@@ -17,6 +17,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
 
   @page 100
   @max_dom 1000
+  @atexts 20
 
   def load_latest(socket),
     do: apply_page(socket, Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]))
@@ -254,7 +255,21 @@ defmodule PoliankaWeb.SessionLive.Transcript do
 
     atop = Enum.max([atop, socket.assigns[:atop]] |> Enum.reject(&is_nil/1), fn -> nil end)
 
-    assign(socket, empty: socket.assigns.empty and entries == [], top: top, atop: atop)
+    atexts = recent_texts(entries, socket.assigns[:atexts] || [])
+
+    assign(socket, empty: socket.assigns.empty and entries == [], top: top, atop: atop, atexts: atexts)
+  end
+
+  # newest committed assistant texts, trimmed, newest first: a replayed draft repeating one is dropped
+  defp recent_texts(entries, prev) do
+    entries
+    |> Enum.filter(&(to_string(g(&1, :kind)) == "assistant_text" and is_number(g(&1, :ord))))
+    |> Enum.sort_by(&g(&1, :ord), :desc)
+    |> Enum.map(&String.trim(to_string(g(&1, :text) || "")))
+    |> Enum.concat(prev)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.take(@atexts)
   end
 
   # A tool call and its result are one row (keyed by call id, like the Python hub): the call carries

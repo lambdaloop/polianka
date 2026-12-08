@@ -993,6 +993,27 @@ defmodule PoliankaWeb.SessionLiveTest do
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "turn_done"}})
   end
 
+  test "a replayed live draft whose text the window already shows committed is not shown twice", %{conn: conn} do
+    :persistent_term.put({StubRead, :extra}, [
+      %{entry_id: "4b", ord: 4, kind: "user", text: "q"},
+      %{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"},
+      %{entry_id: "7", ord: 7, kind: "user", text: "later"}
+    ])
+
+    {:ok, _lv, _} = live(conn, "/n/n1")
+
+    Phoenix.PubSub.broadcast(
+      Polianka.PubSub,
+      "node:n1",
+      {:stream, "n1", %{"ev" => "text_delta", "text" => "committed reply"}}
+    )
+
+    Process.sleep(200)
+    {:ok, lv2, _} = live(conn, "/n/n1")
+    assert length(Regex.scan(~r/committed reply/, render(lv2))) == 1
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "turn_done"}})
+  end
+
   test "a rejected answer raises a toast that stays until dismissed, and a question-set form sends answers", %{
     conn: conn
   } do

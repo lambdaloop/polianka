@@ -132,7 +132,10 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   # reconnect / open mid-turn: the text so far comes back in one chunk (H3, 130)
   def live_replay(socket) do
     with true <- connected?(socket), {t, :on} <- LiveText.get(socket.assigns.nid) do
-      socket |> live_clear() |> live_add(t)
+      # reply already committed in the window: a replayed draft repeating it would show twice, at the bottom
+      if String.trim(t) in (socket.assigns[:atexts] || []),
+        do: live_clear(socket),
+        else: socket |> live_clear() |> live_add(t)
     else
       _ -> socket
     end
