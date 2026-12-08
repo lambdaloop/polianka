@@ -254,6 +254,9 @@ defmodule PoliankaWeb.SessionLive.Model do
 
   def stall_ms, do: Polianka.Config.get(:live_stall_ms) || @stall_ms
 
+  # the clock a live draft ages on; a test pins it with live_clock_ms instead of racing the wall clock
+  def live_now_ms, do: Polianka.Config.get(:live_clock_ms) || System.monotonic_time(:millisecond)
+
   # Own events come in bursts (a turn emits dozens). The first one refreshes at once; the rest of the
   # burst is coalesced into one trailing refresh per ev_ms() (app env :test_session_ev_ms, 0 disables).
   # The asks/cards read (several table copies) only runs when the burst had an event that can change them.

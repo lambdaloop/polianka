@@ -4,6 +4,7 @@ defmodule PoliankaWeb.SessionLiveTest do
   import Phoenix.LiveViewTest
 
   alias PoliankaWeb.SessionLive.Components
+  alias PoliankaWeb.SessionLive.LiveText
   @endpoint PoliankaWeb.Endpoint
 
   defmodule StubRead do
@@ -193,6 +194,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     :persistent_term.put({StubRead, :status}, "idle")
     :persistent_term.put({StubRead, :extra}, [])
     for k <- [:ms, :ms_evs], do: :persistent_term.erase({StubRead, k})
+    await_live_text_bus()
     end_live_text("n1")
     {:ok, conn: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})}
   end
@@ -204,6 +206,29 @@ defmodule PoliankaWeb.SessionLiveTest do
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> nid, {:stream, nid, %{"ev" => "turn_done"}})
     if srv = Process.whereis(PoliankaWeb.SessionLive.LiveText), do: :sys.get_state(srv)
     :ok
+  end
+
+  # LiveText keeps the topics it subscribed to, but a PubSub started by another test module has none of them.
+  # LiveText re-subscribes on a 200 ms retry, and a broadcast sent before that is lost: wait until every topic is back.
+  defp await_live_text_bus do
+    Polianka.TestWait.until(fn ->
+      case Process.whereis(PoliankaWeb.SessionLive.LiveText) do
+        nil -> true
+        lt -> lt |> :sys.get_state() |> Map.get(:subs) |> Map.keys() |> Enum.all?(&on_bus?(lt, &1))
+      end
+    end)
+  end
+
+  defp on_bus?(lt, topic) do
+    Process.whereis(Polianka.PubSub) != nil and
+      Enum.any?(Registry.lookup(Polianka.PubSub, topic), fn {pid, _} -> pid == lt end)
+  end
+
+  defp live_text_has?(nid, s) do
+    case LiveText.get(nid) do
+      {t, _} -> t =~ s
+      _ -> false
+    end
   end
 
   test "needs a login" do
@@ -823,6 +848,7 @@ defmodule PoliankaWeb.SessionLiveTest do
   test "live stream partial and unknown node", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_delta", "text" => "typing…"}})
+    Polianka.TestWait.until(fn -> live_text_has?("n1", "typing…") end)
     Polianka.TestWait.until(fn -> render(lv) =~ "typing…" end)
     assert render(lv) =~ "typing…"
     {:ok, _lv, html} = live(conn, "/n/zzz")
@@ -977,8 +1003,15 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   test "H3/130: live text replays on (re)connect and a quiet stream is flagged as stalled", %{conn: conn} do
-    Application.put_env(:polianka, :live_stall_ms, 0)
-    on_exit(fn -> Application.delete_env(:polianka, :live_stall_ms) end)
+    # a pinned clock holds the draft's age still: the draft starts at 1_000_000 ms and the stall threshold is 1000 ms
+    Application.put_env(:polianka, :live_clock_ms, 1_000_000)
+    Application.put_env(:polianka, :live_stall_ms, 1_000)
+
+    on_exit(fn ->
+      Application.delete_env(:polianka, :live_clock_ms)
+      Application.delete_env(:polianka, :live_stall_ms)
+    end)
+
     {:ok, lv, _} = live(conn, "/n/n1")
 
     Phoenix.PubSub.broadcast(
@@ -987,10 +1020,17 @@ defmodule PoliankaWeb.SessionLiveTest do
       {:stream, "n1", %{"ev" => "text_delta", "text" => "half a thought"}}
     )
 
-    Polianka.TestWait.until(fn -> PoliankaWeb.SessionLive.LiveText.get("n1") != nil end)
+    Polianka.TestWait.until(fn -> LiveText.get("n1") != nil end)
+
+    # lv shows the draft after LiveText's next flush: wait for it so the draft starts at the pinned clock
+    Polianka.TestWait.until(fn -> render(lv) =~ "half a thought" end)
     {:ok, lv2, _} = live(conn, "/n/n1")
     assert render(lv2) =~ "half a thought"
-    # the stall check needs the draft to be older than 0 ms: retry the tick until a millisecond has passed
+    refute render(lv) =~ "may have stalled"
+
+    # 1001 ms after the draft started, past the 1000 ms threshold: the tick flags the quiet stream
+    Application.put_env(:polianka, :live_clock_ms, 1_001_001)
+
     Polianka.TestWait.until(fn ->
       send(lv.pid, {:live_tick, "n1"})
       render(lv) =~ "may have stalled"
@@ -1148,12 +1188,17 @@ defmodule PoliankaWeb.SessionLiveTest do
     end
 
     d.("Zeta ")
-    Process.sleep(150)
+    Polianka.TestWait.until(fn -> live_text_has?("n1", "Zeta") end)
+    Polianka.TestWait.until(fn -> bubbles(lv, "Zeta") == 1 end)
     assert bubbles(lv, "Zeta") == 1
     # deltas still buffered in LiveText when a page (re)connects must not show twice
     d.("Omega ")
     {:ok, lv2, _} = live(conn, "/n/n1")
-    Process.sleep(150)
+    Polianka.TestWait.until(fn -> live_text_has?("n1", "Omega") end)
+
+    Polianka.TestWait.until(fn ->
+      Enum.all?([lv, lv2], &(bubbles(&1, "Zeta") == 1 and bubbles(&1, "Omega") == 1))
+    end)
 
     for v <- [lv, lv2] do
       assert bubbles(v, "Zeta") == 1
@@ -1161,10 +1206,11 @@ defmodule PoliankaWeb.SessionLiveTest do
     end
 
     d.("Kapp4")
-    Process.sleep(150)
+    Polianka.TestWait.until(fn -> Enum.all?([lv, lv2], &(bubbles(&1, "Kapp4") == 1)) end)
     for v <- [lv, lv2], do: assert(bubbles(v, "Kapp4") == 1)
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_done"}})
-    Process.sleep(150)
+    Polianka.TestWait.until(fn -> LiveText.get("n1") == nil end)
+    Polianka.TestWait.until(fn -> Enum.all?([lv, lv2], &(bubbles(&1, "Zeta") == 1)) end)
     for v <- [lv, lv2], do: assert(bubbles(v, "Zeta") == 1)
 
     :persistent_term.put({StubRead, :extra}, [

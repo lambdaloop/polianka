@@ -40,6 +40,7 @@ Read values with `Polianka.Config.get/2`.
 | `jcode_owner_grace_ms` | ms | `600000` | global, user | how long a jcode daemon holds a session's hub tools after the node disconnects: tool calls wait for the reconnect instead of failing (jcode caps it at 600 s) |
 | `land_check_caller_ms` | ms | `120000` | global, user | timeout of a land check given by the caller |
 | `land_check_repo_ms` | ms | `3600000` | global, user | timeout of the repo's own land check |
+| `live_clock_ms` | ms | `nil` | global, test | test seam: fixed clock for the age of a live draft, so a stall test does not race the wall clock |
 | `live_stall_ms` | ms | `nil` | global, user | time without a frame after which the session page shows the stream as stalled |
 | `live_text_grace_ms` | ms | `nil` | global, user | grace period before streamed text is replaced by the final message |
 | `machine_pages_address_ttl_ms` | ms | `20000` | global, user | how old the published page_address file may be before a topic node ignores it |

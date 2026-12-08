@@ -46,7 +46,7 @@ defmodule PoliankaWeb.SessionLive.Streaming do
     |> stream_insert(:live, %{id: "lc#{seq}", t: t})
     |> assign(
       live: :on,
-      live_ms: System.monotonic_time(:millisecond),
+      live_ms: Model.live_now_ms(),
       live_stalled: false,
       partial: nil,
       live_len: (socket.assigns[:live_len] || 0) + byte_size(t)
@@ -122,7 +122,7 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   def live_tick(socket) do
     if socket.assigns[:live] == :on do
       Process.send_after(self(), {:live_tick, socket.assigns.nid}, 5_000)
-      stalled = System.monotonic_time(:millisecond) - (socket.assigns[:live_ms] || 0) > Model.stall_ms()
+      stalled = Model.live_now_ms() - (socket.assigns[:live_ms] || 0) > Model.stall_ms()
       if stalled != socket.assigns[:live_stalled], do: assign(socket, live_stalled: stalled), else: socket
     else
       socket

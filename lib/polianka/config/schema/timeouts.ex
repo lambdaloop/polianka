@@ -30,6 +30,8 @@ defmodule Polianka.Config.Schema.Timeouts do
      "time without a frame after which the session page shows the stream as stalled"},
     {:live_text_grace_ms, :ms, nil, :timeouts, [:global, :user],
      "grace period before streamed text is replaced by the final message"},
+    {:live_clock_ms, :ms, nil, :timeouts, [:global, :test],
+     "test seam: fixed clock for the age of a live draft, so a stall test does not race the wall clock"},
     {:cmd_sweep_ms, :ms, 30000, :intervals, [:global, :test], "command queue expiry sweep"},
     {:command_tick_ms, :ms, 10_000, :intervals, [:global, :test], "command log tick"},
     {:topic_idle_tick_ms, :ms, 5000, :intervals, [:global, :test], "topic cell idle check tick"},
