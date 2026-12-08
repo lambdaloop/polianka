@@ -391,7 +391,7 @@ defmodule Polianka.Broker do
     }
 
     # the group-home discovery runs here, at start, not inside the first request's check
-    Polianka.Broker.Floor.warm()
+    Polianka.Broker.Masks.warm()
     {:ok, recover(st)}
   end
 
@@ -639,7 +639,7 @@ defmodule Polianka.Broker do
         send(parent, {:approve_done, id})
       end)
 
-    %{st | approving: Map.put(st.approving, id, %{from: from, approver: approver, mref: mref})}
+    %{st | approving: Map.put(st.approving, id, %{from: from, approver: approver, mref: mref, lift: option == "once_lift"})}
   end
 
   defp run_down(st, _ref, :normal), do: {:noreply, st}

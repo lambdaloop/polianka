@@ -4,7 +4,7 @@ defmodule Polianka.Broker.Confine do
   request's cwd and paths writable, and the extra args and host temp dir a publish run needs for ssh.
   """
 
-  alias Polianka.Broker.GrantArgs
+  alias Polianka.Broker.{GrantArgs, Masks}
   alias Polianka.Persist.Raw
 
   @doc "bwrap argv confining a run: / read-only, cwd + paths writable, siblings of listed files pinned read-only."
@@ -51,8 +51,14 @@ defmodule Polianka.Broker.Confine do
       extra ++
       Enum.flat_map(top_only(binds), &["--bind", &1, &1]) ++
       Enum.flat_map(pinned, &["--ro-bind", &1, &1]) ++
+      mask_binds(r) ++
       ["--chdir", r["cwd"], "--"] ++ hardened(r)
   end
+
+  # the node cookies and control sockets are masked: an empty file is bound over each, after the writable
+  # binds so a mask inside a writable dir still wins. A run lifted by the manager's `once_lift` has none.
+  defp mask_binds(%{"lift_masks" => true}), do: []
+  defp mask_binds(_r), do: Enum.flat_map(Masks.resolve(), &["--ro-bind", "/dev/null", &1])
 
   # a publish runs on the hub with the hub's ssh keys inside a repo the session wrote: its own hooks and
   # transport config must not run, whatever the grant matched

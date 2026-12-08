@@ -3,8 +3,8 @@ defmodule Polianka.Config.Schema.Settings do
   alias Polianka.Config.Schema.Key
 
   @entries [
-    {:access_floor, :list, nil, :paths, [:global, :user],
-     "extra hard-floor paths no host command may name and no session may be granted (the hub data dirs and node cookies are always on it)"},
+    {:access_masks, :list, nil, :paths, [:global, :user],
+     "extra paths masked from sandboxed host commands (read as /dev/null); the node cookies, node.env and control sockets are always masked"},
     {:sandbox_credentials, :map, nil, :paths, [:global, :user],
      "named credentials hidden in the sandbox unless held: name to ~-relative paths (built-in ssh, github, gpg when nil)"},
     {:allow_sandbox_none, :bool, false, :features, [:global, :user],

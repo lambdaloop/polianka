@@ -1,6 +1,7 @@
 defmodule Polianka.Broker.Check do
   @moduledoc """
-  Request validation for `Polianka.Broker`: shape, the hard floor, and the command kind read from the argv.
+  Request validation for `Polianka.Broker`: shape, the command kind read from the argv, and the class's checks.
+  Naming a hub path refuses nothing here: the run's sandbox masks the node cookies (`Polianka.Broker.Masks`).
 
   Resolving paths (realpath per component, on every writable root) can take 10-18 s on a loaded
   NFS, so `check/5` runs in a `Polianka.Tasks` child, outside the broker process and reports back with
@@ -39,8 +40,8 @@ defmodule Polianka.Broker.Check do
     paths = if class == "data_delete" and paths == [], do: rm_targets(raw, cwd), else: paths
     argv = delete_argv(raw, class, paths)
 
-    case shape_problem(argv, cwd, paths) || floor_problem(req, argv, cwd, paths) ||
-           class_problem(class, argv, cwd, paths) || Polianka.Broker.ShellRun.detached(argv, cwd) do
+    case shape_problem(argv, cwd, paths) || class_problem(class, argv, cwd, paths) ||
+           Polianka.Broker.ShellRun.detached(argv, cwd) do
       nil ->
         {:ok,
          %{
@@ -113,14 +114,6 @@ defmodule Polianka.Broker.Check do
   end
 
   defp rm_targets(_argv, _cwd), do: []
-
-  # the hard floor is the one bound: a request naming it is refused here, with the reason, and no card is made
-  defp floor_problem(req, argv, cwd, paths) do
-    case Polianka.Broker.Floor.check(%{"argv" => argv, "cwd" => cwd, "paths" => paths, "topic" => req["topic"]}) do
-      :ok -> nil
-      {:floor, reason} -> reason
-    end
-  end
 
   defp shape_problem(argv, cwd, paths) do
     cond do

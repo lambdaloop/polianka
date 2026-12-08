@@ -758,7 +758,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert call(h, 11, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)["ok"]
   end
 
-  test "a session's access request goes to the manager with no topic grant; one naming the hard floor is refused at once",
+  test "a session's access request goes to the manager with no topic grant, and a broad one too",
        %{
          h: h
        } do
@@ -771,13 +771,13 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     # the manager's card is a muted line for Lili, not a card she must answer
     assert inbox_floor(h, id) == "fyi"
 
-    # the hard floor is refused at request time: no card for the manager, none for Lili
+    # a broad write is routed to the manager too, not refused
     broad = call(h, 33, "hub_access_request", %{"add" => %{"write" => ["/**"]}, "why" => "everything"}, kid)
-    refute broad["ok"]
-    assert inspect(broad) =~ "hard floor"
+    assert broad["ok"], inspect(broad)
+    assert Db.get(proj(h), "asks", broad["details"]["ask"])["access"]["route"] == "manager"
   end
 
-  test "the manager allows a routed session request with hub_approve; a hard-floor write is refused; no topic grant appears",
+  test "the manager allows a routed session request with hub_approve; a broad write is routed too; no topic grant appears",
        %{
          h: h
        } do
@@ -791,7 +791,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert length(Db.where(proj(h), "grants", fn _ -> true end)) == grants
 
     broad = call(h, 44, "hub_access_request", %{"add" => %{"write" => ["/**"]}, "why" => "everything"}, kid)
-    refute broad["ok"]
+    assert broad["ok"], inspect(broad)
   end
 
   defp inbox_floor(h, ask_id) do

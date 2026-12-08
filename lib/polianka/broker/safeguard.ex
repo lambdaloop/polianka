@@ -9,6 +9,10 @@ defmodule Polianka.Broker.Safeguard do
       `git branch -D` first saves the branch tip under `refs/polianka-backup/<ts>/<branch>` in the
       repo, so `git branch <name> <ref>` brings it back. When the backup cannot be made the
       command does not run. The returned record goes into the audit row.
+    * `before/2` also copies each hub database a command names (`*.db` under `:data_dir` or
+      `:live_data_dir`, in its argv or paths) with `VACUUM INTO` into `<hub dir>/backups/pre-write/`
+      before it runs. The copy is read-only on the source, so the hub writer's busy timeout is not hit,
+      and an existing copy path is never overwritten. A failed copy refuses the run.
   """
   alias Polianka.Broker.{Check, GitState, PushArgs}
   alias Polianka.Sandbox.CredMasks
@@ -76,12 +80,17 @@ defmodule Polianka.Broker.Safeguard do
   @doc """
   Back up the branch tips a destructive publish is about to overwrite or delete. `rec` is the
   broker record (`"argv"`, `"cwd"`, `"class"`). `%{}` when nothing needs a backup, else
-  `%{"backups" => [%{"branch", "ref", "sha"}]}` and, when a ref could not be written, `"error"`.
-  Options: `:git` (a `Polianka.Broker.GitState` runner), `:now` (a DateTime).
+  `%{"backups" => [%{"branch", "ref", "sha"}]}` and, when a ref could not be written, `"error"`;
+  `%{"db_backups" => [%{"db", "copy", "bytes"}]}` for each hub database copied first.
+  Options: `:git` (a `Polianka.Broker.GitState` runner), `:now` (a DateTime), `:vacuum` (a
+  `fn db, copy -> {:ok, bytes} | {:error, text} end` for tests).
   """
-  def before(rec, opts \\ [])
+  def before(rec, opts \\ []) do
+    db = db_backups(rec, opts)
+    if db["error"], do: db, else: Map.merge(git_before(rec, opts), db)
+  end
 
-  def before(%{"class" => "publish", "argv" => argv, "cwd" => dir}, opts) do
+  defp git_before(%{"class" => "publish", "argv" => argv, "cwd" => dir}, opts) do
     case PushArgs.parse(argv) do
       %{kind: :push, force?: f, delete?: d} = a when f or d -> backup(a, dir, opts)
       %{kind: :branch, delete?: true} = a -> backup(a, dir, opts)
@@ -89,7 +98,84 @@ defmodule Polianka.Broker.Safeguard do
     end
   end
 
-  def before(_rec, _opts), do: %{}
+  defp git_before(_rec, _opts), do: %{}
+
+  @db_backup_timeout 900_000
+  @vacuum_py "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1], timeout=30)\nc.execute(\"VACUUM INTO '\" + sys.argv[2].replace(\"'\", \"''\") + \"'\")\nc.close()\n"
+
+  # the hub databases a command names: `*.db` files under a hub dir (not in its backups dir), in argv or paths
+  defp db_backups(rec, opts) do
+    dirs = hub_dirs()
+    cwd = rec["cwd"] || "/"
+
+    words = List.wrap(rec["paths"]) ++ Enum.filter(List.wrap(rec["argv"]), &is_binary/1)
+
+    dbs =
+      words
+      |> Enum.filter(&is_binary/1)
+      |> Enum.map(&Path.expand(&1, cwd))
+      |> Enum.filter(&String.ends_with?(&1, ".db"))
+      |> Enum.uniq()
+      |> Enum.flat_map(fn db ->
+        case Enum.find(dirs, &under?(db, &1)) do
+          nil -> []
+          root -> if under?(db, Path.join(root, "backups")) or not File.regular?(db), do: [], else: [{db, root}]
+        end
+      end)
+
+    ts = Calendar.strftime(opts[:now] || DateTime.utc_now(), "%Y%m%dT%H%M%SZ")
+
+    Enum.reduce_while(dbs, %{"db_backups" => []}, fn {db, root}, acc ->
+      case db_copy(db, root, ts, opts) do
+        {:ok, rec} -> {:cont, Map.update!(acc, "db_backups", &(&1 ++ [rec]))}
+        {:error, text} -> {:halt, %{"error" => "backup of #{db} failed: #{text}"}}
+      end
+    end)
+    |> then(fn acc -> if acc["db_backups"] == [] and not Map.has_key?(acc, "error"), do: %{}, else: acc end)
+  end
+
+  defp db_copy(db, root, ts, opts) do
+    dir = Path.join([root, "backups", "pre-write"])
+    copy = Path.join(dir, "#{ts}-#{Path.basename(db)}")
+
+    if File.exists?(copy) do
+      {:error, "#{copy} already exists"}
+    else
+      with :ok <- mkdir(dir),
+           {:ok, bytes} <- vacuum(db, copy, opts) do
+        {:ok, %{"db" => db, "copy" => copy, "bytes" => bytes}}
+      end
+    end
+  end
+
+  defp mkdir(dir) do
+    case File.mkdir_p(dir) do
+      :ok -> :ok
+      {:error, reason} -> {:error, "mkdir #{dir}: #{inspect(reason)}"}
+    end
+  end
+
+  defp vacuum(db, copy, opts) do
+    case Keyword.get(opts, :vacuum) do
+      f when is_function(f, 2) ->
+        f.(db, copy)
+
+      nil ->
+        task = Task.async(fn -> System.cmd("python3", ["-c", @vacuum_py, db, copy], stderr_to_stdout: true) end)
+
+        case Task.yield(task, @db_backup_timeout) || Task.shutdown(task, :brutal_kill) do
+          {:ok, {_, 0}} -> {:ok, File.stat!(copy).size}
+          {:ok, {out, code}} -> {:error, "exit #{code}: #{String.slice(out, 0, 300)}"}
+          _ -> {:error, "timed out after #{div(@db_backup_timeout, 1000)} s"}
+        end
+    end
+  end
+
+  defp under?(path, dir), do: path == dir or String.starts_with?(path, String.trim_trailing(dir, "/") <> "/")
+
+  defp hub_dirs do
+    for k <- [:data_dir, :live_data_dir], d = Polianka.Config.get(k), is_binary(d) and d != "", do: Path.expand(d)
+  end
 
   defp backup(a, dir, opts) do
     git = opts[:git] || (&GitState.run/2)

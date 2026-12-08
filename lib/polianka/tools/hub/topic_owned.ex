@@ -6,8 +6,8 @@ defmodule Polianka.Tools.Hub.TopicOwned do
   recorded for it (`write` and `data_write` entries). `routine/5` says whether an access request is
   inside that record: writes and `data_write` paths under it (git internals only with commit), nothing
   else (no network widening, no jobs). Such a request is granted at once, with no card and no manager
-  step; the grant is still recorded by the caller as an `approval.delegated` row. A request that names the
-  hard floor (`Polianka.Broker.Floor`) is never inside the record, whatever the record says.
+  step; the grant is still recorded by the caller as an `approval.delegated` row. Hub data (`:data_dir`,
+  `:live_data_dir`) is never inside the record: a write there is a card to the manager, and its db is backed up first.
   """
   alias Polianka.Projection.Db
   alias Polianka.ProjectRoots
@@ -19,13 +19,12 @@ defmodule Polianka.Tools.Hub.TopicOwned do
   def routine(add, ctx, roots, base, opts \\ []) do
     record = record(ctx, roots, base)
 
-    with nil <- Polianka.Broker.Floor.access_refusal(%{"op" => "request", "add" => add}),
+    with :ok <- hub_outside(add),
          :ok <- data_inside(List.wrap(add["data_write"]), record, base),
          {:ok, _} <- ProjectRoots.routine_add(Map.put(add, "data_write", []), record, base, opts) do
       {:ok, "inside the topic's own record (#{Enum.join(record, ", ")})"}
     else
       {:error, _} = e -> e
-      floor when is_binary(floor) -> {:error, floor}
     end
   end
 
@@ -34,6 +33,23 @@ defmodule Polianka.Tools.Hub.TopicOwned do
     folder = with f when is_binary(f) <- base, {:ok, p} <- ProjectRoots.validate(f), do: [p], else: (_ -> [])
     Enum.uniq(roots ++ folder ++ grant_dirs(ctx))
   end
+
+  defp hub_outside(add) do
+    hubs = for k <- [:data_dir, :live_data_dir], p = Polianka.Config.get(k), is_binary(p), do: Path.expand(p)
+    paths = List.wrap(add["write"]) ++ List.wrap(add["data_write"])
+
+    case Enum.find(paths, &hub?(&1, hubs)) do
+      nil -> :ok
+      bad -> {:error, "#{bad} is hub data: it is never part of a topic's own record, so the manager answers it"}
+    end
+  end
+
+  defp hub?(p, hubs) when is_binary(p) do
+    e = Path.expand(p)
+    String.starts_with?(p, "/") and Enum.any?(hubs, &(e == &1 or String.starts_with?(e, &1 <> "/")))
+  end
+
+  defp hub?(_, _), do: false
 
   defp data_inside(paths, record, base) do
     case Enum.reject(paths, &ProjectRoots.rooted?(ProjectRoots.glob_dir(&1, base), record, base, true)) do

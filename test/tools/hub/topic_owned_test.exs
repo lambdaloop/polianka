@@ -51,11 +51,11 @@ defmodule Polianka.Tools.Hub.TopicOwnedTest do
     assert ev["payload"]["ask"] == id and ev["payload"]["bounds"] =~ "topic's own record"
   end
 
-  test "outside the record goes to the manager, the floor is refused, no auto answer", %{folder: folder} do
+  test "outside the record goes to the manager, a broad write too, no auto answer", %{folder: folder} do
     sid = kid()
     assert text(request(2, %{"write" => ["/elsewhere/x/**"]}, sid)) =~ "is with your manager"
     assert text(request(3, %{"data_write" => ["/elsewhere/data/**"]}, sid)) =~ "is with your manager"
-    assert text(request(4, %{"write" => [folder <> "/**", "/**"]}, sid)) =~ "hard floor"
+    assert text(request(4, %{"write" => [folder <> "/**", "/**"]}, sid)) =~ "is with your manager"
     refute_receive {:pushed, %{"cmd" => %{"op" => "answer_ask"}}}, 50
   end
 
@@ -101,11 +101,11 @@ defmodule Polianka.Tools.Hub.TopicOwnedTest do
       assert {:error, _} = TopicOwned.routine(%{"write" => [folder <> "/a/**"], "jobs" => true}, ctx([]), [], folder)
     end
 
-    test "a floor path is never inside the record, even under a grant", %{folder: folder} do
+    test "hub data is never inside the record, even under a grant", %{folder: folder} do
       data = Polianka.Config.get(:data_dir)
       ctx = ctx([grant("g1", %{"write" => [data <> "/**"]})])
       assert {:error, why} = TopicOwned.routine(%{"write" => [data <> "/core.db"]}, ctx, [data], folder)
-      assert why =~ "hard floor"
+      assert why =~ "hub data"
     end
   end
 end

@@ -3,23 +3,21 @@ defmodule Polianka.Broker.Preview do
   What an approver sees before deciding, gathered at request time (outside the broker process) and
   kept in the request record under `"preview"` (JSON-safe):
 
-    * every class: the hard floor entries the request was checked against and did not hit
     * `data_delete`: per path the size, file count, last change, uncommitted changes and unpushed
       commits of the git repo around it, and the other topic whose folder it lies in
     * `upload`: what would go (a listing of the local sources with sizes; the destination is not
       contacted, a dry run through the network would run outside the sandbox)
     * `publish`: the branches, the remote and the commit range a push would send
 
-  `ctx`: `:git` (a `Polianka.Broker.GitState` runner), `:topic_folders` (`%{topic => folder}`),
-  `:floor` (entries, for tests).
+  `ctx`: `:git` (a `Polianka.Broker.GitState` runner), `:topic_folders` (`%{topic => folder}`).
   """
-  alias Polianka.Broker.{Check, Creds, DeleteAudit, Floor, GitState, PushArgs, Remote}
+  alias Polianka.Broker.{Check, Creds, DeleteAudit, GitState, PushArgs, Remote}
 
   @listed 12
 
   @doc "The preview map for a validated request."
   def build(r, ctx) do
-    Map.merge(%{"floor" => Floor.names(floor: ctx[:floor])}, part(r["class"], r, ctx))
+    part(r["class"], r, ctx)
   end
 
   defp part("data_delete", r, ctx) do
@@ -146,11 +144,8 @@ defmodule Polianka.Broker.Preview do
   end
 
   @doc "The card body lines for a record's preview (`[]` when it has none)."
-  def lines(%{"preview" => %{} = p, "class" => class}), do: ["", floor_line(p) | body(class, p)]
+  def lines(%{"preview" => %{} = p, "class" => class}), do: ["" | body(class, p)]
   def lines(_), do: []
-
-  defp floor_line(p),
-    do: "Not on the hard floor (checked: #{Enum.join(p["floor"] || [], ", ")}), so this is the manager's call."
 
   defp body("data_delete", %{"items" => items}) do
     ["Deletes for good (no trash, no undo):" | Enum.flat_map(items, &item_lines/1)]

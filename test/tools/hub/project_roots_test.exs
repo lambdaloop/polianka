@@ -95,8 +95,8 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     assert text(call(h, 2, "hub_access_request", %{"write" => ["/elsewhere/x/**"], "why" => "w"}, kid)) =~
              "is with your manager"
 
-    # the hard floor is refused at once, with no card to the manager or to Lili
-    assert text(call(h, 4, "hub_access_request", %{"write" => ["/**"], "why" => "w"}, kid)) =~ "hard floor"
+    # a broad write is routed to the manager like any other access request
+    assert text(call(h, 4, "hub_access_request", %{"write" => ["/**"], "why" => "w"}, kid)) =~ "is with your manager"
 
     assert text(call(h, 3, "hub_access_request", %{"write" => ["src/**"], "network" => "on", "why" => "w"}, kid)) =~
              "is with your manager"

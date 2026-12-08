@@ -5,7 +5,7 @@ defmodule Polianka.Broker.Glue do
     * `broker_opts/1`: the Broker child options, deps from `Polianka.Actions.Defaults`
       (`grants`, `create_grant`, `emit`, `note` for delivery).
     * `run_approved/2`: the edge route of a session's `hub_run_approved` call.
-    * `answer/4`: Lili's answer to a broker card (`once` | `topic24` | `deny`), called from
+    * `answer/4`: Lili's answer to a broker card (`once` | `once_lift` | `topic24` | `deny`), called from
       `PoliankaWeb.Actions.answer_ask/3`.
 
   The ask card is emitted as `ask.created` with `irreversible_class` = the request class and
@@ -314,8 +314,8 @@ defmodule Polianka.Broker.Glue do
 
   @doc """
   Every broker card goes to the topic's manager, never to Lili: once or deny, in every topic and whatever its
-  approval mode or grants. The only code bound is the hard floor (`Polianka.Broker.Floor`), refused when the
-  request is made, so a card that exists is one the manager may approve. The class is not read from the
+  approval mode or grants. Nothing bounds a card but the sandbox masks (`Polianka.Broker.Masks`), so a card
+  that exists is one the manager may approve. `once_lift` runs the command with the masks lifted, once. The class is not read from the
   caller's request (`hub_run_approved` ignores a `class` argument): the card's own `irreversible_class` is the
   class the broker read from the argv.
   """
@@ -324,6 +324,10 @@ defmodule Polianka.Broker.Glue do
     |> to_manager_card(req)
     |> Map.put("options", [
       %{"id" => "once", "label" => "Allow once (your manager decides; recorded in the audit)"},
+      %{
+        "id" => "once_lift",
+        "label" => "Allow once, masks lifted: the node cookies and control sockets are readable for this run only"
+      },
       %{"id" => "deny", "label" => "Deny"}
     ])
   end
@@ -356,10 +360,10 @@ defmodule Polianka.Broker.Glue do
 
   def broker_ask?(_), do: false
 
-  @doc "Lili's answer: once | topic24 → `Broker.approve`, deny → `Broker.deny`."
+  @doc "Lili's answer: once | once_lift | topic24 → `Broker.approve`, deny → `Broker.deny`."
   def answer(server \\ Broker, id, approver, option) do
     case to_string(option) do
-      o when o in ["once", "topic", "topic24"] -> Broker.approve(server, id, approver, o)
+      o when o in ["once", "once_lift", "topic", "topic24"] -> Broker.approve(server, id, approver, o)
       "deny" -> Broker.deny(server, id, approver)
       o -> {:error, {:bad_option, o}}
     end

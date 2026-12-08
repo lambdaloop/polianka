@@ -5,8 +5,7 @@ defmodule Polianka.ApprovalMode do
 
   Session access requests and broker cards (jobs, publish, upload, data_delete) are the exception: they go to
   the topic's manager in every topic and every mode, with or without a topic grant (Lili 2026-12-03: only the
-  session-start card reaches her). Past the hard floor the manager may only decline, with a reason. The modes
-  below decide the other classes (fix_diff, action).
+  session-start card reaches her). The modes below decide the other classes (fix_diff, action).
 
     * `manager_all` (default): the manager decides action cards of its own topic: it may approve a declared action
       inside its code bounds, or decline it (no standing grant). A fix diff it may only decline, with a reason.

@@ -123,7 +123,7 @@ defmodule Polianka.AccessHolesTest do
            })
   end
 
-  # host commands are no longer confined to the writable roots (the hard floor is the only path limit)
+  # host commands are no longer confined to the writable roots (no fixed list refuses a path; masks only hide node secrets)
   @tag :tmp_dir
   test "broker validate resolves a symlinked cwd and takes paths outside the writable roots", %{tmp_dir: dir} do
     root = Path.join(dir, "root") |> tap(&File.mkdir_p!/1)

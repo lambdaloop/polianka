@@ -29,8 +29,7 @@ defmodule Polianka.Broker.PreviewTest do
     p =
       Preview.build(r,
         git: git,
-        topic_folders: %{"mine" => Path.join(tmp, "topics/mine"), "other" => Path.join(tmp, "topics/other")},
-        floor: ["/etc"]
+        topic_folders: %{"mine" => Path.join(tmp, "topics/mine"), "other" => Path.join(tmp, "topics/other")}
       )
 
     assert [
@@ -45,14 +44,14 @@ defmodule Polianka.Broker.PreviewTest do
              p["items"]
 
     assert is_integer(m) and m > 0
-    assert p["floor"] == ["/etc"]
+    refute Map.has_key?(p, "floor")
 
     text = Enum.join(Preview.lines(Map.merge(r, %{"preview" => p})), "\n")
     assert text =~ "Deletes for good (no trash, no undo)"
     assert text =~ "8 B, 2 files"
     assert text =~ "2 uncommitted change(s), 2 unpushed commit(s)"
     assert text =~ "lies in the folder of another topic (other)"
-    assert text =~ "Not on the hard floor (checked: /etc)"
+    refute text =~ "hard floor"
   end
 
   test "delete: a clean repo and no repo are said plainly", %{tmp_dir: tmp} do

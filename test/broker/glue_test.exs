@@ -146,10 +146,7 @@ defmodule Polianka.Broker.GlueTest do
   test "refusal and missing broker are errors", ctx do
     {_b, t} = start(ctx)
 
-    assert {:error, "refused: " <> _} =
-             Polianka.Tools.call(t, "hub_run_approved", args(ctx, %{"cwd" => Polianka.Config.get(:data_dir)}))
-
-    # past the hard floor no card is made at all, for Lili or for the manager
+    assert {:error, _} = Polianka.Tools.call(t, "hub_run_approved", args(ctx, %{"argv" => []}))
     refute_received {:card, _, _, _, _}
 
     assert {:error, "hub_run_approved: broker not running" <> _} =

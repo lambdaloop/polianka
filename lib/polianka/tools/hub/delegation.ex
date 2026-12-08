@@ -684,17 +684,12 @@ defmodule Polianka.Tools.Hub.Delegation do
     acc = ask["access"] || %{}
     sid = if acc["op"] == "start", do: nil, else: acc["session"] || ask["session"]
     me = sid && Lookup.get(ctx, "sessions", sid)
-    refusal = AccessRequests.bounds_refusal(acc)
-
     cond do
       acc["op"] == "request" and me == nil ->
         {:error, "that session is gone"}
 
       not AccessRequests.manager_routes?(ctx) ->
         {:error, "the topic's approval mode leaves this access card to Lili: leave it on her list"}
-
-      refusal != nil ->
-        {:error, "#{refusal} is outside your bounds: decline it, it is not granted"}
 
       true ->
         chk(acc["op"] || "request", "the topic's approval mode lets the manager decide access", "access", sid)

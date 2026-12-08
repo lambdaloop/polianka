@@ -114,7 +114,7 @@ defmodule PoliankaWeb.Actions.Sessions do
     end
   end
 
-  # a broker card (hub_run_approved): once | topic24 approve the run, deny drops it; the
+  # a broker card (hub_run_approved): once | once_lift | topic24 approve the run, deny drops it; the
   # broker's ask id is the idempotency key, so a repeated answer never runs it twice. The broker
   # lives on the session's edge: called directly when it runs in this node, else sent to that
   # edge as an EdgeLink command (`broker_answer`, idem_key `broker:<ask>`).

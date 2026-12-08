@@ -25,7 +25,7 @@ defmodule Polianka.Sandbox.CredMasks do
 
   @doc "The paths of the credentials not in `held`, in the home and every group home of `home`."
   def hidden_paths(home, held, opts \\ []) do
-    homes = [home | Polianka.Broker.Floor.group_homes(home, opts)]
+    homes = [home | Polianka.Broker.Masks.group_homes(home, opts)]
     keep = known(held)
 
     for {name, rels} <- named(), name not in keep, h <- homes, r <- rels, uniq: true, do: Path.join(h, r)

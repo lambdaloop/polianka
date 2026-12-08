@@ -54,8 +54,6 @@ defmodule Polianka.BrokerTest do
                - #{w}
 
              Why: ship fix
-
-             Not on the hard floor (checked: $RELEASE_ROOT/releases/COOKIE,\
              """
 
     assert spec["body"] =~ "Pushes branch it's main to origin"
@@ -70,7 +68,7 @@ defmodule Polianka.BrokerTest do
     w = work(ctx)
     assert {:error, _} = Broker.request(b, "s", %{argv: [], cwd: w, class: "publish"})
     assert {:error, _} = Broker.request(b, "s", %{argv: ["x"], cwd: "rel", class: "publish"})
-    # any cwd outside the hard floor, and any class (it is read from the argv), is the manager's call
+    # any cwd, and any class (it is read from the argv), is the manager's call
     assert {:ask, %{"irreversible_class" => "jobs"}} =
              Broker.request(b, "s", %{argv: ["x"], cwd: "/usr", class: "nope"})
 

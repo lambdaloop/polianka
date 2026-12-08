@@ -374,7 +374,7 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
   end
 
   # Lili 2026-12-03: every broker card goes to its topic's manager, with no delegation and no topic grant; past the
-  # hard floor the manager may only decline, and a session-start card is still Lili's
+  # a session-start card is still Lili's
   defp broker_card(h, id, kid, extra) do
     inject(
       h,
@@ -408,14 +408,12 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     assert call(h, 3, "hub_approve", %{"ask" => "br_nr2", "option" => "deny"}, @root)["ok"]
   end
 
-  test "a broker card past the hard floor can only be declined, and says why, not that it is Lili's", %{h: h} do
+  test "a broker card on the hub data dir is the manager's to answer, not refused", %{h: h} do
     kid = child(h)
     broker_card(h, "br_fl1", kid, %{"route" => "manager", "cwd" => Polianka.Config.get(:data_dir)})
-    r = call(h, 2, "hub_approve", %{"ask" => "br_fl1", "option" => "once"}, @root)
-    refute r["ok"]
-    assert text(r) =~ "refused"
-    refute text(r) =~ "stays Lili"
-    assert call(h, 3, "hub_approve", %{"ask" => "br_fl1", "option" => "deny"}, @root)["ok"]
+    r = call(h, 2, "hub_approve", %{"ask" => "br_fl1", "option" => "deny"}, @root)
+    assert r["ok"], inspect(r)
+    refute text(r) =~ "refused"
   end
 
   # a builder's non-blocking "small fix started" card is a spec decision: the manager answers it, never a card for Lili

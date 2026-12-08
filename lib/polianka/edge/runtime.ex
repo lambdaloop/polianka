@@ -18,7 +18,7 @@ defmodule Polianka.Edge.Runtime do
     * `set_model` - as the rpc type of the same name.
     * `answer_ask` - `ask`, `option` | `text` | `answers`: answers a pending jcode
       question, else delivers `[polianka answer] ...` as a message (TS asks.ts).
-    * `broker_answer` - `ask`, `option` (`once` | `topic24` | `deny`), `approver`: Lili's
+    * `broker_answer` - `ask`, `option` (`once` | `once_lift` | `topic24` | `deny`), `approver`: Lili's
       answer to a broker card, applied to this edge's `Polianka.Broker` (`Broker.Glue.answer/4`).
     * `complete_session` - stops the session, publishes `session.completed`.
     * `kill` - stops the session, publishes `session.stopped`.

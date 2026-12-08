@@ -78,7 +78,7 @@ defmodule Polianka.Tools.Hub.Asks do
   end
 
   # an approval-class card (publish, upload, data_delete) goes to the topic manager when the topic's approval
-  # mode lets it decide that class; the hard floor is checked when the manager answers
+  # mode lets it decide that class
   defp route_to_manager(%{"irreversible_class" => cls} = ask, ctx) when cls in @agent_irreversible do
     if Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), cls),
       do: Map.put(ask, "route", "manager"),

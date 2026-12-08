@@ -50,7 +50,6 @@ defmodule Polianka.Broker.Audit do
     |> put("error", get_in(rec, ["safeguard", "error"]))
     |> put("measured", measured(res[:deleted]))
     |> put("dry_run", dry_run(rec["preview"]))
-    |> put("floor", get_in(rec, ["preview", "floor"]))
     |> put("regenerable", rec["regenerable"])
   end
 

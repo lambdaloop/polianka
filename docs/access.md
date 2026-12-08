@@ -41,9 +41,43 @@ Known gap: the cache subfolders are shared by all sessions and read-only session
 hardlink from them into venvs and envs Lili runs, and an extracted crate under `registry/src` is not re-verified, so a
 session could alter code that runs unsandboxed. Per-session cache homes are the stronger fix (follow-up).
 
-Never writable: `~/.ssh`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, the hub data dir, `~/.jcode`
+Never writable: `~/.ssh`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, `~/.jcode`
 (the session writes its own jcode home, a private dir under its run dir, where its `mcp.json` is seeded), and the
 home itself.
+
+## Masks, hub data and writes (no hard floor)
+
+There is no hard floor. Nothing under the hub data dir (`/nvme1/karashchukl/polianka-data`) is refused: reads go
+through a read-only helper, and writes go through the normal approval path with a backup first.
+
+Masks are the paths a sandboxed host command cannot read: a run binds `/dev/null` over each one that exists
+(`Polianka.Broker.Masks`, bound by `Polianka.Broker.Confine.bwrap_argv/2`). Each mask stays because it gives control of
+the hub itself:
+
+| Mask | Why it stays hidden |
+|---|---|
+| `$RELEASE_ROOT/releases/COOKIE` | the hub node's cookie: whoever holds it can join the hub's BEAM node and run code in it |
+| `~/.erlang.cookie`, and each group home's `.erlang.cookie` | a user's BEAM cookie: the same control over that user's nodes |
+| `<data_dir>/node.env` | the node env file: node secrets and settings |
+| `$XDG_RUNTIME_DIR/jcode*.sock` | control sockets of running jcode daemons |
+
+Credentials (`~/.ssh`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`) are the separate credential masks
+in `Polianka.Sandbox.CredMasks`, unchanged here.
+
+- Lift: a manager's `once_lift` answer on a broker card (`hub_approve`, option `once_lift`) drops the masks for that one
+  run only (`lift_masks` on the run record). `once` and `topic24` never lift them.
+- Extra masks: config `:access_masks` adds paths (`docs/config.md`). It cannot remove a built-in mask.
+- Writes to a hub database: a host command that names a `*.db` under the hub data dir or the live data dir is a normal
+  approval (a card, or a topic grant). Before it runs, `Polianka.Broker.Safeguard` copies each touched db with
+  `VACUUM INTO <data_dir>/backups/pre-write/<UTC timestamp>-<name>`. The copy refuses to overwrite an existing file and
+  is bounded at 900 s; if the copy fails the run does not start ("not run"). The copies are listed on the run record as
+  `db_backups` (`db`, `copy`, `bytes`). The audit row is the `broker.ran` event: who approved, the argv, the cwd and the
+  paths.
+- Reads of a hub database: `priv/scripts/hub_db_read.py <db> <sql>` opens the file read-only (`mode=ro`, 5 s busy
+  timeout) and its authorizer allows only `SELECT` and read-only `PRAGMA`. Anything else exits with status 2 and is not
+  run.
+- Repairs: reviewed one-off repair scripts live in `priv/scripts/db_repairs/`. Run one through `hub_run_approved` with
+  the target db and a new backup path as argv; the backup and audit steps above apply.
 
 Private per session: `TMPDIR`, the caches under it, and `XDG_RUNTIME_DIR` (`<run>/tmp/xdg-runtime`, mode 0700; the
 host's `/run/user` stays unseen). `~/.erlang.cookie` shows the session's own random cookie (`<run>/erlang.cookie`,

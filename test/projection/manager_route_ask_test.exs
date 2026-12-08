@@ -72,10 +72,10 @@ defmodule Polianka.Projection.ManagerRouteAskTest do
     assert {:ok, %{kind: "publish"}} = BrokerCards.check(row, "publish", "once", %{topic: "t_1"})
   end
 
-  test "a routed publish that touches the hard floor is refused from the stored row" do
+  test "a routed publish under the hub data dir is answered like any other card" do
     payload = publish_ask("a_far", %{"route" => "manager", "cwd" => Polianka.Config.get(:data_dir)})
     row = ask_row(Projection.apply(Projection.new(), ev(payload)), "a_far")
 
-    assert {:error, _} = BrokerCards.check(row, "publish", "once", %{topic: "t_1"})
+    assert {:ok, %{kind: "publish"}} = BrokerCards.check(row, "publish", "once", %{topic: "t_1"})
   end
 end

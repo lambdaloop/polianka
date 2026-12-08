@@ -32,16 +32,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     %{"id" => "edit", "label" => "Edit", "description" => "allow your edited access instead"}
   ]
 
-  # a broad write (/, *, ~) is past the manager's bounds: it may only decline the request
-
-  @refused_options [
-    %{
-      "id" => "deny",
-      "label" => "Deny",
-      "description" => "outside your bounds: the session is told no and continues without it"
-    }
-  ]
-
   @roots_options [
     %{
       "id" => "approve",
@@ -145,23 +135,13 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     )
   end
 
-  defp request_card(a, ctx, me, {name, cur, _cwd}, {missing, full, open}, why) do
+  defp request_card(a, ctx, me, {name, cur, _cwd}, {missing, _full, open}, why) do
     case auto_access(ctx, me, name, cur, missing, open, why) do
       nil ->
-        # the topic's manager answers every access request (no card to Lili); one that names the hard floor
-        # may only be declined, with the refusal on the card
-        merged = if open, do: merge_add(open["access"]["add"] || %{}, full), else: full
+        # the topic's manager answers every access request (no card to Lili)
         route = if manager_routes?(ctx), do: "manager"
-
-        case bounds_refusal(%{"op" => "request", "add" => merged}) do
-          nil ->
-            {:ok, evs, res} = access_card(ctx, me, name, cur, missing, open, why, a["meanwhile"], route, nil)
-            {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
-
-          floor ->
-            {:error,
-             "hub_access_request: refused, #{floor}. No card was made: the hard floor is not granted to anyone (only Lili edits `access_floor` in config). Ask for the narrower path you need."}
-        end
+        {:ok, evs, res} = access_card(ctx, me, name, cur, missing, open, why, a["meanwhile"], route)
+        {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
 
       res ->
         res
@@ -424,7 +404,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
   def request_options, do: @request_options
 
-  defp access_card(ctx, me, name, cur, add, open, why, meanwhile, route \\ nil, refusal \\ nil) do
+  defp access_card(ctx, me, name, cur, add, open, why, meanwhile, route \\ nil) do
     # a still-open request merges into the new one (TS merged_into_new_request)
     {base_add, cancel} =
       if open,
@@ -442,8 +422,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       add: base_add,
       next: merge_access(cur, base_add),
       lines: add_lines(cur, base_add),
-      meanwhile: if(is_binary(meanwhile) and String.trim(meanwhile) != "", do: String.trim(meanwhile)),
-      refusal: refusal
+      meanwhile: if(is_binary(meanwhile) and String.trim(meanwhile) != "", do: String.trim(meanwhile))
     }
 
     ask = request_ask(r, request_access(r, me, route))
@@ -491,7 +470,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       "meanwhile" => r.meanwhile
     }
 
-    access = if r.refusal, do: Map.put(access, "refusal", r.refusal), else: access
     if route, do: Map.put(access, "route", route), else: access
   end
 
@@ -505,9 +483,8 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       "kind" => "question",
       "takeaway" => "#{r.name} asks for more access: #{Enum.join(r.lines, ", ")}",
       "body" =>
-        "**#{r.name}** asks for: #{Enum.join(r.lines, " · ")}\n\nWhy: #{r.why}\n\nNow: #{Polianka.Root.Access.access_line(r.cur)}" <>
-          refusal_line(r.refusal),
-      "options" => if(r.refusal, do: @refused_options, else: @request_options),
+        "**#{r.name}** asks for: #{Enum.join(r.lines, " · ")}\n\nWhy: #{r.why}\n\nNow: #{Polianka.Root.Access.access_line(r.cur)}",
+      "options" => @request_options,
       "blocking" => r.meanwhile == nil,
       "meanwhile" => r.meanwhile || "nothing else: waiting for this",
       "allow_free_text" => false,
@@ -583,20 +560,15 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     |> Enum.reduce(%{}, &merge_add(&2, &1))
   end
 
-  # the manager may allow an access request unless it names the hard floor (it declines that one)
-  @doc false
-  def manager_answers?(ctx, full),
-    do: bounds_refusal(%{"op" => "request", "add" => full}) == nil and manager_routes?(ctx)
-
   # the topic's approval mode lets the manager decide access: every session access request goes to it
   @doc false
   def manager_routes?(ctx),
     do: Polianka.ApprovalMode.manager_decides?(Polianka.ApprovalMode.for_topic(ctx.topic), "access")
 
-  # a card the topic's manager decides: routed to it, and past the bounds of its kind it may only decline it
+  # a card the topic's manager decides: routed to it
   @doc false
   def route_to_manager(ask, ctx) do
-    if manager_routes?(ctx), do: route_manager(ask, bounds_refusal(ask["access"] || %{})), else: ask
+    if manager_routes?(ctx), do: Map.put(ask, "route", "manager"), else: ask
   end
 
   # a start that failed waits for Retry or Stop: the manager may retry or stop it, whatever the bounds (nothing runs yet)
@@ -605,36 +577,10 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     if manager_routes?(ctx), do: Map.put(ask, "route", "manager"), else: ask
   end
 
-  defp route_manager(ask, nil), do: Map.put(ask, "route", "manager")
-
-  defp route_manager(ask, refusal) do
-    acc = Map.put(ask["access"] || %{}, "refusal", refusal)
-    keep = decline_id(acc["op"])
-    options = Enum.filter(ask["options"] || [], &(&1["id"] == keep))
-
-    ask
-    |> Map.put("route", "manager")
-    |> Map.put("access", acc)
-    |> Map.put("options", if(options == [], do: @refused_options, else: options))
-    |> Map.update("body", refusal_line(refusal), &(&1 <> refusal_line(refusal)))
-  end
-
-  # the option that declines a card of this kind
-  @doc false
-  def decline_id("start"), do: "cancel"
-  def decline_id("project_roots"), do: "reject"
-  def decline_id(_), do: "deny"
-
-  # why the card is past the only bound left, the hard floor (nil: the manager may decide it)
-  @doc false
-  defdelegate bounds_refusal(acc), to: Polianka.Broker.Floor, as: :access_refusal
-
   @doc false
   def where_card(ctx),
     do: if(manager_routes?(ctx), do: "is with your manager (Lili sees no card)", else: "is with Lili")
 
-  defp refusal_line(nil), do: ""
-  defp refusal_line(text), do: "\n\nOutside your bounds: #{text}. Decline it."
 
   defp current_access(me) do
     base = Polianka.Root.Access.template_for(Polianka.Settings.of_row(me), me["role"])
