@@ -12,11 +12,11 @@ defmodule Polianka.Scripts.HubDbReadTest do
     make =
       "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('create table t (id integer, v text)'); c.executemany('insert into t values (?,?)', [(1,'a'),(2,'b')]); c.commit()"
 
-    {_, 0} = System.cmd("python3", ["-c", make, db], stderr_to_stdout: true)
+    {_, 0} = System.cmd("python3", ["-c", make, db], stderr_to_stdout: true, env: [])
     %{db: db}
   end
 
-  defp read(db, sql), do: System.cmd("python3", [@script, db, sql], stderr_to_stdout: true)
+  defp read(db, sql), do: System.cmd("python3", [@script, db, sql], stderr_to_stdout: true, env: [])
 
   test "a SELECT prints its columns and rows as JSON", ctx do
     assert {out, 0} = read(ctx.db, "select id, v from t order by id")

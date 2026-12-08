@@ -101,37 +101,47 @@ defmodule Polianka.Broker.Safeguard do
   defp git_before(_rec, _opts), do: %{}
 
   @db_backup_timeout 900_000
-  @vacuum_py "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1], timeout=30)\nc.execute(\"VACUUM INTO '\" + sys.argv[2].replace(\"'\", \"''\") + \"'\")\nc.close()\n"
+  @vacuum_py ~S"""
+  import sqlite3, sys
+  c = sqlite3.connect(sys.argv[1], timeout=30)
+  c.execute("VACUUM INTO '" + sys.argv[2].replace("'", "''") + "'")
+  c.close()
+  """
 
-  # the hub databases a command names: `*.db` files under a hub dir (not in its backups dir), in argv or paths
   defp db_backups(rec, opts) do
-    dirs = hub_dirs()
-    cwd = rec["cwd"] || "/"
-
-    words = List.wrap(rec["paths"]) ++ Enum.filter(List.wrap(rec["argv"]), &is_binary/1)
-
-    dbs =
-      words
-      |> Enum.filter(&is_binary/1)
-      |> Enum.map(&Path.expand(&1, cwd))
-      |> Enum.filter(&String.ends_with?(&1, ".db"))
-      |> Enum.uniq()
-      |> Enum.flat_map(fn db ->
-        case Enum.find(dirs, &under?(db, &1)) do
-          nil -> []
-          root -> if under?(db, Path.join(root, "backups")) or not File.regular?(db), do: [], else: [{db, root}]
-        end
-      end)
-
     ts = Calendar.strftime(opts[:now] || DateTime.utc_now(), "%Y%m%dT%H%M%SZ")
 
-    Enum.reduce_while(dbs, %{"db_backups" => []}, fn {db, root}, acc ->
+    rec
+    |> hub_databases()
+    |> Enum.reduce_while(%{"db_backups" => []}, fn {db, root}, acc ->
       case db_copy(db, root, ts, opts) do
         {:ok, rec} -> {:cont, Map.update!(acc, "db_backups", &(&1 ++ [rec]))}
         {:error, text} -> {:halt, %{"error" => "backup of #{db} failed: #{text}"}}
       end
     end)
     |> then(fn acc -> if acc["db_backups"] == [] and not Map.has_key?(acc, "error"), do: %{}, else: acc end)
+  end
+
+  # the hub databases a command names: `*.db` files under a hub dir (not in its backups dir), in argv or paths
+  defp hub_databases(rec) do
+    dirs = hub_dirs()
+    cwd = rec["cwd"] || "/"
+
+    words = List.wrap(rec["paths"]) ++ Enum.filter(List.wrap(rec["argv"]), &is_binary/1)
+
+    words
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&Path.expand(&1, cwd))
+    |> Enum.filter(&String.ends_with?(&1, ".db"))
+    |> Enum.uniq()
+    |> Enum.flat_map(&hub_database(&1, dirs))
+  end
+
+  defp hub_database(db, dirs) do
+    case Enum.find(dirs, &under?(db, &1)) do
+      nil -> []
+      root -> if under?(db, Path.join(root, "backups")) or not File.regular?(db), do: [], else: [{db, root}]
+    end
   end
 
   defp db_copy(db, root, ts, opts) do
@@ -161,7 +171,8 @@ defmodule Polianka.Broker.Safeguard do
         f.(db, copy)
 
       nil ->
-        task = Task.async(fn -> System.cmd("python3", ["-c", @vacuum_py, db, copy], stderr_to_stdout: true) end)
+        task =
+          Task.async(fn -> System.cmd("python3", ["-c", @vacuum_py, db, copy], stderr_to_stdout: true, env: []) end)
 
         case Task.yield(task, @db_backup_timeout) || Task.shutdown(task, :brutal_kill) do
           {:ok, {_, 0}} -> {:ok, File.stat!(copy).size}

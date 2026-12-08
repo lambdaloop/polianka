@@ -140,7 +140,8 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       nil ->
         # the topic's manager answers every access request (no card to Lili)
         route = if manager_routes?(ctx), do: "manager"
-        {:ok, evs, res} = access_card(ctx, me, name, cur, missing, open, why, a["meanwhile"], route)
+        req = %{why: why, meanwhile: a["meanwhile"], route: route}
+        {:ok, evs, res} = access_card(ctx, me, {name, cur}, missing, open, req)
         {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
 
       res ->
@@ -404,7 +405,8 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
   def request_options, do: @request_options
 
-  defp access_card(ctx, me, name, cur, add, open, why, meanwhile, route \\ nil) do
+  defp access_card(ctx, me, {name, cur}, add, open, %{why: why, meanwhile: meanwhile} = req) do
+    route = Map.get(req, :route)
     # a still-open request merges into the new one (TS merged_into_new_request)
     {base_add, cancel} =
       if open,
@@ -644,7 +646,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
 
     with {:ok, bounds} <- TopicOwned.routine(whole, ctx, roots, base, commit: cur["commit"] == true),
          {:ok, evs, %{"details" => %{"ask" => id} = det}} <-
-           access_card(ctx, me, name, cur, add, open, why, "continue: allowed by the project root") do
+           access_card(ctx, me, {name, cur}, add, open, %{why: why, meanwhile: "continue: allowed by the project root"}) do
       by = Polianka.ProjectRoots.auto_by()
       {rec, det} = Map.pop(det, "ask_record")
 

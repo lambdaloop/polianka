@@ -9,6 +9,31 @@ defmodule Polianka.Broker.Confine do
 
   @doc "bwrap argv confining a run: / read-only, cwd + paths writable, siblings of listed files pinned read-only."
   def bwrap_argv(r, extra \\ []) do
+    {binds, pinned} = layout(r)
+
+    [
+      "bwrap",
+      "--die-with-parent",
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev-bind",
+      "/dev",
+      "/dev",
+      "--tmpfs",
+      "/dev/shm",
+      "--proc",
+      "/proc"
+    ] ++
+      extra ++
+      Enum.flat_map(top_only(binds), &["--bind", &1, &1]) ++
+      Enum.flat_map(pinned, &["--ro-bind", &1, &1]) ++
+      mask_binds(r) ++
+      ["--chdir", r["cwd"], "--"] ++ hardened(r)
+  end
+
+  # the writable binds of a run and the read-only pins of the siblings of its listed files
+  defp layout(r) do
     rw = Enum.uniq([r["cwd"] | r["paths"]]) |> Enum.filter(&File.exists?/1)
     files = Enum.filter(r["paths"], &File.regular?/1)
 
@@ -34,25 +59,7 @@ defmodule Polianka.Broker.Confine do
           match?({:ok, %{type: t}} when t != :symlink, File.lstat(p)),
           do: p
 
-    [
-      "bwrap",
-      "--die-with-parent",
-      "--ro-bind",
-      "/",
-      "/",
-      "--dev-bind",
-      "/dev",
-      "/dev",
-      "--tmpfs",
-      "/dev/shm",
-      "--proc",
-      "/proc"
-    ] ++
-      extra ++
-      Enum.flat_map(top_only(binds), &["--bind", &1, &1]) ++
-      Enum.flat_map(pinned, &["--ro-bind", &1, &1]) ++
-      mask_binds(r) ++
-      ["--chdir", r["cwd"], "--"] ++ hardened(r)
+    {binds, pinned}
   end
 
   # the node cookies and control sockets are masked: an empty file is bound over each, after the writable
