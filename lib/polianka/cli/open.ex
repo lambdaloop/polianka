@@ -104,7 +104,7 @@ defmodule Polianka.CLI.Open do
   def topic_name(_), do: nil
 
   @doc """
-  The topic's name for matching an open (dev/sessions/records-build/quint/topic_open.qnt, NAME_WAIT):
+  The topic's name for matching an open (quint/topic_open.qnt, NAME_WAIT):
   `{:ok, name}`, `:none` (no name, or the topic is not held here) or `:busy` (its tables are still loading or its
   server did not answer within `wait_ms`). A busy answer must never be read as "no such topic".
   """
@@ -147,28 +147,22 @@ defmodule Polianka.CLI.Open do
         {:error, "bad topic slug #{inspect(slug)} (want [a-z0-9][a-z0-9-]{0,39})"}
 
       true ->
-        case find(api, slug, cwd) do
-          {:ok, mgr} ->
-            live(api, mgr, slug, false, opts)
-
-          {:error, _} = e ->
-            e
-
-          {:retry, _} = r ->
-            r
-
-          {:moved, row} ->
-            {:error, Owner.moved_text(row)}
-
-          :none when slug == nil ->
-            {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
-
-          :none ->
-            if api == __MODULE__ and edgeless?(),
-              do: {:error, "no edge here to create #{slug} on"},
-              else: create_open(api, slug, cwd, opts)
-        end
+        found(find(api, slug, cwd), api, slug, cwd, opts)
     end
+  end
+
+  defp found({:ok, mgr}, api, slug, _cwd, opts), do: live(api, mgr, slug, false, opts)
+  defp found({:error, _} = e, _api, _slug, _cwd, _opts), do: e
+  defp found({:retry, _} = r, _api, _slug, _cwd, _opts), do: r
+  defp found({:moved, row}, _api, _slug, _cwd, _opts), do: {:error, Owner.moved_text(row)}
+
+  defp found(:none, _api, nil, cwd, _opts),
+    do: {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
+
+  defp found(:none, api, slug, cwd, opts) do
+    if api == __MODULE__ and edgeless?(),
+      do: {:error, "no edge here to create #{slug} on"},
+      else: create_open(api, slug, cwd, opts)
   end
 
   @doc "The `exec` argv attaching the jcode TUI (elixirHosted)."
@@ -630,7 +624,9 @@ defmodule Polianka.CLI.Open do
       {:ok, %{topic: t, manager: m} = r} ->
         mgr = Enum.find(api.sessions(), &(&1["id"] == m)) || %{"id" => m, "topic" => t, "status" => "starting"}
         # a racing open created it first (topic_open.qnt CREATE_SERIAL): attach to that one, it is not new
-        if r[:existing], do: live(api, mgr, slug, false, opts), else: live(api, Map.put(mgr, "slug", slug), slug, true, opts)
+        if r[:existing],
+          do: live(api, mgr, slug, false, opts),
+          else: live(api, Map.put(mgr, "slug", slug), slug, true, opts)
 
       {:error, e} ->
         {:error, "creating topic #{slug}: #{if is_binary(e), do: e, else: inspect(e)}"}

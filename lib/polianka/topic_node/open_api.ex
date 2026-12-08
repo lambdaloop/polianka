@@ -12,7 +12,7 @@ defmodule Polianka.TopicNode.OpenApi do
 
   @doc """
   The topic this node holds (`Boot.config()[:id]`): an open on a node resolves it by this id, never by a name lookup
-  that races the tables' restore at boot (dev/sessions/records-build/quint/topic_open.qnt, OWN_TOPIC).
+  that races the tables' restore at boot (quint/topic_open.qnt, OWN_TOPIC).
   """
   def own_topic, do: Boot.config()[:id]
 
@@ -42,7 +42,8 @@ defmodule Polianka.TopicNode.OpenApi do
         {:ok, %{topic: id, manager: m["id"], existing: true}}
 
       {[], [m | _]} ->
-        {:error, "topic #{id} has ended (its manager #{m["id"]} is #{m["status"]}): open another topic under a new name"}
+        {:error,
+         "topic #{id} has ended (its manager #{m["id"]} is #{m["status"]}): open another topic under a new name"}
 
       {[], []} when rows != [] ->
         {:error, "this topic node already holds topic #{id} without a manager: open it with its own folder and name"}
@@ -80,5 +81,6 @@ defmodule Polianka.TopicNode.OpenApi do
       _ -> nil
     end
   end
+
   def moved(_slug, _cwd), do: :none
 end

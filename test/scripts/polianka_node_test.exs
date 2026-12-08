@@ -199,7 +199,10 @@ defmodule Polianka.Scripts.PoliankaNodeTest do
     end
 
     test "node that does not come up: asked again, then the start error stands", ctx do
-      env = [{"POLIANKA_NODE_OPEN_TRIES", "2"} | List.keystore(ctx.env, "POLIANKA_NODE_WAIT", 0, {"POLIANKA_NODE_WAIT", "1"})]
+      env = [
+        {"POLIANKA_NODE_OPEN_TRIES", "2"} | List.keystore(ctx.env, "POLIANKA_NODE_WAIT", 0, {"POLIANKA_NODE_WAIT", "1"})
+      ]
+
       assert {out, 1} = run(env, ["open", "locked1", "proj", "--cwd", "/w"])
       assert out =~ "node did not come up"
       assert ctx.log |> File.read!() |> String.split("\n", trim: true) |> length() == 2

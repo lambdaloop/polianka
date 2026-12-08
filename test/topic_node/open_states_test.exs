@@ -1,6 +1,6 @@
 defmodule Polianka.TopicNode.OpenStatesTest do
   # pjcode opening a topic on its topic node in every state the Quint model covers
-  # (dev/sessions/records-build/quint/topic_open.qnt, results in build/topic-open-model.md): one test per state row.
+  # (quint/topic_open.qnt, notes and the scenario -> test map in quint/topic_open.md): one test per state row.
   use ExUnit.Case, async: false
   alias Polianka.CLI.Open
   alias Polianka.TopicNode.OpenApi
@@ -10,8 +10,9 @@ defmodule Polianka.TopicNode.OpenStatesTest do
   # the node's backend with its runtime's rows and the topic name lookup the test sets (a closed topic's node at boot:
   # the manager row is paused, the topics table is still restoring so the name lookup times out)
   defmodule NodeApi do
-    alias Polianka.TopicNode.OpenApi
+    alias Polianka.TopicNode.{Boot, OpenApi}
     def sessions, do: :persistent_term.get({__MODULE__, :rows})
+
     def handle(c) do
       send(:persistent_term.get({__MODULE__, :test}), {:handle, c})
       %{"accepted" => true}
@@ -21,7 +22,7 @@ defmodule Polianka.TopicNode.OpenStatesTest do
     def create(name, kw), do: OpenApi.create(name, Keyword.put(kw, :sessions_fun, &sessions/0))
     def topic_name(_), do: nil
     def moved(_, _), do: :none
-    def own_topic, do: Polianka.TopicNode.Boot.config()[:id]
+    def own_topic, do: Boot.config()[:id]
   end
 
   # the hub's backend (no own topic): it matches by folder and name, and a name may not be readable yet
@@ -149,13 +150,21 @@ defmodule Polianka.TopicNode.OpenStatesTest do
   end
 
   test "hub, several topics in one folder and no name: asked to name one" do
-    hub([mgr(%{"status" => "idle"}), mgr(%{"id" => "s2", "topic" => "t_two", "slug" => "two", "status" => "idle"})], %{})
+    hub(
+      [mgr(%{"status" => "idle"}), mgr(%{"id" => "s2", "topic" => "t_two", "slug" => "two", "status" => "idle"})],
+      %{}
+    )
+
     assert {:error, e} = Open.resolve(nil, "/w/jcode", api: HubApi, wait_ms: 0)
     assert e =~ "several topics"
   end
 
   test "hub, several topics in one folder: the named one opens, the other's name is not taken again" do
-    hub([mgr(%{"status" => "idle"}), mgr(%{"id" => "s2", "topic" => "t_two", "slug" => "two", "status" => "idle"})], %{})
+    hub(
+      [mgr(%{"status" => "idle"}), mgr(%{"id" => "s2", "topic" => "t_two", "slug" => "two", "status" => "idle"})],
+      %{}
+    )
+
     assert {:ok, %{topic: "t_two"}} = Open.resolve("two", "/w/jcode", api: HubApi, wait_ms: 0)
     assert {:ok, %{topic: @id}} = Open.resolve("jcode", "/w/jcode", api: HubApi, wait_ms: 0)
     refute_received {:create, _}
