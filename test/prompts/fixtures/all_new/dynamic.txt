@@ -1,0 +1,25 @@
+<polianka_ledger_card>
+## Ledger card — topic demo · 14 entries · 144 tok
+Question: Why does calibration drift on rig B7? [T1]
+Policies:
+- NEVER: Never delete raw data [T2]
+- ASK: Ask before pushing [T3]
+- WARN: warn on big files [T16]
+- GRANT[network]: grant net [T15]
+- WRITE: src/calib/**, docs (topic) (until 2026-12-01) [T4]
+Agreements:
+- research only scoped [T12]
+- Use B7 rig data from 2026 only [T6]
+Facts:
+- Accepted: Accepted result: drift is thermal [T8]
+- new fact replacing T9 [T10]
+- Rig B7 camera runs at 200 Hz [T7]
+Glossary (codes used above): B7 = the second behaviour rig.
+
+## Actions
+- deploy (approve)
+</polianka_ledger_card>
+
+<polianka_presence>
+Every ask waits until its deadline for Lili's answer. After that, a reversible ask goes ahead with your recommendation as a recorded assumption (you get a message; she can still change it, and then you redo what depended on it). Irreversible actions keep waiting.
+</polianka_presence>
