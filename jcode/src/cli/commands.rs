@@ -1420,44 +1420,6 @@ pub async fn run_transcript_command(
     }
 }
 
-/// `jcode companion --no-*` flags. Each turns a feature off on top of the
-/// `[companion]` config. A flag can never turn on something config disables.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct CompanionFlags {
-    pub no_open: bool,
-    pub no_spawn_terminal: bool,
-    pub no_lid: bool,
-}
-
-impl CompanionFlags {
-    pub fn apply(self, options: &mut jcode_companion::CompanionOptions) {
-        options.open &= !self.no_open;
-        options.spawn_terminal &= !self.no_spawn_terminal;
-        options.lid &= !self.no_lid;
-    }
-}
-
-pub async fn run_companion_command(status: bool, flags: CompanionFlags) -> Result<()> {
-    use crate::companion_client::{CompanionRequest, request_async};
-    if status {
-        match request_async(CompanionRequest::Status, std::time::Duration::from_secs(2)).await {
-            Ok(response) => {
-                println!(
-                    "{} at {} (capabilities: {})",
-                    response.message,
-                    crate::companion_client::socket_path().display(),
-                    response.capabilities.join(", ")
-                );
-                return Ok(());
-            }
-            Err(error) => anyhow::bail!("{error}"),
-        }
-    }
-    let mut options = jcode_companion::CompanionOptions::from_config();
-    flags.apply(&mut options);
-    jcode_companion::run(options).await
-}
-
 #[derive(Serialize)]
 struct SessionRenameOutput {
     session_id: String,

@@ -61,7 +61,7 @@ base64 = "0.22"
 sha2 = "0.10"
 rand = "0.9.3"
 url = "2"
-# Local fallback for the open tool when no `jcode companion` is running.
+# Desktop opener for the open tool.
 jcode-desktop-open = { path = "../jcode-desktop-open" }
 jcode-agent-runtime = { path = "../jcode-agent-runtime" }
 jcode-provider-core = { path = "../jcode-provider-core" }

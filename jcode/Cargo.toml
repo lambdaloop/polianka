@@ -89,7 +89,6 @@ members = [
     "crates/jcode-terminal-image",
     "crates/jcode-terminal-prompt",
     "crates/jcode-desktop-open",
-    "crates/jcode-companion",
     "crates/jcode-tui-workspace",
     "crates/jcode-render-core",
     "vendor/ratatui-jcode/ratatui-core",
@@ -193,7 +192,6 @@ jcode-docs-data = { path = "crates/jcode-docs-data" }
 # [features]).
 jcode-tui = { path = "crates/jcode-tui", default-features = false }
 jcode-terminal-prompt = { path = "crates/jcode-terminal-prompt" }
-jcode-companion = { path = "crates/jcode-companion" }
 jcode-provider-core = { path = "crates/jcode-provider-core" }
 # `jcode provider-doctor` / provider diagnostics; sits downstream of jcode-base
 # so doctor edits do not rebuild the base -> app-core -> tui spine.

@@ -372,7 +372,7 @@ pub async fn login(no_browser: bool) -> Result<GeminiTokens> {
             eprintln!("{qr}\n");
         }
 
-        let browser_opened = crate::companion_client::open_url(&auth_url);
+        let browser_opened = crate::auth::open_url(&auth_url);
         if browser_opened {
             eprintln!(
                 "Waiting up to 300s for automatic callback on {}",
@@ -439,7 +439,7 @@ async fn manual_login(
         eprintln!("{qr}\n");
     }
     if !crate::auth::browser_suppressed(no_browser) {
-        let _ = crate::companion_client::open_url(&auth_url);
+        let _ = crate::auth::open_url(&auth_url);
     }
     eprintln!("After approving access, Google will show an authorization code. Paste it below.\n");
     eprint!("Authorization code: ");

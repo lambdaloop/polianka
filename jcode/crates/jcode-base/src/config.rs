@@ -134,7 +134,6 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_AUTO_SERVER_RELOAD",
     "JCODE_CHECK_UPDATES",
     "JCODE_BING_API_KEY",
-    "JCODE_BLOCK_LID_CLOSE",
     "JCODE_BING_API_KEY_ENV",
     "JCODE_BING_MARKET",
     "JCODE_CENTERED_TOGGLE_KEY",
@@ -696,9 +695,6 @@ pub struct Config {
     /// Power-management configuration (prevent sleep while streaming)
     pub power: PowerConfig,
 
-    /// `jcode companion`: per-login helper for desktop effects.
-    pub companion: CompanionConfig,
-
     /// macOS menu bar session indicator
     pub menubar: MenubarConfig,
 
@@ -974,33 +970,6 @@ impl ToolConfig {
 fn normalize_tool_name(name: &str) -> String {
     let trimmed = name.trim().trim_matches('"');
     jcode_tool_types::resolve_tool_name(trimmed).to_string()
-}
-
-/// `jcode companion` features. Each toggle is read when the companion starts,
-/// except `autostart`, which clients read when they launch.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct CompanionConfig {
-    /// Start the companion in the background when a Jcode client launches
-    /// and none is running.
-    pub autostart: bool,
-    /// Open URLs and files for the server.
-    pub open: bool,
-    /// Open new terminal windows for the server.
-    pub spawn_terminal: bool,
-    /// Lid-close override while agents work (macOS/Windows).
-    pub lid: bool,
-}
-
-impl Default for CompanionConfig {
-    fn default() -> Self {
-        Self {
-            autostart: true,
-            open: true,
-            spawn_terminal: true,
-            lid: true,
-        }
-    }
 }
 
 pub mod change_report;

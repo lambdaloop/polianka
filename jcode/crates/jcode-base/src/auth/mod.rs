@@ -138,6 +138,15 @@ fn browser_unusable_here() -> bool {
     )
 }
 
+/// Open a URL with this machine's opener. Returns whether something was
+/// launched. Never opens real windows from test binaries.
+pub fn open_url(url: &str) -> bool {
+    if running_in_test_harness() {
+        return false;
+    }
+    open::that_detached(url).is_ok()
+}
+
 /// True when the current process is a Rust test binary (`cargo test` /
 /// `cargo nextest`). Cargo places hashed test executables in `deps/` beneath
 /// its build directory, which can be relocated with `CARGO_TARGET_DIR`.

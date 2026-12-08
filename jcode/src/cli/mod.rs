@@ -9,7 +9,6 @@ pub mod cloud_move;
 pub mod cloud_mux;
 pub mod cloud_runtime;
 pub mod commands;
-pub mod companion_autostart;
 pub mod compatible_runtime;
 pub mod debug;
 pub mod dispatch;

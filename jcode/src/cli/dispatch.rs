@@ -422,22 +422,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
         }) => {
             commands::run_transcript_command(text, map_transcript_mode(mode), session).await?;
         }
-        Some(Command::Companion {
-            status,
-            no_open,
-            no_spawn_terminal,
-            no_lid,
-        }) => {
-            commands::run_companion_command(
-                status,
-                commands::CompanionFlags {
-                    no_open,
-                    no_spawn_terminal,
-                    no_lid,
-                },
-            )
-            .await?;
-        }
         Some(Command::SetupHotkey {
             listen_macos_hotkey,
             notify_cli_launch,

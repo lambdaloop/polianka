@@ -368,26 +368,6 @@ pub(crate) enum Command {
         session: Option<String>,
     },
 
-    /// Run the desktop companion: opens URLs and terminals and the lid override
-    /// for the shared server, in this login session
-    Companion {
-        /// Report whether a companion is running and exit
-        #[arg(long)]
-        status: bool,
-
-        /// Do not handle open/reveal requests (clients open locally)
-        #[arg(long)]
-        no_open: bool,
-
-        /// Do not open terminal windows (clients launch locally)
-        #[arg(long)]
-        no_spawn_terminal: bool,
-
-        /// Do not apply the lid-close override (macOS/Windows)
-        #[arg(long)]
-        no_lid: bool,
-    },
-
     /// Set up the platform global hotkey to launch jcode
     SetupHotkey {
         /// Internal: run as the macOS hotkey listener process.

@@ -2,6 +2,16 @@ use super::*;
 use crate::cli::provider_init::ProviderChoice;
 
 #[test]
+fn removed_desktop_commands_are_rejected() {
+    for command in ["companion", "dictate", "browser", "acp", "replay", "permissions", "ambient"] {
+        assert!(
+            Args::try_parse_from(["jcode", command]).is_err(),
+            "`jcode {command}` was removed and must not parse"
+        );
+    }
+}
+
+#[test]
 fn cloud_move_selection_defaults_to_swarm_and_independent_sessions_are_explicit() {
     let args = Args::try_parse_from(["jcode", "cloud", "move"]).unwrap();
     assert!(

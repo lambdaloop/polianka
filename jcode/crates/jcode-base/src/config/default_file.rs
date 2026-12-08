@@ -817,31 +817,11 @@ hibernation_mode = "caches"
 
 [power]
 # Prevent automatic system sleep while any jcode session is actively working.
-# Linux also blocks lid-switch suspend. On Windows and macOS see block_lid_close.
+# Linux also blocks lid-switch suspend.
 # The display may sleep.
 # The guard is held only for as long as work is in flight. (default: true)
 # Set JCODE_DISABLE_POWER_INHIBIT=1 to force-disable regardless of this setting.
 prevent_sleep_while_streaming = true
-# Also keep working when the lid closes on macOS and Windows while a session is
-# working. Windows temporarily sets the power plan's lid close action to "Do
-# nothing". macOS runs `sudo -n pmset -a disablesleep 1` and needs a passwordless
-# sudoers rule for /usr/bin/pmset (skipped otherwise). Original settings are
-# saved to ~/.jcode/lid_override.json and restored afterwards, even after a crash.
-block_lid_close = true
-
-[companion]
-# `jcode companion` is a per-login helper that handles desktop effects for the
-# shared server. Toggles apply when the companion starts. Restart it
-# (`systemctl --user restart jcode-companion`, or kill it and relaunch Jcode)
-# after changing them.
-# Start it in the background when a Jcode client launches and none is running.
-autostart = true
-# Open URLs and files for the server. Off: clients use their own opener.
-open = true
-# Open new terminal windows for the server. Off: clients launch locally.
-spawn_terminal = true
-# Lid-close override while agents work (macOS/Windows, see [power]).
-lid = true
 
 [menubar]
 # macOS only: show the jcode session count in the menu bar. Set to false to

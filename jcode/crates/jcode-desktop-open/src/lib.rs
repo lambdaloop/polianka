@@ -1,8 +1,6 @@
 //! Open URLs and files, and reveal paths, with the desktop's own tools.
 //!
-//! Shared by `jcode companion` (which runs in the user's session) and the
-//! CLI. The server never calls this directly: it asks the companion, so a
-//! headless or remote server never pops windows on the wrong machine.
+//! Used by the `open` tool, which runs it on the machine the server runs on.
 
 use anyhow::{Context, Result};
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]

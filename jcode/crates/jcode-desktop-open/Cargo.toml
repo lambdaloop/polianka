@@ -5,8 +5,6 @@ edition = "2024"
 publish = false
 description = "Open URLs/files and reveal paths with the desktop's own tools (xdg-open, open, explorer), with niri browser raising"
 
-# Client/companion-side only. Must not depend on jcode-base so the shared
-# runtime cannot reach a desktop directly.
 [lib]
 name = "jcode_desktop_open"
 path = "src/lib.rs"

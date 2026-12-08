@@ -184,7 +184,7 @@ pub async fn login_claude(no_browser: bool) -> Result<OAuthTokens> {
         let browser_opened = if crate::auth::browser_suppressed(no_browser) {
             false
         } else {
-            crate::companion_client::open_url(&auth_url)
+            crate::auth::open_url(&auth_url)
         };
         if browser_opened {
             eprintln!(
@@ -248,7 +248,7 @@ pub async fn login_claude(no_browser: bool) -> Result<OAuthTokens> {
     }
     eprintln!("Opening browser for Claude login...\n");
     if !crate::auth::browser_suppressed(no_browser) {
-        let _ = crate::companion_client::open_url(&auth_url);
+        let _ = crate::auth::open_url(&auth_url);
     }
     eprintln!("After logging in, copy and paste the callback URL or code here:\n");
     eprint!("> ");
