@@ -931,6 +931,35 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"dm5" => %{state: :down, fails: 1}} = Polianka.Machine.Daemon.info(c.daemon)
     end
 
+    test "finding 1: a records request start and its launch share one reservation (both running)", c do
+      # Requests.Edge.start holds the reservation while its command is accepted; the launch the command causes
+      # runs meanwhile in the runtime and must join it, not fail on {:error, :starting}
+      # the request edge uses the default-named daemon, as on a machine (this module is not async)
+      start_supervised!(Supervisor.child_spec({Polianka.Machine.Daemon, []}, id: :default_daemon))
+      me = self()
+
+      hold = fn o ->
+        send(me, {:start, o[:id], self()})
+        receive(do: (:go -> {:ok, self()}))
+      end
+
+      {_, rt} = start(c, start: hold, records_store: c.store, daemon: Polianka.Machine.Daemon)
+
+      request = fn ->
+        # Requests.Edge.apply_cmd/1 answers {:ok, reply} for an accepted command
+        r = {:ok, Runtime.handle(rt, spawn_cmd("dm6"))}
+        # the launch reached its start fun while this request still holds the reservation
+        assert_receive {:start, "dm6", starter}, 5_000
+        send(starter, :go)
+        r
+      end
+
+      assert {:ok, _} = Polianka.Records.Requests.Edge.start("dm6", request, fn -> true end)
+      wait_status(rt, "dm6", "live", 300)
+      refute_received {:start, "dm6", _}
+      assert %{"dm6" => %{state: :running, fails: 0}} = Polianka.Machine.Daemon.info()
+    end
+
     test "no daemon here keeps the old retries", c do
       me = self()
 

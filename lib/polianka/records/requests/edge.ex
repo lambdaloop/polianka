@@ -50,7 +50,8 @@ defmodule Polianka.Records.Requests.Edge do
 
   @doc """
   Start `sid` with `start` (an `apply_cmd/1` call), guarded by the daemon's lease check `lease?`. A daemon that
-  already runs `sid` counts as started. With no running daemon (a topic node) `start` runs directly.
+  already runs `sid` counts as started. The reservation is a submit: the runtime launch the command causes joins
+  it (`Machine.Daemon.start_session/2` `join:`). With no running daemon (a topic node) `start` runs directly.
   Opt `daemon:` (tests).
   """
   def start(sid, start, lease?, opts \\ []) do
@@ -60,9 +61,10 @@ defmodule Polianka.Records.Requests.Edge do
       key = {__MODULE__, make_ref()}
       run = fn -> keep(key, start.()) end
 
-      # lane A's daemon may not be compiled in: no remote call the compiler would check
+      # lane A's daemon may not be compiled in: no remote call the compiler would check.
+      # submit: the command's launch runs later in the runtime and joins this reservation (one start per sid)
       # credo:disable-for-next-line Credo.Check.Refactor.Apply
-      case apply(daemon, :start_session, [sid, [start: run, lease?: lease?]]) do
+      case apply(daemon, :start_session, [sid, [start: run, lease?: lease?, submit: true]]) do
         :ok -> Process.delete(key) || {:ok, %{}}
         {:error, :running} -> {:ok, %{"already" => "running"}}
         {:error, why} -> Process.delete(key) |> failed(why)

@@ -49,12 +49,15 @@ defmodule Polianka.Edge.Runtime.DaemonStart do
       r
     end
 
-    go = fn -> Daemon.start_session(sid, server: daemon, start: start, lease?: lease?) end
+    # join: a records request that submitted this start holds its reservation; watch: the guard learns the
+    # session's end when its supervisor goes (finding 4), not on the next start
+    watch = fn -> GenServer.whereis(Polianka.Session.Supervisor.via(sid)) end
+    go = fn -> Daemon.start_session(sid, server: daemon, start: start, lease?: lease?, join: true, watch: watch) end
 
     r =
       case go.() do
         # the runtime launches only a session it does not hold live: a daemon still marked running is one whose
-        # exit was never reported (nothing tells the guard), so it is marked gone and the start tried once more
+        # exit the guard missed (an unwatched start), so it is marked gone and the start tried once more
         {:error, :running} -> with(:ok <- Daemon.exited(sid, "relaunch", daemon), do: go.())
         r -> r
       end
