@@ -48,15 +48,7 @@ defmodule Polianka.Records.Kit.TopicKitTest do
     def add(a, t), do: Agent.update(a, fn st -> %{st | names: Map.put_new(st.names, t, "orig-#{t}")} end)
   end
 
-  # Known gap: an ending (or closed) home is answered from one read of the machine. A read that missed a daemon
-  # (stale, or a start that passed the gate just before) writes seen "gone" while it runs, and a caught-up key is
-  # never read again, so the daemon is never stopped.
-  @tag :known_gap
   property("topic homes pass the reconciler kit", do: check_reconciler(home()))
-
-  property "topic homes pass the kit without stale reads" do
-    check_reconciler(Map.put(home(), :faults, ~w(crash_fetch crash_act crash_finish stale_item)a))
-  end
 
   property("topic names pass the reconciler kit", do: check_reconciler(meta()))
 

@@ -133,14 +133,28 @@ defmodule Polianka.TopicLink.HomeRec do
     {action, result} = decide(pair, facts, host(state))
     topic = pair.wanted.id
 
-    case action do
-      :allow -> world(state, :allow, [topic])
-      :block -> world(state, :block, [topic])
-      :stop -> stop(state, topic)
-    end
-
-    result
+    apply_action(action, state, topic)
+    verify(action, result, pair, state, topic)
   end
+
+  defp apply_action(:allow, state, topic), do: world(state, :allow, [topic])
+  defp apply_action(:block, state, topic), do: world(state, :block, [topic])
+  defp apply_action(:stop, state, topic), do: stop(state, topic)
+
+  # a terminal seen (gone, released, closed) says nothing runs: the facts were read before the block, so a start
+  # that passed the gate just before it (or a stale read) is missed. Read again behind the block and decide again.
+  defp verify(:block, {:seen, st, _, _} = result, pair, state, topic) when st in ~w(gone released closed) do
+    {action, again} = decide(pair, world(state, :facts, [topic]), host(state))
+
+    if action == :block do
+      result
+    else
+      apply_action(action, state, topic)
+      again
+    end
+  end
+
+  defp verify(_action, result, _pair, _state, _topic), do: result
 
   defp stop(state, topic) do
     world(state, :block, [topic])
