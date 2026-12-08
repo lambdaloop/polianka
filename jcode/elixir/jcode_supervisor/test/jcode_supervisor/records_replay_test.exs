@@ -110,7 +110,7 @@ defmodule JcodeSupervisor.RecordsReplayTest do
   end
 
   defp replay(states, db) do
-    rec = Records.open(path: db, host: "box", mode: "new")
+    rec = Records.open(path: db, host: "box")
 
     try do
       states

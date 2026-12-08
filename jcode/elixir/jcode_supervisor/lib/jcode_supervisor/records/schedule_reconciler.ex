@@ -1,6 +1,6 @@
 defmodule JcodeSupervisor.Records.ScheduleReconciler do
   @moduledoc """
-  Arms `schedule` timers from the records (`new` mode, lane F). For each wanted row the supervisor owns and has
+  Arms `schedule` timers from the records (lane F). For each wanted row the supervisor owns and has
   not seen at its version:
 
     * `active`: the row is checked (`JcodeSupervisor.Records.check_row/2`); an invalid one is seen `error` with

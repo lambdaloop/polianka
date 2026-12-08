@@ -10,19 +10,14 @@ defmodule JcodeSupervisor.Records do
   `running -> done | failed | cancelled`, a schedule's seen (`armed`, `fired`, `gone`, `error`) and the `wake`
   requests it sends itself. Rows jcode Rust wrote are checked against the contract rules when they are pulled
   (`check_row/2`): an invalid request is failed and an invalid wanted row is seen `error`, both with the reason.
-  The only rows the supervisor writes for the other side are the backfill of live old-path state at the flip to
-  `new` (`backfill/3`): task requests as `jcode:supervisor` (role `jcode`), schedule wanted rows as their
-  session (`jcode:<session_id>`, the schedule's decider). Final rows older than 30 days are pruned (`prune/3`).
+  The supervisor never writes the other side's halves. Final rows older than 30 days are pruned (`prune/3`).
 
-  Modes per kind (`old | shadow | new`, switch record `switch` id `task:<host>` / `schedule:<host>`, data `mode`;
-  `JCODE_RECORDS_MODE` when no switch record): read when the store opens and again on each jcode Rust `hello` (a
-  reload), never per write. `old` writes nothing and never creates the db. `shadow` keeps the socket path and
-  writes the owner halves next to it, logging differences (`shadow_diff/3`) and monitor violations (`monitor/2`).
-  `new` runs the work from the records (`JcodeSupervisor.Records.TaskReconciler`,
-  `JcodeSupervisor.Records.ScheduleReconciler`, pulled on a `records.hint` frame and every 5 s). Rollback
-  (`:records_rollback` app env or `JCODE_RECORDS_ROLLBACK=1`) forces `old`; recovery still rebuilds the old path's
-  live state from open records (`recover/1`), so a rollback loses nothing. A store that cannot be opened or read
-  degrades to `old`; no store error reaches the caller.
+  Tasks and schedules always run from the records (`JcodeSupervisor.Records.TaskReconciler`,
+  `JcodeSupervisor.Records.ScheduleReconciler`, pulled on a `records.hint` frame and every 5 s). The db is created
+  when the store opens. The socket `task.start` / `schedule.create` handlers stay for older jcode peers: they write
+  the owner halves next to the socket path. A stale `mode` (switch record, `JCODE_RECORDS_MODE`, the `records:*`
+  hello caps) is ignored. A store that cannot be opened leaves `db: nil`: nothing runs from records and the error
+  is logged.
   """
 
   require Logger
@@ -31,18 +26,15 @@ defmodule JcodeSupervisor.Records do
   alias Polianka.Records.{Kinds, Record, Rules, Sql}
 
   @me "jcode:supervisor"
-  @modes ~w(old shadow new)
   @kinds ~w(task schedule)
   @open_req ~w(new accepted running)
 
-  defstruct [:db, :path, :host, :fixed, modes: %{}]
+  defstruct [:db, :path, :host]
 
   @type t :: %__MODULE__{
           db: reference() | nil,
           path: Path.t() | nil,
-          host: String.t(),
-          fixed: String.t() | nil,
-          modes: %{String.t() => String.t()}
+          host: String.t()
         }
 
   @doc "The supervisor's writer id."
@@ -53,21 +45,14 @@ defmodule JcodeSupervisor.Records do
     do: Path.join(Path.dirname(outbox_path), "records.db")
 
   @doc """
-  Opens the store and reads the modes. Options: `:path`, `:host` (switch topic, default the hostname), `:mode`
-  (fixed mode for every kind, tests). The db file is created only when a non-`old` mode is asked for (option or
-  env); an existing file is always opened (its open rows are recovered even in `old`). A store that cannot open
-  leaves `db: nil`: every kind is `old`.
+  Opens the store, creating the db file. Options: `:path`, `:host` (default the hostname); a stale `:mode` is
+  ignored. A store that cannot open leaves `db: nil` (logged).
   """
   def open(opts \\ []) do
     path = Keyword.get_lazy(opts, :path, &default_path/0)
     host = Keyword.get_lazy(opts, :host, fn -> :inet.gethostname() |> elem(1) |> to_string() end)
-    rec = %__MODULE__{path: path, host: host, fixed: opts[:mode]}
-    rec = if File.exists?(path) or wants_store?(rec), do: connect(rec), else: rec
-    reload(rec)
+    connect(%__MODULE__{path: path, host: host})
   end
-
-  defp wants_store?(rec),
-    do: not rollback?() and (rec.fixed in ~w(shadow new) or env_mode() in ~w(shadow new))
 
   defp connect(rec) do
     with :ok <- File.mkdir_p(Path.dirname(rec.path)),
@@ -92,7 +77,10 @@ defmodule JcodeSupervisor.Records do
   end
 
   defp unavailable(rec, e) do
-    Logger.warning("jcode-supervisor: records store #{rec.path} unavailable (#{inspect(e)}), using old paths")
+    Logger.warning(
+      "jcode-supervisor: records store #{rec.path} unavailable (#{inspect(e)}), tasks and schedules cannot run"
+    )
+
     rec
   end
 
@@ -103,75 +91,16 @@ defmodule JcodeSupervisor.Records do
   def store?(%__MODULE__{db: db}), do: db != nil
   def store?(_), do: false
 
-  ## Modes
+  ## Caps
 
-  @doc """
-  Reads the modes again (at open and on each jcode Rust `hello`, with the `caps` it sent). `new` needs jcode Rust
-  to write the records of that kind, so a `new` kind whose `records:<kind>` cap is missing runs `shadow`.
-  """
-  def reload(%__MODULE__{} = rec, caps \\ caps()) do
-    modes =
-      Map.new(@kinds, fn k ->
-        m = read_mode(rec, k)
-        {k, if(m == "new" and cap(k) not in caps, do: "shadow", else: m)}
-      end)
-
-    %{rec | modes: modes}
-  end
-
-  @doc "The hello cap of `kind`: jcode Rust sends it for every kind it can write records of."
+  @doc "The hello cap of `kind`: jcode Rust sends it for every kind it writes records of (informational)."
   def cap(kind), do: "records:" <> kind
 
   @doc "Every records cap."
   def caps, do: Enum.map(@kinds, &cap/1)
 
-  @doc """
-  The caps granted in the hello reply: exactly the kinds this supervisor runs `new` (call after `reload/2` with
-  the hello's caps). jcode Rust runs a kind `new` iff its cap is granted, so both sides agree per kind.
-  """
-  def granted(rec), do: for(k <- @kinds, new?(rec, k), do: cap(k))
-
-  defp read_mode(%__MODULE__{db: nil}, _kind), do: "old"
-
-  defp read_mode(rec, kind) do
-    cond do
-      rollback?() -> "old"
-      rec.fixed in @modes -> rec.fixed
-      m = switch_mode(rec, kind) -> m
-      (m = env_mode()) in @modes -> m
-      true -> "old"
-    end
-  end
-
-  @doc ~s(`"old"`, `"shadow"` or `"new"` for `kind` (`"task"` or `"schedule"`\), as last read.)
-  def mode(%__MODULE__{db: db, modes: modes}, kind) when db != nil, do: Map.get(modes, kind, "old")
-  def mode(_rec, _kind), do: "old"
-
-  def writes?(rec, kind), do: mode(rec, kind) != "old"
-  def new?(rec, kind), do: mode(rec, kind) == "new"
-  def any_new?(rec), do: Enum.any?(@kinds, &new?(rec, &1))
-  def any_writes?(rec), do: Enum.any?(@kinds, &writes?(rec, &1))
-
-  @doc "Sets the switch record of `kind` on this machine (writer `hub`, the local stand-in for the hub decider)."
-  def set_mode(%__MODULE__{db: db} = rec, kind, mode) when mode in @modes and db != nil do
-    write(rec, "hub", [
-      {:want, "switch", "#{kind}:#{rec.host}", %{topic: rec.host, owner: "node:#{rec.host}", merge: %{"mode" => mode}}}
-    ])
-  end
-
-  defp switch_mode(rec, kind) do
-    case get(rec, "switch", "#{kind}:#{rec.host}", "wanted") do
-      %Record{state: "active", data: %{"mode" => m}} when m in @modes -> m
-      _ -> nil
-    end
-  end
-
-  defp env_mode, do: System.get_env("JCODE_RECORDS_MODE")
-
-  defp rollback? do
-    Application.get_env(:jcode_supervisor, :records_rollback, false) == true or
-      System.get_env("JCODE_RECORDS_ROLLBACK") == "1"
-  end
+  @doc "The caps granted in the hello reply: every kind when a store is open, so older jcode peers run records too."
+  def granted(rec), do: if(store?(rec), do: caps(), else: [])
 
   ## Store access (never raises)
 
@@ -277,11 +206,11 @@ defmodule JcodeSupervisor.Records do
   ## Tasks (owner half)
 
   @doc """
-  Before an old-path `task.start` runs (shadow or new): `:ok`, or `{:error, :cancelled, message}` when jcode Rust
+  Before a socket `task.start` (an older jcode peer) runs: `:ok`, or `{:error, :cancelled, message}` when jcode Rust
   cancelled the request (or it ended) before the supervisor accepted it.
   """
   def task_admit(rec, task_id) do
-    case writes?(rec, "task") && get(rec, "task", task_id, "request") do
+    case store?(rec) && get(rec, "task", task_id, "request") do
       %Record{state: s, reason: why} when s in ~w(cancelled failed done) ->
         {:error, :cancelled, "task #{task_id} is already #{s} (#{why})"}
 
@@ -295,7 +224,7 @@ defmodule JcodeSupervisor.Records do
   result (`{:ok, []}` when there is nothing to move, `{:error, why}` when the write failed).
   """
   def task_started(rec, task_id, reply) do
-    case writes?(rec, "task") && get(rec, "task", task_id, "request") do
+    case store?(rec) && get(rec, "task", task_id, "request") do
       %Record{state: s} when s in ~w(new accepted) ->
         advance(rec, "task", task_id, "running", "started", Map.take(reply, ~w(os_pid started_at)))
 
@@ -322,9 +251,8 @@ defmodule JcodeSupervisor.Records do
       {state, reason} = final_state(p)
       data = Map.take(p, ~w(state exit_code duration_ms))
 
-      # A request its sender cancelled already is final, and a task with no request (old Rust) has none to move:
-      # only the wake is new. In `old` (a rollback) an open request is still closed, so a later restart does not
-      # report it lost, but no wake row is written.
+      # A request its sender cancelled already is final, and a task with no request (an older Rust) has none to
+      # move: only the wake is new.
       advance =
         case get(rec, "task", p["task_id"], "request") do
           %Record{state: s} when s in @open_req ->
@@ -334,8 +262,7 @@ defmodule JcodeSupervisor.Records do
             []
         end
 
-      wake = if writes?(rec, "task"), do: [wake_op(rec, event, "task:#{p["task_id"]}")], else: []
-      if advance ++ wake != [], do: write(rec, @me, advance ++ wake)
+      write(rec, @me, advance ++ [wake_op(rec, event, "task:#{p["task_id"]}")])
     end
 
     rec
@@ -353,7 +280,7 @@ defmodule JcodeSupervisor.Records do
   through `task_done/2`. Returns the ids cancelled here.
   """
   def sessions_closed(rec, session_ids) do
-    if writes?(rec, "task") do
+    if store?(rec) do
       for sid <- session_ids,
           r <- list(rec, kind: "task", half: "request", parent: "session_run:#{sid}", states: ~w(new accepted)),
           r.owner == @me,
@@ -366,9 +293,9 @@ defmodule JcodeSupervisor.Records do
 
   ## Schedules (owner half)
 
-  @doc "A schedule armed by the old path (`schedule.create`): seen `armed` when jcode Rust wrote its wanted row."
+  @doc "A schedule armed over the socket (`schedule.create`, an older jcode peer): seen `armed` when jcode Rust wrote its wanted row."
   def schedule_created(rec, id) do
-    case writes?(rec, "schedule") && get(rec, "schedule", id, "wanted") do
+    case store?(rec) && get(rec, "schedule", id, "wanted") do
       %Record{state: "active"} = w -> see_once(rec, w, "armed", "timer armed")
       _ -> :ok
     end
@@ -376,9 +303,9 @@ defmodule JcodeSupervisor.Records do
     rec
   end
 
-  @doc "A schedule cancelled by the old path (`schedule.cancel`): seen `gone` once jcode Rust ended its wanted row."
+  @doc "A schedule cancelled over the socket (`schedule.cancel`, an older jcode peer): seen `gone` once jcode Rust ended its wanted row."
   def schedule_cancelled(rec, id) do
-    case writes?(rec, "schedule") && get(rec, "schedule", id, "wanted") do
+    case store?(rec) && get(rec, "schedule", id, "wanted") do
       %Record{state: "ending"} = w -> see_once(rec, w, "gone", "schedule.cancel")
       _ -> :ok
     end
@@ -399,11 +326,10 @@ defmodule JcodeSupervisor.Records do
 
   @doc """
   Whether a fire may be delivered: not when its schedule's wanted row (if any) is no longer `active`, as when
-  it is `ending` (cancelled while the timer was already firing). Only in `new`: in `shadow`/`old` the old path
-  decides. A schedule with no record fires.
+  it is `ending` (cancelled while the timer was already firing). A schedule with no record fires.
   """
   def fire_wanted?(rec, %{"payload" => %{"schedule_id" => id}}) do
-    case new?(rec, "schedule") && get(rec, "schedule", id, "wanted") do
+    case store?(rec) && get(rec, "schedule", id, "wanted") do
       %Record{state: state} when state != "active" -> false
       _ -> true
     end
@@ -414,8 +340,7 @@ defmodule JcodeSupervisor.Records do
   @doc "A schedule fired: seen `fired` and the `wake` request, one transaction (REQ_FIRST). Dropped if not wanted."
   def schedule_fired(rec, %{"payload" => %{"schedule_id" => id}} = event) do
     if store?(rec) and fire_wanted?(rec, event) do
-      # In `old` (a rollback) the fire is still seen, so a restart does not arm it again, but no wake row is written.
-      wake = if writes?(rec, "schedule"), do: [wake_op(rec, event, "schedule:#{id}")], else: []
+      wake = [wake_op(rec, event, "schedule:#{id}")]
 
       seen =
         case get(rec, "schedule", id, "wanted") do
@@ -427,7 +352,7 @@ defmodule JcodeSupervisor.Records do
         end
 
       wake = if seen == [], do: Enum.map(wake, &put_elem(&1, 3, %{elem(&1, 3) | parent: nil})), else: wake
-      if seen ++ wake != [], do: write(rec, @me, seen ++ wake)
+      write(rec, @me, seen ++ wake)
     end
 
     rec
@@ -448,7 +373,6 @@ defmodule JcodeSupervisor.Records do
 
   @doc "jcode Rust answered a deliver (`accepted | duplicate | session_gone`) or it was dropped: the wake is done."
   def wake_settled(rec, event_id, result) do
-    # Also in `old` with a store: a wake written before a rollback is closed when it is delivered.
     case store?(rec) && get(rec, "wake", event_id, "request") do
       %Record{state: s} when s in @open_req ->
         state = if result in ~w(accepted duplicate), do: "done", else: "failed"
@@ -461,58 +385,11 @@ defmodule JcodeSupervisor.Records do
     rec
   end
 
-  ## Backfill (flip to new)
-
-  @doc """
-  At the flip to `new`: live old-path state with no record gets one, so the reconcilers own it from here.
-  `tasks` are `Tasks.list/2` statuses, `schedules` `Schedules.list/2` specs. Task requests are written as
-  `jcode:supervisor`, schedule wanted rows as their session (`jcode:<session_id>`), the decider.
-  """
-  def backfill(rec, tasks, schedules) do
-    t = if new?(rec, "task"), do: Enum.count(tasks, &backfill_task(rec, &1)), else: 0
-    s = if new?(rec, "schedule"), do: Enum.count(schedules, &backfill_schedule(rec, &1)), else: 0
-    if t + s > 0, do: Logger.info("jcode-supervisor: records backfill: #{t} task(s), #{s} schedule(s)")
-    {t, s}
-  end
-
-  defp backfill_task(rec, %{"state" => "running", "task_id" => id} = status) do
-    get(rec, "task", id, "request") == nil and
-      match?(
-        {:ok, _},
-        write(rec, @me, [
-          {:request, "task", id,
-           %{
-             topic: rec.host,
-             owner: @me,
-             parent: status["session_id"] && "session_run:#{status["session_id"]}",
-             data: %{"session_id" => status["session_id"], "effect_key" => "task:#{id}", "backfill" => true},
-             reason: "backfill"
-           }},
-          {:advance, "task", id, "running", %{reason: "backfill", data: Map.take(status, ~w(os_pid started_at))}}
-        ])
-      )
-  end
-
-  defp backfill_task(_rec, _status), do: false
-
-  defp backfill_schedule(rec, %{"schedule_id" => id} = spec) do
-    data = Map.take(spec, ~w(session_id schedule_id at every task target priority))
-
-    # The wanted half is the session's decision (its decider is `jcode:<session>`), as if Rust had written it.
-    writer = "jcode:#{spec["session_id"]}"
-
-    get(rec, "schedule", id, "wanted") == nil and is_binary(spec["session_id"]) and
-      case write(rec, writer, [{:want, "schedule", id, %{topic: rec.host, owner: @me, data: data, reason: "backfill"}}]) do
-        {:ok, [w | _]} -> match?({:ok, _}, see(rec, w, "armed", "backfill"))
-        _ -> false
-      end
-  end
-
   ## Recovery (a fresh supervisor VM)
 
   @doc """
-  What a fresh supervisor must redo from records: `%{lost: events, schedules: bodies, wakes: events}`. Runs in
-  every mode with a store (after a rollback the old path rebuilds its live state from here): tasks that were
+  What a fresh supervisor must redo from records: `%{lost: events, schedules: bodies, wakes: events}`. Tasks that
+  were
   `running` have no port in a fresh VM and become `failed` (`lost`) with their wake; schedules wanted and not
   fired are re-armed; wakes not acked are queued again. Requests still `new` are left to the task reconciler.
 
@@ -561,41 +438,6 @@ defmodule JcodeSupervisor.Records do
         do: w.data
   end
 
-  ## Shadow
-
-  @doc """
-  Compares the old path's live view with the records (shadow mode): `tasks` (`Tasks.list/2`) against open task
-  requests, `schedules` (`Schedules.list/2`) against armed schedules. Returns the differences; the caller logs
-  those that persist across two checks (a fire or exit still in its mailbox shows up once).
-  """
-  def shadow_diff(rec, tasks, schedules), do: task_diffs(rec, tasks) ++ schedule_diffs(rec, schedules)
-
-  defp task_diffs(rec, tasks) do
-    if writes?(rec, "task") do
-      live = for t <- tasks, t["state"] == "running", into: MapSet.new(), do: t["task_id"]
-
-      recs =
-        for r <- list(rec, kind: "task", half: "request", states: ~w(accepted running)), into: MapSet.new(), do: r.id
-
-      for(id <- MapSet.difference(live, recs), do: {:task_without_record, id}) ++
-        for id <- MapSet.difference(recs, live), do: {:record_without_task, id}
-    else
-      []
-    end
-  end
-
-  defp schedule_diffs(rec, schedules) do
-    if writes?(rec, "schedule") do
-      live = MapSet.new(schedules, & &1["schedule_id"])
-      recs = rec |> unfired_schedules() |> MapSet.new(& &1["schedule_id"])
-
-      for(id <- MapSet.difference(live, recs), do: {:schedule_without_record, id}) ++
-        for id <- MapSet.difference(recs, live), do: {:record_without_timer, id}
-    else
-      []
-    end
-  end
-
   ## Monitors (spec: must stay at zero)
 
   @monitor_batch 500
@@ -609,7 +451,7 @@ defmodule JcodeSupervisor.Records do
   writer (both sides are): a change made without a new seq is not seen.
   """
   def monitor(rec, monitor \\ %{}) do
-    if any_writes?(rec), do: monitor_rows(rec, monitor), else: {[], monitor}
+    if store?(rec), do: monitor_rows(rec, monitor), else: {[], monitor}
   end
 
   defp monitor_rows(rec, m) do
@@ -680,12 +522,12 @@ defmodule JcodeSupervisor.Records do
   Retention (spec: finished requests older than 30 days are removed): deletes final `task`/`wake` requests and
   `ended` schedules (wanted and seen) last changed before `now - #{div(@retain_ms, 86_400_000)} days`, and forgets
   them in `monitor` (`monitor/2` state). Supervisor-owned kinds only; deletes do not move the seq. Returns
-  `{deleted, monitor}`; nothing in `old` or on a store error.
+  `{deleted, monitor}`; nothing without a store or on a store error.
   """
   def prune(rec, monitor \\ %{}, now \\ System.system_time(:millisecond))
 
   def prune(%__MODULE__{db: db} = rec, monitor, now) when db != nil and is_integer(now) do
-    if any_writes?(rec), do: prune_rows(rec, monitor, now - @retain_ms), else: {0, monitor}
+    if store?(rec), do: prune_rows(rec, monitor, now - @retain_ms), else: {0, monitor}
   end
 
   def prune(_rec, monitor, _now), do: {0, monitor}

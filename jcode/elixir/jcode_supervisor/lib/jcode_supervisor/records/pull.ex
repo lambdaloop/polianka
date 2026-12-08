@@ -1,6 +1,6 @@
 defmodule JcodeSupervisor.Records.Pull do
   @moduledoc """
-  Pulls changed rows from the records store and hands them to the reconcilers (`new` mode, lane F). The pull
+  Pulls changed rows from the records store and hands them to the reconcilers (lane F). The pull
   runs on a `records.hint` frame from jcode Rust and every 5 s.
 
   The cursor is opaque (`nil` or `{seq, sweep_at_ms}`). A sweep (cursor `nil`, and every 60 s) scans every
@@ -22,7 +22,7 @@ defmodule JcodeSupervisor.Records.Pull do
 
   @doc "Runs one pull; returns `{next_cursor, results}` (`results` are `{kind, id, tag}`)."
   def run(rec, cursor, servers, now \\ System.monotonic_time(:millisecond)) do
-    if Records.any_new?(rec) do
+    if Records.store?(rec) do
       {rows, seq, sweep_at} = rows(rec, cursor, now)
       results = for r <- rows, (t = reconcile(rec, servers, r)) != :skip, do: {r, t}
       held = for {r, t} <- results, t in @unsettled, do: r.seq - 1
@@ -56,11 +56,11 @@ defmodule JcodeSupervisor.Records.Pull do
   end
 
   defp reconcile(rec, %{tasks: tasks}, %{kind: "task", half: "request"} = r) do
-    if Records.new?(rec, "task"), do: TaskReconciler.reconcile(rec, tasks, r), else: :skip
+    TaskReconciler.reconcile(rec, tasks, r)
   end
 
   defp reconcile(rec, %{schedules: schedules}, %{kind: "schedule", half: "wanted"} = w) do
-    if Records.new?(rec, "schedule"), do: ScheduleReconciler.reconcile(rec, schedules, w), else: :skip
+    ScheduleReconciler.reconcile(rec, schedules, w)
   end
 
   defp reconcile(_rec, _servers, _row), do: :skip

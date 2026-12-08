@@ -70,7 +70,7 @@ defmodule JcodeSupervisor.ParentTest do
     hello = Enum.find(events, &(&1["event"] == "res" and &1["type"] == "hello"))["frame"]
     assert hello["ok"] == true
     body = hello["body"]
-    assert body["role"] == "rust" and body["generation"] == 1 and body["granted"] == []
+    assert body["role"] == "rust" and body["generation"] == 1 and body["granted"] == JcodeSupervisor.Records.caps()
     assert body["held_events"] == 0 and body["heartbeat_ms"] == 100
     assert "jcode-" <> body["server_id"] == Path.basename(dir)
     assert :ok = JcodeProtocol.Schema.validate(%{"$ref" => "#/$defs/HelloRustRes"}, body)
