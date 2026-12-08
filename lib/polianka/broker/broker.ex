@@ -579,9 +579,14 @@ defmodule Polianka.Broker do
       {nil, _} ->
         {:noreply, st}
 
-      {%{from: from, approver: approver}, approving} ->
+      {%{from: from, approver: approver} = waiting, approving} ->
         GenServer.reply(from, {:ok, :running})
-        rec = Map.put(st.recs[id], "approver", approver)
+
+        rec =
+          st.recs[id]
+          |> Map.put("approver", approver)
+          |> Map.put("lift_masks", Map.get(waiting, :lift, false))
+
         st = start_run(%{st | approving: approving}, rec)
         st.started.(rec["session"], %{"id" => id, "started_at" => st.recs[id]["started_at"], "approver" => approver})
         {:noreply, st}
@@ -639,7 +644,10 @@ defmodule Polianka.Broker do
         send(parent, {:approve_done, id})
       end)
 
-    %{st | approving: Map.put(st.approving, id, %{from: from, approver: approver, mref: mref, lift: option == "once_lift"})}
+    %{
+      st
+      | approving: Map.put(st.approving, id, %{from: from, approver: approver, mref: mref, lift: option == "once_lift"})
+    }
   end
 
   defp run_down(st, _ref, :normal), do: {:noreply, st}

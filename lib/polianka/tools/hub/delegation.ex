@@ -684,6 +684,7 @@ defmodule Polianka.Tools.Hub.Delegation do
     acc = ask["access"] || %{}
     sid = if acc["op"] == "start", do: nil, else: acc["session"] || ask["session"]
     me = sid && Lookup.get(ctx, "sessions", sid)
+
     cond do
       acc["op"] == "request" and me == nil ->
         {:error, "that session is gone"}

@@ -581,7 +581,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   def where_card(ctx),
     do: if(manager_routes?(ctx), do: "is with your manager (Lili sees no card)", else: "is with Lili")
 
-
   defp current_access(me) do
     base = Polianka.Root.Access.template_for(Polianka.Settings.of_row(me), me["role"])
     if is_map(me["access"]), do: Map.merge(base, me["access"]), else: base

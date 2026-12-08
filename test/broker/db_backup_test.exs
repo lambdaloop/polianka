@@ -21,7 +21,12 @@ defmodule Polianka.Broker.DbBackupTest do
   end
 
   defp write_rec(ctx),
-    do: %{"class" => "data_delete", "cwd" => ctx.data, "paths" => [ctx.db], "argv" => ["sqlite3", ctx.db, "DELETE FROM t"]}
+    do: %{
+      "class" => "data_delete",
+      "cwd" => ctx.data,
+      "paths" => [ctx.db],
+      "argv" => ["sqlite3", ctx.db, "DELETE FROM t"]
+    }
 
   test "a write that names a hub db copies it first and records the copy", ctx do
     out = Safeguard.before(write_rec(ctx), vacuum: &copy_ok/2, now: @now)

@@ -44,7 +44,7 @@ defmodule Polianka.Broker.MasksTest do
     File.write!(secret, "s")
     got = Masks.resolve(home: ctx.home, homes: [], masks: [secret, secret <> ".absent"])
     assert secret in got
-    refute secret <> ".absent" in got
+    refute (secret <> ".absent") in got
   end
 
   test "a host command runs with /dev/null bound over each mask, and a lifted run has none", ctx do

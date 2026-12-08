@@ -8,7 +8,10 @@ defmodule Polianka.Scripts.HubDbReadTest do
 
   setup ctx do
     db = Path.join(ctx.tmp_dir, "core.db")
-    make = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('create table t (id integer, v text)'); c.executemany('insert into t values (?,?)', [(1,'a'),(2,'b')]); c.commit()"
+
+    make =
+      "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('create table t (id integer, v text)'); c.executemany('insert into t values (?,?)', [(1,'a'),(2,'b')]); c.commit()"
+
     {_, 0} = System.cmd("python3", ["-c", make, db], stderr_to_stdout: true)
     %{db: db}
   end
