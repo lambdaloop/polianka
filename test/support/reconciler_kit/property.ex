@@ -24,7 +24,8 @@ defmodule Polianka.Records.ReconcilerKit.Property do
     * optional `:end` `fn ctx, {kind, id} -> any end` (default: `Store.finish/5` or `Requests.cancel/4` as
       `:writer`), `:writer` (default `"lili"`), `:settled?` `fn ctx, key -> boolean end` (default above),
       `:check` `fn ctx -> any end` (assertions on the world), `:effects` `fn ctx -> term end` (a snapshot that the
-      final repeated pulls must not change), `:slots` (default 3), `:faults` (default all).
+      final repeated pulls must not change), `:slots` (default 3), `:faults` (default all), `:kill_mid` (default
+      true; false only to check the rest of a reconciler with a known gap there).
   """
 
   import ExUnit.Assertions
@@ -130,15 +131,18 @@ defmodule Polianka.Records.ReconcilerKit.Property do
     faults = Map.get(adapter, :faults, @faults)
     slot = integer(0..(slots - 1))
 
+    kill = if Map.get(adapter, :kill_mid, true), do: [{1, tuple({constant(:kill_mid), slot})}], else: []
+
     step =
-      frequency([
-        {4, tuple({constant(:write), slot})},
-        {3, tuple({constant(:fault), member_of(faults)})},
-        {2, tuple({constant(:end_mid), slot, member_of([:hold_before, :hold_after])})},
-        {1, tuple({constant(:kill_mid), slot})},
-        {1, constant(:pull)},
-        {1, constant(:restart)}
-      ])
+      frequency(
+        [
+          {4, tuple({constant(:write), slot})},
+          {3, tuple({constant(:fault), member_of(faults)})},
+          {2, tuple({constant(:end_mid), slot, member_of([:hold_before, :hold_after])})},
+          {1, constant(:pull)},
+          {1, constant(:restart)}
+        ] ++ kill
+      )
 
     tuple({member_of([:hints, :no_hints]), list_of(step, min_length: 1, max_length: 10)})
   end
@@ -208,8 +212,16 @@ defmodule Polianka.Records.ReconcilerKit.Property do
   defp step(ctx, {:fault, f}), do: tap(ctx, &Ctl.arm(&1.ctl, f))
   defp step(ctx, :pull), do: tap(ctx, &Runner.pull(&1.runner))
 
+  # a restart is graceful: passes in flight finish first (`:kill_mid` is the abrupt one)
   defp step(ctx, :restart) do
     release(ctx)
+    deadline = System.monotonic_time(:millisecond) + 3_000
+
+    Stream.repeatedly(fn -> Runner.info(ctx.runner).running end)
+    |> Enum.find(fn running ->
+      running == [] or System.monotonic_time(:millisecond) > deadline or (Process.sleep(5) && false)
+    end)
+
     :ok = stop_supervised(ctx.runner_id)
     start(ctx)
   end
@@ -269,9 +281,12 @@ defmodule Polianka.Records.ReconcilerKit.Property do
 
     case ctx.adapter[:end] do
       nil ->
-        if request?(kind),
-          do: Requests.cancel(ctx.store, writer, kind, id, "kit: cancelled mid-action"),
-          else: Store.finish(ctx.store, writer, kind, id, "kit: ended mid-action")
+        res =
+          if request?(kind),
+            do: Requests.cancel(ctx.store, writer, kind, id, "kit: cancelled mid-action"),
+            else: Store.finish(ctx.store, writer, kind, id, "kit: ended mid-action")
+
+        assert match?({:ok, _}, res), "kit could not end #{inspect(key)} as #{writer}: #{inspect(res)}"
 
       f ->
         f.(ctx, key)
