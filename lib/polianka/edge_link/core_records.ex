@@ -65,7 +65,8 @@ defmodule Polianka.EdgeLink.CoreRecords do
       if is_function(fallback, 0), do: fallback.(), else: fallback
   end
 
-  # by the `adhoc` switch on `_cmd:<edge>`: "old" the log; "new" (a stored "shadow" too) fill the records from the log once, then the log with final records applied; rollback the same
+  # by the `adhoc` switch on `_cmd:<edge>`: "old" the log; "new" (a stored "shadow" too) fill the records from the
+  # log once, then the log with final records applied; rollback the same
   def load_cmds(store, edge),
     do: records(edge, fn -> CmdLog.load(store, edge) end, fn -> load_cmds_by_mode(store, edge) end)
 
