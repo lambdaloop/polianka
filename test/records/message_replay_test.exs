@@ -11,7 +11,7 @@ defmodule Polianka.Records.MessageReplayTest do
   use ExUnit.Case, async: true
   alias Polianka.Test.D1Monitors
 
-  alias Polianka.Records.{Message, Store, Switch}
+  alias Polianka.Records.{Message, Store}
   alias Polianka.Test.QuintReplay, as: R
 
   @fixtures ~w(base crash_points hub_gone)
@@ -22,7 +22,6 @@ defmodule Polianka.Records.MessageReplayTest do
     {:ok, db} = Exqlite.Sqlite3.open(":memory:")
     Polianka.Records.Sql.create!(db)
     store = {:conn, db}
-    {:ok, _} = Switch.set(store, "lili", "message", @topic, "new")
     {:ok, ag} = Agent.start_link(fn -> %{hands: %{}, delivered: MapSet.new()} end)
     %{store: store, agent: ag}
   end

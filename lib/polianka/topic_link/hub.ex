@@ -612,8 +612,8 @@ defmodule Polianka.TopicLink.Hub do
          do: Enum.each(frames, &push(pid, &1))
   end
 
-  # records (lane D1): in mode new (and a node with the cap) stored messages leave the old queue; a mode change moves
-  # the open ones over first (Message.sync/3). Mode old: the queue as before.
+  # records (lane D1): for a node with the cap, stored messages leave the old queue; the first records route moves
+  # the open ones over (Message.sync/3). A node without the cap: the queue as before.
   defp cmds_frames(st, topic) do
     route = Message.route(st.store, topic, %{"op" => "send"}, known_caps(topic))
 

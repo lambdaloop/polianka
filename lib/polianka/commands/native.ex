@@ -35,34 +35,29 @@ defmodule Polianka.Commands.Native do
     key = "topic:" <> id
 
     case message_route(topic, frame) do
-      :records -> record(topic, key, frame, timeout, false)
-      route -> old_node(hub, topic, key, frame, timeout, route)
+      :records -> record(topic, key, frame, timeout)
+      :old -> old_node(hub, topic, key, frame, timeout)
     end
   end
 
-  # records (lane D1): in mode new a message is stored as a `message` request (id = inbox key) and answered queued at
-  # once, also while the link is down (row 2); the node's reconciler delivers it. Other ops and mode old: unchanged.
+  # records (lane D1): a message is stored as a `message` request (id = inbox key) and answered queued at once, also
+  # while the link is down (row 2); the node's reconciler delivers it. Other ops: the old command path.
   # c13 rule 5: only while the node's last hello lists `records/1:message`
   defp message_route(topic, frame), do: Message.route(rstore(), topic, frame, Hub.known_caps(topic))
 
-  defp record(topic, key, frame, timeout, shadow?),
-    do: Message.store_command(rstore(), topic, key, frame, timeout, shadow?)
+  defp record(topic, key, frame, timeout), do: Message.store_command(rstore(), topic, key, frame, timeout)
 
   defp rstore, do: (Polianka.Config.get(:test_topic_link_owner) || [])[:store] || Polianka.EventStore
 
   defp down(topic, id, frame, timeout, text) do
     if Owner.lookup(topic).kind == :topic_node and message_route(topic, frame) == :records,
-      do: record(topic, "topic:" <> id, frame, timeout, false),
+      do: record(topic, "topic:" <> id, frame, timeout),
       else: {:error, text}
   rescue
     e -> Polianka.Safe.fallback(:native_down, :error, e, {:error, text})
   end
 
-  defp old_node(hub, topic, key, frame, timeout, route) do
-    # shadow: the old frame carries the record id as cmd id, so the session's delivery event names the record
-    frame =
-      if route == :shadow and record(topic, key, frame, timeout, true), do: Map.put(frame, "cmd_id", key), else: frame
-
+  defp old_node(hub, topic, key, frame, timeout) do
     case Hub.enqueue(hub, topic, key, frame, timeout) do
       {:ok, _} ->
         await(&node_status(hub, topic, &1), key, if(frame["op"] == "resume", do: max(timeout, 45_000), else: timeout))
