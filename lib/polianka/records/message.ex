@@ -16,6 +16,8 @@ defmodule Polianka.Records.Message do
                              the session dedupes by cmd id (`Session.Server.Sends.claim_send`), so the model gets it at
                              most once (AtMostOnceToModel)
       -> done                only once the session's delivery event for the id exists (StatusTruthful)
+      -> done (control)      a control op (abort, a read) at its one hand: it writes no delivery event, so it is never
+                             re-handed (`"applied" => true`)
       -> failed              never taken: expired, or the session refused it (`reason` says why); a hand that could
                              not reach the session is retried
 
@@ -213,16 +215,30 @@ defmodule Polianka.Records.Message do
   defp step(%Record{state: "running", data: d} = r, _actual, st) do
     handed = d["handed_ms"]
 
-    if is_integer(handed) and now(st) - handed < Map.get(st, :rehand_ms, @rehand_ms),
-      do: {:pending, "handed, waiting for the session", %{}},
-      else: hand(r, st)
+    cond do
+      # a control op (abort, a read) writes no delivery event: once handed it is applied, never handed again (a
+      # re-hand of an old abort stopped turns every 30 s, live t_01M7XDFDD2KVA2AVE6Y65G7JGF 2026-12-08)
+      control?(d) and is_integer(handed) ->
+        {:advance, "done", "applied earlier", %{"applied" => true}}
+
+      is_integer(handed) and now(st) - handed < Map.get(st, :rehand_ms, @rehand_ms) ->
+        {:pending, "handed, waiting for the session", %{}}
+
+      true ->
+        hand(r, st)
+    end
   end
 
   defp hand(%Record{data: d} = r, st) do
     hands = (d["hands"] || 0) + 1
     mark = %{"handed_ms" => now(st), "hands" => hands}
+    control = control?(d)
 
     case hand_fun(st).(r) do
+      # a control op is applied (or dropped by a session that is not running) at its one hand
+      {:ok, _} when control ->
+        {:advance, "done", "applied", Map.put(mark, "applied", true)}
+
       {:ok, %{"queued" => true} = reply} ->
         {:advance, "running", "waiting: #{reply["reason"] || "session not running"}", mark}
 
@@ -267,6 +283,10 @@ defmodule Polianka.Records.Message do
       {:error, why} -> {:error, text(why)}
     end
   end
+
+  # ops the session confirms with an `input.delivered` event; any other op (abort, get_state, ...) is control
+  @delivers ~w(prompt follow_up steer)
+  defp control?(d), do: d["op"] not in @delivers
 
   defp expired?(%Record{deadline_ms: dl}, st), do: is_integer(dl) and dl < now(st)
 

@@ -6,6 +6,11 @@ defmodule Polianka.Commands.RetryTest do
     errs = [:noproc, :not_running, :closed, :timeout, :disconnected, :busy, {:noproc, :x}, "edge disconnected"]
     for e <- errs, do: assert(Retry.transient?(e))
     refute Retry.transient?("bad args")
+    # live 2026-12-08: a link call with no process answered {:error, {:down, :noproc}} and the command went dead at once
+    assert Retry.transient?({:error, {:down, :noproc}})
+    assert {:retry, 100} = Retry.decide({:error, {:down, :noproc}}, 1, 0, "answer_ask")
+    refute Retry.transient?({:error, "bad args"})
+    refute Retry.transient?({:refused, "connection closed"})
     assert Enum.map(1..8, &Retry.backoff_ms/1) == [100, 200, 400, 800, 1600, 3200, 5000, 5000]
   end
 

@@ -14,6 +14,8 @@ defmodule Polianka.Commands.Retry do
   @doc "Is `err` worth another attempt? Atoms, strings and `{reason, _}` tuples are matched by name."
   def transient?(err) when is_atom(err), do: Atom.to_string(err) in @transient
   def transient?(err) when is_binary(err), do: Enum.any?(@transient, &String.contains?(err, &1))
+  # a wrapped error (`{:error, {:down, :noproc}}` from a link call that found no process) is judged by what it wraps
+  def transient?({wrap, inner}) when wrap in [:error, :down, :exit], do: transient?(wrap) or transient?(inner)
   def transient?({reason, _}), do: transient?(reason)
   def transient?(_), do: false
 

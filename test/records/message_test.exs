@@ -237,6 +237,28 @@ defmodule Polianka.Records.MessageTest do
     assert Message.model_count([ev.("injected", "x")], "m") == 0
   end
 
+  # live t_01M7XDFDD2KVA2AVE6Y65G7JGF 2026-12-08: an abort writes no delivery event, so it stayed running and was
+  # re-handed every 30 s, stopping each new turn of the session (13 turns in a day)
+  test "an abort is handed once and done, never re-handed to stop a later turn", %{store: s, sess: sess} do
+    put_msg(s, "ab", %{"op" => "abort"})
+    runner(s, sess, delivered?: fn _ -> false end)
+    done = await_request_state(s, @k, "ab", "done")
+    assert done.reason == "applied" and done.data["applied"] == true
+    Process.sleep(500)
+    assert hands(sess) == ["ab"]
+    assert D1Monitors.violations(s) == []
+  end
+
+  test "an abort left running by an older node is settled without a hand", %{store: s, sess: sess} do
+    put_msg(s, "ab", %{"op" => "abort"})
+    {:ok, _} = Store.advance(s, "node:t1", @k, "ab", "accepted")
+    {:ok, _} = Store.advance(s, "node:t1", @k, "ab", "running", %{reason: "handed", data: %{"handed_ms" => 1}})
+    runner(s, sess, delivered?: fn _ -> false end)
+    assert %{reason: "applied earlier"} = await_request_state(s, @k, "ab", "done")
+    assert hands(sess) == []
+    assert D1Monitors.violations(s) == []
+  end
+
   defp await_reason(s, id, text, n \\ 200) do
     r = Store.get(s, @k, id, "request")
 
