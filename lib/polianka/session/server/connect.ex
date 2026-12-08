@@ -289,18 +289,25 @@ defmodule Polianka.Session.Server.Connect do
         )
 
     d = d |> Map.put(:relaunch, nil) |> Acks.connected(info)
+    # a turn in flight across this connect is a reload turn: if the daemon ends it with a failure, Turns.finish_turn/4
+    # closes it as a cut (resumed with one poke), not as a failed turn
+    d = if saved["working"] == true, do: Map.put(d, :reload_turn, true), else: d
 
+    # a relaunched daemon cost the turn: it closes as a cut, never as a failed turn;
+    # the resume poke below is the only poke
     d =
       if Resume.lost_turn?(saved, how),
         do:
           Fanout.fanout(d, %{
-            "ev" => "turn_failed",
-            "reason" => "daemon restarted",
-            "id" => "#{info.jsid}:turn_failed:#{d.turns}"
+            "ev" => "turn_stopped",
+            "reason" => "failure",
+            "message" => "the jcode daemon was restarted mid-turn",
+            "id" => "#{info.jsid}:turn_stopped:#{d.turns}"
           }),
         else: d
 
     d = if how == :launched and saved["jsid"] != nil, do: Resume.queue_resume(d, saved), else: d
+    d = Map.put(d, :cut_poke, false)
     d = if how in [:launched, :respec], do: Turns.lost_notice(d, H.take_lost_note(d.run)), else: d
     # C20 (TS subagents.hostRestarted): a relaunched daemon runs no bg task or swarm member any more
     case Resume.reconcile_event(d, saved, how) do

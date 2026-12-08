@@ -68,6 +68,7 @@ defmodule Polianka.Root.WakeTest do
       assert Items.turn_end("c", %{"outcome" => "errored"}, %{"auto_retrying" => true}, 0) == nil
       assert %{"key" => "report:c", "needs" => true} = Items.turn_end("c", %{"outcome" => "aborted"}, nil, 0)
       assert Items.turn_end("c", %{"outcome" => "aborted", "stopped_by" => "lili"}, nil, 0) == nil
+      assert Items.turn_end("c", %{"outcome" => "resumed"}, nil, 0) == nil
       assert %{"needs" => true} = Items.action(%{"id" => "a1", "status" => "failed"}, 0)
       assert %{"needs" => false} = Items.action(%{"id" => "a1", "status" => "succeeded"}, 0)
     end

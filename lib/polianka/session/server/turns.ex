@@ -6,7 +6,7 @@ defmodule Polianka.Session.Server.Turns do
   alias Polianka.EdgeLink.Native.Turn
   alias Polianka.Harness.H
   alias Polianka.Jcode.Effort
-  alias Polianka.Session.Server.{Fanout, Persist, ToolSetup}
+  alias Polianka.Session.Server.{Fanout, Persist, Resume, ToolSetup}
 
   # per-turn notes for turn.ended (kept outside the Data struct): J16 reasoning closed into a
   # thinking row at the step's text / tool / turn end, C24 retries and an agent-declared quiet turn
@@ -14,6 +14,10 @@ defmodule Polianka.Session.Server.Turns do
   @turn_end_evs ~w(turn_done turn_failed turn_stopped)
   @compactions ~w(compaction compaction_start compaction_end compacted)
   @turn_ends ~w(turn_done turn_failed turn_stopped)
+  # a turn a reload cut (the hub reattached or relaunched during it) that the daemon ended with a failure or a crash is
+  # resumed with one poke; a stop the user asked for, or a cut that repeats @max_cut_streak times, is reported as before
+  @cut_reasons ~w(failure crash)
+  @max_cut_streak 3
   @compact_window_ms 180_000
 
   def turn_notes(d, %{"ev" => "reasoning_delta", "text" => x}) when is_binary(x),
@@ -280,33 +284,20 @@ defmodule Polianka.Session.Server.Turns do
   defp new_turn_mark(ev, _t), do: ev
 
   defp finish_turn(d, t, ev, kind) do
-    started_wall =
-      t.started_ms && System.system_time(:millisecond) - (System.monotonic_time(:millisecond) - t.started_ms)
+    started_wall = started_wall(t)
 
+    # a cut turn is resumed, not reported: its one poke names the tool in flight (cut_settle/4)
+    cut = cut_turn?(d, ev, kind)
+    tool = if cut, do: in_flight_tool(d)
     {s, t} = Turn.finish(t, ev)
+    s = if cut, do: Map.put(s, "outcome", "resumed"), else: s
+    d = cut_settle(d, cut, kind, tool)
     # failed-turn auto-resume + manager wake (Root.Server.turn_ended/3): the plan rides on the
     # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
-    te = %{
-      "outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
-      "error" => s["error"] || ev["reason"] || ev["error"],
-      "name" => Map.get(d, :name),
-      "last_text" => s["last_text"],
-      "stopped_by" => ev["stopped_by"] || ((kind == "turn_stopped" and d.send_now_at == nil) && d.stop_by) || nil,
-      # C30: an unsandboxed session's turn is audited at once (no throttle)
-      "unsandboxed" => Map.get(d, :sandbox) == nil
-    }
+    te = turn_end_summary(d, s, ev, kind)
+    s = put_turn_fields(s, d, te, kind, started_wall)
 
-    s =
-      s
-      |> put_some("stopped_by", te["stopped_by"])
-      |> put_some("interrupted_by", kind == "turn_stopped" && Map.get(d, :send_now_at) && "send_now")
-      |> put_some("retried", Map.get(d, :retried))
-      |> put_some("quiet", Map.get(d, :quiet))
-      |> put_some("name", Map.get(d, :name))
-      |> put_some("role", d.role && to_string(d.role))
-      |> put_some("settle", settle_signals(d, started_wall))
-
-    d = Map.merge(d, %{stop_by: nil, send_now_at: nil, retried: nil, quiet: nil})
+    d = Map.merge(d, %{stop_by: nil, send_now_at: nil, retried: nil, quiet: nil, reload_turn: nil})
 
     s =
       case root_wake(d, &Polianka.Root.Server.turn_ended(&1, d.id, te)) do
@@ -317,6 +308,61 @@ defmodule Polianka.Session.Server.Turns do
     d = d |> Map.put(:last_settled_at, System.system_time(:millisecond)) |> Map.put(:turn_actor, nil)
     {Map.put(d, :turn, t), Map.put(ev, "turn", s)}
   end
+
+  defp started_wall(t) do
+    t.started_ms && System.system_time(:millisecond) - (System.monotonic_time(:millisecond) - t.started_ms)
+  end
+
+  defp turn_end_summary(d, s, ev, kind) do
+    %{
+      "outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
+      "error" => s["error"] || ev["reason"] || ev["error"],
+      "name" => Map.get(d, :name),
+      "last_text" => s["last_text"],
+      "stopped_by" => ev["stopped_by"] || ((kind == "turn_stopped" and d.send_now_at == nil) && d.stop_by) || nil,
+      # C30: an unsandboxed session's turn is audited at once (no throttle)
+      "unsandboxed" => Map.get(d, :sandbox) == nil
+    }
+  end
+
+  defp put_turn_fields(s, d, te, kind, started_wall) do
+    s
+    |> put_some("stopped_by", te["stopped_by"])
+    |> put_some("interrupted_by", kind == "turn_stopped" && Map.get(d, :send_now_at) && "send_now")
+    |> put_some("retried", Map.get(d, :retried))
+    |> put_some("quiet", Map.get(d, :quiet))
+    |> put_some("name", Map.get(d, :name))
+    |> put_some("role", d.role && to_string(d.role))
+    |> put_some("settle", settle_signals(d, started_wall))
+  end
+
+  # the daemon ended the turn with a failure or crash that nobody asked for, during a turn a reload spanned
+  # (reload_turn, set by Connect.relaunch_notes/4)
+  defp cut_turn?(d, ev, "turn_stopped") do
+    ev["reason"] in @cut_reasons and ev["stopped_by"] == nil and d.stop_by == nil and d.send_now_at == nil and
+      Map.get(d, :reload_turn) == true and Map.get(d, :cut_streak, 0) < @max_cut_streak
+  end
+
+  defp cut_turn?(_d, _ev, _kind), do: false
+
+  # the tool still in flight at the cut (tool_done removes a finished call from tool_in)
+  defp in_flight_tool(d) do
+    case Enum.at(Map.to_list(Map.get(d, :tool_in, %{})), -1) do
+      {_cid, %{name: n}} when is_binary(n) -> n
+      _ -> nil
+    end
+  end
+
+  # the one poke replaces older resume notes (Resume.queue_cut/2)
+  # the streak counts cuts in a row; any other turn end resets it
+  defp cut_settle(d, true, _kind, tool) do
+    d
+    |> Resume.queue_cut(tool)
+    |> Map.put(:cut_poke, true)
+    |> Map.update(:cut_streak, 1, &(&1 + 1))
+  end
+
+  defp cut_settle(d, false, _kind, _tool), do: Map.put(d, :cut_streak, 0)
 
   # D65 (TS children.ts waitingWhy): this run's settle signals; a report.json written this run makes
   # the settle final, armed watches owned by the session make it an interim `waiting`.

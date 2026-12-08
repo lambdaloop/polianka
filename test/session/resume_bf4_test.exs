@@ -1,6 +1,7 @@
 defmodule Polianka.Session.ResumeTest do
   use ExUnit.Case, async: true
   alias Polianka.Session.Server
+  alias Polianka.Session.Server.Resume
 
   defp d(cwd), do: %Server.Data{id: "s1", jsid: "j1", link: nil, cwd: cwd, git: "git", turns: 4, bg: MapSet.new(["t1"])}
   defp queued(d), do: :queue.to_list(d.follow_ups)
@@ -23,7 +24,7 @@ defmodule Polianka.Session.ResumeTest do
       })
 
     assert [%{"text" => t, "resume" => true}] = queued(d)
-    assert t =~ "[polianka] Your jcode daemon was restarted mid-turn"
+    assert t =~ "[polianka] The system reloaded; your turn was interrupted"
     assert t =~ "did not survive: cargo build, t2"
     assert t =~ "do not redo a side effect blindly"
     assert MapSet.size(d.bg) == 0
@@ -69,5 +70,37 @@ defmodule Polianka.Session.ResumeTest do
     assert t =~ "Your sandbox was relaunched to apply the access granted to you"
     assert t =~ "Continue where you left off"
     refute t =~ "daemon was restarted"
+  end
+
+  test "a cut turn's poke names the time and the tool in flight, and says its result was lost" do
+    at = ~U[2026-12-08 19:30:05Z]
+
+    assert Resume.cut_text("bash", at) ==
+             "[polianka] The system reloaded; your turn was interrupted at 19:30:05Z during `bash`. Continue where you left off. The `bash` call's result was lost: check its effect before running it again."
+
+    assert Resume.cut_text(nil, at) ==
+             "[polianka] The system reloaded; your turn was interrupted at 19:30:05Z. Continue where you left off."
+
+    assert t = Resume.resume_note(true, [], %{"tool" => "read", "since" => "2026-12-08T19:30:05Z"})
+    assert t =~ "interrupted at 19:30:05Z during `read`"
+    refute Resume.resume_note(true, [], nil, []) =~ "call whose result"
+  end
+
+  test "one cut poke goes out for the cut turn: it replaces an older one and stays ahead of a human message", %{
+    dir: dir
+  } do
+    d0 = %{d(dir) | follow_ups: :queue.from_list([%{"text" => "hi", "actor" => "human"}])}
+    d1 = Resume.queue_cut(d0, "bash", ~U[2026-12-08 19:30:05Z])
+    d2 = Resume.queue_cut(d1, "read", ~U[2026-12-08 19:31:00Z])
+    assert [%{"resume" => true, "text" => t}, %{"text" => "hi"}] = queued(d2)
+    assert t =~ "during `read`" and not (t =~ "`bash`")
+    assert t =~ "at 19:31:00Z"
+  end
+
+  test "a relaunch with a reason names the reason in the cut poke, not the daemon", %{dir: dir} do
+    saved = %{"jsid" => "j1", "working" => true, "relaunch" => "the jcode update"}
+    assert [%{"text" => t}] = queued(Server.queue_resume(d(dir), saved))
+    assert t =~ "Your sandbox was relaunched to apply the jcode update; your turn was interrupted"
+    refute t =~ "daemon"
   end
 end

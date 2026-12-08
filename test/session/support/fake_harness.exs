@@ -23,6 +23,9 @@ defmodule Polianka.Test.FakeHarness do
   def v2(h, on?), do: GenServer.call(h, {:v2, on?})
   @doc "Emit a raw jcode event to the session owner."
   def push(h, ev), do: GenServer.call(h, {:push, ev})
+
+  # the daemon ends a turn it stops (a cut, a failure): the session is idle again, so a follow-up is accepted at once
+  def settle(h, sid), do: GenServer.call(h, {:settle, sid})
   @doc "Start a turn jcode runs on its own without telling the client (until `release/1`)."
   def busy(h, sid), do: GenServer.call(h, {:busy, sid})
 
@@ -88,6 +91,7 @@ defmodule Polianka.Test.FakeHarness do
   def handle_call({:no_inject, on?}, _f, st), do: {:reply, :ok, %{st | no_inject: on?}}
   def handle_call(:frames, _f, st), do: {:reply, Enum.reverse(st.frames), st}
   def handle_call({:push, ev}, _f, st), do: {:reply, :ok, emit(st, ev)}
+  def handle_call({:settle, sid}, _f, st), do: {:reply, :ok, put_in(st.sessions[sid].status, "idle")}
 
   def handle_call({:busy, sid}, _f, st),
     do: {:reply, :ok, %{put_in(st.sessions[sid].status, "running") | held: {sid, "m0"}}}

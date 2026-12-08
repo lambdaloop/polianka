@@ -54,6 +54,12 @@ defmodule Polianka.Session.TurnEventsTest do
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp push(h, ev), do: FakeHarness.push(h, Map.put(ev, "session_id", "fake-1"))
 
+  # a cut turn ends the daemon's turn: the session is idle before the stop is delivered
+  defp cut(h, ev) do
+    FakeHarness.settle(h, "fake-1")
+    push(h, ev)
+  end
+
   defp turn_end(id) do
     receive do
       {:session_event, ^id, %{"ev" => e, "turn" => t}} when e in ~w(turn_done turn_failed turn_stopped) -> t
@@ -312,5 +318,101 @@ defmodule Polianka.Session.TurnEventsTest do
   test "a dropped oversized tool_call is answered with an error, not left hanging", %{h: h} do
     push(h, %{"ev" => "frame_dropped", "orig_ev" => "tool_call", "call_id" => "big1", "bytes" => 20_000_000})
     wait(fn -> Enum.any?(reqs(h, "tool_result"), &(&1["call_id"] == "big1" and &1["error"] =~ "too large")) end)
+  end
+
+  # a hub reload spans the turn: the reattach marks it (Connect.relaunch_notes/4); the streak is what Turns counts
+  defp mark_reload(id, streak \\ 0),
+    do:
+      :sys.replace_state(Server.via(id), fn {st, d} ->
+        {st, d |> Map.put(:reload_turn, true) |> Map.put(:cut_streak, streak)}
+      end)
+
+  defp sent(h), do: for(%{"content" => c} <- reqs(h, "send_message"), do: c)
+
+  defp ordered_sends(h),
+    do: for(%{"req" => r} = f <- FakeHarness.frames(h), r in ["send_message", "soft_interrupt"], do: {r, f["content"]})
+
+  defp state(id), do: elem(:sys.get_state(Server.via(id)), 1)
+
+  test "a reload cut mid-tool is resumed, not reported: one poke names the tool and says its result was lost", %{
+    id: id,
+    h: h
+  } do
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> sent(h) != [] end)
+    mark_reload(id)
+    push(h, %{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_status", "input" => %{}})
+    cut(h, %{"ev" => "turn_stopped", "reason" => "failure", "message" => "stream closed"})
+    t = turn_end(id)
+    assert t["outcome"] == "resumed"
+    refute Map.has_key?(t, "stopped_by")
+    wait(fn -> length(sent(h)) == 2 end)
+    [_, poke] = sent(h)
+    assert poke =~ "[polianka] The system reloaded; your turn was interrupted at "
+    assert poke =~ "during `hub_status`"
+    assert poke =~ "The `hub_status` call's result was lost"
+    refute_receive {:session_event, ^id, %{"ev" => "turn_stopped", "turn" => %{"outcome" => "aborted"}}}, 100
+  end
+
+  test "a reload cut between tools: the poke gives the time and no tool", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> sent(h) != [] end)
+    mark_reload(id)
+    cut(h, %{"ev" => "turn_stopped", "reason" => "crash"})
+    assert turn_end(id)["outcome"] == "resumed"
+    wait(fn -> length(sent(h)) == 2 end)
+    [_, poke] = sent(h)
+    assert poke =~ ~r/interrupted at \d\d:\d\d:\d\dZ\. Continue where you left off\.$/
+    refute poke =~ "during"
+  end
+
+  test "a reload cut with a queued Lili message: the poke goes first, the message follows as a steer", %{
+    id: id,
+    h: h
+  } do
+    :ok = Server.send_message(id, "hold on")
+    :ok = Server.send_message(id, "later")
+    assert_receive {:session_event, ^id, %{"ev" => "queue_update", "follow_up" => ["later"]}}, 2_000
+    mark_reload(id)
+    cut(h, %{"ev" => "turn_stopped", "reason" => "failure"})
+    assert turn_end(id)["outcome"] == "resumed"
+    wait(fn -> length(ordered_sends(h)) == 3 end)
+    [_, {"send_message", poke}, {"soft_interrupt", later}] = ordered_sends(h)
+    assert poke =~ "[polianka] The system reloaded"
+    assert later =~ "later"
+  end
+
+  test "a cut that already repeated three times in a row is reported, not resumed again", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> sent(h) != [] end)
+    mark_reload(id, 3)
+    cut(h, %{"ev" => "turn_stopped", "reason" => "failure"})
+    assert turn_end(id)["outcome"] == "aborted"
+    assert [_] = sent(h)
+    assert state(id).cut_streak == 0
+    assert :queue.is_empty(state(id).follow_ups)
+  end
+
+  test "a stop the user asked for is never a reload cut: no poke, reported as aborted", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> sent(h) != [] end)
+    mark_reload(id)
+    :ok = Server.request(id, %{req: "cancel", stopped_by: %{"by" => "lili", "via" => "web"}})
+    wait(fn -> reqs(h, "cancel") != [] end)
+    cut(h, %{"ev" => "turn_stopped", "reason" => "failure"})
+    t = turn_end(id)
+    assert t["outcome"] == "aborted"
+    assert t["stopped_by"] == %{"by" => "lili", "via" => "web"}
+    assert [_] = sent(h)
+  end
+
+  test "a clean turn end resets the cut streak", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> sent(h) != [] end)
+    mark_reload(id, 2)
+    push(h, %{"ev" => "turn_done"})
+    assert turn_end(id)["outcome"] == "done"
+    assert state(id).cut_streak == 0
+    refute Map.get(state(id), :reload_turn)
   end
 end

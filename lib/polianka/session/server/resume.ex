@@ -31,10 +31,33 @@ defmodule Polianka.Session.Server.Resume do
       text ->
         text = relaunch_text(text, saved["relaunch"])
         Metrics.event(d.id, :resume_queued, %{lost: length(lost)})
-        # D2/F4: one relaunch note at a time: an older one still waiting is replaced, not stacked
-        rest = Enum.reject(:queue.to_list(d.follow_ups), &(is_map(&1) and &1["resume"] == true))
-        %{d | follow_ups: :queue.from_list([%{"text" => text, "actor" => "system", "resume" => true} | rest])}
+        put_resume(d, text)
     end
+  end
+
+  # One poke for a turn that a reload or a daemon failure cut (Turns.finish_turn/4). The text names the tool that was
+  # in flight and says its result was lost, so the session checks its effect instead of marking it done.
+  @doc false
+  def queue_cut(d, tool, at \\ nil) do
+    Metrics.event(d.id, :resume_queued, %{lost: 0})
+    put_resume(d, cut_text(tool, at || DateTime.utc_now()))
+  end
+
+  @doc false
+  def cut_text(tool, at), do: "[polianka] " <> cut_line(tool, at)
+
+  @doc false
+  def cut_line(tool, at) do
+    when_at = if at, do: " at #{Calendar.strftime(at, "%H:%M:%S")}Z", else: ""
+    during = if tool, do: " during `#{tool}`", else: ""
+    lost = if tool, do: " The `#{tool}` call's result was lost: check its effect before running it again.", else: ""
+    "The system reloaded; your turn was interrupted#{when_at}#{during}. Continue where you left off.#{lost}"
+  end
+
+  # D2/F4: one relaunch note at a time: an older one still waiting is replaced, not stacked
+  defp put_resume(d, text) do
+    rest = Enum.reject(:queue.to_list(d.follow_ups), &(is_map(&1) and &1["resume"] == true))
+    %{d | follow_ups: :queue.from_list([%{"text" => text, "actor" => "system", "resume" => true} | rest])}
   end
 
   @doc "A relaunched daemon cost a turn the session must report as failed (an intended relaunch never does)."
@@ -44,8 +67,8 @@ defmodule Polianka.Session.Server.Resume do
   def relaunch_text(text, why) when is_binary(why) do
     String.replace(
       text,
-      "Your jcode daemon was restarted mid-turn; that turn was cut off.",
-      "Your sandbox was relaunched to apply #{why}; your turn was cut off there and the new access is in effect now."
+      "The system reloaded; your turn was interrupted",
+      "Your sandbox was relaunched to apply #{why}; your turn was interrupted"
     )
   end
 
@@ -90,12 +113,7 @@ defmodule Polianka.Session.Server.Resume do
 
     parts =
       [
-        if(working?,
-          do: "Your jcode daemon was restarted mid-turn; that turn was cut off. Continue where you left off."
-        ),
-        if(working? and tool,
-          do: "It stopped during a `#{tool}` call whose result was lost; check its effect before running it again."
-        ),
+        if(working?, do: cut_line(tool, interrupted_at(interrupted))),
         if(lost != [],
           do:
             "Background tasks that ran inside your daemon did not survive: #{Enum.join(lost, ", ")}. Check their logs and re-run what you still need; do not redo a side effect blindly."
@@ -109,6 +127,15 @@ defmodule Polianka.Session.Server.Resume do
       true -> "[polianka] Your jcode daemon was restarted. " <> Enum.join(parts, " ")
     end
   end
+
+  defp interrupted_at(%{"since" => s}) when is_binary(s) do
+    case DateTime.from_iso8601(s) do
+      {:ok, dt, _} -> dt
+      _ -> nil
+    end
+  end
+
+  defp interrupted_at(_), do: nil
 
   @doc false
   def dirty_files(_git, nil), do: []

@@ -42,6 +42,7 @@ defmodule Polianka.Session.Server.Frames do
   def frame(%{"ev" => "soft_interrupts_cancelled"} = ev, st, d), do: soft_interrupts_cancelled(ev, st, d)
   def frame(%{"ev" => "message_accepted"} = ev, st, d), do: message_accepted(ev, st, d)
   def frame(%{"ev" => "turn_done"} = ev, st, d), do: turn_done(ev, st, d)
+  def frame(%{"ev" => "turn_stopped"} = ev, st, d), do: turn_stopped(ev, st, d)
 
   def frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid),
     do: background_progress(ev, tid, st, d)
@@ -229,6 +230,19 @@ defmodule Polianka.Session.Server.Frames do
       end
 
     Delivery.after_turn(d)
+  end
+
+  # a cut turn (Turns.cut_settle/4) queued its one poke: it goes out now that the daemon has ended the turn
+  defp turn_stopped(ev, st, d) do
+    case reply_frame(ev, st, d) do
+      {:keep_state, d} ->
+        if Map.get(d, :cut_poke) == true,
+          do: Delivery.after_turn(Map.put(d, :cut_poke, false)),
+          else: {:keep_state, d}
+
+      other ->
+        other
+    end
   end
 
   defp background_progress(ev, tid, st, d) do
