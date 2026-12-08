@@ -7,7 +7,7 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
   import Polianka.TestWait, only: [until: 1]
 
   alias Polianka.EdgeLink.{CmdLog, Core}
-  alias Polianka.Records.{Requests, Shadow, Switch}
+  alias Polianka.Records.{Requests, Switch}
   alias Polianka.Records.Requests.Fill
 
   @edge "e1"
@@ -35,7 +35,6 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
   setup do
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     s = start_store(:event_store)
-    Shadow.reset("adhoc", Fill.topic(@edge))
     %{s: s}
   end
 
@@ -141,24 +140,6 @@ defmodule Polianka.Records.CoreCmdRecordsTest do
     result(c, "k1")
     assert_receive {:command_result, "k1", %{"status" => "applied"}}, 2_000
     assert Process.alive?(Process.whereis(c))
-  end
-
-  test "shadow: load compares the log with the records", %{s: s} do
-    {:ok, _} =
-      CmdLog.create(s, %{
-        "edge" => @edge,
-        "id" => "old1",
-        "cmd" => %{},
-        "created_ms" => 1,
-        "expires_at" => 9_999_999_999_999,
-        "status" => "pending"
-      })
-
-    {:ok, _} = Switch.set(s, "hub", "adhoc", Fill.topic(@edge), "shadow")
-    c = core(s)
-    {:ok, "pending"} = Core.command(@edge, "k1", %{"op" => "x"}, 60_000, c)
-    assert %{differ: 1} = Shadow.report("adhoc", Fill.topic(@edge))
-    assert Requests.get(s, "adhoc", "k1") == nil
   end
 
   test "rollback: load takes the old queue with record results applied", %{s: s} do

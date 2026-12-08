@@ -3,7 +3,7 @@ defmodule Polianka.EdgeLink.CoreRecords do
   Records path of `Polianka.EdgeLink.Core` commands (spec c13), split out of Core: with the `adhoc` switch on
   `_cmd:<edge>` at `"new"`, each command is also an `adhoc` request with the same id and its result is recorded
   on it (`Polianka.Records.Requests.Fill`); a failed record write is logged and the log alone carries on.
-  `"shadow"` compares on load, rollback loads `Fill.old_queue/3`. Pure functions called from the Core process.
+  Rollback loads `Fill.old_queue/3`. Pure functions called from the Core process.
   """
   require Logger
   alias Polianka.EdgeLink.CmdLog
@@ -65,8 +65,8 @@ defmodule Polianka.EdgeLink.CoreRecords do
       if is_function(fallback, 0), do: fallback.(), else: fallback
   end
 
-  # by the `adhoc` switch on `_cmd:<edge>`: "old" the log; "shadow" the log, compared with the records;
-  # "new" fill the records from the log once, then the log with final records applied; rollback the same
+  # by the `adhoc` switch on `_cmd:<edge>`: "old" the log; "new" (a stored "shadow" too) fill the records from the
+  # log once, then the log with final records applied; rollback the same
   def load_cmds(store, edge),
     do: records(edge, fn -> CmdLog.load(store, edge) end, fn -> load_cmds_by_mode(store, edge) end)
 
@@ -74,8 +74,7 @@ defmodule Polianka.EdgeLink.CoreRecords do
     case {Switch.rollback?(), Switch.stored_mode(store, Fill.kind(), Fill.topic(edge))} do
       {_, "old"} -> CmdLog.load(store, edge)
       {true, _} -> Fill.old_queue(store, store, edge)
-      {false, "shadow"} -> Fill.shadow(store, store, edge)
-      {false, "new"} -> fill_and_load(store, edge)
+      {false, _} -> fill_and_load(store, edge)
     end
   end
 

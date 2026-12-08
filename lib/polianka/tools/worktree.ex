@@ -46,7 +46,8 @@ defmodule Polianka.Tools.Worktree do
 
   @doc "`{:ok, %{\"text\" => t, \"details\" => d}} | {:error, \"code: message\"}`."
   def run(ctx, args) do
-    args = args || %{}
+    {call_id, args} = Map.pop(args || %{}, "_call_id")
+    ctx = if call_id, do: Map.put(ctx, :call_id, call_id), else: ctx
     {text, details} = if args["git"], do: hub_git(ctx, Map.delete(args, "git")), else: hub_worktree(ctx, args)
 
     # a land or merge always says what happened: an empty result would leave the caller unable to tell landed from not
@@ -387,9 +388,23 @@ defmodule Polianka.Tools.Worktree do
 
   defp wt_remove(ctx, args, sid) do
     name = Util.s(args["name"])
-    mine(ctx, name)
-    r = Lifecycle.remove(ctx, name, false, sid, args["reason"])
+    w = mine(ctx, name)
 
+    # on the topic node a `prune` request the runner removes (Worktree.PruneRequest); the hub removes here
+    case Polianka.Tools.Worktree.PruneRequest.remove(ctx, w, sid, args["reason"]) do
+      :direct ->
+        removed(name, Lifecycle.remove(ctx, name, false, sid, args["reason"]))
+
+      {:ok, r} ->
+        removed(name, r)
+
+      {:pending, rep} ->
+        {"Removal of #{name} is queued as request prune:#{rep.id} (#{rep.state}); it has not finished yet.",
+         %{"request" => rep.id, "state" => rep.state}}
+    end
+  end
+
+  defp removed(name, r) do
     cond do
       r.removed ->
         {"Worktree #{name} removed#{if r.branch_deleted, do: " (branch deleted)", else: " (branch kept)"}.",

@@ -539,8 +539,8 @@ defmodule Polianka.TopicNode.Link do
   end
 
   @doc """
-  The hub command id threaded into a command the records gate writes as a request (`spawn`, `handoff`), so a
-  resent command is the same request (one identity end to end). A `cmd_id` the command already has wins; other
+  The hub command id threaded into a command the records gate writes as a record (`spawn`, `handoff` requests,
+  the lifecycle commands' `session_run` want), so a resent command is the same record (one identity end to end). A `cmd_id` the command already has wins; other
   ops are passed unchanged.
   """
   def with_cmd_id(cmd, id) when is_map(cmd) do

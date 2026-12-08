@@ -9,14 +9,13 @@ defmodule Polianka.Records.Presence do
 
   Data (shared-edits "D1 message and presence data keys"): `"forced"` (`"present"`, `"away"` or `"auto"`),
   `"until_ms"` (ms or nil), `"via"`.
-  Mode: `Polianka.Records.Switch` kind `presence`, topic = the record's topic; `old` does nothing.
 
   State (Runner `:state`): `%{store: store}` plus optional `:apply` (`fn cmd -> {:ok, reply} | {:error, why}`); the
   default is `Polianka.Edge.Runtime.handle/1`.
 
   Callers: `want/6` has exactly one production caller, and needs no other. Every way to force presence (the topic
   settings page `:set_presence`, the hub CLI `presence`, a jcode or Lili command) goes through the `presence`
-  command (`Polianka.Edge.Commands.Docs`), which in mode `new` writes the wanted half here (writer `lili` for a
+  command (`Polianka.Edge.Commands.Docs`), which on the hub writes the wanted half here (writer `lili` for a
   human or Lili, else `hub`) instead of applying it. The reconciler (hub runner, `Polianka.Records.Runners`) is the
   only reader; the wake path reads the applied root prompt view, never this record. `presence_ping` is not a
   record (spec sort.md row 43), so nothing else should call `want/6`.
@@ -24,7 +23,7 @@ defmodule Polianka.Records.Presence do
 
   use Polianka.Records.Reconciler
 
-  alias Polianka.Records.{Record, Store, Switch}
+  alias Polianka.Records.{Record, Store}
 
   @kind "presence"
   @states ~w(present away auto)
@@ -40,8 +39,8 @@ defmodule Polianka.Records.Presence do
   end
 
   @doc """
-  The command the old path ran for a wanted record. `"from_record"` tells the `presence` op to apply it (in mode new
-  a plain `presence` command only stores this record, `Polianka.Edge.Commands.Docs`).
+  The command that applies a wanted record. `"from_record"` tells the `presence` op to apply it (on the hub a plain
+  `presence` command only stores this record, `Polianka.Edge.Commands.Docs`).
   """
   def command_of(%Record{id: topic, data: d}) do
     %{
@@ -58,11 +57,7 @@ defmodule Polianka.Records.Presence do
 
   @impl true
   def reconcile(%{wanted: %Record{} = w}, _actual, st) do
-    cond do
-      Switch.old?(store!(st), @kind, w.topic || w.id) -> {:pending, "mode old: the presence command applies it", %{}}
-      Record.ending?(w) -> {:seen, "gone", "presence cleared", %{}}
-      true -> apply_wanted(w, st)
-    end
+    if Record.ending?(w), do: {:seen, "gone", "presence cleared", %{}}, else: apply_wanted(w, st)
   end
 
   defp apply_wanted(w, st) do
@@ -80,7 +75,4 @@ defmodule Polianka.Records.Presence do
   catch
     kind, why -> {:error, "#{kind}: #{inspect(why, limit: 5)}"}
   end
-
-  defp store!(%{store: s}), do: s
-  defp store!(st), do: raise(ArgumentError, "#{inspect(__MODULE__)} needs state %{store: ...}, got #{inspect(st)}")
 end

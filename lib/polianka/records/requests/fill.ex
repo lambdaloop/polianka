@@ -9,14 +9,13 @@ defmodule Polianka.Records.Requests.Fill do
     * `old_queue/3` is the rollback: the old pending map rebuilt as stored minus delivered (a command whose
       record is final carries its result, exactly as a `command.result` event would have).
     * `result/5` records an edge answer keyed by id: a repeated `command.result` is the same row (issue 3).
-    * `shadow/3` runs the old fold and compares it with the records view (`Polianka.Records.Shadow`).
 
   The switch is `adhoc` on the topic `"_cmd:<edge>"`; nothing here acts while it is `"old"`. These records are
   edge commands, not hub actions: they carry `data["via"] = "cmd_log"`, their owner is the edge's machine, and
   their result comes from the edge (`result/5`). `Polianka.Records.Requests.Adhoc` never runs or cards them.
   """
   alias Polianka.EdgeLink.CmdLog
-  alias Polianka.Records.{Record, Requests, Shadow, Switch}
+  alias Polianka.Records.{Record, Requests, Switch}
 
   @kind "adhoc"
   @writer "hub"
@@ -94,28 +93,5 @@ defmodule Polianka.Records.Requests.Fill do
   defp old_status(%Record{reason: r}) when is_binary(r) and r != "", do: r
   defp old_status(_), do: "failed"
 
-  @doc "Shadow mode: the old map (returned as is), compared with the records view by id and status."
-  def shadow(cmd_store, rstore, edge) do
-    with {:ok, old} <- CmdLog.load(cmd_store, edge) do
-      {:ok, Shadow.run(@kind, topic(edge), old, fn -> records_view(old, rstore) end, normalize: &status_view/1)}
-    end
-  end
-
-  # Built from the records alone: a log command with no record is `missing`, an open record `pending`.
-  defp records_view(old, rstore) do
-    Map.new(old, fn {id, c} ->
-      status =
-        case Requests.get(rstore, @kind, id) do
-          nil -> if c["status"] == "pending", do: "missing", else: c["status"]
-          %Record{} = r -> if Record.final?(r), do: old_status(r), else: "pending"
-        end
-
-      {id, %{"status" => status}}
-    end)
-  end
-
   defp rebuild(old, rstore), do: Map.new(old, fn {id, c} -> {id, delivered(c, Requests.get(rstore, @kind, id))} end)
-
-  defp status_view(map) when is_map(map), do: Map.new(map, fn {id, c} -> {id, c["status"]} end)
-  defp status_view(other), do: other
 end

@@ -1,26 +1,38 @@
 defmodule Polianka.Records.Requests.SessionRun do
   @moduledoc """
   Owner reconciler for the `session_run` wanted kind: whether a session should run. Id is the session id; the
-  wanted half (deciders lili, manager, session, hub) carries `data["run"]` = `running` | `paused` | `stopped`
-  (complete, kill, resume, pause, reopen, release, archive map onto it). The owner (`node:<topic>`) makes the world
-  match through lane A's `Polianka.Machine.Daemon` (`start_session/2`, `stop_session/3`) and writes the seen half
-  `ok` with `data["run"]` read back from `status/1` after the act (an act that left the session as it was is an
-  error, retried).
+  wanted half (deciders lili, manager, session, hub) carries `data["run"]` = `running` | `paused` | `stopped`,
+  the lifecycle command that asked for it (`data["cmd"]`: complete_session, kill, resume, pause, reopen_session,
+  release) and its id (`data["cmd_id"]`). `Polianka.Records.Requests.RunGate` writes it for every such command the
+  topic node takes from outside; the owner (`node:<topic>`) applies the command.
 
-  While the switch for `session_run` on the topic is not `new`, the reconciler neither acts nor writes seen (the
-  old lifecycle path owns the session), so a stale seen can never claim work it did not do.
+  Each wanted version is applied once (edge, not level): a seen half `ok` or `refused` at the wanted version means
+  done, so a session that something else starts or stops later (a prompt that resumes it, a relaunch) is never
+  fought back. The command runs marked `records_request`, so the gate does not write it again, through lane A's
+  `Polianka.Machine.Daemon` guards (`Polianka.Records.Requests.Edge`). Seen `ok` carries `data["reply"]` (the
+  command's reply) and `data["cmd_id"]`; a command the runtime refuses is seen `refused` with the reason and is
+  not retried (the old command's answer). A pass that dies between the apply and the seen write applies the
+  command again on the next pass (lifecycle commands are idempotent or refuse the repeat). A want not applied
+  within 15 minutes (the node was down) is seen `refused` "stale" and never applied late.
 
-  Effects (`state.fx`, default `World`): `status/1` (-> "running" | "paused" | "stopped"), `start/2`, `stop/2`.
+  An ending record (the topic or the session ended, rule 8) stops the session and is seen `gone`.
+
+  Effects (`state.fx`, default `World`): `status/1` (-> "running" | "paused" | "stopped" | "unknown"),
+  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, why}`), `stop/2`.
   """
 
   use Polianka.Records.Reconciler
 
-  alias Polianka.Records.{Reconciler, Record, Requests, Store}
+  require Logger
+
+  alias Polianka.Records.{Record, Requests, Store}
 
   @kind "session_run"
   @runs ~w(running paused stopped)
+  @stale_ms 15 * 60_000
 
   def kind, do: @kind
+  def runs, do: @runs
 
   @doc "Write what `writer` wants for session `sid`: `run` in #{inspect(@runs)}; `extra` merges into data."
   def want(store, writer, topic, sid, run, extra \\ %{}) when run in @runs do
@@ -28,68 +40,76 @@ defmodule Polianka.Records.Requests.SessionRun do
     Store.want(store, writer, @kind, sid, %{topic: topic, owner: Requests.owner(topic), data: data})
   end
 
+  @doc "True when the seen half answers the wanted version (`ok`, `refused` or `gone`): nothing left to apply."
+  def applied?(%Record{version: v}, %Record{seen_version: v, state: st}) when st in ~w(ok refused gone), do: true
+  def applied?(_w, _s), do: false
+
   @impl true
   def fetch(_key, _state), do: {:ok, :deferred}
 
   @impl true
-  def reconcile(%{wanted: %Record{} = w}, _actual, state) do
-    if Requests.acting?(state, @kind, w.topic), do: act(w, Requests.fx(state, __MODULE__.World)), else: :skip
+  def reconcile(%{wanted: %Record{state: "ending"} = w}, _actual, state),
+    do: ending(w, Requests.fx(state, __MODULE__.World))
+
+  def reconcile(%{wanted: %Record{} = w, seen: s}, _actual, state) do
+    cond do
+      applied?(w, s) -> :skip
+      stale?(w) -> {:seen, "refused", "stale: not applied within #{div(@stale_ms, 60_000)} minutes", base(w)}
+      true -> act(w, Requests.fx(state, __MODULE__.World))
+    end
   end
 
   def reconcile(_pair, _actual, _state), do: :skip
 
-  # the topic or the session ended (rule 8): stop it and say the record is gone
-  defp act(%Record{} = w, fx) when w.state == "ending" do
-    case fx.status(w.id) do
-      s when s in ["stopped", "unknown"] -> {:seen, "gone", "ended", %{"run" => "stopped"}}
-      _ -> stop_gone(w, fx)
-    end
-  end
+  defp stale?(%Record{updated_ms: t}), do: is_integer(t) and t > 0 and System.os_time(:millisecond) - t > @stale_ms
 
   defp act(%Record{data: d} = w, fx) do
-    want = d["run"] || "running"
-    now = fx.status(w.id)
+    run = run_of(d)
+    cmd = command(w, run)
+    Logger.info("session_run #{w.id}: #{cmd["op"]} (cmd #{d["cmd_id"]}, v#{w.version})")
 
-    cond do
-      now == want ->
-        {:ok, "already " <> want, %{"run" => now}}
-
-      want == "running" ->
-        fx.start(w.id, d) |> observed(w, fx, want, "started", "start failed: ")
-
-      true ->
-        fx.stop(w.id, want) |> observed(w, fx, want, want, "stop failed: ")
+    case fx.apply(w.id, run, cmd) do
+      {:ok, reply} -> {:ok, "applied " <> cmd["op"], Map.put(base(w), "reply", reply)}
+      {:error, why} -> {:seen, "refused", to_string(why), base(w)}
     end
   end
 
-  # the seen half says what the session is after the act, read back, never what was wanted: an act that returned
-  # ok but left the session as it was is an error (retried), not a claim
-  defp observed({:error, why}, _w, _fx, _want, _ok, failed), do: {:error, failed <> to_string(why)}
+  defp run_of(d), do: if(d["run"] in @runs, do: d["run"], else: "running")
+  defp base(%Record{data: d}), do: %{"run" => run_of(d), "cmd_id" => d["cmd_id"]}
 
-  defp observed(_ok, w, fx, want, ok, failed) do
-    case fx.status(w.id) do
-      ^want -> {:ok, ok, %{"run" => want}}
-      "unknown" when want == "stopped" -> {:ok, ok, %{"run" => "stopped"}}
-      now -> {:error, failed <> "session is " <> to_string(now) <> " after the act"}
-    end
+  # the command that asked, or the plain one for the run; always for this session and marked as the runner's own
+  defp command(%Record{data: d} = w, run) do
+    (d["cmd"] || default_cmd(run))
+    |> Map.merge(%{"session" => w.id, "records_request" => "session_run:" <> w.id})
+    |> Map.put_new("topic", w.topic)
   end
 
-  defp stop_gone(w, fx) do
-    case fx.stop(w.id, "ended") do
-      {:error, why} -> {:error, "stop failed: " <> to_string(why)}
-      _ -> {:seen, "gone", "ended", %{"run" => "stopped"}}
+  defp default_cmd("running"), do: %{"op" => "resume", "wait" => false}
+  defp default_cmd("paused"), do: %{"op" => "pause"}
+  defp default_cmd("stopped"), do: %{"op" => "complete_session"}
+
+  defp ending(w, fx) do
+    gone = {:seen, "gone", "ended", %{"run" => "stopped"}}
+
+    if fx.status(w.id) in ["stopped", "unknown"] do
+      gone
+    else
+      case fx.stop(w.id, "ended") do
+        {:error, why} -> {:error, "stop failed: " <> to_string(why)}
+        _ -> gone
+      end
     end
   end
 
   @impl true
   def finish(_pair, :skip, _ctx), do: {:ok, :unchanged}
-  def finish(pair, result, ctx), do: Reconciler.write_result(pair, result, ctx)
+  def finish(pair, result, ctx), do: Polianka.Records.Reconciler.write_result(pair, result, ctx)
 end
 
 defmodule Polianka.Records.Requests.SessionRun.World do
   @moduledoc """
-  Real effects of `session_run`: the runtime row status read, and the old lifecycle commands (`resume`, `pause`,
-  `complete_session`) applied through lane A's daemon guards (`Polianka.Records.Requests.Edge`).
+  Real effects of `session_run`: the runtime row status read, and one lifecycle command applied through lane A's
+  daemon guards (`Polianka.Records.Requests.Edge`): a start for `running`, a stop otherwise.
   """
 
   alias Polianka.Records.Requests.Edge
@@ -103,10 +123,10 @@ defmodule Polianka.Records.Requests.SessionRun.World do
     end
   end
 
-  def start(sid, d) do
-    cmd = %{"op" => "resume", "session" => sid, "topic" => d["topic"], "wait" => false}
-    Edge.start(sid, fn -> Edge.apply_cmd(cmd) end, fn -> Edge.start_allowed?(d["topic"]) end)
-  end
+  def apply(sid, "running", cmd),
+    do: Edge.start(sid, fn -> Edge.apply_cmd(cmd) end, fn -> Edge.start_allowed?(cmd["topic"]) end)
+
+  def apply(sid, run, cmd), do: Edge.stop(sid, run, fn -> Edge.apply_cmd(cmd) end)
 
   def stop(sid, why) do
     op = if why == "paused", do: "pause", else: "complete_session"
