@@ -109,14 +109,12 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_info(:mark_seen, socket) do
     PoliankaWeb.Unread.mark(socket.assigns.nid)
-
-    case Data.read(:mark_seen, [socket.assigns.nid]) do
-      {:ok, %{"prev" => prev, "seen" => now}} -> {:noreply, assign(socket, seen_prev: prev, seen_now: now)}
-      _ -> {:noreply, socket}
-    end
+    nid = socket.assigns.nid
+    # off the LiveView process: a busy topic can hold its call for seconds (handle_async :mark_seen)
+    {:noreply, start_async(socket, :mark_seen, fn -> {nid, Data.read(:mark_seen, [nid])} end)}
   end
 
-  def handle_info(:load_cmds, socket), do: {:noreply, Pending.load_cmds(socket)}
+  def handle_info(:load_cmds, socket), do: {:noreply, Pending.load_cmds_async(socket)}
   def handle_info({:stop_timeout, nid}, socket), do: {:noreply, Composer.stop_timeout(nid, socket)}
   # a committed assistant row that came in by the page cursor ends the live draft under it (no double message)
   def handle_info({:page_cursor, _} = m, socket),
@@ -186,6 +184,23 @@ defmodule PoliankaWeb.SessionLive do
   def handle_async({:stop, nid}, result, socket) do
     if nid == socket.assigns.nid, do: {:noreply, Composer.stop_done(result, socket)}, else: {:noreply, socket}
   end
+
+  # off-process reads carry their nid: a result for a session no longer on the page is dropped
+  def handle_async(:mark_seen, {:ok, {nid, {:ok, %{"prev" => prev, "seen" => now}}}}, socket) do
+    if nid == socket.assigns.nid,
+      do: {:noreply, assign(socket, seen_prev: prev, seen_now: now)},
+      else: {:noreply, socket}
+  end
+
+  def handle_async(:mark_seen, _, socket), do: {:noreply, socket}
+
+  def handle_async(:cmds, {:ok, {nid, {:ok, cs}}}, socket) when is_list(cs) do
+    if nid == socket.assigns.nid,
+      do: {:noreply, socket |> assign(cmds: cs) |> Pending.sync_pending()},
+      else: {:noreply, socket}
+  end
+
+  def handle_async(:cmds, _, socket), do: {:noreply, socket}
 
   # public entry points used outside this module (tests, warmer, report/topic pages); the logic lives in the sections
   defdelegate window_cards(cards, page), to: Model

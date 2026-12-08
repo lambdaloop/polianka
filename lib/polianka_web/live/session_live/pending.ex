@@ -19,6 +19,12 @@ defmodule PoliankaWeb.SessionLive.Pending do
     end
   end
 
+  # the same read off the LiveView process (the page renders while it loads; result in SessionLive handle_async :cmds)
+  def load_cmds_async(socket) do
+    nid = socket.assigns.nid
+    start_async(socket, :cmds, fn -> {nid, Data.read(:commands, [nid])} end)
+  end
+
   # load the rows and give every pending bubble the state of its row (a row never moves backwards)
   def sync_pending(socket) do
     socket = MsgStatus.load(socket)

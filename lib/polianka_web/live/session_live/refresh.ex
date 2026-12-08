@@ -27,7 +27,7 @@ defmodule PoliankaWeb.SessionLive.Refresh do
       top == nil or (g(e, :ord) || 0) > top
     end)
     |> Transcript.load_asks()
-    |> Pending.load_cmds()
+    |> Pending.load_cmds_async()
   end
 
   def on_events(socket, evs) do
