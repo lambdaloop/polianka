@@ -1,11 +1,10 @@
 defmodule Polianka.Edge.Runtime.DaemonStart do
-  @moduledoc "A session start through this machine's Machine.Daemon when `session_run` is new (split out of Launch)."
+  @moduledoc "A session start through this machine's Machine.Daemon (split out of Launch)."
   require Logger
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Machine.Daemon
-  alias Polianka.Records.Switch
 
-  # records lane A (issues 8/10): with `session_run` new on the topic and this machine's Machine.Daemon running, the
+  # records lane A (issues 8/10): with a records store, a topic and this machine's Machine.Daemon running, the
   # start goes through its guards (lease, one daemon per session, failed starts counted and quarantined): one
   # attempt, no blind retry. No daemon here, or a daemon that does not answer: logged, and the old retries run.
   def start(st, s, attempt) do
@@ -23,14 +22,14 @@ defmodule Polianka.Edge.Runtime.DaemonStart do
     daemon = Keyword.get(List.wrap(st.o), :daemon, Daemon)
 
     cond do
-      not (store && is_binary(s["topic"]) && Switch.mode(store, "session_run", s["topic"]) == "new") ->
+      not (store && is_binary(s["topic"])) ->
         nil
 
       GenServer.whereis(daemon) ->
         daemon
 
       true ->
-        Logger.info("edge runtime: #{s["id"]} session_run is new but no machine daemon runs here; old launch")
+        Logger.info("edge runtime: #{s["id"]} no machine daemon runs here; old launch")
         nil
     end
   catch
