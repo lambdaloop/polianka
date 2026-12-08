@@ -39,7 +39,7 @@ defmodule Polianka.Broker do
   """
   use GenServer
   # vsn 2: struct (vsn 1 was a plain map with the same keys)
-  @vsn 2
+  @vsn 3
 
   defmodule State do
     @moduledoc false
@@ -54,6 +54,7 @@ defmodule Polianka.Broker do
       :create_grant,
       :emit,
       :home,
+      :started,
       recs: %{},
       tasks: %{},
       approving: %{}
@@ -63,6 +64,7 @@ defmodule Polianka.Broker do
   require Logger
   alias Polianka.Actions.Runner
   alias Polianka.Broker.Audit
+  alias Polianka.Broker.Capture
   alias Polianka.Broker.Check
   alias Polianka.Broker.Confine
   alias Polianka.Broker.Creds
@@ -72,10 +74,10 @@ defmodule Polianka.Broker do
   alias Polianka.Broker.Preview
   alias Polianka.Broker.RemoteCommand
   alias Polianka.Broker.Safeguard
+  alias Polianka.Broker.ShellRun
 
   @timeout_ms 600_000
   @request_ms 60_000
-  @cap 256 * 1024
   @unknown "state unknown, not re-run"
   @settled_states ["done", "denied", "unknown"]
   @settled_keep_days 7
@@ -380,6 +382,7 @@ defmodule Polianka.Broker do
       exec: Keyword.get(opts, :exec, &Runner.default_exec/2),
       create_grant: Keyword.get(opts, :create_grant, &__MODULE__.ok2/2),
       emit: Keyword.get(opts, :emit, &__MODULE__.ok2/2),
+      started: Keyword.get(opts, :started, &__MODULE__.ok2/2),
       home: Keyword.get_lazy(opts, :home, &System.user_home!/0),
       recs: %{},
       tasks: %{},
@@ -575,7 +578,9 @@ defmodule Polianka.Broker do
       {%{from: from, approver: approver}, approving} ->
         GenServer.reply(from, {:ok, :running})
         rec = Map.put(st.recs[id], "approver", approver)
-        {:noreply, start_run(%{st | approving: approving}, rec)}
+        st = start_run(%{st | approving: approving}, rec)
+        st.started.(rec["session"], %{"id" => id, "started_at" => st.recs[id]["started_at"], "approver" => approver})
+        {:noreply, st}
     end
   end
 
@@ -596,7 +601,8 @@ defmodule Polianka.Broker do
   @impl true
   def code_change(_old, st, _extra), do: {:ok, migrate(st)}
 
-  defp migrate(%State{} = st), do: st
+  # a state from before `:started` existed (vsn 2) gets the default; the other keys are unchanged
+  defp migrate(%State{} = st), do: Map.put_new(st, :started, &__MODULE__.ok2/2)
   defp migrate(st) when is_map(st), do: struct(State, st)
 
   # The grant write and the approval event run in a task, so a slow disk never holds up
@@ -667,54 +673,33 @@ defmodule Polianka.Broker do
     {extra, tmp} = Confine.publish_sandbox(rec, home)
     deleted = if rec["class"] == "data_delete", do: DeleteAudit.measure(rec["paths"])
     safeguard = Safeguard.before(rec)
-    Process.put(:broker_out, {0, []})
+    Capture.start()
 
-    sink = &keep_chunk/1
+    sink = &Capture.keep/1
+    # the run's shell steps stop at the first failure; the requested argv (stored, shown, matched) is unchanged
+    argv = ShellRun.strict(rec["argv"])
 
     r =
       if safeguard["error"] do
         %{error: "not run, " <> safeguard["error"]}
       else
-        exec.(Confine.bwrap_argv(rec, extra), %{cwd: rec["cwd"], timeout_ms: timeout, on_output: sink, env: nil})
+        exec.(Confine.bwrap_argv(Map.put(rec, "argv", argv), extra), %{
+          cwd: rec["cwd"],
+          timeout_ms: timeout,
+          on_output: sink,
+          env: nil
+        })
       end
 
     if tmp, do: File.rm_rf(tmp)
-    {_, acc} = Process.get(:broker_out)
-    out = tail(acc, @cap)
 
-    %{exit: r[:code], output_tail: out_note(out, r, timeout), ms: System.monotonic_time(:millisecond) - t0}
+    %{
+      exit: r[:code],
+      output_tail: Capture.output(r, timeout) <> ShellRun.stop_note(argv, r[:code]),
+      ms: System.monotonic_time(:millisecond) - t0
+    }
     |> then(&if deleted, do: Map.put(&1, :deleted, deleted), else: &1)
     |> Map.put(:safeguard, safeguard)
-  end
-
-  defp keep_chunk(chunk) do
-    {n, acc} = Process.get(:broker_out)
-    acc = [chunk | acc]
-    n = n + byte_size(chunk)
-    # keep the last ~256 KB
-    {n, acc} =
-      if n > 2 * @cap,
-        do:
-          (
-            b = tail(acc, @cap)
-            {byte_size(b), [b]}
-          ),
-        else: {n, acc}
-
-    Process.put(:broker_out, {n, acc})
-  end
-
-  defp out_note(out, r, timeout) do
-    cond do
-      r[:timed_out] -> out <> "\n[broker: timed out after #{div(timeout, 1000)}s, process group killed]"
-      r[:error] -> out <> "\n[broker: #{r.error}]"
-      true -> out
-    end
-  end
-
-  defp tail(acc, cap) do
-    b = acc |> Enum.reverse() |> IO.iodata_to_binary()
-    if byte_size(b) > cap, do: binary_part(b, byte_size(b) - cap, cap), else: b
   end
 
   defp finish(st, id, res) do

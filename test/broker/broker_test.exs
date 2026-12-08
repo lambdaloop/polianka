@@ -170,14 +170,16 @@ defmodule Polianka.BrokerTest do
 
     {:ask, %{"id" => id}} =
       Broker.request(b, "s", %{
-        argv: ["sh", "-c", "rm -f #{keep}; rm #{gone}"],
+        argv: ["sh", "-c", "rm #{gone}; rm -f #{keep}"],
         cwd: w,
         class: "jobs",
         paths: [gone]
       })
 
     Broker.approve(b, id)
-    assert_receive {:delivered, _, %{id: ^id, exit: 0, output_tail: out}}, 5000
+    assert_receive {:delivered, _, %{id: ^id, exit: code, output_tail: out}}, 5000
+    # the sibling rm is refused and stops the run; the listed file was removed before it
+    assert code != 0
     assert out =~ "rm"
     assert File.exists?(keep)
     refute File.exists?(gone)
@@ -506,7 +508,7 @@ defmodule Polianka.BrokerTest do
         argv: [
           "sh",
           "-c",
-          "mv #{target} #{d}/moved; rm -f #{target}; rm -f #{link}; rm #{gone}; touch #{d}/new"
+          "rm -f #{link}; rm #{gone}; touch #{d}/new; mv #{target} #{d}/moved; rm -f #{target}"
         ],
         cwd: w,
         class: "jobs",
@@ -514,7 +516,9 @@ defmodule Polianka.BrokerTest do
       })
 
     Broker.approve(b, id)
-    assert_receive {:delivered, _, %{id: ^id, output_tail: _}}, 5000
+    assert_receive {:delivered, _, %{id: ^id, exit: code, output_tail: _}}, 5000
+    # the sibling mv is refused and stops the run, so the steps after it do not run
+    assert code != 0
     assert File.read!(target) == "r"
     refute File.exists?(gone)
     # documented gap: new entries can be created next to a listed file

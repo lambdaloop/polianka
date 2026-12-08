@@ -485,7 +485,12 @@ defmodule Polianka.Access do
       %{
         "name" => "commands outside the sandbox",
         "for" => "cluster jobs (bsub, bjobs, bkill), push, upload, deploys, deleting data you did not create",
-        "call" => "hub_run_approved {argv: [\"bsub\", ...], cwd: \"/abs/dir\"} (the kind of command is read from argv)",
+        "call" =>
+          "hub_run_approved {argv: ['bsub', ...], cwd: '/abs/dir'} (the kind of command is read from argv). " <>
+            "A sh/bash run stops at its first failing step and reports that step's exit code. " <>
+            "Detached or background runs (setsid, nohup, trailing &) are refused: the run's process group is killed when its command returns, so use bsub for long work. " <>
+            "An approved run sends a 'started' message when it begins, then one result message. " <>
+            "Host commands see /tmp and the session folder as read-only: put logs and deps under the worktree's tmp/ folder (gitignored).",
         "allowed_hosts" => hosts
       },
       %{

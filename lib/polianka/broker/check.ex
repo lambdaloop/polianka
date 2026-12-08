@@ -40,7 +40,7 @@ defmodule Polianka.Broker.Check do
     argv = delete_argv(raw, class, paths)
 
     case shape_problem(argv, cwd, paths) || floor_problem(req, argv, cwd, paths) ||
-           class_problem(class, argv, cwd, paths) do
+           class_problem(class, argv, cwd, paths) || Polianka.Broker.ShellRun.detached(argv, cwd) do
       nil ->
         {:ok,
          %{

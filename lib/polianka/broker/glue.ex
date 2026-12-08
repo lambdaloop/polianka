@@ -56,6 +56,8 @@ defmodule Polianka.Broker.Glue do
   def cb_emit(type, m), do: Defaults.deps().emit.(type, m[:session], stringify(m), nil)
   @doc false
   def cb_deliver(sid, r), do: wake(sid, result_text(r))
+  @doc false
+  def cb_started(sid, info), do: wake(sid, started_text(info))
 
   @doc "Options for `{Polianka.Broker, opts}` under the edge supervisor."
   def broker_opts(extra \\ []) do
@@ -67,7 +69,8 @@ defmodule Polianka.Broker.Glue do
       grants: &__MODULE__.cb_grants/2,
       create_grant: &__MODULE__.cb_create_grant/2,
       emit: &__MODULE__.cb_emit/2,
-      deliver: &__MODULE__.cb_deliver/2
+      deliver: &__MODULE__.cb_deliver/2,
+      started: &__MODULE__.cb_started/2
     ]
     |> Keyword.merge(extra)
   end
@@ -362,13 +365,25 @@ defmodule Polianka.Broker.Glue do
     :exit, _ -> {:error, :no_broker}
   end
 
+  @doc "The notice a session gets when an approved run starts (its one result follows later)."
+  def started_text(info) do
+    "hub_run_approved #{info["id"]}: started at #{info["started_at"]} (approved by #{info["approver"]}); one result message follows."
+  end
+
   @doc "The one message a session gets with the outcome."
   def result_text(r) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
     if r["denied"], do: "hub_run_approved #{r["id"]}: denied, not run.", else: run_text(r)
   end
 
+  @read_only_hint "[hint: host commands cannot write /tmp or the session folder (both read-only here); put logs and deps under the worktree's tmp/ folder, which is gitignored]"
+
   defp run_text(r) do
-    "hub_run_approved #{r["id"]}: exit #{inspect(r["exit"])}#{if r["ms"], do: " (#{r["ms"]} ms)"}\n#{r["output_tail"]}"
+    out = r["output_tail"]
+    head = "hub_run_approved #{r["id"]}: exit #{inspect(r["exit"])}#{if r["ms"], do: " (#{r["ms"]} ms)"}\n#{out}"
+
+    if is_binary(out) and String.contains?(out, "Read-only file system"),
+      do: head <> "\n" <> @read_only_hint,
+      else: head
   end
 end
