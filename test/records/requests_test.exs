@@ -120,6 +120,12 @@ defmodule Polianka.Records.RequestsTest do
     def status(sid), do: World.get({:run, sid}, "stopped")
 
     def apply(sid, run, cmd) do
+      if run != "running" and World.get({:busy, sid}, false),
+        do: World.call({:busy_seen, sid}) && {:error, :busy},
+        else: applied(sid, run, cmd)
+    end
+
+    defp applied(sid, run, cmd) do
       World.call({:apply, sid, cmd["op"]})
       World.put({:cmd, sid}, cmd)
 
@@ -537,6 +543,43 @@ defmodule Polianka.Records.RequestsTest do
     end
   end
 
+  describe "session_run: a stop waits while the session is busy (canStop)" do
+    test "a pause on a busy session stays pending with the reason, then applies once when idle", %{store: s} do
+      World.put({:run, "b1"}, "running")
+      World.put({:busy, "b1"}, true)
+      start_runner(s, reconciler: SessionRun, kinds: ["session_run"], state: %{store: s, fx: FakeRun}, pending_ms: 50)
+      {:ok, w} = SessionRun.want(s, "hub", @t, "b1", "paused", %{"cmd_id" => "p1"})
+
+      assert TestWait.until(fn -> match?(%{state: "pending", reason: "waiting: session busy" <> _}, seen(s, "b1")) end)
+      # asked again while busy (not a final refusal), and nothing applied
+      assert TestWait.until(fn -> World.calls({:busy_seen, "b1"}) >= 2 end)
+      assert World.calls({:apply, "b1", "pause"}) == 0
+      assert seen(s, "b1").seen_version < w.version
+
+      World.put({:busy, "b1"}, false)
+      done = await_seen(s, "session_run", "b1", w.version)
+      assert done.state == "ok" and World.get({:run, "b1"}) == "paused"
+      assert World.calls({:apply, "b1", "pause"}) == 1
+    end
+
+    test "the gate's caller gets a queued ack, not a refusal, while the session is busy", %{store: s} do
+      World.put({:run, "b2"}, "running")
+      World.put({:busy, "b2"}, true)
+      start_runner(s, reconciler: SessionRun, kinds: ["session_run"], state: %{store: s, fx: FakeRun}, pending_ms: 50)
+      cmd = %{"op" => "kill", "session" => "b2", "topic" => @t, "cmd_id" => "k1"}
+      r = Gate.handle(cmd, fn _ -> flunk("no direct apply") end, store: s, wait_ms: 300)
+      assert r["accepted"] == true and r["queued"] == true and r["cmd_id"] == "k1"
+
+      World.put({:busy, "b2"}, false)
+      assert TestWait.until(fn -> World.calls({:apply, "b2", "kill"}) == 1 end)
+      # the resend after it ran reads the command's own answer
+      r = Gate.handle(cmd, fn _ -> flunk("no direct apply") end, store: s, wait_ms: 2_000)
+      assert r["accepted"] == true and r["cmd_id"] == "k1"
+    end
+
+    defp seen(s, sid), do: Store.get(s, "session_run", sid, "seen")
+  end
+
   describe "lifecycle commands through the gate (session_run want)" do
     defp direct(cmd), do: World.call({:direct, cmd["op"]}) && %{"accepted" => true, "direct" => true}
 
@@ -661,7 +704,7 @@ defmodule Polianka.Records.RequestsTest do
         {:ok, %{}}
       end
 
-      assert {:error, ":busy"} = Edge.stop("s1", "paused", stop, daemon: TrackedDaemon, busy?: fn -> true end)
+      assert {:error, :busy} = Edge.stop("s1", "paused", stop, daemon: TrackedDaemon, busy?: fn -> true end)
       refute_received :stopped
       assert {:ok, %{}} = Edge.stop("s1", "paused", stop, daemon: TrackedDaemon, busy?: fn -> false end)
       assert_received :stopped

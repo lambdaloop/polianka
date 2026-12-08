@@ -23,10 +23,15 @@ defmodule Polianka.Records.Requests.SessionRun do
   written). Past it (the node was down) it is seen `refused` "stale" with the reason and never applied late: the
   caller asked for something then, not now, and the reason is what it reads (`DeadlineHasReason`).
 
+  A stop (pause, kill, complete) on a busy session (a turn runs or it waits on an ask: recs.qnt `canStop` needs
+  `not(busy)`, and an ask is only made inside a turn) is not applied and not refused: seen stays `pending`
+  "waiting: session busy" and the runner asks again every `pending_ms` until the session is idle or the deadline
+  passes (then `refused` stale, with the reason).
+
   An ending record (the topic or the session ended, rule 8) stops the session and is seen `gone`.
 
   Effects (`state.fx`, default `World`): `status/1` (-> "running" | "paused" | "stopped" | "unknown"),
-  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, why}`), `stop/2`.
+  `apply/3` (sid, run, cmd -> `{:ok, reply}` | `{:error, :busy}` | `{:error, why}`), `stop/2`.
   """
 
   use Polianka.Records.Reconciler
@@ -113,17 +118,31 @@ defmodule Polianka.Records.Requests.SessionRun do
            reason: "applying #{cmd["op"]} (cmd #{d["cmd_id"]})",
            data: note
          ) do
-      {:ok, _} -> apply_cmd(w, run, cmd, fx)
+      {:ok, _} -> apply_cmd(w, run, cmd, fx, fn why -> unnote(store, w, s, why) end)
       other -> {:error, "in-flight note not written: #{inspect(other)}"}
     end
   end
 
-  defp apply_cmd(w, run, cmd, fx) do
+  defp apply_cmd(w, run, cmd, fx, unnote) do
     case fx.apply(w.id, run, cmd) do
       {:ok, reply} -> {:ok, "applied " <> cmd["op"], Map.put(base(w), "reply", reply)}
+      # canStop: a busy session is not stopped; nothing was applied, so the note goes and the next pass asks again
+      {:error, :busy} -> unnote.(busy_why(cmd["op"]))
       {:error, why} -> {:seen, "refused", to_string(why), base(w)}
     end
   end
+
+  # the note goes here, not in finish: finish skips a seen equal to the one this pass read, the note's stays
+  defp unnote(store, w, s, why) do
+    fields = [seen_version: (s && s.seen_version) || 0, state: "pending", reason: why, data: base(w)]
+
+    case Store.see(store, w.owner, @kind, w.id, fields) do
+      {:ok, _} -> {:pending, why, base(w)}
+      other -> {:error, "in-flight note not cleared: #{inspect(other)}"}
+    end
+  end
+
+  defp busy_why(op), do: "waiting: session busy (a turn runs or it waits on an ask), #{op} when it is idle"
 
   defp started_note(%Record{data: d} = w, cmd) do
     Map.merge(base(w), %{
@@ -179,6 +198,7 @@ defmodule Polianka.Records.Requests.SessionRun do
       gone
     else
       case fx.stop(w.id, "ended") do
+        {:error, :busy} -> {:pending, busy_why("stop"), %{"run" => "stopped"}}
         {:error, why} -> {:error, "stop failed: " <> to_string(why)}
         _ -> gone
       end
