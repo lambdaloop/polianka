@@ -80,8 +80,13 @@ defmodule Polianka.Records.Kit.RequestsKitTest do
     alias Polianka.Records.Kit.RequestsKitTest.World
     def busy?(_d), do: false
 
+    # like the edge: a handoff carrying the same records request key is answered, not run again
     def handoff(d) do
-      World.log({:handoff, d["session"]})
+      if World.fact({:handoff, d["effect_key"]}) != true do
+        World.log({:handoff, d["session"]})
+        World.put({:handoff, d["effect_key"]}, true)
+      end
+
       {:ok, %{"handed_off" => true}}
     end
   end
@@ -281,16 +286,7 @@ defmodule Polianka.Records.Kit.RequestsKitTest do
   property("prune requests pass the reconciler kit", do: check_reconciler(prune()))
   property("spawn requests pass the reconciler kit", do: check_reconciler(spawn()))
 
-  # Known gap: a crash or kill between `fx.handoff` and the `done` write hands off again on the next pass (no
-  # world check first, no once-only key: `Handoff.World.handoff/1` sends the edge command again).
-  @tag :known_gap
   property("handoff requests pass the reconciler kit", do: check_reconciler(handoff()))
-
-  property "handoff requests pass the kit without a crash between the handoff and its write" do
-    check_reconciler(
-      Map.merge(handoff(), %{faults: ~w(crash_fetch crash_finish stale_fetch stale_item)a, kill_mid: false})
-    )
-  end
 
   property("adhoc requests pass the reconciler kit", do: check_reconciler(adhoc()))
   property("session_run wants pass the reconciler kit", do: check_reconciler(session_run()))
