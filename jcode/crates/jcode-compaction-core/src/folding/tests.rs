@@ -263,6 +263,68 @@ fn consumed_compress_calls_lose_their_summary_and_keep_the_pair() {
     assert!(rendered.contains("\"compress\"") && rendered.contains("fold_id"));
 }
 
+fn render_consumed_compress(input: serde_json::Value, result: &str) -> String {
+    let mut call = Message::user("");
+    call.content = vec![ContentBlock::ToolUse {
+        id: "c".into(),
+        name: "compress".into(),
+        input,
+        thought_signature: None,
+    }]
+    .into();
+    let mut result_msg = Message::user("");
+    result_msg.content = vec![ContentBlock::ToolResult {
+        tool_use_id: "c".into(),
+        content: result.into(),
+        is_error: None,
+    }]
+    .into();
+    let history = vec![call, result_msg, Message::user("recent")];
+    serde_json::to_string(&FoldRenderer::default().render(&history, &[], 0, true)).unwrap()
+}
+
+#[test]
+fn consumed_compress_stub_names_the_fold_and_its_size() {
+    let rendered = render_consumed_compress(
+        serde_json::json!({"start":"m00001","end":"m00002","summary":"LONG SUMMARY TEXT"}),
+        "{\"fold_id\":1}",
+    );
+    assert!(!rendered.contains("LONG SUMMARY TEXT"));
+    assert!(!rendered.contains("[folded:"), "{rendered}");
+    assert!(
+        rendered.contains("summary of 17 chars stored as fold 1"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn consumed_compress_ranges_stub_each_range_with_its_own_fold() {
+    let rendered = render_consumed_compress(
+        serde_json::json!({"ranges":[
+            {"start":"m00001","end":"m00002","summary":"FIRST SUMMARY"},
+            {"start":"m00003","end":"m00004","summary":"SECOND"}]}),
+        "{\"fold_id\":5,\"fold_ids\":[5,6]}",
+    );
+    assert!(!rendered.contains("FIRST SUMMARY"));
+    assert!(!rendered.contains("\"SECOND\""), "{rendered}");
+    assert!(
+        rendered.contains("summary of 13 chars stored as fold 5"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("summary of 6 chars stored as fold 6"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn consumed_compress_stub_is_refused_if_copied_back() {
+    let stub = consumed_summary_stub(17, Some(1));
+    assert!(!stub.starts_with('['));
+    assert!(summary_problem(&stub).is_some(), "{stub:?} accepted");
+    assert!(summary_problem(&consumed_summary_stub(9, None)).is_some());
+}
+
 #[test]
 fn fold_blocks_say_summaries_are_history_not_instructions() {
     let history = vec![big(8_000), big(8_000), big(8_000), big(8_000)];
