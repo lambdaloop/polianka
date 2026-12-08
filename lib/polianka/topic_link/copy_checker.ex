@@ -8,20 +8,13 @@ defmodule Polianka.TopicLink.CopyChecker do
   `explained`/`held` (blocks whose holes are node ids the hub holds in another topic, `CopyCheck.check/1`): each pass
   hands the last `explained` back to the check, so those blocks are compared once.
 
-  Switch (`Polianka.Records.Switch`, kind `copy_check`, per topic):
-
-    * `"old"`: nothing runs, no record is written (the hub keeps only its seq-based gap check);
-    * `"shadow"`: the old path acts, the check only compares: a diverged copy and holes are reported
-      (`"diverged"`, `"holes"`, nothing written) and `Polianka.Records.Shadow` logs any topic whose copy is not a
-      prefix (old view: the copy is assumed fine); blocks whose only holes are held elsewhere are still recorded as
-      explained;
-    * `"new"`: a diverged copy is healed (`Polianka.TopicLink.Hub.heal_from/3`) and holes are filled: the hub pulls
-      the node's rows by seq and its copy owner writes them (`Polianka.TopicLink.Hub.fill/4`, idempotent by seq).
-      A copy with holes is checked again on the next pass, not after `every_ms`.
+  Each pass heals a diverged copy (`Polianka.TopicLink.Hub.heal_from/3`) and fills holes: the hub pulls the
+  node's rows by seq and its copy owner writes them (`Polianka.TopicLink.Hub.fill/4`, idempotent by seq). A copy
+  with holes is checked again on the next pass, not after `every_ms`.
 
   `run_now/2` runs a topic's check now (operator, rpc).
 
-  The sweep (`keys/1`) plants the wanted record for every linked topic not in `"old"` and checks again after
+  The sweep (`keys/1`) plants the wanted record for every linked topic and checks again after
   `every_ms` (default 10 minutes); a repair is confirmed by the next pass (`pending`).
 
   State (runner `:state`, defaults when nil): `store` (`Polianka.EventStore`), `hub` (`Polianka.TopicLink.Hub`),
@@ -32,7 +25,7 @@ defmodule Polianka.TopicLink.CopyChecker do
 
   require Logger
 
-  alias Polianka.Records.{Shadow, Store, Switch}
+  alias Polianka.Records.Store
   alias Polianka.TopicLink.{CopyCheck, Hub, RecordsCopy}
 
   @kind "copy_check"
@@ -48,7 +41,7 @@ defmodule Polianka.TopicLink.CopyChecker do
   def keys(st) do
     st = conf(st)
 
-    for {topic, %{up: true}} <- links(st.hub), Switch.mode(st.store, @kind, topic) != "old" do
+    for {topic, %{up: true}} <- links(st.hub) do
       plant(st.store, topic)
       {@kind, topic}
     end
@@ -67,22 +60,18 @@ defmodule Polianka.TopicLink.CopyChecker do
   end
 
   @impl true
-  def fetch({@kind, topic}, st), do: {:ok, Switch.mode(conf(st).store, @kind, topic)}
+  def fetch({@kind, _topic}, _st), do: {:ok, nil}
 
   @impl true
-  def reconcile(_item, {:error, _} = e, _st), do: e
-  def reconcile(item, {:ok, mode}, st), do: reconcile(item, mode, st)
-  def reconcile(_item, "old", _st), do: :unchanged
-
-  def reconcile(%{wanted: w, seen: s}, mode, st) do
+  def reconcile(%{wanted: w, seen: s}, _actual, st) do
     st = conf(st)
-    if recent?(w, s, mode, st.every_ms), do: :unchanged, else: check(w.id, mode, st, explained(s))
+    if recent?(w, s, st.every_ms), do: :unchanged, else: check(w.id, st, explained(s))
   end
 
-  # in new, unfilled holes (a check before fills were built, or a shadow pass) are filled now, not after `every`
-  defp recent?(w, s, mode, every) do
+  # unfilled holes (a check before fills were built, or an old shadow pass) are filled now, not after `every`
+  defp recent?(w, s, every) do
     s != nil and s.seen_version == w.version and s.state in ["ok", "degraded"] and
-      not (mode == "new" and s.data["state"] == "holes") and
+      s.data["state"] != "holes" and
       is_integer(s.data["checked_ms"]) and now() - s.data["checked_ms"] < every
   end
 
@@ -113,60 +102,38 @@ defmodule Polianka.TopicLink.CopyChecker do
     :exit, _ -> {:error, :no_runner}
   end
 
-  defp check(topic, mode, st, explained) do
+  defp check(topic, st, explained) do
     env = %{
       store: st.store,
       topic: topic,
       ask: &Hub.ask(st.hub, topic, &1, &2),
       heal: &Hub.heal_from(st.hub, topic, &1),
       put: &Hub.fill(st.hub, topic, &1, 30_000),
-      repair: mode == "new",
-      fill: mode == "new",
+      repair: true,
+      fill: true,
       explained: explained
     }
 
-    res = CopyCheck.check(env)
-    if mode == "shadow", do: shadow(topic, res)
-    res |> result(mode) |> with_records(RecordsCopy.sync(env))
+    env |> CopyCheck.check() |> result() |> with_records(RecordsCopy.sync(env))
   end
 
-  # old path: no check, the copy is taken as a prefix; new path: what the check found. The old side is a
-  # constant, so a found gap (holes, missing or extra rows) is the check doing its job, not a regression: it is
-  # counted as explained. Anything else (a crash, an unknown answer) stays an unexplained diff.
-  defp shadow(topic, res) do
-    state =
-      case res do
-        {:ok, %{"state" => s}} -> s
-        _ -> nil
-      end
-
-    new = fn -> %{"prefix" => state in ["same", nil]} end
-    Shadow.run(@kind, topic, %{"prefix" => true}, new, explain: &explain(state, &1))
-  end
-
-  @doc false
-  def explain(state, _diffs) when is_binary(state) and state != "same",
-    do: "the old path never checks the copy; the check found #{state}"
-
-  def explain(_state, _diffs), do: nil
-
-  defp result({:ok, %{"state" => "same"} = r}, mode),
+  defp result({:ok, %{"state" => "same"} = r}),
     do:
       {:ok, if(r["held"], do: "prefix, #{r["held"]} held elsewhere", else: "prefix"),
-       data(r, mode, ~w(count hash home_seq upto held explained))}
+       data(r, ~w(count hash home_seq upto held explained))}
 
-  defp result({:ok, %{"state" => state} = r}, mode) when state in ["healed", "filled", "explained"],
+  defp result({:ok, %{"state" => state} = r}) when state in ["healed", "filled", "explained"],
     do:
       {:pending, "#{state} #{inspect(r["from_seq"] || r["seqs"] || r["held"], limit: 10)}",
-       data(r, mode, ~w(state from_seq seqs not_filled held explained open))}
+       data(r, ~w(state from_seq seqs not_filled held explained open))}
 
-  defp result({:ok, %{"state" => state} = r}, mode) do
+  defp result({:ok, %{"state" => state} = r}) do
     Logger.warning("copy check #{inspect(r, limit: 10)}")
-    {:seen, "degraded", state, data(r, mode, ~w(state from_seq seqs held explained))}
+    {:seen, "degraded", state, data(r, ~w(state from_seq seqs held explained))}
   end
 
-  defp result({:error, :no_cap}, _mode), do: {:error, "the node cannot answer copy checks (no ask cap)"}
-  defp result({:error, reason}, _mode), do: {:error, to_string_reason(reason)}
+  defp result({:error, :no_cap}), do: {:error, "the node cannot answer copy checks (no ask cap)"}
+  defp result({:error, reason}), do: {:error, to_string_reason(reason)}
 
   # the records copy rides on the event check: its digest goes in the same seen data, its failure is logged only
   defp with_records(result, {:ok, r}) do
@@ -185,8 +152,8 @@ defmodule Polianka.TopicLink.CopyChecker do
     result
   end
 
-  defp data(r, mode, keys),
-    do: r |> Map.take(keys) |> Map.merge(%{"checked_ms" => now(), "mode" => mode})
+  defp data(r, keys),
+    do: r |> Map.take(keys) |> Map.merge(%{"checked_ms" => now(), "mode" => "new"})
 
   defp to_string_reason(r) when is_binary(r), do: r
   defp to_string_reason(r), do: inspect(r)

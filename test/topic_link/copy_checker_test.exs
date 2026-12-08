@@ -1,9 +1,9 @@
 defmodule Polianka.TopicLink.CopyCheckerTest do
-  # lane G: the hub's copy_check reconciler (switch old / shadow / new), driven through a fake hub that answers
+  # lane G: the hub's copy_check reconciler , driven through a fake hub that answers
   # `Hub.links/1`, `Hub.ask/5` (from the node store), `Hub.heal_from/3` and `Hub.fill/4`
   use ExUnit.Case, async: false
   alias Polianka.EventStore
-  alias Polianka.Records.{Runner, Shadow, Store, Switch}
+  alias Polianka.Records.{Runner, Store}
   alias Polianka.TopicLink.{CopyCheck, CopyChecker, RecordsCopy}
 
   @moduletag :tmp_dir
@@ -36,7 +36,6 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     {hub, node} = {store(dir, "hub"), store(dir, "node")}
     fake = start_supervised!({FakeHub, node: node, hub: hub, test: self()})
-    Shadow.reset("copy_check", "t")
     {:ok, hub: hub, node: node, st: %{store: hub, hub: fake, every_ms: 600_000}}
   end
 
@@ -65,12 +64,12 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     keys = CopyChecker.keys(st)
 
     for {_, topic} = key <- keys, into: %{} do
-      {:ok, mode} = CopyChecker.fetch(key, st)
-      {topic, CopyChecker.reconcile(Store.pair(st.store, "copy_check", topic), mode, st)}
+      {:ok, actual} = CopyChecker.fetch(key, st)
+      {topic, CopyChecker.reconcile(Store.pair(st.store, "copy_check", topic), actual, st)}
     end
   end
 
-  test "an old node without the ask cap is recorded, not a crash (shadow and new)", %{
+  test "an old node without the ask cap is recorded, not a crash", %{
     hub: h,
     node: n,
     st: st,
@@ -81,22 +80,12 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     put(n, Enum.map(1..3, &ev/1))
     put(h, Enum.map(1..3, &ev/1))
 
-    for mode <- ~w(shadow new) do
-      {:ok, _} = Switch.set(h, "hub", "copy_check", "t", mode)
-      assert %{"t" => {:error, "the node cannot answer copy checks (no ask cap)"}} = pass(st)
-    end
+    assert %{"t" => {:error, "the node cannot answer copy checks (no ask cap)"}} = pass(st)
 
     assert {:error, :no_cap} = RecordsCopy.sync(%{store: h, topic: "t", ask: fn _, _ -> :no_cap end})
   end
 
-  test "switch old: nothing is planted or checked", %{st: st} do
-    assert CopyChecker.keys(st) == []
-    assert Store.get(st.store, "copy_check", "t", "wanted") == nil
-  end
-
-  test "switch new: plants one record per linked topic and reports a prefix", %{hub: h, node: n, st: st} do
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "new")
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "gone", "new")
+  test "plants one record per linked topic and reports a prefix", %{hub: h, node: n, st: st} do
     put(n, Enum.map(1..5, &ev/1))
     put(h, Enum.map(1..4, &ev/1))
 
@@ -109,8 +98,7 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     assert %{version: 1} = Store.get(h, "copy_check", "t", "wanted")
   end
 
-  test "switch new: a diverged copy is healed and a hole filled, then confirmed", %{hub: h, node: n, st: st} do
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "new")
+  test "a diverged copy is healed and a hole filled, then confirmed", %{hub: h, node: n, st: st} do
     put(n, Enum.map(1..6, &ev/1))
     put(h, Enum.map([1, 2, 4, 5, 6], &ev/1))
 
@@ -123,45 +111,15 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     assert_received {:heal, "t", 7}
   end
 
-  test "switch shadow: reports holes and divergence, writes nothing, and logs a shadow diff", %{
-    hub: h,
-    node: n,
-    st: st
-  } do
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "shadow")
-    put(n, Enum.map(1..4, &ev/1))
-    put(h, Enum.map([1, 2, 4], &ev/1))
-
-    assert %{"t" => {:seen, "degraded", "holes", %{"seqs" => [3], "mode" => "shadow"}}} = pass(st)
-    refute_received {:fill, _, _}
-    assert {:ok, evs} = EventStore.read(h, "t", 0, 10)
-    assert Enum.map(evs, & &1["seq"]) == [1, 2, 4]
-    # the old path never checks, so a found hole is explained, not an unexplained diff
-    assert %{differ: 0, explained: 1, same: 0} = Shadow.report("copy_check", "t")
-
-    assert [%{explained: "the old path never checks the copy; the check found holes"}] =
-             Shadow.report("copy_check", "t").last_diffs
-
-    {:ok, [3], []} = Polianka.TopicLink.Replica.fill(h, "t", [ev(3)])
-    put(h, [ev(5, "wrong")])
-    put(n, [ev(5)])
-    assert %{"t" => {:seen, "degraded", "diverged", _}} = pass(st)
-    refute_received {:heal, _, _}
-  end
-
-  test "holes seen in shadow wait every_ms there, and are filled on the next pass in new", %{hub: h, node: n, st: st} do
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "shadow")
+  test "a recent holes result is filled on the next pass, not after every_ms", %{hub: h, node: n, st: st} do
     put(n, Enum.map(1..4, &ev/1))
     put(h, Enum.map([1, 2, 4], &ev/1))
     pair = fn -> Store.pair(h, "copy_check", "t") end
     CopyChecker.keys(st)
 
-    {:seen, "degraded", "holes", data} = CopyChecker.reconcile(pair.(), "shadow", st)
+    data = %{"state" => "holes", "seqs" => [3], "checked_ms" => System.os_time(:millisecond), "mode" => "new"}
     {:ok, _} = Store.see(h, "hub", "copy_check", "t", seen_version: 1, state: "degraded", reason: "holes", data: data)
-    # shadow: a recent holes result is not checked again (no copy_sum every runner pass)
-    assert :unchanged = CopyChecker.reconcile(pair.(), "shadow", st)
-    # new: the holes are filled now
-    assert {:pending, "filled [3]", _} = CopyChecker.reconcile(pair.(), "new", st)
+    assert {:pending, "filled [3]", _} = CopyChecker.reconcile(pair.(), nil, st)
     assert_received {:fill, "t", [3]}
   end
 
@@ -170,7 +128,6 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
     node: n,
     st: st
   } do
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "shadow")
     put(n, Enum.map(1..4, &ev/1))
     put(h, Enum.map([1, 2, 4], &ev/1))
     # the node's row 3 echoes a command the hub already holds (an id is unique per store)
@@ -191,19 +148,17 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
   end
 
   test "a recent result is not checked again", %{hub: h, node: n, st: st} do
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "new")
     put(n, [ev(1)])
     put(h, [ev(1)])
     [key] = CopyChecker.keys(st)
     pair = Store.pair(h, "copy_check", "t")
-    {:ok, "prefix", data} = CopyChecker.reconcile(pair, "new", st)
+    {:ok, "prefix", data} = CopyChecker.reconcile(pair, nil, st)
     {:ok, _} = Store.see(h, "hub", "copy_check", "t", seen_version: 1, state: "ok", reason: "prefix", data: data)
-    assert {:ok, "new"} = CopyChecker.fetch(key, st)
-    assert :unchanged = CopyChecker.reconcile(Store.pair(h, "copy_check", "t"), "new", st)
+    assert {:ok, nil} = CopyChecker.fetch(key, st)
+    assert :unchanged = CopyChecker.reconcile(Store.pair(h, "copy_check", "t"), nil, st)
   end
 
   test "a runner writes the seen copy_check record", %{hub: h, node: n, st: st} do
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "new")
     put(n, Enum.map(1..3, &ev/1))
     put(h, Enum.map(1..3, &ev/1))
 
@@ -219,7 +174,8 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
        sweep_ms: 100}
     )
 
-    seen = wait(fn -> ok_seen(Store.get(h, "copy_check", "t", "seen")) end)
+    Polianka.TestWait.until(fn -> ok_seen(Store.get(h, "copy_check", "t", "seen")) end)
+    seen = Store.get(h, "copy_check", "t", "seen")
     assert %{state: "ok", seen_version: 1, data: %{"count" => 3, "home_seq" => 3, "hash" => "" <> _}} = seen
     # the records copy digest rides along (no topic-home records here)
     assert %{"state" => "same", "count" => 0} = seen.data["records"]
@@ -228,46 +184,4 @@ defmodule Polianka.TopicLink.CopyCheckerTest do
   defp ok_seen(%{state: "ok"} = r), do: r
   defp ok_seen(_), do: nil
 
-  defp wait(fun, n \\ 100) do
-    case fun.() do
-      nil when n > 0 ->
-        Process.sleep(20)
-        wait(fun, n - 1)
-
-      v ->
-        v
-    end
-  end
-
-  test "shadow, flip to new, roll back to old, roll back off: only new repairs", %{hub: h, node: n, st: st} do
-    on_exit(fn -> Polianka.Config.put_test(:records_rollback, false) end)
-    put(n, Enum.map(1..6, &ev/1))
-    put(h, Enum.map([1, 2, 4, 5, 6], &ev/1))
-
-    # shadow: checks and logs the diff, repairs nothing
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "shadow")
-    assert %{"t" => {:seen, "degraded", "holes", _}} = pass(st)
-    # a found hole is explained: the window is clean once it has run its length
-    assert Shadow.clean_for?("copy_check", "t", 60_000, System.system_time(:millisecond) + 60_000)
-    {:ok, rows} = EventStore.read(h, "t", 0, 10)
-    assert Enum.map(rows, & &1["seq"]) == [1, 2, 4, 5, 6]
-
-    # new: repairs the hole
-    {:ok, _} = Switch.set(h, "hub", "copy_check", "t", "new")
-    assert %{"t" => {:pending, "filled [3]", _}} = pass(st)
-
-    # rollback: every kind reads old; the checker plants nothing and leaves the copy alone
-    Polianka.Config.put_test(:records_rollback, true)
-    assert Switch.mode(h, "copy_check", "t") == "old"
-    put(h, [ev(8)])
-    assert CopyChecker.keys(st) == []
-    assert CopyChecker.reconcile(Store.pair(h, "copy_check", "t"), {:ok, "old"}, st) == :unchanged
-    refute_received {:heal, _, _}
-
-    # rollback off: the stored mode (new) holds again and the extra row heals
-    Polianka.Config.put_test(:records_rollback, false)
-    assert Switch.mode(h, "copy_check", "t") == "new"
-    assert %{"t" => {:pending, "healed 8", _}} = pass(st)
-    assert_received {:heal, "t", 8}
-  end
 end
