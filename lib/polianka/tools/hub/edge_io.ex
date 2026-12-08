@@ -102,6 +102,20 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     end
   end
 
+  @doc false
+  # Under `Polianka.Topic.Tools` a build that parked on `io` runs again with the work's answer and a fresh
+  # projection that already shows the work's effect (an answered card): the id of the `{tag, id}` io this run
+  # already did, else nil. A check before the io uses it to accept its own effect instead of refusing it.
+  def io_done(tag) do
+    case Process.get(:pk_io) do
+      %{} = done -> Enum.find_value(Map.keys(done), &done_id(&1, tag))
+      _ -> nil
+    end
+  end
+
+  defp done_id({tag, id}, tag), do: id
+  defp done_id(_key, _tag), do: nil
+
   # a figure attachment path (relative to the session cwd) → blob hex; nil keeps the path
   @doc false
   def upload_attachment(ctx, path) do

@@ -24,7 +24,8 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
       not specs_to_manager?(settings) ->
         {:error, nil}
 
-      ask["status"] != "open" ->
+      # the rerun after this approve's own answer sees the card answered: that is the answer, not a refusal
+      ask["status"] != "open" and io_done(:spec_answer) != ask["id"] ->
         {:error, "the spec card is #{ask["status"]}"}
 
       truthy?(ask["reopened"]) and opt != "reject" ->
@@ -61,7 +62,7 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
       not specs_to_manager?(settings) ->
         {:error, nil}
 
-      ask["status"] != "open" ->
+      ask["status"] != "open" and io_done(:spec_answer) != ask["id"] ->
         {:error, "the small-fix card is #{ask["status"]}"}
 
       opt not in ~w(approve reject) ->

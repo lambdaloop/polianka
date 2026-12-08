@@ -286,7 +286,13 @@ defmodule Polianka.Tools.Hub.Delegation do
     end
   end
 
+  # the rerun after this approve's own spec answer: the card it answered is no longer open
   defp approve_target(a, ctx) do
+    done = io_done(:spec_answer)
+    if blank?(a["ask"]) and is_binary(done), do: {:ok, done}, else: open_target(a, ctx)
+  end
+
+  defp open_target(a, ctx) do
     cond do
       not blank?(a["ask"]) ->
         {:ok, a["ask"]}
