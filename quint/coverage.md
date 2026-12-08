@@ -76,7 +76,7 @@ Branch verify-coverage. Monitor = the row in `lib/polianka/records/monitors.ex` 
 
 | property | type | test | monitor |
 |---|---|---|---|
-| CopyFromHome | safety | test/topic_link/copy_check_test.exs:66, test/topic_link/copy_checker_test.exs:189 | lib/polianka/records/monitors.ex:50 |
+| CopyFromHome | safety | test/topic_link/copy_check_test.exs:66, test/topic_link/copy_checker_test.exs:189, :212 (counted after the heal) | lib/polianka/records/monitors.ex:50 |
 | NoDupRows | safety | test/topic_link/copy_check_test.exs:164, copy_check_replay_test.exs:10 | lib/polianka/records/monitors.ex:52 |
 | AtMostOnceToModel | safety | test/records/message_test.exs:66, test/records/monitors_flow_test.exs:63 | lib/polianka/records/monitors.ex:53 |
 | NeverRefused | safety | test/records/message_test.exs:119, test/records/message_issues_test.exs:5 | lib/polianka/records/monitors.ex:54 (watched at composer.ex:49) |
@@ -104,7 +104,7 @@ Branch verify-coverage. Monitor = the row in `lib/polianka/records/monitors.ex` 
 | ChildStopsFirst | safety | test/records/monitors_coverage_test.exs:110, test/records/requests_test.exs:413 | lib/polianka/records/monitors.ex:77 (watched at records/requests.ex:115) |
 | OneHome | safety | test/records/topic_home_test.exs:85, topic_home_property_test.exs:192, topic_move_replay_test.exs:6 | lib/polianka/records/monitors.ex:79 |
 | OneRunEach | safety | test/records/requests_test.exs:333 | lib/polianka/records/monitors.ex:71 |
-| TuiNoHole | safety | GAP: none (by construction, cli_socket.ex) | lib/polianka/records/monitors.ex:59 (watched at topic_node/cli_socket.ex:307) |
+| TuiNoHole | safety | test/records/message_issues_test.exs:167 (node part; the TUI view is the jcode session itself) | lib/polianka/records/monitors.ex:59 (watched at topic_node/cli_socket.ex:307) |
 | StaleCardNeverBlocks | safety | test/records/requests_test.exs:273, :282 | lib/polianka/records/monitors.ex:78 (watched at requests/adhoc.ex:115) |
 | NoFalseDone | safety | test/records/monitors_coverage_test.exs:64, test/watches/verdict_test.exs:14, reconciler_test.exs:247 | lib/polianka/records/monitors.ex:80 |
 | CopyConverges | liveness | test/topic_link/copy_check_replay_test.exs:10 | lib/polianka/records/monitors.ex:90 |
@@ -128,5 +128,5 @@ Branch verify-coverage. Monitor = the row in `lib/polianka/records/monitors.ex` 
 | ScheduleFires | liveness | Rust only: supervisor_link_tests.rs:1169, :1607, ambient/runner_schedule_fire_tests.rs:44 | lib/polianka/records/monitors.ex:108 |
 | PruneDone | liveness | test/records/requests_test.exs:333 | lib/polianka/records/monitors.ex:109 |
 | MovedRuns | liveness | test/records/topic_home_property_test.exs:46, topic_home_test.exs:147, topic_move_replay_test.exs:105 | lib/polianka/records/monitors.ex:110 |
-| TuiCurrent | liveness | GAP: none in Elixir (message_replay_test.exs:31 covers the TUI row only) | lib/polianka/records/monitors.ex:112 |
+| TuiCurrent | liveness | test/records/message_issues_test.exs:167 (late TUI messages turn it nonzero, delivered ones zero) | lib/polianka/records/monitors.ex:112 |
 | WatchResolves | liveness | test/watches/reconciler_test.exs:226, gates_test.exs:83 | lib/polianka/records/monitors.ex:111 |
