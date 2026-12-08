@@ -50,4 +50,41 @@ defmodule Polianka.Asks.AnswerCheckTest do
 
     assert {:error, "answers: this ask is not a question set"} = C.check(%{"options" => @opts}, %{"answers" => %{}})
   end
+
+  test "options given as a JSON string are read the way the card shows them" do
+    ask = %{"options" => JSON.encode!(@opts)}
+    assert {:ok, _} = C.check(ask, %{"option" => "a"})
+    assert {:error, "option must be one of a, b"} = C.check(ask, %{"option" => "z"})
+
+    qs = [%{"id" => "q1", "options" => JSON.encode!(@opts)}]
+
+    assert {:ok, %{"answers" => %{"q1" => %{"option" => "a"}}}} =
+             C.check(%{"questions" => qs}, %{"answers" => %{"q1" => "a"}})
+
+    assert {:error, "answers.q1: option must be one of a, b"} =
+             C.check(%{"questions" => qs}, %{"answers" => %{"q1" => "z"}})
+  end
+
+  test "questions without an id are keyed by their 1-based position, as the card names them" do
+    assert "1" == C.question_id(%{"question" => "x"}, 1)
+    assert "3" == C.question_id(%{"id" => ""}, 3)
+    assert "q" == C.question_id(%{"id" => "q"}, 3)
+
+    ask = %{"questions" => for(_ <- 1..2, do: %{"options" => @opts})}
+
+    assert {:ok, %{"answers" => %{"1" => %{"option" => "a"}, "2" => %{"option" => "b"}}}} =
+             C.check(ask, %{"answers" => %{"1" => "a", "2" => "b"}})
+
+    assert {:error, "answers: unknown question 0"} = C.check(ask, %{"answers" => %{"0" => "a", "1" => "a"}})
+  end
+
+  test "options with only a text or value are accepted and shown under that text or value" do
+    assert "Keep" == C.option_id(%{"text" => "Keep"})
+    assert "Drop" == C.option_id(%{"value" => "Drop"})
+    assert "Keep" == C.option_id(%{"label" => "Keep", "text" => "other"})
+
+    ask = %{"options" => [%{"text" => "Keep"}, %{"value" => "Drop"}]}
+    assert {:ok, _} = C.check(ask, %{"option" => "Keep"})
+    assert {:error, "option must be one of Keep, Drop"} = C.check(ask, %{"option" => "z"})
+  end
 end

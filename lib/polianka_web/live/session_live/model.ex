@@ -249,6 +249,9 @@ defmodule PoliankaWeb.SessionLive.Model do
 
   def clean_answer(_), do: nil
 
+  # a question set's answers[qid][...] from the form: blank questions are left out
+  def clean_answers(raw), do: for({qid, v} <- raw, v = clean_answer(v), into: %{}, do: {qid, v})
+
   def stall_ms, do: Polianka.Config.get(:live_stall_ms) || @stall_ms
 
   # Own events come in bursts (a turn emits dozens). The first one refreshes at once; the rest of the

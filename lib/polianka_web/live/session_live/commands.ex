@@ -23,7 +23,7 @@ defmodule PoliankaWeb.SessionLive.Commands do
     end
   end
 
-  defp answer(_aid, "", _p, socket), do: socket
+  defp answer(_aid, "", _p, socket), do: Pending.err(socket, "Answer not sent (type an answer first).")
 
   defp answer(aid, ans, p, socket) do
     idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, ans), padding: false)
@@ -32,7 +32,7 @@ defmodule PoliankaWeb.SessionLive.Commands do
 
   # a several-question card: answers[qid][option | options[] | text]; blank questions are left out (skipped when the card allows)
   defp answers(aid, raw, p, socket) do
-    answers = for {qid, v} <- raw, v = Model.clean_answer(v), into: %{}, do: {qid, v}
+    answers = Model.clean_answers(raw)
 
     idem =
       "ask:" <>

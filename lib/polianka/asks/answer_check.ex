@@ -25,14 +25,34 @@ defmodule Polianka.Asks.AnswerCheck do
 
   def check(_ask, args), do: {:ok, args}
 
-  @doc "Option ids of a card or question (maps by id/label, or plain strings)."
-  def option_ids(opts),
-    do: for(o <- List.wrap(opts), do: if(is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o)))
+  @opt_keys [{"id", :id}, {"label", :label}, {"text", :text}, {"value", :value}]
+
+  @doc "Question id as the card renders it: its id, else its 1-based position (the hub's own fallback)."
+  def question_id(q, index) do
+    case if(is_map(q), do: q["id"] || q[:id]) do
+      v when v in [nil, ""] -> to_string(index)
+      v -> to_string(v)
+    end
+  end
+
+  @doc "Options of a card or question, decoded when they arrive as a JSON string."
+  def options(v), do: v |> decode() |> List.wrap()
+
+  @doc "Option id as the card renders it: id, else label, text or value (maps), or the plain string."
+  def option_id(o) when is_binary(o), do: o
+
+  def option_id(o) when is_map(o),
+    do: to_string(Enum.find_value(@opt_keys, fn {s, a} -> o[s] || o[a] end))
+
+  def option_id(o), do: to_string(o)
+
+  @doc "Option ids of a card or question."
+  def option_ids(opts), do: opts |> options() |> Enum.map(&option_id/1)
 
   defp single(ask, args) do
     option = blank(args["option"] || args["answer"])
     text = blank(args["text"])
-    ids = option_ids(decode(ask["options"]))
+    ids = option_ids(ask["options"])
 
     cond do
       args["answers"] != nil ->
@@ -53,21 +73,26 @@ defmodule Polianka.Asks.AnswerCheck do
   end
 
   defp normalize_answers(ask, qs, raw) when is_map(raw) do
-    qids = Enum.map(qs, &to_string(&1["id"]))
+    qids = question_ids(qs)
 
     case Enum.find(Map.keys(raw), &(to_string(&1) not in qids)) do
-      nil -> Enum.reduce_while(qs, {:ok, %{}}, fn q, {:ok, acc} -> one(ask, q, raw[to_string(q["id"])], acc) end)
-      k -> {:error, "answers: unknown question #{k}"}
+      nil ->
+        Enum.reduce_while(Enum.with_index(qs, 1), {:ok, %{}}, fn {q, i}, {:ok, acc} ->
+          qid = question_id(q, i)
+          one(ask, q, qid, raw[qid], acc)
+        end)
+
+      k ->
+        {:error, "answers: unknown question #{k}"}
     end
   end
 
   defp normalize_answers(_ask, qs, _raw),
-    do:
-      {:error,
-       "answers: {#{qs |> Enum.map(&to_string(&1["id"])) |> Enum.join(", ")}: {option|options|text}} required for a question set"}
+    do: {:error, "answers: {#{Enum.join(question_ids(qs), ", ")}: {option|options|text}} required for a question set"}
 
-  defp one(ask, q, r, acc) do
-    qid = to_string(q["id"])
+  defp question_ids(qs), do: qs |> Enum.with_index(1) |> Enum.map(fn {q, i} -> question_id(q, i) end)
+
+  defp one(ask, q, qid, r, acc) do
     r = if is_map(r), do: r, else: if(is_binary(r), do: %{"option" => r}, else: nil)
     skipped? = r == nil or r["skipped"] == true or r["skip"] == true
 

@@ -7,12 +7,12 @@ defmodule Polianka.Topic.NativeAnswer do
   """
   require Logger
 
+  alias Polianka.Asks.AnswerCheck
   alias Polianka.Topic.{CommandLog, Effects, Write}
 
   # TS asks.ts:199-221 answer validation (question sets, free text, review notes)
   defp checked(ask, args),
-    do:
-      Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["ask", "access", "model", "thinking", "sha", "ask_record"]))
+    do: AnswerCheck.check(ask, Map.drop(args, ["ask", "access", "model", "thinking", "sha", "ask_record"]))
 
   defp native_record(st, ask, aid, option, args, cmd) do
     ans =
@@ -120,9 +120,7 @@ defmodule Polianka.Topic.NativeAnswer do
   end
 
   defp answer_checked(st, cmd, args, ask, option) do
-    ids =
-      for o <- List.wrap(ask["options"]),
-          do: if(is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
+    ids = AnswerCheck.option_ids(ask["options"])
 
     cond do
       ask["status"] != "open" ->

@@ -1037,6 +1037,12 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute Map.has_key?(m, "q2")
   end
 
+  test "an empty single answer raises the same error toast instead of doing nothing", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> render_hook("answer", %{"ask" => "a1", "answer" => "   "})
+    assert_push_event(lv, "toast", %{kind: "err", text: "Answer not sent (type an answer first)."})
+  end
+
   test "several-question cards render one form with a field per question" do
     a = %{
       "id" => "qs1",

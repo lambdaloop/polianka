@@ -6,6 +6,7 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
   """
   use Phoenix.Component
   import PoliankaWeb.Components.Data, only: [g: 2]
+  alias Polianka.Asks.AnswerCheck
 
   attr :a, :map, required: true
 
@@ -65,14 +66,14 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
       <input type="hidden" name="ask" value={@id} />
       <input :if={@node} type="hidden" name="node" value={@node} />
       <input :if={@atid} type="hidden" name="topic" value={@atid} />
-      <fieldset :for={{qq, i} <- Enum.with_index(@qset)} class="ask-qs-q">
+      <fieldset :for={{qq, i} <- Enum.with_index(@qset, 1)} class="ask-qs-q">
         <legend class="ask-q">{g(qq, :question) || g(qq, :q) || g(qq, :id)}<span :if={@partial and g(qq, :skip) not in [false, 0]} class="tiny muted"> (optional)</span></legend>
         <label :for={o <- qopts(qq)} class="ask-qs-opt" title={g(o, :consequence)}>
-          <input :if={g(qq, :multi) in [true, 1]} type="checkbox" name={"answers[#{g(qq, :id) || i}][options][]"} value={opt_id(o)} />
-          <input :if={g(qq, :multi) not in [true, 1]} type="radio" name={"answers[#{g(qq, :id) || i}][option]"} value={opt_id(o)} />
+          <input :if={g(qq, :multi) in [true, 1]} type="checkbox" name={"answers[#{AnswerCheck.question_id(qq, i)}][options][]"} value={opt_id(o)} />
+          <input :if={g(qq, :multi) not in [true, 1]} type="radio" name={"answers[#{AnswerCheck.question_id(qq, i)}][option]"} value={opt_id(o)} />
           {opt_label(o)}
         </label>
-        <input :if={g(qq, :allow_free_text) not in [false, 0]} type="text" name={"answers[#{g(qq, :id) || i}][text]"} placeholder={if qopts(qq) == [], do: "Your answer…", else: "Or in your own words…"} autocomplete="off" />
+        <input :if={g(qq, :allow_free_text) not in [false, 0]} type="text" name={"answers[#{AnswerCheck.question_id(qq, i)}][text]"} placeholder={if qopts(qq) == [], do: "Your answer…", else: "Or in your own words…"} autocomplete="off" />
       </fieldset>
       <button class="btn primary">Answer</button>
     </form>
@@ -212,8 +213,7 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
     """
   end
 
-  defp opt_id(o) when is_binary(o), do: o
-  defp opt_id(o), do: to_string(g(o, :id) || g(o, :label) || g(o, :text) || g(o, :value))
+  defp opt_id(o), do: AnswerCheck.option_id(o)
 
   defp opt_label(o) when is_binary(o), do: o
   defp opt_label(o), do: to_string(g(o, :label) || g(o, :text) || g(o, :value) || g(o, :id) || "option")
