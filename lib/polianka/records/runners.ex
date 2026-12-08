@@ -41,6 +41,13 @@ defmodule Polianka.Records.Runners do
      [sweep_ms: 30_000, state: &Polianka.Records.Requests.runner_state/1]},
     {:hub, ~w(action), Polianka.Records.Requests.Action,
      [sweep_ms: 30_000, state: &Polianka.Records.Requests.runner_state/1]},
+    # hub release runs (_hub_run): the hub starts each request id once and ends it from its verdict file
+    {:hub, ~w(reload), Polianka.Records.Requests.Reload,
+     [
+       name: Polianka.Records.Requests.Reload.Runner,
+       sweep_ms: 5_000,
+       state: &Polianka.Records.Requests.runner_state/1
+     ]},
     {:topic, ~w(session_run), Polianka.Records.Requests.SessionRun, state: &Polianka.Records.Requests.runner_state/1},
     # J: watch records (c11); the reconciler is idle while the topic's watch mode is "old"
     {:topic, ["watch"], Polianka.Watches.Reconciler, [sweep_ms: 30_000, state: &Polianka.Watches.Reconciler.state/1]},

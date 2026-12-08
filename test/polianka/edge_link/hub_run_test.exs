@@ -2,6 +2,7 @@ defmodule Polianka.EdgeLink.HubRunTest do
   use ExUnit.Case, async: false
   alias Polianka.Actions.Liveness
   alias Polianka.EdgeLink.{Core, HubRun}
+  alias Polianka.Records.ReconcilerKit
 
   @moduletag :tmp_dir
 
@@ -323,15 +324,33 @@ defmodule Polianka.EdgeLink.HubRunTest do
   end
 
   describe "records: _hub_run as a reload request (switch reload new)" do
-    alias Polianka.Records.{Requests, Store}
+    alias Polianka.Records.{Requests, Runner, Store}
 
-    setup ctx do
-      store = Polianka.Records.ReconcilerKit.start_store(:event_store)
-      Map.put(ctx, :store, store)
+    setup ctx, do: records(ctx, ctx.exec)
+
+    # a store and the hub's reload runner on it (its runs use `exec`), as core/supervisor.ex starts it
+    defp records(ctx, exec, store \\ ReconcilerKit.start_store(:event_store)) do
+      runner =
+        start_supervised!(
+          {Runner,
+           store: store,
+           reconciler: Requests.Reload,
+           owner: "hub",
+           kinds: ["reload"],
+           sweep_ms: 200,
+           state: %{store: store, hub_run: [checkout: ctx.dir, exec: exec]}},
+          id: {:reload_runner, make_ref()}
+        )
+
+      Map.merge(ctx, %{store: store, runner: runner})
     end
 
     defp topic_opts(ctx, extra \\ []),
-      do: Keyword.merge([checkout: ctx.dir, exec: ctx.exec, edges: %{}, records_store: ctx.store], extra)
+      do:
+        Keyword.merge(
+          [checkout: ctx.dir, exec: ctx.exec, edges: %{}, records_store: ctx.store, runner: ctx.runner],
+          extra
+        )
 
     defp st_frame(rid),
       do: %{"t" => "tool_req", "req_id" => "hub-status-r", "tool" => "_hub_run_status", "args" => %{"req_id" => rid}}
@@ -360,6 +379,7 @@ defmodule Polianka.EdgeLink.HubRunTest do
     test "new: a failed run ends the request failed with its reason", ctx do
       bad = fn _argv, _opts -> %{code: 3, stdout: "nope", timed_out: false, error: nil} end
       req = frame(%{"action" => "restart-polianka-elixir"}, "hub-run-bad")
+      ctx = records(ctx, bad)
 
       assert %{"details" => %{"ok" => false}} = HubRun.topic_res("t_a", req, topic_opts(ctx, exec: bad))
       r = Requests.get(ctx.store, "reload", "hub-run-bad")
@@ -380,11 +400,18 @@ defmodule Polianka.EdgeLink.HubRunTest do
       File.write!(file, JSON.encode!(%{"state" => "done", "ok" => true, "action" => "deploy", "line" => "deploy ok"}))
 
       assert %{"details" => %{"state" => "done"}} = HubRun.topic_res("t_a", st_frame("hub-run-late"), topic_opts(ctx))
-      assert %{state: "done"} = Requests.get(ctx.store, "reload", "hub-run-late")
+      # the status asks the runner for a pass; the runner ends the request from the file, nothing runs
+      assert Polianka.TestWait.until(fn ->
+               match?(%{state: "done"}, Requests.get(ctx.store, "reload", "hub-run-late"))
+             end)
+
+      refute_received {:exec, _, _}
     end
 
     test "new: an edge request switches on the edge's command topic", ctx do
-      assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, records_store: ctx.store)
+      assert %{"ok" => true} =
+               run(ctx, "ws1", %{"action" => "restart-polianka-elixir"}, records_store: ctx.store, runner: ctx.runner)
+
       assert %{state: "done", topic: "_cmd:ws1"} = Requests.get(ctx.store, "reload", "hub-run-1")
     end
 
@@ -401,6 +428,56 @@ defmodule Polianka.EdgeLink.HubRunTest do
       assert log =~ "hub-run-fb" and log =~ "disk_full"
       assert_received {:exec, _, _}
       assert Requests.get(ctx.store, "reload", "hub-run-fb") == nil
+    end
+
+    test "new: the runner starts a request id once, also when it is asked again while it runs", ctx do
+      test = self()
+      gate = make_ref()
+
+      slow = fn argv, opts ->
+        send(test, {:exec, argv, opts})
+        receive do: (^gate -> :ok)
+        %{code: 0, signal: nil, stdout: "ok\n", stderr: "", timed_out: false, error: nil}
+      end
+
+      ctx = records(ctx, slow)
+      req = frame(%{"action" => "hot-reload-polianka-elixir"}, "hub-run-once")
+      caller = Task.async(fn -> HubRun.topic_res("t_a", req, topic_opts(ctx)) end)
+      assert_receive {:exec, _, _}, 5_000
+
+      # the run is the registered child: more passes and a repeated _hub_run start nothing
+      [{child, "hub-run-once"}] = Registry.lookup(Polianka.Registry, {:hub_run, "hot-reload-polianka-elixir"})
+      on_exit(fn -> send(child, gate) end)
+
+      assert Polianka.TestWait.until(fn ->
+               match?(%{state: "running"}, Requests.get(ctx.store, "reload", "hub-run-once"))
+             end)
+
+      for _ <- 1..3, do: Runner.pull(ctx.runner)
+      send(child, gate)
+
+      assert %{"ok" => true, "details" => %{"state" => "done"}} = Task.await(caller, 10_000)
+      assert %{"details" => %{"state" => "done"}} = HubRun.topic_res("t_a", req, topic_opts(ctx))
+      refute_received {:exec, _, _}
+      assert %{state: "done"} = Requests.get(ctx.store, "reload", "hub-run-once")
+    end
+
+    test "new: a written request with no runner up runs in the asking process and the record follows later", ctx do
+      req = frame(%{"action" => "hot-reload-polianka-elixir"}, "hub-run-solo")
+      store = ReconcilerKit.start_store(:event_store)
+      opts = topic_opts(%{ctx | store: store}, runner: :no_such_reload_runner)
+
+      assert %{"ok" => true, "details" => %{"state" => "done"}} = HubRun.topic_res("t_a", req, opts)
+      assert_received {:exec, _, _}
+      # the record is still open: the hub runner ends it from the file once it is up
+      assert %{state: "new"} = Requests.get(store, "reload", "hub-run-solo")
+      ctx = records(ctx, ctx.exec, store)
+
+      assert Polianka.TestWait.until(fn ->
+               match?(%{state: "done"}, Requests.get(ctx.store, "reload", "hub-run-solo"))
+             end)
+
+      refute_received {:exec, _, _}
     end
   end
 end

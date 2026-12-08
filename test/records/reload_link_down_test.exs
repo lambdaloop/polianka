@@ -61,7 +61,19 @@ defmodule Polianka.Records.ReloadLinkDownTest do
 
     node = start_store(:event_store)
     hub = start_store(:event_store)
-    hub_opts = [checkout: dir, exec: exec, edges: %{}, records_store: hub]
+    # the hub's reload runner on its store, as core/supervisor.ex starts it: it runs the hub's reload requests
+    runner =
+      start_supervised!(
+        {Polianka.Records.Runner,
+         store: hub,
+         reconciler: Reload,
+         owner: "hub",
+         kinds: ["reload"],
+         sweep_ms: 200,
+         state: %{store: hub, hub_run: [checkout: dir, exec: exec]}}
+      )
+
+    hub_opts = [checkout: dir, exec: exec, edges: %{}, records_store: hub, runner: runner]
     Polianka.Config.put_test(:test_reload_start, fn topic, frame -> HubRun.topic_res(topic, frame, hub_opts) end)
 
     link = start_supervised!({FakeLink, topic: "t1", hub_store: hub, hub_opts: hub_opts})
