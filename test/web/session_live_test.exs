@@ -2,6 +2,8 @@ defmodule PoliankaWeb.SessionLiveTest do
   use ExUnit.Case, async: false
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
+
+  alias PoliankaWeb.SessionLive.Components
   @endpoint PoliankaWeb.Endpoint
 
   defmodule StubRead do
@@ -985,11 +987,15 @@ defmodule PoliankaWeb.SessionLiveTest do
       {:stream, "n1", %{"ev" => "text_delta", "text" => "half a thought"}}
     )
 
-    Process.sleep(200)
+    Polianka.TestWait.until(fn -> PoliankaWeb.SessionLive.LiveText.get("n1") != nil end)
     {:ok, lv2, _} = live(conn, "/n/n1")
     assert render(lv2) =~ "half a thought"
-    send(lv.pid, {:live_tick, "n1"})
-    assert render(lv) =~ "may have stalled"
+    # the stall check needs the draft to be older than 0 ms: retry the tick until a millisecond has passed
+    Polianka.TestWait.until(fn ->
+      send(lv.pid, {:live_tick, "n1"})
+      render(lv) =~ "may have stalled"
+    end)
+
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "turn_done"}})
   end
 
@@ -1056,7 +1062,7 @@ defmodule PoliankaWeb.SessionLiveTest do
       ]
     }
 
-    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
+    html = Phoenix.LiveViewTest.render_component(&Components.ask_card/1, a: a)
 
     assert html =~ ~s(name="answers[a][option]") and html =~ ~s(name="answers[b][options][]") and
              html =~ ~s(name="answers[c][text]")
@@ -1077,7 +1083,7 @@ defmodule PoliankaWeb.SessionLiveTest do
       ]
     }
 
-    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
+    html = Phoenix.LiveViewTest.render_component(&Components.ask_card/1, a: a)
     assert html =~ ~s(phx-value-answer="allow")
     assert html =~ ~s(phx-value-answer="deny")
     assert html =~ ">Allow<"
@@ -1095,7 +1101,7 @@ defmodule PoliankaWeb.SessionLiveTest do
       "options" => Enum.map(ids, &%{"id" => &1, "label" => &1, "consequence" => "c"})
     }
 
-    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
+    html = Phoenix.LiveViewTest.render_component(&Components.ask_card/1, a: a)
     for id <- ids, do: assert(html =~ ~s(phx-value-answer="#{id}"), id)
   end
 
@@ -1110,7 +1116,7 @@ defmodule PoliankaWeb.SessionLiveTest do
       "options" => Enum.map(~w(approve grant_session grant_24h reject), &%{"id" => &1, "label" => &1})
     }
 
-    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
+    html = Phoenix.LiveViewTest.render_component(&Components.ask_card/1, a: a)
     [main, always] = String.split(html, "data-ask-always", parts: 2)
     assert main =~ ~s(phx-value-answer="approve") and main =~ ~s(phx-value-answer="reject")
     refute main =~ "grant_session"
@@ -1118,7 +1124,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert html =~ "grant g7 did not cover this."
 
     closed =
-      Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1,
+      Phoenix.LiveViewTest.render_component(&Components.ask_card/1,
         a: Map.put(a, "status", "answered")
       )
 
