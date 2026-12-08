@@ -38,14 +38,4 @@ defmodule Polianka.Records.MessageMigrationTest do
     assert a.data["at"] < b.data["at"]
     assert a.deadline_ms > now and Message.command_of(a)["rpc"]["message"] == "a"
   end
-
-  test "rebuild_old: stored minus delivered, original ids, twice adds nothing", %{store: s} do
-    {:ok, _} = Message.send(s, "lili", "t1", "m-open", Message.data_of_command(cmd("o")))
-    {:ok, _} = Message.send(s, "lili", "t1", "m-done", Message.data_of_command(cmd("d")))
-    {:ok, _} = Store.advance(s, "node:t1", @k, "m-done", "done", %{reason: "delivered"})
-
-    assert {:ok, 1} = Inbox.rebuild_old(s, s, "t1")
-    assert {:ok, 0} = Inbox.rebuild_old(s, s, "t1")
-    assert [%{"id" => "m-open", "cmd" => %{"rpc" => %{"message" => "o"}}}] = Inbox.pending(s, "t1")
-  end
 end

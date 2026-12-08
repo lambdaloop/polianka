@@ -4,7 +4,7 @@ defmodule Polianka.Watches.Reconciler do
   and of watch wake requests. Watches report to their hub (`Polianka.Watches.Hub.RecordsLink`); the hub hints the
   runner; a pass reads the reports and writes.
 
-  New mode (makes the topic's watch hub match the wanted records):
+  A pass makes the topic's watch hub match the wanted records:
 
     * the watch reported its end: one D2 `wake` request (id `watch:<id>:v<version>:<verdict>`, when the verdict is
       in `wake_on`), then seen with the final verdict (`ended: true`). A watch whose end was recorded is never
@@ -15,17 +15,13 @@ defmodule Polianka.Watches.Reconciler do
     * wanted active, no hub watch with that id: arm it (same path as the tool) with the record's id; wanted
       active at a newer version than seen: apply the decider's patch; wanted ending: remove, seen `gone`.
 
-  Shadow mode is compute-only: the hub path arms and wakes; a pass compares (`Polianka.Records.Shadow.compare/5`)
-  the armed set with the records, and an ended watch's verdict with the records path's own verdict
-  (`Polianka.Watches.Records.records_verdict/1`), and writes seen without a wake request.
-
   `state` (runners entry): `:store`, optional `:hub_for` (topic -> hub, default `Polianka.Edge.Runtime.Hosts`),
   `:now` (ms clock) and `:no_watch_rules` (ablation: no deadline rule). Without a store the reconciler does nothing.
   """
 
   use Polianka.Records.Reconciler
 
-  alias Polianka.Records.{Reconciler, Shadow, Switch}
+  alias Polianka.Records.Reconciler
   alias Polianka.Watches
   alias Polianka.Watches.Records
 
@@ -40,37 +36,24 @@ defmodule Polianka.Watches.Reconciler do
   def reconcile(%{wanted: nil}, _actual, _state), do: :unchanged
 
   def reconcile(%{wanted: w, seen: seen}, _actual, state) do
-    case mode(state, w.topic) do
-      "old" -> old_mode(w, seen)
-      m -> records_mode(m, hub(state, w.topic), w, seen, state)
-    end
+    if state_get(state, :store), do: records(hub(state, w.topic), w, seen, state), else: :unchanged
   end
 
-  # rollback: an open record goes back to the old path (its hub watch runs and wakes the old way)
-  defp old_mode(w, seen) do
-    if w.state != "ending" and not flag?(seen, "handed_back") and not flag?(seen, "ended"),
-      do: {:seen, "ok", "handed back to the old path", %{"handed_back" => true}},
-      else: :unchanged
-  end
-
-  defp records_mode(m, hub, w, seen, state) do
+  defp records(hub, w, seen, state) do
     if hub, do: GenServer.cast(hub, {:records_runner, runner_pid()})
     open? = w.state != "ending"
 
     cond do
       # an end once recorded stays: never re-armed (the wake request was written before this seen)
       open? and flag?(seen, "ended") ->
-        if hub, do: GenServer.cast(hub, {:records_ack, w.id, :all, m})
+        if hub, do: GenServer.cast(hub, {:records_ack, w.id, :all})
         {:seen, seen.state, seen.reason, seen.data}
 
-      # back from a rollback: the watch the old path ran either still runs (taken over) or ended there (and woke)
+      # a record an earlier rollback handed back: its hub watch either still runs (taken over) or ended (and woke)
       open? and flag?(seen, "handed_back") and hub != nil ->
         if lookup(hub, w.id),
           do: {:seen, "ok", "matches", %{}},
           else: {:seen, "ended", "ended on the old path", %{"ended" => true, "verdict" => "old_path", "wake" => false}}
-
-      m == "shadow" ->
-        shadow(hub, w, seen)
 
       true ->
         live(hub, w, seen, state)
@@ -86,15 +69,12 @@ defmodule Polianka.Watches.Reconciler do
     res = Reconciler.write_result(item, result, ctx)
 
     case {res, Process.delete(:watch_records_ack)} do
-      {{:ok, _}, {hub, id, what, m}} -> GenServer.cast(hub, {:records_ack, id, what, m})
-      {{:ok, _}, {hub, id, what}} -> GenServer.cast(hub, {:records_ack, id, what, "new"})
+      {{:ok, _}, {hub, id, what}} -> GenServer.cast(hub, {:records_ack, id, what})
       _ -> :ok
     end
 
     res
   end
-
-  # ---- new mode ----------------------------------------------------------------------------------------------
 
   defp live(hub, w, seen, state) do
     # look up before reading the reports: a watch reports its end before the hub forgets it
@@ -135,7 +115,7 @@ defmodule Polianka.Watches.Reconciler do
 
   defp ended(store, hub, w, rep) do
     state = rep["state"]
-    # a report raised in shadow (or handed back) already woke the old way: only new-mode reports wake through D2
+    # a report a watch raised before the switch retired (`"mode"` old or shadow) already woke the old way
     wake? = rep["wake"] == true and rep["mode"] in ["new", nil]
     if wake?, do: wake!(store, w, Records.wake_id(w.id, w.version, state), rep)
     Process.put(:watch_records_ack, {hub, w.id, :all})
@@ -215,34 +195,6 @@ defmodule Polianka.Watches.Reconciler do
     end
   end
 
-  # ---- shadow mode: compute and compare, the hub path acts ----------------------------------------------------
-
-  defp shadow(nil, _w, _seen), do: :unchanged
-
-  defp shadow(hub, w, seen) do
-    pid = lookup(hub, w.id)
-
-    cond do
-      w.state == "ending" ->
-        Process.put(:watch_records_ack, {hub, w.id, :all, "shadow"})
-        {:seen, "gone", "removed: #{w.reason || "ended"}", %{"armed" => nil}}
-
-      rep = Enum.find(reports(hub, w.id), &(&1["kind"] == "end")) ->
-        rec = Records.records_verdict(rep)
-        Shadow.compare(Records.kind(), w.topic, %{"verdict" => rep["state"]}, %{"verdict" => rec})
-        Process.put(:watch_records_ack, {hub, w.id, :all, "shadow"})
-        data = rep |> Records.end_data(rec, false) |> Map.put("old_verdict", rep["state"])
-        {:seen, rec, rep["reason"], data}
-
-      seen == nil or seen.seen_version != w.version ->
-        Shadow.compare(Records.kind(), w.topic, %{"armed" => pid != nil}, %{"armed" => true})
-        {:ok, if(pid, do: "matches", else: "not armed")}
-
-      true ->
-        :unchanged
-    end
-  end
-
   # ---- helpers ------------------------------------------------------------------------------------------------
 
   defp reports(hub, id) do
@@ -269,13 +221,6 @@ defmodule Polianka.Watches.Reconciler do
     case state_get(state, :now) do
       f when is_function(f, 0) -> f.()
       _ -> System.system_time(:millisecond)
-    end
-  end
-
-  defp mode(state, topic) do
-    case state_get(state, :store) do
-      nil -> "old"
-      store -> Switch.mode(store, Records.kind(), topic)
     end
   end
 

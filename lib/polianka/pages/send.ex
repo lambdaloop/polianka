@@ -2,14 +2,12 @@ defmodule Polianka.Pages.Send do
   @moduledoc """
   The session page's send as a record (lane L hook for lane D1's `Polianka.Records.Message`).
 
-  Used only on a topic's home with the `message` switch `new` for that topic, and only for a session of that
-  topic (`on?/2`); everywhere else (the hub, old and shadow modes) `PoliankaWeb.Components.Data.act(:send, ..)`
-  keeps the old command path unchanged. The record carries the same command frame the old path sends
-  (`PoliankaWeb.Actions.Sessions.send/3`), so the runner delivers what the old path would have. No process is
-  called to decide: the switch and the session row are store and ETS reads.
+  Used only on a topic's home, and only for a session of that topic (`on?/2`); everywhere else (the hub)
+  `PoliankaWeb.Components.Data.act(:send, ..)` keeps the command path. The record carries the same command frame
+  that path sends (`PoliankaWeb.Actions.Sessions.send/3`), so the runner delivers what it would have. No process is
+  called to decide: the session row is an ETS read.
   """
   alias Polianka.Machine.Pages, as: MachinePages
-  alias Polianka.Records.Switch
   alias PoliankaWeb.Read.Home
 
   @writer "lili"
@@ -38,7 +36,6 @@ defmodule Polianka.Pages.Send do
 
     with tid when is_binary(tid) <- Keyword.get(opts, :topic, Home.topic()),
          true <- Code.ensure_loaded?(mod) and function_exported?(mod, :send, 5),
-         true <- Switch.new?(Keyword.get(opts, :store, Home.store()), "message", tid),
          {:ok, _} <- Home.node(nid, topic: tid) do
       true
     else

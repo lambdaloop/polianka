@@ -174,31 +174,6 @@ defmodule Polianka.TopicLink.Inbox do
     end)
   end
 
-  @doc """
-  Records rollback (lane D1, rule 4): rebuild the old queue of `topic` as the stored messages minus the delivered
-  (and otherwise final) ones, with their original ids. Ids already in the inbox are skipped. `{:ok, added}`.
-  """
-  @spec rebuild_old(term, term, String.t(), non_neg_integer) :: {:ok, non_neg_integer} | {:error, term}
-  def rebuild_old(store, rstore, topic, ttl_ms \\ 600_000) do
-    alias Polianka.Records.{Message, Record, Store}
-
-    open =
-      Store.list(rstore, kinds: [Message.kind()], topic: topic, half: "request")
-      |> Enum.reject(&Record.final?/1)
-      |> Enum.sort_by(&{&1.data["at"] || 0, &1.id})
-      |> Enum.map(fn r ->
-        %{
-          "id" => r.id,
-          # with the record id as cmd id: the session's claim dedupes it against a hand by the records path
-          "cmd" => Map.put(r.data["cmd"] || %{}, "cmd_id", r.id),
-          "created_ms" => r.data["at"] || wall(),
-          "expires_at" => clock(store) + ttl_ms
-        }
-      end)
-
-    import_pending(store, topic, open)
-  end
-
   # the event id carries the inbox key: the original `command.created` of the same command (in `_cmd:<edge>`) has
   # the id `cmd-<id>` already, and a store keeps one event per id
   defp imported(topic, rec) do

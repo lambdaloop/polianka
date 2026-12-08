@@ -187,11 +187,12 @@ defmodule Polianka.Watches.Hub do
   def do_cast({:queue_wake, w, kind, digest, pid, wid}, st),
     do: {:noreply, st |> Wakes.queue_wake(w, kind, digest, pid, wid) |> RecordsLink.woke(w["owner"])}
 
-  # records path (shadow/new mode): watch reports for the reconciler, which reads and acks them
+  # records path: watch reports for the reconciler, which reads and acks them
   def do_cast({:records_report, id, rep}, st), do: {:noreply, RecordsLink.report(st, id, rep)}
   def do_cast({:records_runner, pid}, st), do: {:noreply, RecordsLink.runner(st, pid)}
-  def do_cast({:records_ack, id, what}, st), do: {:noreply, RecordsLink.ack(st, id, what, "new")}
-  def do_cast({:records_ack, id, what, m}, st), do: {:noreply, RecordsLink.ack(st, id, what, m)}
+  def do_cast({:records_ack, id, what}, st), do: {:noreply, RecordsLink.ack(st, id, what)}
+  # an ack cast by a reconciler pass from before the switch retired
+  def do_cast({:records_ack, id, what, _mode}, st), do: {:noreply, RecordsLink.ack(st, id, what)}
 
   def do_cast({:beat, pid, w}, st), do: {:noreply, Armed.beat(st, pid, w)}
   def do_cast({:untrack, id}, st), do: {:noreply, Armed.untrack(st, id)}

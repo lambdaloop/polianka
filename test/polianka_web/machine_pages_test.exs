@@ -167,8 +167,6 @@ defmodule PoliankaWeb.MachinePagesTest do
   end
 
   test "read and send with the store owned by the node's process: the endpoint opens no topic.db", %{st: st} do
-    {:ok, _} = Switch.set(st, "lili", "message", @tid, "new")
-
     o =
       opens(fn ->
         assert Send.on?(@nid)

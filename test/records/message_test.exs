@@ -3,7 +3,7 @@ defmodule Polianka.Records.MessageTest.Fake do
   # The fake session: plays `Polianka.Session.Server.Sends` (a claim per cmd id) and the edge's unattached memory.
   import Polianka.Records.ReconcilerKit, only: [start_runner: 2]
 
-  alias Polianka.Records.{Message, Switch}
+  alias Polianka.Records.Message
 
   @k "message"
 
@@ -57,8 +57,6 @@ defmodule Polianka.Records.MessageTest.Fake do
     {:ok, r} = Message.send(s, opts[:writer] || "lili", "t1", id, data, opts)
     r
   end
-
-  def mode(s, m), do: {:ok, _} = Switch.set(s, "lili", @k, "t1", m)
 end
 
 defmodule Polianka.Records.MessageTest do
@@ -66,7 +64,7 @@ defmodule Polianka.Records.MessageTest do
   Lane D1 `message` kind on the shared reconciler kit: a fake session plays `Polianka.Session.Server.Sends`
   (a claim per cmd id, so the model gets an id at most once) and the edge's unattached memory (`st.refused`).
   Properties checked: NeverRefused, DraftOnlyOnAccept, NotSentMeansNotSent, StatusTruthful, AtMostOnceToModel,
-  SendsDelivered, PageSaysDelivered, order per session, REQ_FIRST across a runner restart, shadow and old modes.
+  SendsDelivered, PageSaysDelivered, order per session, REQ_FIRST across a runner restart, a record of the retired shadow mode.
   """
   use ExUnit.Case, async: true
   alias Polianka.Test.D1Monitors
@@ -75,7 +73,7 @@ defmodule Polianka.Records.MessageTest do
 
   import Polianka.Records.ReconcilerKit
 
-  alias Polianka.Records.{Message, Runner, Shadow, Store}
+  alias Polianka.Records.{Message, Store}
   alias Polianka.Records.MessageTest.Fake
 
   import Fake
@@ -100,7 +98,6 @@ defmodule Polianka.Records.MessageTest do
   # ---- tests ----
 
   test "new: stored at once, then delivered once and the page says delivered", %{store: s, sess: sess} do
-    mode(s, "new")
     r = put_msg(s, "m1")
     assert Message.status(r) == "queued"
     runner(s, sess)
@@ -108,16 +105,6 @@ defmodule Polianka.Records.MessageTest do
     assert done.reason == "delivered"
     assert Message.status(done) == "delivered"
     assert turns(sess, "m1") == 1 and tries(sess, "m1") == 1
-    assert D1Monitors.violations(s) == []
-  end
-
-  test "old: the runner leaves the record alone", %{store: s, sess: sess} do
-    put_msg(s, "m1")
-    %{runner: run} = runner(s, sess)
-    :ok = Runner.pull(run)
-    Process.sleep(150)
-    assert %{state: "new"} = Store.get(s, @k, "m1", "request")
-    assert hands(sess) == []
     assert D1Monitors.violations(s) == []
   end
 
@@ -130,7 +117,6 @@ defmodule Polianka.Records.MessageTest do
   end
 
   test "unattached session: never refused, never failed, delivered on attach (NeverRefused)", %{store: s, sess: sess} do
-    mode(s, "new")
     detach(sess)
     put_msg(s, "m1")
     runner(s, sess)
@@ -144,7 +130,6 @@ defmodule Polianka.Records.MessageTest do
   end
 
   test "lost edge memory while unattached is repaired by a re-hand, still one turn", %{store: s, sess: sess} do
-    mode(s, "new")
     detach(sess)
     put_msg(s, "m1")
     runner(s, sess)
@@ -158,7 +143,6 @@ defmodule Polianka.Records.MessageTest do
   end
 
   test "messages to one session go in send order, a steer does not wait", %{store: s, sess: sess} do
-    mode(s, "new")
     put_msg(s, "b", %{"at" => 2})
     put_msg(s, "a", %{"at" => 1})
     put_msg(s, "z", %{"at" => 3, "op" => "steer"})
@@ -170,7 +154,6 @@ defmodule Polianka.Records.MessageTest do
   end
 
   test "expired before it was taken: failed with the reason, the model never got it", %{store: s, sess: sess} do
-    mode(s, "new")
     put_msg(s, "m1", %{}, deadline_ms: System.os_time(:millisecond) - 1)
     runner(s, sess)
     r = await_request_state(s, @k, "m1", "failed")
@@ -180,7 +163,6 @@ defmodule Polianka.Records.MessageTest do
   end
 
   test "a hand the session refuses is failed with the reason (NotSentMeansNotSent)", %{store: s, sess: sess} do
-    mode(s, "new")
     Agent.update(sess, &%{&1 | refuse: MapSet.new(["m1"])})
     put_msg(s, "m1")
     runner(s, sess)
@@ -191,7 +173,6 @@ defmodule Polianka.Records.MessageTest do
   end
 
   test "a hand that cannot reach the session is retried, never failed, then delivered once", %{store: s, sess: sess} do
-    mode(s, "new")
     Agent.update(sess, &%{&1 | fail: MapSet.new(["m1"])})
     put_msg(s, "m1")
     runner(s, sess)
@@ -203,18 +184,7 @@ defmodule Polianka.Records.MessageTest do
     assert D1Monitors.violations(s) == []
   end
 
-  test "shadow: the old path delivering twice is a logged shadow diff", %{store: s, sess: sess} do
-    mode(s, "shadow")
-    Shadow.reset(@k, "t1")
-    put_msg(s, "m1", %{"shadow" => true})
-    runner(s, sess, delivered?: fn _ -> 2 end)
-    assert %{data: %{"model_got" => 2}} = await_request_state(s, @k, "m1", "done")
-    assert Shadow.report(@k, "t1").differ >= 1
-    assert [_ | _] = D1Monitors.violations(s)
-  end
-
   test "running is written before the hand: a restart re-hands, the model gets it once", %{store: s, sess: sess} do
-    mode(s, "new")
     # the first runner takes it (running), then dies before handing
     Agent.update(sess, &%{&1 | fail: MapSet.new(["m1"])})
     put_msg(s, "m1")
@@ -227,16 +197,11 @@ defmodule Polianka.Records.MessageTest do
     assert D1Monitors.violations(s) == []
   end
 
-  test "shadow: the old path delivers, the record follows without handing", %{store: s, sess: sess} do
-    mode(s, "shadow")
+  test "a record of the retired shadow mode is handed and delivered once", %{store: s, sess: sess} do
     put_msg(s, "m1", %{"shadow" => true})
     runner(s, sess)
-    Process.sleep(150)
-    assert %{state: "new"} = Store.get(s, @k, "m1", "request")
-    # the old path delivers it (the session claims the id)
-    Agent.update(sess, &claim(&1, "m1"))
-    assert %{reason: "delivered (old path)"} = await_request_state(s, @k, "m1", "done")
-    assert hands(sess) == []
+    assert %{state: "done"} = await_request_state(s, @k, "m1", "done")
+    assert turns(sess, "m1") == 1
     assert D1Monitors.violations(s) == []
   end
 
@@ -255,43 +220,5 @@ defmodule Polianka.Records.MessageTest do
       n == 0 -> flunk("#{id}: reason never matched #{text}: #{inspect(r)}")
       true -> Process.sleep(20) && await_reason(s, id, text, n - 1)
     end
-  end
-end
-
-defmodule Polianka.Records.MessageRollbackTest do
-  @moduledoc "The global rollback flag (c13 rule 4). Not async: the flag is app env, the runner's pass process does not inherit test overrides."
-  use ExUnit.Case, async: false
-  alias Polianka.Test.D1Monitors
-
-  @moduletag :capture_log
-
-  import Polianka.Records.ReconcilerKit
-  import Polianka.Records.MessageTest.Fake
-
-  alias Polianka.Records.{Store, Switch}
-
-  @k "message"
-
-  setup do
-    s = start_store(:event_store)
-    sess = session()
-    on_exit(fn -> Process.alive?(sess) && Agent.stop(sess) end)
-    %{store: s, sess: sess}
-  end
-
-  test "flip shadow -> new -> rollback: rollback stops the runner taking new messages", %{store: s, sess: sess} do
-    mode(s, "shadow")
-    runner(s, sess)
-    mode(s, "new")
-    put_msg(s, "m1")
-    await_request_state(s, @k, "m1", "done")
-    Polianka.Config.put_runtime(:records_rollback, true)
-    on_exit(fn -> Polianka.Config.put_runtime(:records_rollback, false) end)
-    assert Switch.old?(s, @k, "t1")
-    put_msg(s, "m2")
-    Process.sleep(200)
-    assert %{state: "new"} = Store.get(s, @k, "m2", "request")
-    assert turns(sess, "m2") == 0
-    assert D1Monitors.violations(s) == []
   end
 end

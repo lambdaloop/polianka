@@ -19,9 +19,10 @@ defmodule Polianka.Records.Message do
       -> failed              never taken: expired, or the session refused it (`reason` says why); a hand that could
                              not reach the session is retried
 
-  Modes (`Polianka.Records.Switch`, kind `message`, per topic): `old` does nothing (the old command path runs),
-  `shadow` never hands (the old path delivers) but follows delivery so the record's state can be compared with the
-  old status, `new` hands.
+  Every recordable message to a node-owned topic goes this way (the `message` mode switch is retired): the old
+  command path carries only other ops, and messages to a node whose `hello` lacks `records/1:message` (c13 rule 5).
+  A record written by the retired `shadow` mode (`"shadow" => true`) is stepped like any other; the session's claim
+  dedupes it against the old path's delivery by cmd id.
 
   State (Runner `:state`): `%{store: store}` plus optional `:hand` (`fn record -> {:ok, reply} | {:refused, why} |
   {:error, why}`; refused is final, error is retried), `:delivered?` (`fn record -> boolean | count | {:error, why}`), `:now`
@@ -30,7 +31,7 @@ defmodule Polianka.Records.Message do
 
   use Polianka.Records.Reconciler
 
-  alias Polianka.Records.{Record, Store, Switch}
+  alias Polianka.Records.{Record, Store}
   alias Polianka.TopicLink.{Forward, Inbox}
 
   @kind "message"
@@ -46,7 +47,7 @@ defmodule Polianka.Records.Message do
 
   @doc """
   Store a message for `topic` as `writer` (a decider of `message`), id `id`. `data`: `"cmd"` (the command frame the
-  session gets, as today), optional `"sid"`, `"op"` (rpc type), `"client_id"`, `"shadow"`, `"at"` (send order, set
+  session gets, as today), optional `"sid"`, `"op"` (rpc type), `"client_id"`, `"at"` (send order, set
   to now when absent), `"effect_key"` (G7, set to `message:<topic>:<id>` when absent: one delivery per key).
   Options: `:deadline_ms`.
   Returns `{:ok, record}` (also for a repeat of the same id by the same writer) or the store's error.
@@ -91,10 +92,10 @@ defmodule Polianka.Records.Message do
   def recordable?(_c), do: false
 
   @doc """
-  Route of command frame `c` for `topic`: `:records` (mode new), `:shadow` or `:old` (also every non-message op).
-  `caps` are the node's last `hello` caps (c13 rule 5: mode new falls back to old while the node cannot read
-  `message` records; `:any` skips the check, for a node-side caller). With caps (hub side) a changed route first
-  moves the open messages over (`sync/3`).
+  Route of command frame `c` for `topic`: `:records`, or `:old` for every non-message op.
+  `caps` are the node's last `hello` caps (c13 rule 5: `:old` while the node cannot read `message` records; `:any`
+  skips the check, for a node-side caller). With caps (hub side) the first `:records` route moves the open inbox
+  messages over (`sync/3`).
   """
   def route(store, topic, c, caps \\ :any) do
     cond do
@@ -106,23 +107,15 @@ defmodule Polianka.Records.Message do
   end
 
   @doc """
-  Hub side of a mode change for `topic` (c13 rules 2 and 4), run before routing a message and when the node links:
-  on `:records` every open inbox message is stored as a record with its id (`Inbox.backfill/5`); on `:old` after a
-  records period every open record is queued in the inbox again (`Inbox.rebuild_old/4`, rollback). Each change is
-  done once per hub run (both steps add nothing on repeat). Returns the route.
+  Hub side of the move to records for `topic` (c13 rule 2), run before routing a message and when the node links:
+  on `:records` every open inbox message is stored as a record with its id (`Inbox.backfill/5`), once per hub run
+  (a repeat adds nothing). Returns the route.
   """
   def sync(store, topic, route) do
     key = {__MODULE__, :synced, store, topic}
-    had = :persistent_term.get(key, nil)
 
-    if had != route and route in [:records, :old] do
-      res =
-        case route do
-          :records -> Inbox.backfill(store, store, topic)
-          :old -> Inbox.rebuild_old(store, store, topic)
-        end
-
-      with {:ok, _} <- res, do: :persistent_term.put(key, route)
+    if route == :records and :persistent_term.get(key, nil) != :records do
+      with {:ok, _} <- Inbox.backfill(store, store, topic), do: :persistent_term.put(key, :records)
     end
 
     route
@@ -134,7 +127,7 @@ defmodule Polianka.Records.Message do
   end
 
   @doc """
-  Inbox items the hub pushes to `topic`'s node (old `cmds` frame): in mode `:records` the messages that are stored as
+  Inbox items the hub pushes to `topic`'s node (old `cmds` frame): on route `:records` the messages that are stored as
   records are left out (the node's reconciler delivers them); otherwise all of them, unchanged.
   """
   def old_items(items, store, _topic, route) do
@@ -144,27 +137,11 @@ defmodule Polianka.Records.Message do
   end
 
   @doc """
-  Node side: `nil`, or why the old path must not run inbox command `id` again: the record of the same id was taken
-  by the records path (handed or delivered). Lets a rollback re-push a message without a second delivery.
-  """
-  def taken(store, id) do
-    case Store.get(store, @kind, id, "request") do
-      %Record{state: "done", reason: why} -> why || "delivered"
-      %Record{state: "running", data: %{"handed_ms" => ms}} when is_integer(ms) -> "handed to the session (records)"
-      _ -> nil
-    end
-  catch
-    kind, reason -> Polianka.Safe.fallback(:message_taken, kind, reason, nil)
-  end
-
-  @doc """
   Store hub command frame `c` as message `key` for `topic` and give the sender's reply: `{:ok, %{"queued", "id",
-  "status"}}` at once (NeverRefused) or `{:error, "not stored: ..."}`. `shadow?` marks a record that only follows
-  the old path. The deadline is the old inbox expiry (`timeout`, at least 10 minutes).
+  "status"}}` at once (NeverRefused) or `{:error, "not stored: ..."}`. The deadline is the old inbox expiry (`timeout`, at least 10 minutes).
   """
-  def store_command(store, topic, key, c, timeout, shadow? \\ false) do
+  def store_command(store, topic, key, c, timeout) do
     data = data_of_command(c)
-    data = if shadow?, do: Map.put(data, "shadow", true), else: data
     writer = if c["actor"] in [nil, "lili"], do: "lili", else: "hub"
     dl = System.os_time(:millisecond) + max(timeout, 600_000)
 
@@ -182,9 +159,6 @@ defmodule Polianka.Records.Message do
   def status(%Record{state: "done"}), do: "delivered"
   def status(%Record{state: s}), do: s
 
-  @doc "Whether a mode handles messages through records (`shadow` or `new`)."
-  def recorded?(store, topic), do: not Switch.old?(store, @kind, topic)
-
   # ---- reconciler ----
 
   @impl true
@@ -193,57 +167,23 @@ defmodule Polianka.Records.Message do
 
     case Store.get(store, @kind, id, "request") do
       nil -> {:ok, :gone}
-      r -> if look?(r, store), do: delivered(r, st), else: {:ok, :not_delivered}
+      r -> if look?(r), do: delivered(r, st), else: {:ok, :not_delivered}
     end
   end
 
-  # the delivery events are read only where they can say something: a handed message, a shadow record (the old path
-  # delivers), or any record while the mode is not new
-  defp look?(%Record{state: "running"}, _store), do: true
-  defp look?(%Record{data: %{"shadow" => true}}, _store), do: true
-  defp look?(%Record{topic: t}, store), do: Switch.mode(store, @kind, t) != "new"
+  # the delivery events are read only where they can say something: a handed message, or a record of the retired
+  # shadow mode (the old path may have delivered it)
+  defp look?(%Record{state: "running"}), do: true
+  defp look?(%Record{data: %{"shadow" => true}}), do: true
+  defp look?(_r), do: false
 
   @impl true
-  def reconcile(%Record{half: "request"} = r, actual, st) do
-    case Switch.mode(store!(st), @kind, r.topic) do
-      "old" -> :unchanged
-      "shadow" -> follow(r, actual, st)
-      "new" -> step(r, actual, st)
-    end
-  end
+  def reconcile(%Record{half: "request"} = r, actual, st), do: step(r, actual, st)
 
   # a pending answer writes nothing: the runner comes back after `pending_ms`
   @impl true
   def finish(%Record{half: "request"}, {:pending, _reason, _data}, _ctx), do: {:ok, :unchanged}
   def finish(item, result, ctx), do: Polianka.Records.Reconciler.write_result(item, result, ctx)
-
-  # shadow: the old path delivers, the record only follows it
-  defp follow(r, actual, st) do
-    case actual do
-      {:ok, {:delivered, n}} ->
-        compare(r, n)
-        {:advance, "done", "delivered (old path)", got(n)}
-
-      _ ->
-        if expired?(r, st) and r.state != "running" do
-          compare(r, 0)
-          {:advance, "failed", "expired before it was taken (old path)"}
-        else
-          {:pending, "shadow: waiting for the old path", %{}}
-        end
-    end
-  end
-
-  # shadow compare: the old path delivered the message `n` times, the records path delivers it once (or not at all
-  # once it expired)
-  defp compare(r, n) do
-    want = if n == 0, do: 0, else: 1
-
-    Polianka.Records.Shadow.compare(@kind, r.topic, %{"delivered" => n, "id" => r.id}, %{
-      "delivered" => want,
-      "id" => r.id
-    })
-  end
 
   # monitors (lane I) read `model_got`: how many delivery events the session wrote for the id
   defp got(n), do: %{"model_got" => n}

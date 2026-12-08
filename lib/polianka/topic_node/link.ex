@@ -514,11 +514,6 @@ defmodule Polianka.TopicNode.Link do
         record(st, c)
         finish_cmd(%{st | cmds: MapSet.put(st.cmds, id)}, id, "expired", "expired before it reached the node")
 
-      # a message the records path already handed (rollback re-pushes it): answer, never deliver twice (lane D1)
-      why = Polianka.Records.Message.taken(st.o[:records_store] || Polianka.EventStore, id) ->
-        record(st, c)
-        finish_cmd(%{st | cmds: MapSet.put(st.cmds, id)}, id, "delivered", why)
-
       true ->
         record(st, c)
         run_cmd(st, c)

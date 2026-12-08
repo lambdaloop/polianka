@@ -1,11 +1,11 @@
 defmodule Polianka.Watches.ReconcilerTest do
-  # spec c11, c14: the watch reconciler is the one writer of the watch seen half and of watch wakes (new mode)
+  # spec c11, c14: the watch reconciler is the one writer of the watch seen half and of watch wakes
   use ExUnit.Case, async: false
   use ExUnitProperties
 
   @moduletag :capture_log
 
-  alias Polianka.Records.{Reconciler, ReconcilerKit, Shadow, Store, Switch}
+  alias Polianka.Records.{Reconciler, ReconcilerKit, Store}
   alias Polianka.Watches
   alias Polianka.Watches.{Core, Monitor, Records, Verdict}
 
@@ -75,9 +75,7 @@ defmodule Polianka.Watches.ReconcilerTest do
   end
 
   setup do
-    Shadow.reset("watch", @topic)
-    {:ok, _} = Switch.set(store = ReconcilerKit.start_store(:event_store), "lili", "watch", @topic, "new")
-    %{store: store}
+    %{store: ReconcilerKit.start_store(:event_store)}
   end
 
   test "a watch process the hub lost is armed again by the sweep", %{store: store} do
@@ -170,13 +168,11 @@ defmodule Polianka.Watches.ReconcilerTest do
     end
   end
 
-  test "watches armed before the switch are adopted as hub records (backfill)", %{store: store} do
-    {:ok, _} = Switch.set(store, "lili", "watch", @topic, "old")
+  test "watches armed with no wanted record are adopted as hub records (backfill)", %{store: store} do
     h = hub(store, fn _, _, _, _ -> r("RUNNING") end, %{tick_ms: 100})
-    {:ok, _, %{"id" => id}} = Watches.register(h, @spec_, @caller)
+    {:ok, _, %{"id" => id}} = Watches.register_now(h, @spec_, @caller)
     assert Store.get(store, "watch", id, "wanted") == nil
 
-    {:ok, _} = Switch.set(store, "lili", "watch", @topic, "new")
     runner(store, h)
     assert eventually(fn -> match?(%{writer: "hub", reason: "backfill"}, Store.get(store, "watch", id, "wanted")) end)
     assert eventually(fn -> match?(%{state: "ok", reason: "matches"}, seen(store, id)) end)
@@ -184,7 +180,7 @@ defmodule Polianka.Watches.ReconcilerTest do
   end
 
   describe "backstop (c11 rule 4, tailcycle 12-04)" do
-    test "new mode: one D2 wake request with a short digest of each watch", %{store: store} do
+    test "one D2 wake request with a short digest of each watch", %{store: store} do
       h = hub(store, fn _, _, _, _ -> r("RUNNING") end, %{tick_ms: 100, backstop_ms: 400})
       runner(store, h)
       {:ok, _, _} = Watches.register(h, @spec_, @caller)
@@ -202,25 +198,13 @@ defmodule Polianka.Watches.ReconcilerTest do
       assert length(backstops.()) == 1
       refute_receive {:wake, _, _}, 100
     end
-
-    for mode <- ["old", "shadow"] do
-      test "#{mode} mode: no backstop wake on any channel", %{store: store} do
-        {:ok, _} = Switch.set(store, "lili", "watch", @topic, unquote(mode))
-        h = hub(store, fn _, _, _, _ -> r("RUNNING") end, %{tick_ms: 100, backstop_ms: 300})
-        runner(store, h)
-        {:ok, _, _} = Watches.register(h, @spec_, @caller)
-        refute_receive {:wake, _, _}, 1_200
-        assert wakes(store) == []
-      end
-    end
   end
 
   describe "wait_session (c11 template)" do
-    test "the hub's session_status callback reads the other session", %{store: store} do
-      {:ok, _} = Switch.set(store, "lili", "watch", @topic, "old")
+    test "the hub's session_status callback reads the other session" do
       {:ok, st} = Agent.start_link(fn -> "running" end)
       status = fn "s_other", "s1" -> {:ok, %{"state" => Agent.get(st, & &1), "report" => "built it"}} end
-      h = hub(store, fn _, _, _, _ -> raise "no shell for wait_session" end, %{session_status: status})
+      h = hub(nil, fn _, _, _, _ -> raise "no shell for wait_session" end, %{session_status: status})
       spec = %{name: "ws", kind: "wait_session", session: "s_other", wake: "go on", every: 1}
       {:ok, _, %{"id" => id}} = Watches.register(h, spec, @caller)
       assert Watches.get(h, id)["state"] == "armed"
@@ -230,9 +214,8 @@ defmodule Polianka.Watches.ReconcilerTest do
       assert text =~ "ws"
     end
 
-    test "a hub without session_status refuses the kind", %{store: store} do
-      {:ok, _} = Switch.set(store, "lili", "watch", @topic, "old")
-      h = hub(store, fn _, _, _, _ -> r("") end)
+    test "a hub without session_status refuses the kind" do
+      h = hub(nil, fn _, _, _, _ -> r("") end)
       spec = %{name: "ws", kind: "wait_session", session: "s_other", wake: "go on", every: 1}
       assert {:error, why} = Watches.register(h, spec, @caller)
       assert why =~ "cannot read sessions"

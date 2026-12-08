@@ -1,8 +1,8 @@
 defmodule Polianka.Records.MessageRow2Test do
   @moduledoc """
   issues.md row 2: a web send to a node topic showed a red "Not sent (still running)" toast: the hub waited on the
-  node and nothing was stored first. With `message` in mode new the send is stored as a request and answered queued
-  at once, whatever the node does (NeverRefused, DraftOnlyOnAccept); mode old is the old path, unchanged.
+  node and nothing was stored first. Now the send is stored as a request and answered queued at once, whatever
+  the node does (NeverRefused, DraftOnlyOnAccept); a node whose caps are unknown gets the old path, unchanged.
   """
   use ExUnit.Case, async: false
   alias Polianka.Test.D1Monitors
@@ -36,10 +36,7 @@ defmodule Polianka.Records.MessageRow2Test do
 
   defp send_frame, do: %{"op" => "send", "topic" => "t1", "args" => %{"message" => "hello", "session" => "a"}}
 
-  defp new_mode(s) do
-    Hub.remember_caps("t1", Switch.caps())
-    {:ok, _} = Switch.set(s, "lili", "message", "t1", "new")
-  end
+  defp cap(_s), do: Hub.remember_caps("t1", Switch.caps())
 
   defp hello,
     do: %{
@@ -56,8 +53,8 @@ defmodule Polianka.Records.MessageRow2Test do
       "caps" => ["append" | Switch.caps()]
     }
 
-  test "node offline, mode new: stored and answered queued at once, a retry adds nothing", %{store: s} do
-    new_mode(s)
+  test "node offline, message cap known: stored and answered queued at once, a retry adds nothing", %{store: s} do
+    cap(s)
     {us, res} = :timer.tc(fn -> Native.command("e1", "c9", send_frame(), 30_000) end)
     assert {:ok, %{"queued" => true, "id" => "topic:c9", "status" => "queued"}} = res
     assert us < 1_000_000
@@ -69,14 +66,14 @@ defmodule Polianka.Records.MessageRow2Test do
     assert D1Monitors.violations(s) == []
   end
 
-  test "node offline, mode old: the old answer, nothing stored", %{store: s} do
+  test "node offline, caps unknown: the old answer, nothing stored", %{store: s} do
     assert {:error, text} = Native.command("e1", "c9", send_frame(), 2_000)
     assert text =~ "offline"
     assert Store.list(s, kinds: ["message"]) == []
   end
 
-  test "node up but silent, mode new: queued at once, the hub inbox is not used", %{store: s, hub: hub} do
-    new_mode(s)
+  test "node up but silent: queued at once, the hub inbox is not used", %{store: s, hub: hub} do
+    cap(s)
     assert {:ok, _} = Hub.register(hub, "t1", self(), hello())
     {us, res} = :timer.tc(fn -> Native.command("e1", "c10", send_frame(), 30_000) end)
     assert {:ok, %{"queued" => true}} = res
@@ -85,7 +82,7 @@ defmodule Polianka.Records.MessageRow2Test do
   end
 
   test "model settings are not messages: they still go through the inbox (lane B)", %{store: s, hub: hub} do
-    new_mode(s)
+    cap(s)
     assert {:ok, _} = Hub.register(hub, "t1", self(), hello())
     frame = %{"op" => "rpc", "topic" => "t1", "rpc" => %{"type" => "set_model", "model" => "m"}}
     Task.start(fn -> Native.command("e1", "c11", frame, 2_000) end)
@@ -96,8 +93,8 @@ end
 
 defmodule Polianka.Records.MessageRow9Test do
   @moduledoc """
-  issues.md row 9: TUI prompts came 72-86 s late, doubled or out of order: the TUI path went through the hub. In mode
-  new the node's cli socket stores the message in the topic store at once (id = the client's id, so a resend adds
+  issues.md row 9: TUI prompts came 72-86 s late, doubled or out of order: the TUI path went through the hub. Now
+  the node's cli socket stores the message in the topic store at once (id = the client's id, so a resend adds
   nothing) and the node's reconciler hands each to the session once, in send order (TuiWorks, OnceEach).
   """
   use ExUnit.Case, async: false
@@ -145,7 +142,6 @@ defmodule Polianka.Records.MessageRow9Test do
     }
 
   test "stored at once, resend adds nothing, handed once each in order", %{sock: sock, store: s} do
-    {:ok, _} = Switch.set(s, "lili", "message", "t1", "new")
     assert %{"ok" => true, "queued" => true, "id" => "k1"} = call(sock, op("k1", "first"))
     assert %{"ok" => true, "queued" => true, "id" => "k2"} = call(sock, op("k2", "second"))
     assert %{"ok" => true, "id" => "k1"} = call(sock, op("k1", "first"))
@@ -164,11 +160,9 @@ defmodule Polianka.Records.MessageRow9Test do
     assert D1Monitors.violations(s) == []
   end
 
-  test "mode old: the op runs on the runtime as before, nothing stored", %{sock: sock, store: s} do
+  test "a non-message op runs on the runtime as before, nothing stored", %{sock: sock, store: s} do
     reply = call(sock, %{"verb" => "op", "cmd" => %{"op" => "presence_ping"}})
     assert reply["ok"] == true
-    assert Store.list(s, kinds: ["message"]) == []
-    _ = call(sock, op("k1", "x"))
     assert Store.list(s, kinds: ["message"]) == []
   end
 end
