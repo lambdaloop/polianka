@@ -65,7 +65,6 @@ url = "2"
 jcode-desktop-open = { path = "../jcode-desktop-open" }
 jcode-agent-runtime = { path = "../jcode-agent-runtime" }
 jcode-ambient-types = { path = "../jcode-ambient-types" }
-jcode-notify-email = { path = "../jcode-notify-email" }
 jcode-provider-core = { path = "../jcode-provider-core" }
 jcode-schema-dialect = { path = "../jcode-schema-dialect" }
 # NOTE: jcode-app-core does NOT depend on any jcode-tui-* crate. They were
@@ -122,7 +121,9 @@ embeddings = ["jcode-base/embeddings"]
 # live AWS Bedrock support lives in jcode-base (provider/bedrock); forward there.
 bedrock = ["jcode-base/bedrock"]
 # Used only by the CentOS 7 portable Linux release build.
-linux-compat-vendored-openssl = ["jcode-notify-email/linux-compat-vendored-openssl"]
+# Kept as a no-op so release scripts that pass it keep working; no remaining
+# dependency needs a vendored OpenSSL.
+linux-compat-vendored-openssl = []
 # PDF text extraction lives in this crate (tool/read.rs).
 pdf = ["dep:jcode-pdf"]
 # Compiles this crate's test-only helpers/accessors (e.g. the

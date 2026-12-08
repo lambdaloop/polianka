@@ -46,7 +46,6 @@ members = [
     "crates/jcode-side-panel-types",
     "crates/jcode-applet-types",
     "crates/jcode-azure-auth",
-    "crates/jcode-notify-email",
     "crates/jcode-provider-metadata",
     "crates/jcode-provider-env",
     "crates/jcode-provider-core",

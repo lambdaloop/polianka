@@ -37,7 +37,6 @@ pub mod companion_client;
 pub mod config;
 pub mod console;
 pub mod copilot_usage;
-pub mod detected_emails;
 #[cfg(feature = "embeddings")]
 pub mod embedding;
 pub mod embedding_backend;
@@ -102,7 +101,6 @@ pub mod storage;
 pub mod subscription_api;
 pub mod subscription_catalog;
 pub mod subscription_notice;
-pub mod telegram;
 pub mod terminal_launch;
 pub mod todo;
 pub mod transport;

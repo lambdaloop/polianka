@@ -445,7 +445,7 @@ pub fn build_ambient_system_prompt(
     ));
     prompt.push('\n');
 
-    // --- User Directives (from email/Telegram replies) ---
+    // --- User Directives (from channel replies) ---
     let pending_directives = take_pending_directives();
     if !pending_directives.is_empty() {
         prompt.push_str("## User Directives (from replies)\n");
@@ -514,7 +514,7 @@ pub fn build_ambient_system_prompt(
          and when you finish significant work. Keep messages short and useful — \
          the user should be able to glance at their messages and know what's happening \
          without opening jcode. You can optionally target a specific channel \
-         (e.g. telegram, discord) or omit channel to send to all.\n",
+         (e.g. discord) or omit channel to send to all.\n",
     );
 
     prompt

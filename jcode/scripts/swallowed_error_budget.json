@@ -891,11 +891,6 @@
       "let_underscore": 1,
       "unwrap_or_default": 1
     },
-    "crates/jcode-base/src/detected_emails.rs": {
-      "dot_ok": 3,
-      "let_underscore": 0,
-      "unwrap_or_default": 2
-    },
     "crates/jcode-base/src/embedding.rs": {
       "dot_ok": 2,
       "let_underscore": 0,
@@ -1261,11 +1256,6 @@
       "let_underscore": 0,
       "unwrap_or_default": 2
     },
-    "crates/jcode-base/src/telegram.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 3
-    },
     "crates/jcode-base/src/terminal_launch.rs": {
       "dot_ok": 0,
       "let_underscore": 1,
@@ -1500,11 +1490,6 @@
       "dot_ok": 0,
       "let_underscore": 0,
       "unwrap_or_default": 2
-    },
-    "crates/jcode-notify-email/src/lib.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
     },
     "crates/jcode-overnight-core/src/lib.rs": {
       "dot_ok": 1,

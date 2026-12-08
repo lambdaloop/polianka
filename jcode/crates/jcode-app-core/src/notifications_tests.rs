@@ -354,3 +354,58 @@ fn macos_envelope_roundtrip_preserves_origin_metadata() {
         serde_json::from_slice(&encoded).expect("decode envelope");
     assert_eq!(decoded, envelope);
 }
+
+#[test]
+fn test_parse_permission_reply_approve() {
+    let (approved, _) = parse_permission_reply("Yes, go ahead");
+    assert!(approved);
+    let (approved, _) = parse_permission_reply("Approved");
+    assert!(approved);
+    let (approved, _) = parse_permission_reply("LGTM");
+    assert!(approved);
+    let (approved, _) = parse_permission_reply("sure thing");
+    assert!(approved);
+    let (approved, _) = parse_permission_reply("ok");
+    assert!(approved);
+}
+
+#[test]
+fn test_parse_permission_reply_deny() {
+    let (approved, _) = parse_permission_reply("No, too risky");
+    assert!(!approved);
+    let (approved, _) = parse_permission_reply("Denied");
+    assert!(!approved);
+    let (approved, _) = parse_permission_reply("reject this");
+    assert!(!approved);
+    let (approved, _) = parse_permission_reply("nope");
+    assert!(!approved);
+    let (approved, _) = parse_permission_reply("Stop, don't do that");
+    assert!(!approved);
+}
+
+#[test]
+fn test_parse_permission_reply_ambiguous_defaults_deny() {
+    let (approved, _) = parse_permission_reply("hmm let me think about it");
+    assert!(!approved);
+    let (approved, _) = parse_permission_reply("");
+    assert!(!approved);
+}
+
+#[test]
+fn test_parse_permission_reply_message() {
+    let (_, message) = parse_permission_reply("yes");
+    assert!(message.is_none());
+
+    let (_, message) =
+        parse_permission_reply("Approved, but please use a feature branch for this");
+    assert!(message.is_some());
+}
+
+#[test]
+fn test_extract_permission_id() {
+    assert_eq!(
+        extract_permission_id("approve req_123"),
+        Some("req_123".to_string())
+    );
+    assert_eq!(extract_permission_id("nothing here"), None);
+}

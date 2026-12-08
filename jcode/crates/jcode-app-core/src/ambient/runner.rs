@@ -143,7 +143,7 @@ struct AmbientRunnerInner {
     /// Number of active user sessions (for pause logic)
     active_user_sessions: RwLock<usize>,
     /// Soft interrupt queue for the currently-running ambient agent (if any).
-    /// Telegram replies push messages here so they arrive mid-cycle.
+    /// Channel replies push messages here so they arrive mid-cycle.
     active_cycle_queue: RwLock<Option<SoftInterruptQueue>>,
 }
 
@@ -185,7 +185,7 @@ impl AmbientRunnerHandle {
         &self.inner.safety
     }
 
-    /// Inject a message from an external channel (Telegram, Discord, etc.)
+    /// Inject a message from an external channel (Discord)
     /// into the active ambient cycle as a user message.
     /// If a cycle is running, the message goes in via soft interrupt (immediate).
     /// If no cycle is running, the message is saved as a directive and a cycle is triggered.
@@ -684,19 +684,8 @@ impl AmbientRunnerHandle {
         // infrastructure.
         if config().ambient.enabled {
             let safety_config = config().safety.clone();
-            if safety_config.email_reply_enabled
-                && safety_config.email_imap_host.is_some()
-                && safety_config.email_enabled
-            {
-                let imap_config = safety_config.clone();
-                tokio::spawn(async move {
-                    crate::notifications::imap_reply_loop(imap_config).await;
-                });
-                logging::info("Ambient runner: IMAP reply poller spawned");
-            }
-
             // Spawn reply pollers for all configured message channels
-            // (Telegram, Discord, etc.)
+            // (Discord)
             let channel_registry = crate::channel::ChannelRegistry::from_config(&safety_config);
             channel_registry.spawn_reply_loops(&self);
         }
@@ -1064,7 +1053,7 @@ impl AmbientRunnerHandle {
         // Clear any previous cycle result
         ambient_tools::take_cycle_result();
 
-        // Expose the agent's soft interrupt queue so Telegram replies can be injected mid-cycle
+        // Expose the agent's soft interrupt queue so channel replies can be injected mid-cycle
         {
             let mut aq = self.inner.active_cycle_queue.write().await;
             *aq = Some(agent.soft_interrupt_queue());
