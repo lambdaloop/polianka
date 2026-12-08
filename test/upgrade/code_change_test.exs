@@ -209,6 +209,11 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # (Tables was nil, Latest.Index the bare file map)
     Polianka.BuildSlots.TestCache => %{},
     Polianka.Topic.Tables => nil,
+    # vsn 0 (no @vsn): entries without token, joinable, claimed and watch
+    Polianka.Machine.Daemon => %{
+      qmax: 3,
+      s: %{"s1" => %{state: :running, fails: 0, why: nil, release: nil, mon: nil}}
+    },
     # vsn 1 held no fwd, refused or healed maps and its conns had no caps
     Polianka.TopicLink.Hub => %{store: Polianka.EventStore, conns: %{}, down: %{}, smokes: %{}},
     Polianka.Persist.Latest.Index => %{"/tmp/f" => {self(), self()}},
