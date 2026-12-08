@@ -209,6 +209,9 @@ defmodule Polianka.Records.MessageTest do
     assert Message.recordable?(%{"op" => "rpc", "rpc" => %{"type" => "prompt", "message" => "x"}})
     assert Message.recordable?(%{"op" => "send", "args" => %{"message" => "x"}})
     refute Message.recordable?(%{"op" => "rpc", "rpc" => %{"type" => "set_model", "model" => "m"}})
+    # a model list read is answered to the hub; a message record is handed on and its answer dropped
+    refute Message.recordable?(%{"op" => "rpc", "rpc" => %{"type" => "get_available_models"}})
+    refute Message.recordable?(%{"op" => "rpc", "rpc" => %{"type" => "get_available_models", "refresh" => true}})
     refute Message.recordable?(%{"op" => "presence"})
   end
 

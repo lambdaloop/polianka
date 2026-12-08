@@ -84,10 +84,14 @@ defmodule Polianka.Records.Message do
     |> Map.new()
   end
 
-  @doc "Is the command frame `c` a message the records path carries (rpc/send, not a model setting: lane B)?"
+  # rpc types that are not messages: model settings (lane B) and reads that answer with data the hub waits for (a
+  # message record is handed to the session and its reply is dropped, so the hub would get a queued ack, not the list)
+  @not_messages ~w(set_model set_thinking_level get_available_models)
+
+  @doc "Is the command frame `c` a message the records path carries (rpc/send, not a model setting or a read: lane B)?"
   @spec recordable?(map()) :: boolean()
   def recordable?(%{"op" => op} = c) when op in ["rpc", "send"],
-    do: data_of_command(c)["op"] not in ["set_model", "set_thinking_level"]
+    do: data_of_command(c)["op"] not in @not_messages
 
   def recordable?(_c), do: false
 

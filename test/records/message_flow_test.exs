@@ -84,6 +84,9 @@ defmodule Polianka.Records.MessageFlowTest do
     assert Message.route(s, "t1", frame("x"), ["append", "records/1"]) == :old
     assert Message.route(s, "t1", frame("x"), ["append" | Switch.caps()]) == :records
     assert Message.route(s, "t1", %{"op" => "presence_ping"}, Switch.caps()) == :old
+    # the model list read keeps the command path, so the hub gets the node's list, not a queued ack
+    list = %{"op" => "rpc", "rpc" => %{"type" => "get_available_models"}, "topic" => "t1"}
+    assert Message.route(s, "t1", list, Switch.caps()) == :old
   end
 
   test "the first records route backfills the inbox and the old push leaves the records out", %{tmp_dir: dir} do
