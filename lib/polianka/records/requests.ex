@@ -15,7 +15,7 @@ defmodule Polianka.Records.Requests do
   `"topic_home:<topic>"` so a topic that ends cancels its open requests (rule 8).
   """
 
-  alias Polianka.Records.{Record, Store}
+  alias Polianka.Records.{Monitors, Record, Store}
 
   @kinds ~w(land prune adhoc reload spawn handoff action)
   @poll_ms 100
@@ -105,20 +105,47 @@ defmodule Polianka.Records.Requests do
   end
 
   @doc """
-  Close a topic's open requests (rule 8): children (requests whose parent is another open request) first, then
-  parents, each `cancelled` with `reason`, written by `owner`. Returns the ids cancelled, in order.
+  Close a topic's open requests (rule 8): deepest first (a request whose parent is another open request goes before
+  its parent, at any depth: ChildStopsFirst), each `cancelled` with `reason`, written by `owner`. Returns the ids
+  cancelled, in order. A parent cancelled while one of its children is still open is a ChildStopsFirst breach.
   """
   def close_topic(store, owner, topic, reason \\ "cancelled: topic closed", opts \\ []) do
     recs = open(store, topic: topic)
-    refs = MapSet.new(recs, &Record.ref/1)
-    {kids, parents} = Enum.split_with(recs, &(&1.parent && MapSet.member?(refs, &1.parent)))
+    by_ref = Map.new(recs, &{Record.ref(&1), &1})
+    Monitors.watch(["ChildStopsFirst"])
 
-    for r <- kids ++ parents,
-        {:ok, %Record{} = done} <- [Store.advance(store, owner, r.kind, r.id, "cancelled", %{reason: reason})] do
-      closed(done, opts)
-      r.kind <> ":" <> r.id
+    {ids, _open} =
+      recs
+      |> Enum.sort_by(&(-depth(&1, by_ref, 0)))
+      |> Enum.reduce({[], MapSet.new(Map.keys(by_ref))}, fn r, {ids, open} ->
+        ref = Record.ref(r)
+        if Enum.any?(open, &(by_ref[&1].parent == ref)), do: child_open(r, topic)
+
+        case Store.advance(store, owner, r.kind, r.id, "cancelled", %{reason: reason}) do
+          {:ok, %Record{} = done} ->
+            closed(done, opts)
+            {[r.kind <> ":" <> r.id | ids], MapSet.delete(open, ref)}
+
+          _ ->
+            {ids, open}
+        end
+      end)
+
+    Enum.reverse(ids)
+  end
+
+  # how many open ancestors a request has (a cycle or a missing parent ends the walk)
+  defp depth(%Record{parent: p}, by_ref, n) when n < 64 do
+    case by_ref[p] do
+      %Record{} = up -> depth(up, by_ref, n + 1)
+      nil -> n
     end
   end
+
+  defp depth(_r, _by_ref, n), do: n
+
+  defp child_open(r, topic),
+    do: Monitors.breach("ChildStopsFirst", topic, %{request: r.kind <> ":" <> r.id})
 
   # a request that went final outside its owner's pass still loses its side state (an adhoc card, B7)
   defp closed(%Record{kind: "adhoc"} = r, opts),
