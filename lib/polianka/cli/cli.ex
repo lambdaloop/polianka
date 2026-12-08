@@ -42,6 +42,8 @@ defmodule Polianka.CLI do
   def format({:exec, argv}), do: Enum.join(["exec" | argv], "\n") <> "\n"
   def format({:print, text}), do: "print\n" <> text <> "\n"
   def format({:error, msg}), do: "error\n" <> msg <> "\n"
+  # 75 (EX_TEMPFAIL): busy or still loading, the caller may ask again (topic_open.qnt)
+  def format({:retry, msg}), do: "error 75\n" <> msg <> "\n"
   def format({:error, msg, code}), do: "error #{code}\n" <> msg <> "\n"
 
   def run(argv, api \\ nil, cwd \\ nil, env \\ %{})

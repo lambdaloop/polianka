@@ -121,9 +121,13 @@ lock_line() {
 }
 
 # the open/create body: attach a holder, then ask the node for the manager's TUI argv (an error reply is printed in
-# `polianka` reply format and sets opened=0, success sets opened=1)
+# `polianka` reply format and sets opened=0, success sets opened=1).
+# A node that is starting, closing or still loading answers busy (topic_open.qnt LAUNCHER_RETRY): a closing node is
+# waited out and a fresh one started, a node that gave no answer or did not come up is asked again, a "retry" reply
+# (tables still loading) is asked again after a pause, POLIANKA_NODE_OPEN_TRIES times in all. A busy last answer is
+# printed as "error 75" (try again), never as a refusal.
 open_topic() {
-  local pid="$$" cwd="$PWD" reply
+  local pid="$$" cwd="$PWD" reply tries="${POLIANKA_NODE_OPEN_TRIES:-4}" try=1
   opened=0
   while (($#)); do
     case "$1" in
@@ -132,11 +136,29 @@ open_topic() {
       *) die "unknown option $1" 2 ;;
     esac
   done
-  start
-  call "$(jq -cn --argjson pid "$pid" '{verb:"attach",pid:$pid,kind:"tui"}')" >/dev/null
-  reply="$(CALL_T=90 call "$(jq -cn --arg slug "$slug" --arg cwd "$cwd" '{verb:"open",slug:(if $slug == "" then null else $slug end),cwd:$cwd,env:($ENV | {JCODE_BIN,POLIANKA_JCODE_BIN,PE_JCODE_BIN} | with_entries(select(.value != null)))}')")" || reply=""
-  [[ -n "$reply" ]] || reply='{"ok":false,"error":"the topic node gave no answer"}'
-  printf '%s' "$reply" | jq -r 'if .ok then "exec", .exec[] else "error 1", .error end'
+  wrong_machine || true
+  while :; do
+    if ((try < tries)); then
+      (start) 2>/dev/null || { try=$((try + 1)); sleep "${POLIANKA_NODE_RETRY_PAUSE:-1}"; continue; }
+    else
+      start
+    fi
+    reply="$(call "$(jq -cn --argjson pid "$pid" '{verb:"attach",pid:$pid,kind:"tui"}')")" || reply=""
+    if ! printf '%s' "$reply" | jq -e '.closing' >/dev/null 2>&1; then
+      reply="$(CALL_T=90 call "$(jq -cn --arg slug "$slug" --arg cwd "$cwd" '{verb:"open",slug:(if $slug == "" then null else $slug end),cwd:$cwd,env:($ENV | {JCODE_BIN,POLIANKA_JCODE_BIN,PE_JCODE_BIN} | with_entries(select(.value != null)))}')")" || reply=""
+      [[ -n "$reply" ]] || reply='{"ok":false,"retry":true,"error":"polianka: the topic node gave no answer"}'
+    fi
+    printf '%s' "$reply" | jq -e '.retry == true' >/dev/null 2>&1 && ((try < tries)) || break
+    try=$((try + 1))
+    # a closing node exits by itself (its close is bounded): wait until it is gone, then the next start boots a fresh one
+    if printf '%s' "$reply" | jq -e '.closing' >/dev/null 2>&1; then
+      local n=$((${POLIANKA_NODE_GONE_WAIT:-45} * 10))
+      while ((n-- > 0)) && answers; do sleep 0.1; done
+    else
+      sleep "${POLIANKA_NODE_RETRY_PAUSE:-1}"
+    fi
+  done
+  printf '%s' "$reply" | jq -r 'if .ok then "exec", .exec[] elif .retry then "error 75", .error else "error 1", .error end'
   printf '%s' "$reply" | jq -e '.ok' >/dev/null && opened=1 || true
 }
 

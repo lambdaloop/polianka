@@ -23,6 +23,10 @@ defmodule Polianka.CLI.Open do
   alias Polianka.TopicLink.Owner
 
   @live ~w(starting working idle waiting blocked running waiting_ask)
+  # a manager in one of these is over: an open answers so, it never resumes or re-creates the topic
+  @finished ~w(complete killed dead released)
+  # how long a name lookup waits for a topic's tables (a restore at boot) before it answers busy
+  @name_wait_ms 5_000
   @slug ~r/^[a-z0-9][a-z0-9-]{0,39}$/
   # `close` and `attach` also take the topic id: the TUI's env carries it when the topic has no valid slug
   @topic_id ~r/^t_[0-9A-Za-z]{4,40}$/
@@ -99,6 +103,33 @@ defmodule Polianka.CLI.Open do
 
   def topic_name(_), do: nil
 
+  @doc """
+  The topic's name for matching an open (quint/topic_open.qnt, NAME_WAIT):
+  `{:ok, name}`, `:none` (no name, or the topic is not held here) or `:busy` (its tables are still loading or its
+  server did not answer within `wait_ms`). A busy answer must never be read as "no such topic".
+  """
+  def name_state(tid, wait_ms \\ @name_wait_ms)
+
+  def name_state(tid, wait_ms) when is_binary(tid) do
+    case Polianka.Topic.rows(tid, "topics", wait_ms) do
+      {:ok, l} when is_list(l) ->
+        case Enum.find_value(l, &(&1["id"] == tid && is_binary(&1["name"]) && &1["name"] != "" && &1["name"])) do
+          nil -> :none
+          n -> {:ok, n}
+        end
+
+      {:error, :no_topic} ->
+        :none
+
+      _ ->
+        :busy
+    end
+  catch
+    :exit, _ -> :busy
+  end
+
+  def name_state(_, _), do: :none
+
   # ------------------------------------------------------------ open
 
   @doc """
@@ -116,25 +147,22 @@ defmodule Polianka.CLI.Open do
         {:error, "bad topic slug #{inspect(slug)} (want [a-z0-9][a-z0-9-]{0,39})"}
 
       true ->
-        case find(api, slug, cwd) do
-          {:ok, mgr} ->
-            live(api, mgr, slug, false, opts)
-
-          {:error, _} = e ->
-            e
-
-          {:moved, row} ->
-            {:error, Owner.moved_text(row)}
-
-          :none when slug == nil ->
-            {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
-
-          :none ->
-            if api == __MODULE__ and edgeless?(),
-              do: {:error, "no edge here to create #{slug} on"},
-              else: create_open(api, slug, cwd, opts)
-        end
+        found(find(api, slug, cwd), api, slug, cwd, opts)
     end
+  end
+
+  defp found({:ok, mgr}, api, slug, _cwd, opts), do: live(api, mgr, slug, false, opts)
+  defp found({:error, _} = e, _api, _slug, _cwd, _opts), do: e
+  defp found({:retry, _} = r, _api, _slug, _cwd, _opts), do: r
+  defp found({:moved, row}, _api, _slug, _cwd, _opts), do: {:error, Owner.moved_text(row)}
+
+  defp found(:none, _api, nil, cwd, _opts),
+    do: {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
+
+  defp found(:none, api, slug, cwd, opts) do
+    if api == __MODULE__ and edgeless?(),
+      do: {:error, "no edge here to create #{slug} on"},
+      else: create_open(api, slug, cwd, opts)
   end
 
   @doc "The `exec` argv attaching the jcode TUI (elixirHosted)."
@@ -182,6 +210,7 @@ defmodule Polianka.CLI.Open do
       true ->
         case find(api, slug, cwd) do
           :none -> {:print, "none"}
+          {:retry, msg} -> {:error, "polianka: " <> msg}
           {:moved, r} -> {:print, "topic_node\t#{r["topic"]}\t#{r["home"]}"}
           _ -> {:print, "live"}
         end
@@ -213,6 +242,7 @@ defmodule Polianka.CLI.Open do
           {:ok, %{"topic" => topic} = mgr} when is_binary(topic) -> close_topic(api, slug, topic, mgr)
           {:moved, row} -> {:error, "polianka: " <> Owner.moved_text(row)}
           {:error, _} = e -> e
+          {:retry, msg} -> {:error, "polianka: " <> msg}
           _ -> {:error, "polianka: no topic in #{cwd} to close"}
         end
     end
@@ -254,6 +284,7 @@ defmodule Polianka.CLI.Open do
 
   defp attached({:moved, row}, _api, _slug, _cwd, _pid), do: {:error, "polianka: " <> Owner.moved_text(row)}
   defp attached({:error, _} = e, _api, _slug, _cwd, _pid), do: e
+  defp attached({:retry, msg}, _api, _slug, _cwd, _pid), do: {:error, "polianka: " <> msg}
   defp attached(_, _api, _slug, cwd, _pid), do: {:error, "polianka: no topic in #{cwd} to attach"}
 
   # the root lease of the topic: held while its jcode is attached; a manager, child or boot starts only under it
@@ -304,11 +335,14 @@ defmodule Polianka.CLI.Open do
     end
   end
 
-  @doc "CLI verb: `{:exec, argv}` or `{:error, msg}`."
+  @doc "CLI verb: `{:exec, argv}`, `{:retry, msg}` (busy or loading: ask again shortly) or `{:error, msg}`."
   def run(slug, cwd, env \\ %{}, opts \\ []) do
     case resolve(slug, cwd, opts) do
       {:ok, r} ->
         {:exec, argv(r, env)}
+
+      {:retry, msg} ->
+        {:retry, "polianka: " <> msg}
 
       {:error, msg} ->
         {:error, "polianka: " <> msg}
@@ -378,24 +412,46 @@ defmodule Polianka.CLI.Open do
 
   defp same_dir?(_, _), do: false
 
+  # topic_open.qnt OWN_TOPIC: a topic node holds one topic, and the launcher routed this open to it by the
+  # registry; it resolves its own id, never a name (a name lookup races the tables' restore at boot: 03:35Z)
   defp find(api, slug, cwd) do
+    case own_topic(api) do
+      id when is_binary(id) -> find_own(api, id)
+      _ -> find_by(api, slug, cwd)
+    end
+  end
+
+  defp own_topic(api) do
+    Code.ensure_loaded(api)
+    if function_exported?(api, :own_topic, 0), do: api.own_topic()
+  end
+
+  defp find_own(api, id) do
+    rows = for s <- api.sessions(), s["role"] in ["manager", "root"], s["topic"] == id, do: s
+    {live, ended} = Enum.split_with(rows, &(&1["status"] not in @finished))
+
+    cond do
+      live != [] -> moved_mgr(api, Enum.find(live, &(&1["role"] == "manager")) || hd(live))
+      ended != [] -> {:error, ended_text(api, hd(ended))}
+      true -> :none
+    end
+  end
+
+  # topic_open.qnt FINISHED_ANSWER: an ended topic is never re-created under its own name
+  defp ended_text(api, mgr),
+    do:
+      "topic #{human(api, mgr)} has ended (its manager #{mgr["id"]} is #{mgr["status"]}): open another topic " <>
+        "under a new name"
+
+  defp find_by(api, slug, cwd) do
     mgrs =
       for s <- api.sessions(),
           s["role"] in ["manager", "root"],
-          s["status"] not in ["complete", "killed", "dead", "released"],
+          s["status"] not in @finished,
           do: s
 
     here = Enum.filter(mgrs, &same_dir?(&1["cwd"], cwd))
-
-    here =
-      if slug,
-        do:
-          Enum.filter(
-            here,
-            &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug or display(api, &1) == slug or
-                named_slug(api, &1) == slug)
-          ),
-        else: here
+    {here, busy} = if slug, do: by_slug(api, here, slug), else: {here, []}
 
     cond do
       match?([_], here) ->
@@ -404,8 +460,31 @@ defmodule Polianka.CLI.Open do
       here != [] ->
         {:error, "several topics in #{cwd}: #{Enum.map_join(here, ", ", &display(api, &1))} (name one)"}
 
+      # topic_open.qnt NAME_WAIT: a topic whose name is not readable yet may be the one asked for
+      busy != [] ->
+        {:retry, "the topic tables of #{Enum.map_join(busy, ", ", & &1["topic"])} are still loading; try again shortly"}
+
       true ->
         moved_or_none(api, slug, cwd)
+    end
+  end
+
+  # the managers matching `slug` by their row, else by their topic's current name (after a rename the row keeps
+  # the old slug), and those whose name could not be read yet
+  defp by_slug(api, mgrs, slug) do
+    {hit, rest} =
+      Enum.split_with(mgrs, &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug))
+
+    named = Enum.map(rest, &{&1, name_of(api, &1["topic"])})
+    hit = hit ++ for({m, {:ok, n}} <- named, slugify(n) == slug, do: m)
+    {hit, for({m, :busy} <- named, do: m)}
+  end
+
+  defp name_of(api, tid) do
+    cond do
+      function_exported?(api, :name_state, 1) -> api.name_state(tid)
+      function_exported?(api, :topic_name, 1) -> if n = api.topic_name(tid), do: {:ok, n}, else: :none
+      true -> :none
     end
   end
 
@@ -430,12 +509,6 @@ defmodule Polianka.CLI.Open do
       {:ok, row} -> {:moved, row}
       _ -> {:ok, mgr}
     end
-  end
-
-  # the slug of the topic's current name: after a rename the manager row keeps its old slug
-  defp named_slug(api, mgr) do
-    named = if function_exported?(api, :topic_name, 1), do: api.topic_name(mgr["topic"])
-    if is_binary(named) and named != "", do: slugify(named)
   end
 
   defp display(api, mgr) do
@@ -548,9 +621,12 @@ defmodule Polianka.CLI.Open do
     host = opts[:host] || Polianka.CLI.default_edge()
 
     case api.create(slug, host: host, cwd: cwd, slug: slug, explicit: true) do
-      {:ok, %{topic: t, manager: m}} ->
+      {:ok, %{topic: t, manager: m} = r} ->
         mgr = Enum.find(api.sessions(), &(&1["id"] == m)) || %{"id" => m, "topic" => t, "status" => "starting"}
-        live(api, Map.put(mgr, "slug", slug), slug, true, opts)
+        # a racing open created it first (topic_open.qnt CREATE_SERIAL): attach to that one, it is not new
+        if r[:existing],
+          do: live(api, mgr, slug, false, opts),
+          else: live(api, Map.put(mgr, "slug", slug), slug, true, opts)
 
       {:error, e} ->
         {:error, "creating topic #{slug}: #{if is_binary(e), do: e, else: inspect(e)}"}
