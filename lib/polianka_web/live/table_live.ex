@@ -156,7 +156,7 @@ defmodule PoliankaWeb.TableLive do
       style={"left:#{@c.x}px;top:#{@c.y}px;--c:#{@c.color}"}
       phx-mounted={JS.ignore_attributes(["style", "class"])}
     >
-      <div class="tpic" style={@c.pic && "background-image:url('#{@c.pic}')"}></div>
+      <div :if={@c.pic} class="tpic" style={"background-image:url('#{@c.pic}')"}></div>
       <div class="trow">
         <span class={["ldot", "lk-#{@c.kind}", @c.hollow && "hollow"]}></span>
         <span class="tn">{@c.name}</span>

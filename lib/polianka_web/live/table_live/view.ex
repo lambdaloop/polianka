@@ -14,7 +14,7 @@ defmodule PoliankaWeb.TableLive.View do
   @col_w 540
   @note_h 290
   @card_w 250
-  @card_h 180
+  @card_h 110
   @gap 90
   @default_cols 4
 
