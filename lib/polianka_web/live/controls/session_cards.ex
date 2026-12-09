@@ -70,32 +70,36 @@ defmodule PoliankaWeb.Controls.SessionCards do
   end
 
   defp fetch(%{tid: tid, nid: nid, root: root}) do
+    sess = sessions_by_id(tid)
+    {assumptions(tid, nid, root, sess), intents(tid, nid, root)}
+  end
+
+  defp sessions_by_id(tid) do
+    case session_rows(tid) do
+      {:ok, l} when is_list(l) -> Map.new(l, &{to_string(g(&1, :id)), &1})
+      _ -> %{}
+    end
+  end
+
+  defp assumptions(tid, nid, root, sess) do
+    case Data.read(:ledger, [tid, [status: "active"]]) do
+      {:ok, l} when is_list(l) ->
+        l
+        |> Enum.filter(&(g(&1, :type) == "assumption" and assumption_here?(&1, nid, root, sess)))
+        |> Enum.map(&Map.put(&1, "from", from_name(&1, nid, sess)))
+
+      _ ->
+        []
+    end
+  end
+
+  defp intents(tid, nid, root) do
     mine = fn r -> root or to_string(g(r, :node) || g(r, :session) || "") in [to_string(nid), ""] end
 
-    sess =
-      case session_rows(tid) do
-        {:ok, l} when is_list(l) -> Map.new(l, &{to_string(g(&1, :id)), &1})
-        _ -> %{}
-      end
-
-    ass =
-      case Data.read(:ledger, [tid, [status: "active"]]) do
-        {:ok, l} when is_list(l) ->
-          l
-          |> Enum.filter(&(g(&1, :type) == "assumption" and assumption_here?(&1, nid, root, sess)))
-          |> Enum.map(&Map.put(&1, "from", from_name(&1, nid, sess)))
-
-        _ ->
-          []
-      end
-
-    ints =
-      case Data.read(:table, [tid, "intents"]) do
-        {:ok, l} when is_list(l) -> Enum.filter(l, &(doubt?(&1) and mine.(&1)))
-        _ -> []
-      end
-
-    {ass, ints}
+    case Data.read(:table, [tid, "intents"]) do
+      {:ok, l} when is_list(l) -> Enum.filter(l, &(doubt?(&1) and mine.(&1)))
+      _ -> []
+    end
   end
 
   # only the columns the cards read; a stub or old node without the projection answers the whole table
