@@ -320,7 +320,7 @@ defmodule PoliankaWeb.Read.Jobs do
           _ -> []
         end
 
-      badges(m[:sessions] || [], online?(m[:topic]), ws, subagents(tid))
+      badges(m[:sessions] || [], online?(m[:topic]), ws, live_subagents(tid))
     else
       _ -> %{}
     end
@@ -737,4 +737,17 @@ defmodule PoliankaWeb.Read.Jobs do
   end
 
   def swarm_name(_), do: nil
+
+  @doc """
+  The subagents rows that can be live (status running or idle): all the badge counts, so the sidebar and the page
+  header ship these rows alone instead of the whole table (17k rows on the manager topic). An old node ignores
+  `where:` and ships the whole table: same badge.
+  """
+  def live_subagents(tid) do
+    case Pages.read(:table, [tid, "subagents", [where: [{"status", @live}]]]) do
+      {:ok, l} when is_list(l) -> l
+      {:error, why} when is_binary(why) or why == :unavailable -> subagents(tid)
+      _ -> []
+    end
+  end
 end

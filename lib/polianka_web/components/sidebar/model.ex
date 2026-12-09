@@ -22,7 +22,7 @@ defmodule PoliankaWeb.Sidebar.Model do
             _ -> []
           end
 
-        jobs = PoliankaWeb.Read.Jobs.badges(ss0, not offline, ws, PoliankaWeb.Read.Jobs.subagents(tid))
+        jobs = PoliankaWeb.Read.Jobs.badges(ss0, not offline, ws, PoliankaWeb.Read.Jobs.live_subagents(tid))
         reps = reported(tid)
 
         {m[:manager], Enum.map(ss, &session_row(&1, jobs, reps, offline))}
@@ -98,7 +98,7 @@ defmodule PoliankaWeb.Sidebar.Model do
           {"asks", :node, nil, nil},
           {"intents", :node, nil, nil}
         ],
-        {:ok, l} when is_list(l) <- [Pages.read(:table, [tid, tb])],
+        {:ok, l} when is_list(l) <- [report_rows(tid, tb)],
         r <- l,
         counts?(tb, r),
         v = Data.g(r, key) || Data.g(r, :session),
@@ -550,4 +550,19 @@ defmodule PoliankaWeb.Sidebar.Model do
       s -> s
     end
   end
+
+  # the report stamps read a few columns of five tables: the node ships only those (an old node ships whole rows)
+  defp report_rows(tid, tb) do
+    case Pages.read(:table, [tid, tb, [fields: report_fields(tb)]]) do
+      {:ok, l} when is_list(l) -> {:ok, l}
+      {:error, why} when is_binary(why) or why == :unavailable -> Pages.read(:table, [tid, tb])
+      other -> other
+    end
+  end
+
+  defp report_fields("reports"), do: ~w(session rev updated_at)
+  defp report_fields("asks"), do: ~w(node session route access irreversible_class id reopened gate)
+  defp report_fields("posts"), do: ~w(node session created_at result_id)
+  defp report_fields("results"), do: ~w(node session created_at)
+  defp report_fields(_), do: ~w(node session)
 end

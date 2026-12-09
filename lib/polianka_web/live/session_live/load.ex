@@ -176,7 +176,7 @@ defmodule PoliankaWeb.SessionLive.Load do
       report: if(tid && not root && not late?, do: fn -> Model.report?(tid, nid) end, else: fn -> false end),
       task: fn -> Data.read(:spawn_task, [nid]) end,
       # the subagent rows (a whole-table copy) feed the badge only when it is computed here (not `late?`)
-      subs: if(tid && not late?, do: fn -> Jobs.subagents(tid) end, else: fn -> [] end)
+      subs: if(tid && not late?, do: fn -> Jobs.live_subagents(tid) end, else: fn -> [] end)
     ]
   end
 
@@ -191,7 +191,7 @@ defmodule PoliankaWeb.SessionLive.Load do
   def job_badge(nid, node, tid) do
     case slim_topic_read(tid) do
       {:ok, %{}} = topic ->
-        badge(%{topic: topic, watches: Data.read(:watches, [tid]), subs: Jobs.subagents(tid)}, nid, node)
+        badge(%{topic: topic, watches: Data.read(:watches, [tid]), subs: Jobs.live_subagents(tid)}, nid, node)
 
       _ ->
         nil
@@ -277,7 +277,7 @@ defmodule PoliankaWeb.SessionLive.Load do
       if tid && snap_on?() do
         watches = Data.read(:watches, [tid])
         report = if(Model.report?(tid, nid), do: true, else: false)
-        jb = badge(%{topic: slim_topic_read(tid), watches: watches, subs: Jobs.subagents(tid)}, nid, node)
+        jb = badge(%{topic: slim_topic_read(tid), watches: watches, subs: Jobs.live_subagents(tid)}, nid, node)
         send(me, {:late, nid, %{topic: nil, watches: watches, report: report, jb: jb}})
       end
     end)

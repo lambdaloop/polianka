@@ -33,7 +33,7 @@ defmodule PoliankaWeb.Read.HomeTopic do
     if Keyword.get(opts, :sessions, true) == false do
       {:ok, []}
     else
-      with {:ok, ss} <- rows(tid, "sessions") do
+      with {:ok, ss} <- session_table(tid, opts) do
         upd = last_updates(tid, opts)
 
         {:ok,
@@ -165,6 +165,19 @@ defmodule PoliankaWeb.Read.HomeTopic do
           {:ok, l} -> {:ok, l}
           :miss -> {:error, :not_ready}
         end
+    end
+  end
+
+  # `slim: true` serves the slim rows (the sidebar and the badges need no prompt or access columns: about 1 ms
+  # instead of copying every session's full row)
+  defp session_table(tid, opts) do
+    if Keyword.get(opts, :slim, false) do
+      case Tables.slim_rows(tid, "sessions") do
+        {:ok, l} -> {:ok, l}
+        :miss -> {:error, :not_ready}
+      end
+    else
+      rows(tid, "sessions")
     end
   end
 end
