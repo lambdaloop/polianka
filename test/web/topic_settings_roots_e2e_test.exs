@@ -121,6 +121,8 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     %{folder: folder, conn: build_conn()}
   end
 
+  setup do: ToolHost.lili_starts()
+
   defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
   defp sid(n), do: "s_" <> String.downcase(req(n))
   defp call(n, tool, args, from), do: ToolHost.call(@topic, n, tool, args, from)

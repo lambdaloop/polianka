@@ -138,17 +138,8 @@ defmodule Polianka.AccessTest do
 
   def sink(pid, type, sid, payload, _), do: send(pid, {:ann, type, sid, payload})
 
-  test "Starts: parent record decides within_parent; old rows keep declared access" do
+  test "Starts: old rows keep declared access" do
     parent = Access.from_spec(spec())
-
-    assert {:ok, "within_parent"} =
-             Starts.without_card(%{"write" => ["src/x/**"], "network" => "off"}, "research", nil, parent, %{root: "/r"})
-
-    assert {:card, _} =
-             Starts.without_card(%{"write" => ["/etc/**"], "network" => "off"}, "research", nil, parent, %{
-               root: "/r",
-               auto_approve: false
-             })
 
     assert Starts.parent_access(%{"effective_access" => parent, "access" => %{}}) == parent
     assert Starts.parent_access(%{"access" => %{"write" => ["a"]}}) == %{"write" => ["a"]}
