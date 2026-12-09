@@ -423,16 +423,4 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     socket = assign(socket, cards_busy: nil, cards_again: false)
     if again, do: load_asks(socket), else: socket
   end
-
-  # the first paint carries only @first rows (a small reply): once connected, the rest of the usual window is
-  # added above them, once per page load (older_n 0), and the pinned hook keeps the reader at the bottom
-  @fill 80
-  def fill_older(%{assigns: %{nid: nid, cursor: c, older_n: 0}} = socket, nid) when c != nil do
-    case Data.read(:transcript, [nid, [before: c, limit: @fill]]) do
-      {:ok, page} -> insert_older(socket, page)
-      _ -> socket
-    end
-  end
-
-  def fill_older(socket, _nid), do: socket
 end

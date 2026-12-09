@@ -1636,13 +1636,13 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert length(Regex.scan(~r/#{@ooo_msg}/, render(lv))) == 1
     end
 
-    test "the first paint carries 20 rows and the connected page adds the rest of the window above them", %{conn: conn} do
+    test "the first paint is the whole window and the connected page adds no rows above it", %{conn: conn} do
       dead = conn |> get("/n/n1") |> html_response(200)
-      assert length(Enum.uniq(Regex.scan(~r/id="e-a\d+"|id="e-u\d+"/, dead))) == 20
+      assert length(Enum.uniq(Regex.scan(~r/id="e-a\d+"|id="e-u\d+"/, dead))) == 100
 
       {:ok, lv, _} = live(conn, "/n/n1")
-      Polianka.TestWait.until(fn -> length(ooo_order(lv)) == 100 end)
       order = ooo_order(lv)
+      assert length(order) == 100
       assert List.first(order) == "e-a314"
       assert List.last(order) == "e-a413"
     end

@@ -13,7 +13,7 @@ defmodule PoliankaWeb.SessionLive.Load do
   @jobs_tick_ms 30_000
   on_mount PoliankaWeb.CardPop
   # first paint: the newest @first entries only; older pages load on scroll-up (hook TxStick)
-  @first 20
+  @first 100
   # the dead render's reads are kept this long for the connected mount of the same page
   @snap_ms 10_000
 
@@ -103,7 +103,7 @@ defmodule PoliankaWeb.SessionLive.Load do
     case snap do
       {:ok, %{node: node} = d} ->
         if connected?(socket), do: join(nid, node, resync?)
-        fill_later(socket, nid, d.page)
+        # the first page is the whole resync window, so the connect patch changes nothing and the page does not move
 
         socket
         |> assign(tname: Model.topic_name_of(d.topic))
@@ -307,12 +307,4 @@ defmodule PoliankaWeb.SessionLive.Load do
       end
     end
   end
-
-  # a page cut at its size has older rows behind it: a later patch adds them (Transcript.fill_older)
-  defp fill_later(socket, nid, page) do
-    if connected?(socket) and cut?(page), do: Process.send_after(self(), {:fill_older, nid}, 300)
-  end
-
-  defp cut?({:ok, page}), do: length(g(page, :entries) || []) >= @first and g(page, :cursor) != nil
-  defp cut?(_), do: false
 end
