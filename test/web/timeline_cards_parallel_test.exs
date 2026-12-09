@@ -107,7 +107,13 @@ defmodule PoliankaWeb.TimelineCardsParallelTest do
   test "the content cache keeps a value while its hash is the same and rebuilds on a new hash" do
     key = {:items, "n-#{System.unique_integer([:positive])}"}
     me = self()
-    build = fn v -> fn -> send(me, {:built, v}) && v end end
+
+    build = fn v ->
+      fn ->
+        send(me, {:built, v})
+        v
+      end
+    end
 
     assert PageCache.content(key, 1, build.(:a)) == :a
     assert PageCache.content(key, 1, build.(:b)) == :a

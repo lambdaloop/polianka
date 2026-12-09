@@ -69,6 +69,7 @@ defmodule PoliankaWeb.TopicProjectionTest do
     assert normalize(Timeline.cards("m", "t1", false, reader(true))) ==
              normalize(Timeline.cards("m", "t1", false, reader(false)))
   end
+
   describe "where slices" do
     @rows [
       %{"id" => "a", "node" => "n1", "post" => "p1"},
@@ -105,13 +106,13 @@ defmodule PoliankaWeb.TopicProjectionTest do
   # one session's own rows of posts, results, grants and attachments out of a topic that has two sessions' rows
   defp sliced_reader(slices?) do
     posts = [
-      %{"id" => "p1", "node" => "c1", "text" => "hello", "at" => "2026-12-08T10:00:00Z"},
-      %{"id" => "p2", "node" => "c2", "text" => "other", "at" => "2026-12-08T10:01:00Z"}
+      %{"id" => "p1", "node" => "c1", "text" => "hello", "created_at" => "2026-12-08T10:00:00Z"},
+      %{"id" => "p2", "node" => "c2", "text" => "other", "created_at" => "2026-12-08T10:01:00Z"}
     ]
 
     results = [
-      %{"id" => "r1", "post" => "p1", "node" => "c1", "status" => "done", "at" => "2026-12-08T10:05:00Z"},
-      %{"id" => "r2", "post" => "p2", "node" => "c2", "status" => "done", "at" => "2026-12-08T10:06:00Z"}
+      %{"id" => "r1", "post" => "p1", "node" => "c1", "status" => "done", "created_at" => "2026-12-08T10:05:00Z"},
+      %{"id" => "r2", "post" => "p2", "node" => "c2", "status" => "done", "created_at" => "2026-12-08T10:06:00Z"}
     ]
 
     atts = [
