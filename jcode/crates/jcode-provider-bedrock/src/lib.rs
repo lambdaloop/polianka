@@ -1392,6 +1392,15 @@ impl Provider for BedrockProvider {
         )
     }
 
+    fn available_efforts(&self) -> Vec<&'static str> {
+        // Mirrors reasoning_effort: only the Opus 5.5 default exposes an effort.
+        if Self::normalize_model_id(&self.model()) == DEFAULT_MODEL {
+            vec!["low", "medium", "high", "xhigh", "max"]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn set_reasoning_effort(&self, effort: &str) -> Result<()> {
         let effort = effort.trim().to_ascii_lowercase();
         if !matches!(

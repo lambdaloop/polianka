@@ -1424,3 +1424,58 @@ fn replay_capability_follows_wire_format_not_name() {
         );
     }
 }
+
+mod bedrock_effort_tests {
+    use super::*;
+
+    fn test_multi_provider_with_bedrock(bedrock: Arc<bedrock::BedrockProvider>) -> MultiProvider {
+        MultiProvider {
+            anthropic: RwLock::new(None),
+            openai: RwLock::new(None),
+            copilot_api: RwLock::new(None),
+            antigravity: RwLock::new(None),
+            gemini: RwLock::new(None),
+            cursor: RwLock::new(None),
+            bedrock: RwLock::new(Some(bedrock)),
+            openrouter: RwLock::new(None),
+            openai_compatible_profiles: RwLock::new(std::collections::HashMap::new()),
+            active_openai_compatible_profile: RwLock::new(None),
+            session_id: RwLock::new(None),
+            active: RwLock::new(ActiveProvider::Bedrock),
+            startup_notices: RwLock::new(Vec::new()),
+            initial_provider: None,
+            catalog_scope: next_catalog_scope(),
+            routes_memo: std::sync::Mutex::new(None),
+            post_auth_refreshes_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    /// A saved session effort must reach the Bedrock provider through
+    /// MultiProvider: the Opus 5.5 ladder is advertised, a saved value is
+    /// accepted, and reads back as saved rather than the family default.
+    #[test]
+    fn bedrock_saved_effort_is_applied_through_multi_provider() {
+        with_clean_provider_test_env(|| {
+            let bedrock = Arc::new(new_bedrock_provider());
+            assert_eq!(
+                bedrock.model(),
+                bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL
+            );
+            let provider = test_multi_provider_with_bedrock(bedrock);
+
+            assert_eq!(
+                provider.available_efforts(),
+                vec!["low", "medium", "high", "xhigh", "max"],
+                "Bedrock Opus 5.5 must advertise its effort ladder"
+            );
+            provider
+                .set_reasoning_effort("high")
+                .expect("Bedrock must accept a saved effort");
+            assert_eq!(
+                provider.reasoning_effort().as_deref(),
+                Some("high"),
+                "saved effort must win over the family default (medium)"
+            );
+        });
+    }
+}
