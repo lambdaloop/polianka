@@ -21,7 +21,7 @@ defmodule PoliankaWeb.CardsExtraTest do
          %{"id" => "L3", "type" => "fact", "status" => "active", "node" => "n1", "text" => "a fact"}
        ]}
     end
-    def table(t, tb, _opts), do: table(t, tb)
+
     def table("t1", "intents") do
       {:ok,
        [
