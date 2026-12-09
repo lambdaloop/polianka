@@ -38,42 +38,71 @@ defmodule PoliankaWeb.Controls.SessionCards do
         root: Map.get(assigns, :root, false) == true
       )
 
-    {:ok, if(stale, do: load(socket), else: socket)}
+    {:ok, if(stale, do: start_load(socket), else: socket)}
   end
+
+  # the reads cost 0.2-0.4 s: a connected page loads them off the render, a dead render and tests read inline
+  defp start_load(socket) do
+    a = socket.assigns
+
+    if connected?(socket) and is_binary(a.tid) do
+      key = a.key
+      socket |> assign(assumptions: [], intents: []) |> start_async(:load, fn -> {key, fetch(a)} end)
+    else
+      load(socket)
+    end
+  end
+
+  @impl true
+  def handle_async(:load, {:ok, {key, {ass, ints}}}, socket),
+    do: {:noreply, if(socket.assigns.key == key, do: assign(socket, assumptions: ass, intents: ints), else: socket)}
+
+  def handle_async(:load, _failed, socket), do: {:noreply, socket}
 
   @doc false
   def load(socket) do
-    %{tid: tid, nid: nid, root: root} = socket.assigns
-
-    if is_binary(tid) do
-      mine = fn r -> root or to_string(g(r, :node) || g(r, :session) || "") in [to_string(nid), ""] end
-
-      sess =
-        case Data.read(:table, [tid, "sessions"]) do
-          {:ok, l} when is_list(l) -> Map.new(l, &{to_string(g(&1, :id)), &1})
-          _ -> %{}
-        end
-
-      ass =
-        case Data.read(:ledger, [tid, [status: "active"]]) do
-          {:ok, l} when is_list(l) ->
-            l
-            |> Enum.filter(&(g(&1, :type) == "assumption" and assumption_here?(&1, nid, root, sess)))
-            |> Enum.map(&Map.put(&1, "from", from_name(&1, nid, sess)))
-
-          _ ->
-            []
-        end
-
-      ints =
-        case Data.read(:table, [tid, "intents"]) do
-          {:ok, l} when is_list(l) -> Enum.filter(l, &(doubt?(&1) and mine.(&1)))
-          _ -> []
-        end
-
+    if is_binary(socket.assigns.tid) do
+      {ass, ints} = fetch(socket.assigns)
       assign(socket, assumptions: ass, intents: ints)
     else
       socket
+    end
+  end
+
+  defp fetch(%{tid: tid, nid: nid, root: root}) do
+    mine = fn r -> root or to_string(g(r, :node) || g(r, :session) || "") in [to_string(nid), ""] end
+
+    sess =
+      case session_rows(tid) do
+        {:ok, l} when is_list(l) -> Map.new(l, &{to_string(g(&1, :id)), &1})
+        _ -> %{}
+      end
+
+    ass =
+      case Data.read(:ledger, [tid, [status: "active"]]) do
+        {:ok, l} when is_list(l) ->
+          l
+          |> Enum.filter(&(g(&1, :type) == "assumption" and assumption_here?(&1, nid, root, sess)))
+          |> Enum.map(&Map.put(&1, "from", from_name(&1, nid, sess)))
+
+        _ ->
+          []
+      end
+
+    ints =
+      case Data.read(:table, [tid, "intents"]) do
+        {:ok, l} when is_list(l) -> Enum.filter(l, &(doubt?(&1) and mine.(&1)))
+        _ -> []
+      end
+
+    {ass, ints}
+  end
+
+  # only the columns the cards read; a stub or old node without the projection answers the whole table
+  defp session_rows(tid) do
+    case Data.read(:table, [tid, "sessions", [fields: ~w(id parent name title)]]) do
+      {:error, _} -> Data.read(:table, [tid, "sessions"])
+      ok -> ok
     end
   end
 
