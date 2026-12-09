@@ -691,7 +691,6 @@ defmodule Polianka.Broker do
     deleted = if rec["class"] == "data_delete", do: DeleteAudit.measure(rec["paths"])
     safeguard = Safeguard.before(rec)
     Capture.start()
-
     sink = &Capture.keep/1
     # the run's shell steps stop at the first failure; the requested argv (stored, shown, matched) is unchanged
     argv = ShellRun.strict(rec["argv"])
@@ -709,6 +708,7 @@ defmodule Polianka.Broker do
       end
 
     if tmp, do: File.rm_rf(tmp)
+    if r[:code] == 0, do: Polianka.Broker.AdoptTree.adopt(rec)
 
     %{
       exit: r[:code],
