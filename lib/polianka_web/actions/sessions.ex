@@ -424,15 +424,8 @@ defmodule PoliankaWeb.Actions.Sessions do
            {:ok, names} <- Read.table(tid, "session_names", opts),
            %{} = s <- Enum.find(sessions, &(&1["id"] == nid)) || {:error, :not_found},
            :ok <- if(s["is_root"] in [1, true], do: {:error, :root}, else: :ok),
-           {:ok, to, undo_of} <- rename_target(what, sessions, names, nid) do
-        p = %{
-          "from" => s["name"],
-          "to" => to,
-          "by" => "lili",
-          "rid" => "rn_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
-        }
-
-        p = if undo_of, do: Map.put(p, "undo_of", undo_of), else: p
+           {:ok, to, undo_of} <- Polianka.SessionNames.target(what, sessions, names, nid) do
+        p = rename_payload(s["name"], to, undo_of)
 
         with {:ok, _} <- card_event(tid, nid, "session.renamed", p, t, "control"),
              do: {:ok, %{"node" => nid, "name" => to, "from" => s["name"]}}
@@ -444,15 +437,15 @@ defmodule PoliankaWeb.Actions.Sessions do
     end
   end
 
-  defp rename_target({:rename, name}, sessions, names, nid) do
-    with {:ok, n} <- Polianka.SessionNames.check(sessions, names, nid, name), do: {:ok, n, nil}
-  end
+  defp rename_payload(from, to, undo_of) do
+    p = %{
+      "from" => from,
+      "to" => to,
+      "by" => "lili",
+      "rid" => "rn_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+    }
 
-  defp rename_target(:undo, sessions, names, nid) do
-    case Polianka.SessionNames.last(Enum.find(names, &(&1["sid"] == nid))) do
-      nil -> {:error, :nothing_to_undo}
-      h -> with {:ok, n} <- Polianka.SessionNames.check(sessions, names, nid, h["from"]), do: {:ok, n, h["id"]}
-    end
+    if undo_of, do: Map.put(p, "undo_of", undo_of), else: p
   end
 
   defp card_choice(tid, nid, cid, opts) do

@@ -55,7 +55,24 @@ defmodule Polianka.SessionNames do
 
   defp deleted?(r), do: r["status"] in ["deleted"] or r["deleted"] in [1, true]
 
-  @doc "The newest rename of a `session_names` row that is not undone: `%{\"from\", \"to\", \"seq\"}` or nil."
+  @doc """
+  The name a rename (`{:rename, name}`) or an undo (`:undo`) of session `sid` goes to: `{:ok, name, undo_of}`, where
+  `undo_of` is the id of the rename being undone (nil for a rename), or the `check/4` error (`:nothing_to_undo`).
+  """
+  @spec target({:rename, term} | :undo, [map], [map], String.t()) ::
+          {:ok, String.t(), String.t() | nil} | {:error, term}
+  def target({:rename, name}, sessions, names, sid) do
+    with {:ok, n} <- check(sessions, names, sid, name), do: {:ok, n, nil}
+  end
+
+  def target(:undo, sessions, names, sid) do
+    case last(Enum.find(names, &(&1["sid"] == sid))) do
+      nil -> {:error, :nothing_to_undo}
+      h -> with {:ok, n} <- check(sessions, names, sid, h["from"]), do: {:ok, n, h["id"]}
+    end
+  end
+
+  @doc ~s(The newest rename of a `session_names` row that is not undone: `%{"from", "to", "id"}` or nil.)
   @spec last(map | nil) :: map | nil
   def last(nil), do: nil
 

@@ -166,19 +166,9 @@ defmodule Polianka.Tools.Hub.Lifecycle do
     sid = rec["id"]
     sessions = Db.where(ctx.proj, "sessions", &(&1["topic"] == rec["topic"]))
     names = Db.where(ctx.proj, "session_names", &(&1["topic"] == rec["topic"]))
-    row = Enum.find(names, &(&1["sid"] == sid))
+    what = if op == "rename", do: {:rename, a["new_name"]}, else: :undo
 
-    target =
-      if op == "rename" do
-        with {:ok, n} <- SessionNames.check(sessions, names, sid, a["new_name"]), do: {:ok, n, nil}
-      else
-        case SessionNames.last(row) do
-          nil -> {:error, :nothing_to_undo}
-          h -> with {:ok, n} <- SessionNames.check(sessions, names, sid, h["from"]), do: {:ok, n, h["id"]}
-        end
-      end
-
-    case target do
+    case SessionNames.target(what, sessions, names, sid) do
       {:error, r} ->
         {:error, "hub_session: #{op}: " <> SessionNames.error_text(r)}
 
