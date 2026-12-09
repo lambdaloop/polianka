@@ -248,7 +248,7 @@
       if (window.IntersectionObserver) {
         this.io = new IntersectionObserver(function (es) {
           for (var i = 0; i < es.length; i++) {
-            if (es[i].isIntersecting && !self.loading && self.ready) {
+            if (es[i].isIntersecting && !self.loading && self.ready && self.user) {
               self.loading = true; self.older = true;
               self.pushEvent("load_older", {}, function () { self.loading = false; });
             }
@@ -256,7 +256,11 @@
         }, { rootMargin: "600px 0px 0px 0px" });
         this.watchOlder();
       }
-      // no auto-load until the page has been shown at the bottom
+      // no auto-load until the page has been shown at the bottom and the reader has scrolled or pressed a key:
+      // a short page shows the older button just above the fold, and loading rows by itself shifts the view
+      this.onuser = function () { if (self.user) return; self.user = true; self.watchOlder(true); };
+      this.uev = ["wheel", "touchstart", "keydown", "mousedown"];
+      for (var j = 0; j < this.uev.length; j++) document.addEventListener(this.uev[j], this.onuser, { capture: true, passive: true });
       setTimeout(function () { self.ready = true; self.watchOlder(true); }, 300);
     },
     watchOlder: function (again) {
@@ -264,7 +268,11 @@
       var tx = this.el.closest(".tx") || document, b = tx.querySelector("[data-load-older]");
       if (b !== this.olderEl || again) { this.io.disconnect(); this.olderEl = b; if (b) this.io.observe(b); }
     },
-    destroyed: function () { document.removeEventListener("click", this.onclick, true); this.el.removeEventListener("click", this.onsf); if (this.io) this.io.disconnect(); },
+    destroyed: function () {
+      document.removeEventListener("click", this.onclick, true); this.el.removeEventListener("click", this.onsf);
+      for (var j = 0; j < this.uev.length; j++) document.removeEventListener(this.uev[j], this.onuser, true);
+      if (this.io) this.io.disconnect();
+    },
     bottom: function () { var s = scroller(this.el); s.scrollTop = s.scrollHeight; },
     beforeUpdate: function () {
       var s = scroller(this.el);

@@ -57,4 +57,12 @@ defmodule PoliankaWeb.SwitchRaceTest do
              ~r/[\s~w()]+/
            )
   end
+
+  # A short page shows the older-rows button just above the fold; without a reader input guard the hook loaded
+  # 100 older rows by itself ~300 ms after every sidebar switch, and they shifted the view (CLS 0.24-0.39 at 1280 px).
+  test "older rows load by themselves only after the reader scrolled or pressed a key" do
+    app = File.read!(Path.join(Assets.static_dir(), "app.js"))
+    assert app =~ "es[i].isIntersecting && !self.loading && self.ready && self.user"
+    assert app =~ ~s|this.uev = ["wheel", "touchstart", "keydown", "mousedown"]|
+  end
 end
