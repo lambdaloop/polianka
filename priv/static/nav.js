@@ -50,7 +50,13 @@
       else sk.innerHTML = '<div class="nav-skel-title"></div><div class="skeleton w40"></div><div class="skeleton block"></div><div class="skeleton w80"></div><div class="skeleton w60"></div><div class="skeleton block"></div><div class="skeleton w80"></div>';
       if (!hit) sk.firstChild.textContent = t;
       var r = main.getBoundingClientRect();
-      sk.style.left = r.left + 'px'; sk.style.width = r.width + 'px'; sk.style.top = Math.max(r.top, 0) + 'px';
+      // the tab bar and header stay uncovered (the page is usually scrolled, so main's own top is above them) and the
+      // composer stays where it is: the overlay only stands in for the transcript between them
+      var ts = document.querySelector('.topstack'), cp = document.querySelector('.composer');
+      var top = Math.max(r.top, ts ? ts.getBoundingClientRect().bottom : 0, 0);
+      var bot = cp ? Math.max(0, innerHeight - cp.getBoundingClientRect().top) : 0;
+      sk.style.left = r.left + 'px'; sk.style.width = r.width + 'px'; sk.style.top = top + 'px';
+      if (bot) sk.style.bottom = bot + 'px';
       document.body.appendChild(sk);
     }
     var bar = document.createElement('div'); bar.id = 'nav-bar'; document.body.appendChild(bar);

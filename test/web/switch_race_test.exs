@@ -65,4 +65,13 @@ defmodule PoliankaWeb.SwitchRaceTest do
     assert app =~ "es[i].isIntersecting && !self.loading && self.ready && self.user"
     assert app =~ ~s|this.uev = ["wheel", "touchstart", "keydown", "mousedown"]|
   end
+
+  # The overlay shown on a sidebar click stood over the whole main column, so the sticky tab bar and the composer
+  # vanished for ~100-400 ms while the cloned transcript stayed; it must stop below the bar and above the composer.
+  test "the switch overlay leaves the tab bar and the composer uncovered" do
+    nav = File.read!(Path.join(Assets.static_dir(), "nav.js"))
+    assert nav =~ "document.querySelector('.topstack')"
+    assert nav =~ "var bot = cp ? Math.max(0, innerHeight - cp.getBoundingClientRect().top) : 0;"
+    assert nav =~ "if (bot) sk.style.bottom = bot + 'px';"
+  end
 end
