@@ -1631,4 +1631,12 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, _lv, live_html} = live(conn, "/n/n1")
     refute live_html =~ "visibility:hidden"
   end
+
+  test "the page's topic is a socket assign set on load and on a switch, not derived per render", %{conn: conn} do
+    {:ok, lv, html} = live(conn, "/n/n1")
+    assert html =~ ~s(id="menu-topic-settings")
+    assert :sys.get_state(lv.pid).socket.assigns.cur_topic == "t1"
+    render_patch(lv, "/n/n2")
+    assert :sys.get_state(lv.pid).socket.assigns.cur_topic == "t1"
+  end
 end

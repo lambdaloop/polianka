@@ -142,7 +142,7 @@ defmodule PoliankaWeb.SessionLive do
 
   defp page(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app mainclass={"sessmain#{if @root, do: " topicmain"}"} side={@side} cur_topic={@cur_topic || Model.topic_id(@node)}>
+    <PoliankaWeb.Layouts.app mainclass={"sessmain#{if @root, do: " topicmain"}"} side={@side} cur_topic={@cur_topic}>
       <:crumbs><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span>{g(@s, :name)}</:crumbs>
       <Header.shead s={@s} nid={@nid} tid={@tid} tname={@tname} root={@root} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} jobs_dlg={assigns[:jobs_dlg]} dec={@asks} names={Model.dec_names(@cards)} />
       <Panels.smenu :if={@sm && @menu_open} sm={@sm} s={@s} tid={@tid} tname={@tname} actions={@actions} />

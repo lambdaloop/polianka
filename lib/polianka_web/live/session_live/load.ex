@@ -107,6 +107,7 @@ defmodule PoliankaWeb.SessionLive.Load do
         socket
         |> assign(tname: Model.topic_name_of(d.topic))
         |> assign(Model.head_info(node, nid, d))
+        |> assign(cur_topic: Model.topic_id(node))
         |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka", cards: d.cards, task: Model.task_of(d))
         |> Transcript.apply_page(d.page)
         |> Transcript.apply_asks(d.asks)
