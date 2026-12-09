@@ -24,6 +24,7 @@ defmodule Polianka.TopicLink.Replica do
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
   alias Polianka.TopicLink.Transcribe
+  require Logger
 
   @timeout 60_000
 
@@ -57,7 +58,7 @@ defmodule Polianka.TopicLink.Replica do
   defp store_fresh(store, topic, fresh, pos) do
     case run(fresh, pos + 1) do
       [] -> {:gap, pos}
-      run -> with :ok <- free_ids(store, topic, run), do: write(store, topic, run)
+      run -> with {:ok, run} <- rekey_taken(store, topic, run), do: write(store, topic, run)
     end
   end
 
@@ -86,7 +87,12 @@ defmodule Polianka.TopicLink.Replica do
         nil
 
       {:ok, rows} ->
-        case Enum.find(rows, &(&1["seq"] <= hi and Map.has_key?(theirs, &1["seq"]) and theirs[&1["seq"]] != &1["id"])) do
+        differs = fn r ->
+          r["seq"] <= hi and Map.has_key?(theirs, r["seq"]) and
+            not same_event_id?(r["id"], theirs[r["seq"]], topic, r["seq"])
+        end
+
+        case Enum.find(rows, differs) do
           %{"seq" => seq} ->
             seq
 
@@ -218,18 +224,58 @@ defmodule Polianka.TopicLink.Replica do
     end
   end
 
-  # the store's event ids are global: an id held by another topic or seq would be deduplicated to that row, so the
-  # node's seq would be acked without being stored. Refuse the run before anything is written, so no hole is left.
-  defp free_ids(store, topic, run) do
-    Enum.find_value(run, :ok, fn %{"id" => id, "seq" => seq} ->
-      case Reader.id_holder(store, id) do
-        nil -> nil
-        {^topic, ^seq} -> nil
-        {:error, _} = err -> err
-        {holder, held} -> {:error, {:id_taken, seq, id, holder, held}}
+  # The store's event ids are global: an id another topic or seq already holds would be deduplicated to that row, so the
+  # node's seq would be acked without being stored. Such an event is stored under "<id>@<topic>:<seq>" instead. The node
+  # is never touched, and every re-key is logged with the old id and the holder.
+  defp rekey_taken(store, topic, run) do
+    run
+    |> Enum.reduce_while({:ok, []}, fn ev, {:ok, acc} ->
+      case rekey_one(store, topic, ev) do
+        {:ok, ev} -> {:cont, {:ok, [ev | acc]}}
+        {:error, _} = err -> {:halt, err}
       end
     end)
+    |> case do
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      err -> err
+    end
   end
+
+  defp rekey_one(store, topic, %{"id" => id, "seq" => seq} = ev) do
+    case Reader.id_holder(store, id) do
+      nil ->
+        {:ok, ev}
+
+      {^topic, ^seq} ->
+        {:ok, ev}
+
+      {:error, _} = err ->
+        err
+
+      {holder, held} ->
+        new = rekeyed_id(id, topic, seq)
+
+        case Reader.id_holder(store, new) do
+          nil ->
+            Logger.warning(
+              "topic link #{topic}: event #{seq} id #{id} is held by #{holder} seq #{held}, stored as #{new}"
+            )
+
+            {:ok, Map.put(ev, "id", new)}
+
+          {:error, _} = err ->
+            err
+
+          _ ->
+            {:error, {:id_taken, seq, new, holder, held}}
+        end
+    end
+  end
+
+  defp rekeyed_id(id, topic, seq), do: "#{id}@#{topic}:#{seq}"
+
+  # a stored id is the node's own id, or the re-keyed form of it (see rekey_taken/3)
+  defp same_event_id?(stored, theirs, topic, seq), do: stored == theirs or stored == rekeyed_id(theirs, topic, seq)
 
   defp write(store, topic, run) do
     evs = Enum.map(run, &(&1 |> Map.drop(["rowid", "enc"]) |> Map.put("topic", topic)))

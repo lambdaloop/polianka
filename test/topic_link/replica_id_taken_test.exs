@@ -1,7 +1,8 @@
 defmodule Polianka.TopicLink.ReplicaIdTakenTest do
-  # A node event whose id the store already holds (another topic, or another seq) is refused before any event of the
-  # run is written, so the replica never acks a seq it did not store.
+  # A node event whose id the store already holds (another topic, or another seq) is stored under a re-keyed id
+  # ("<id>@<topic>:<seq>") so the replica acks only seqs it really stored. Every re-key is logged.
   use ExUnit.Case, async: false
+  import ExUnit.CaptureLog
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
   alias Polianka.TopicLink.Replica
@@ -32,32 +33,63 @@ defmodule Polianka.TopicLink.ReplicaIdTakenTest do
       "payload" => %{"i" => seq}
     }
 
-  test "a run whose id another topic holds is refused and stores nothing", %{store: s} do
+  test "an id another topic holds is re-keyed, stored, and logged; the node's seq is acked", %{store: s} do
     assert {:ok, 1, 1} = Replica.apply(s, "other", [ev("other", 1, @taken)])
     assert {:ok, 2, 2} = Replica.apply(s, "r1", [ev("r1", 1), ev("r1", 2)])
 
-    assert {:error, {:id_taken, 3, @taken, "other", 1}} =
-             Replica.apply(s, "r1", [ev("r1", 3, @taken), ev("r1", 4)])
+    {result, log} =
+      with_log([level: :warning], fn ->
+        Replica.apply(s, "r1", [ev("r1", 3, @taken), ev("r1", 4)])
+      end)
 
-    assert Replica.position(s, "r1") == 2
+    assert {:ok, 4, 2} = result
+    assert Replica.position(s, "r1") == 4
+    assert log =~ @taken
+    assert log =~ "@r1:3"
+
     assert {:ok, evs} = Reader.read(s, "r1", 0, 10)
-    assert Enum.map(evs, & &1["seq"]) == [1, 2]
+    assert Enum.map(evs, & &1["seq"]) == [1, 2, 3, 4]
+    assert Enum.at(evs, 2)["id"] == "#{@taken}@r1:3"
+    assert Enum.at(evs, 3)["id"] == "er14"
+
+    assert {:ok, [other]} = Reader.read(s, "other", 0, 10)
+    assert other["id"] == @taken
   end
 
-  test "a taken id in the middle of a run refuses the whole run, not a prefix", %{store: s} do
+  test "a taken id in the middle of a run is re-keyed in place, so no seq is left as a hole", %{store: s} do
     assert {:ok, 1, 1} = Replica.apply(s, "other", [ev("other", 1, @taken)])
 
-    assert {:error, {:id_taken, 2, @taken, "other", 1}} =
-             Replica.apply(s, "r1", [ev("r1", 1), ev("r1", 2, @taken), ev("r1", 3)])
+    {result, _log} =
+      with_log([level: :warning], fn ->
+        Replica.apply(s, "r1", [ev("r1", 1), ev("r1", 2, @taken), ev("r1", 3)])
+      end)
 
-    assert Replica.position(s, "r1") == 0
-    assert {:ok, []} = Reader.read(s, "r1", 0, 10)
+    assert {:ok, 3, 3} = result
+    assert {:ok, evs} = Reader.read(s, "r1", 0, 10)
+    assert Enum.map(evs, & &1["seq"]) == [1, 2, 3]
   end
 
-  test "an id held by the same topic at another seq is refused too", %{store: s} do
+  test "an id the same topic holds at another seq is re-keyed too", %{store: s} do
     assert {:ok, 1, 1} = Replica.apply(s, "r1", [ev("r1", 1, @taken)])
 
-    assert {:error, {:id_taken, 2, @taken, "r1", 1}} = Replica.apply(s, "r1", [ev("r1", 2, @taken)])
-    assert Replica.position(s, "r1") == 1
+    {result, log} =
+      with_log([level: :warning], fn ->
+        Replica.apply(s, "r1", [ev("r1", 2, @taken)])
+      end)
+
+    assert {:ok, 2, 1} = result
+    assert log =~ "@r1:2"
+    assert Replica.position(s, "r1") == 2
+  end
+
+  test "a resend of a re-keyed event is a duplicate, not a divergence", %{store: s} do
+    assert {:ok, 1, 1} = Replica.apply(s, "other", [ev("other", 1, @taken)])
+    assert {:ok, 2, 2} = Replica.apply(s, "r1", [ev("r1", 1), ev("r1", 2)])
+
+    assert {_, _} =
+             with_log([level: :warning], fn -> Replica.apply(s, "r1", [ev("r1", 3, @taken)]) end)
+
+    assert {:ok, 3, 0} = Replica.apply(s, "r1", [ev("r1", 2), ev("r1", 3, @taken)])
+    assert Replica.position(s, "r1") == 3
   end
 end
