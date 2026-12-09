@@ -1,5 +1,5 @@
 defmodule Polianka.Scripts.RestartFollowTest do
-  # scripts/restart.sh starts the topic nodes' hot load on the release the hub now runs (follow_nodes), detached, after a
+  # scripts/restart.sh runs the topic nodes' hot load on the release the hub now runs (follow_nodes), in the foreground, after a
   # healthy restart and after a healthy rollback. The function is cut out of the script and run against a stub
   # node-hot-load.sh, so no unit, hub or node is touched.
   use ExUnit.Case, async: true
@@ -36,7 +36,7 @@ defmodule Polianka.Scripts.RestartFollowTest do
     end
   end
 
-  test "follow_nodes starts the node hot load on the current release, detached, with the topics dir", ctx do
+  test "follow_nodes runs the node hot load in the foreground on the current release, with the topics dir", ctx do
     topics = Path.join(ctx.base, "topics")
     {real, 0} = System.cmd("readlink", ["-f", Path.join(ctx.base, "var/releases/current")], env: [])
     script = "set -euo pipefail\nROOT=#{ctx.base}\nunit=polianka-elixir\n" <> follow_nodes_fn() <> "follow_nodes\n"
@@ -47,7 +47,8 @@ defmodule Polianka.Scripts.RestartFollowTest do
                stderr_to_stdout: true
              )
 
-    assert wait_file(ctx.out) == "#{topics}|#{String.trim(real)}\n"
+    assert File.read!(ctx.out) == "#{topics}|#{String.trim(real)}\n"
+    assert File.read!(Path.join(ctx.base, "var/hot-reload.log")) =~ "node follow after the restart"
   end
 
   test "follow_nodes does not stop a restart when the current release link is missing", ctx do
@@ -65,6 +66,7 @@ defmodule Polianka.Scripts.RestartFollowTest do
     assert out =~ "node follow skipped"
     assert out =~ "after"
     refute File.exists?(ctx.out)
+    assert File.read!(Path.join(ctx.base, "var/hot-reload.log")) =~ "node follow skipped after the restart"
   end
 
   test "follow_nodes skips when the unit cannot be read and names no topics dir", ctx do
