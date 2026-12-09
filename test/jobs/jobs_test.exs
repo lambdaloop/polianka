@@ -216,7 +216,16 @@ defmodule Polianka.JobsTest do
     snap = Path.join([d, "home", "state", "swarm", "s.json"])
     File.mkdir_p!(Path.dirname(snap))
     File.mkdir_p!(Path.join([d, "home", "active_pids"]))
-    File.write!(Path.join([d, "home", "active_pids", "c1"]), System.pid())
+    # a loaded session's pid must be a live process whose environment names this home (Sources.home_pid_alive?)
+    port =
+      Port.open(
+        {:spawn_executable, System.find_executable("sleep")},
+        [:binary, args: ["600"], env: [{~c"JCODE_HOME", String.to_charlist(Path.join(d, "home"))}]]
+      )
+
+    {:os_pid, os_pid} = Port.info(port, :os_pid)
+    on_exit(fn -> System.cmd("kill", [to_string(os_pid)], stderr_to_stdout: true, env: []) end)
+    File.write!(Path.join([d, "home", "active_pids", "c1"]), to_string(os_pid))
 
     put = fn st ->
       File.write!(
