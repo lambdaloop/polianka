@@ -11,7 +11,17 @@ defmodule PoliankaWeb.SessionStreamTest do
   setup do
     Application.put_env(:polianka, :live_text_grace_ms, 50)
     on_exit(fn -> Application.delete_env(:polianka, :live_text_grace_ms) end)
+    restart_live_text()
     :ok
+  end
+
+  # LiveText is one node-wide process. A PubSub outage another module left behind (skeleton_test stops the
+  # bus) leaves its 200 ms resubscribe retry pending; the first retry that lands during this test republishes
+  # every live row from offset 0 (a legit recovery, but not this test's chunk). A fresh process has no such retry.
+  defp restart_live_text do
+    if pid = Process.whereis(LiveText), do: GenServer.stop(pid)
+  catch
+    :exit, _ -> :ok
   end
 
   defp delta(n, d),
