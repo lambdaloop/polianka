@@ -63,7 +63,9 @@ defmodule Polianka.Broker.Glue do
     line = Polianka.Config.get(:test_broker_manager_line) || (&Polianka.Edge.Runtime.HostDeps.manager_line/2)
     line.(sid, text)
   catch
-    _, _ -> :ok
+    kind, why ->
+      Logger.warning("land manager line failed: #{inspect({kind, why})}")
+      :ok
   end
 
   defp land_line(_m), do: :ok

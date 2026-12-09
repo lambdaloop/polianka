@@ -20,6 +20,7 @@ defmodule Polianka.Watches.Reconciler do
   """
 
   use Polianka.Records.Reconciler
+  require Logger
 
   alias Polianka.Records.Reconciler
   alias Polianka.Watches
@@ -163,7 +164,9 @@ defmodule Polianka.Watches.Reconciler do
 
     :ok
   rescue
-    _ -> :ok
+    e ->
+      Logger.warning("watch timed-out manager line failed: #{inspect(e)}")
+      :ok
   end
 
   defp events(store, hub, w, reps) do
