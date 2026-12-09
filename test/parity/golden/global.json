@@ -516,6 +516,7 @@
       "updated_at": "<ts>"
     }
   ],
+  "session_cards": [],
   "sessions": [
     {
       "access": null,
