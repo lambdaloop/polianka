@@ -40,6 +40,8 @@ Read values with `Polianka.Config.get/2`.
 | `jcode_owner_grace_ms` | ms | `600000` | global, user | how long a jcode daemon holds a session's hub tools after the node disconnects: tool calls wait for the reconnect instead of failing (jcode caps it at 600 s) |
 | `land_check_caller_ms` | ms | `120000` | global, user | timeout of a land check given by the caller |
 | `land_check_repo_ms` | ms | `3600000` | global, user | timeout of the repo's own land check |
+| `land_gate_ms` | ms | `1800000` | global, user | how long the broker lets the gate (scripts/gate.sh) run after it rebased a stale own-branch land onto main |
+| `land_nudge_ms` | ms | `600000` | global, user | how long a failed own-branch land waits for its session to act before the topic's manager is woken |
 | `live_clock_ms` | ms | `nil` | global, test | test seam: fixed clock for the age of a live draft, so a stall test does not race the wall clock |
 | `live_stall_ms` | ms | `nil` | global, user | time without a frame after which the session page shows the stream as stalled |
 | `live_text_grace_ms` | ms | `nil` | global, user | grace period before streamed text is replaced by the final message |
@@ -257,6 +259,7 @@ Read values with `Polianka.Config.get/2`.
 | `host_id` | any | `nil` | global, user | identifier of this host (defaults to a generated one kept for the VM) |
 | `host_pull_cmd` | any | `nil` | global, user | function replacing the round trip that pulls subagent pages from a host |
 | `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |
+| `land_auto_restamp` | bool | `true` | global, user | when an own-branch land finds main moved, rebase the branch (clean rebase only), re-run the gate and land again with no human step |
 | `locality` | any | `:auto` | global, user | whether this node is :local to the hub or :remote |
 | `machine_pages_port` | int | `4410` | global, user | port the machine pages endpoint listens on |
 | `page_address` | any | `nil` | global, user | address a topic node's pages reconciler publishes (default the machine agent's, else this endpoint's url) |
@@ -272,6 +275,7 @@ Read values with `Polianka.Config.get/2`.
 | `store_stop_strays` | bool | `true` | global, user | event store: at open, SIGTERM a stray of ours (agent ipython kernel, sqlite3, a scripts/ python) holding the file's lock |
 | `tailscale_whois` | any | `nil` | global | {module, function} taking the conn and returning the tailnet login (default the tailscale-user-login header) |
 | `test_broker_ctx` | any | `nil` | test | test seam: function of a session id returning its scratch dirs, temp dirs (`:temp_dirs`), private tmp and topic folders for broker checks |
+| `test_broker_manager_line` | any | `nil` | test | test seam: function (session, text) replacing the line the broker sends the topic's manager for a land event |
 | `test_broker_publish` | any | `nil` | test | test seam: function replacing the broker's event publish |
 | `test_broker_wake` | any | `nil` | test | test seam: function replacing the broker's session wake |
 | `test_disk_writer` | any | `nil` | test | test seam: fault injection for the event store's disk writer |
