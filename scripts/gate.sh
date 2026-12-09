@@ -48,6 +48,8 @@ link() { # link <name> <target>: replace a stale link, keep a real directory
   if [ -L "$ROOT/$1" ] && [ "$(readlink "$ROOT/$1")" != "$2" ]; then rm -f "$ROOT/$1"; fi
   if [ ! -e "$ROOT/$1" ]; then ln -s "$2" "$ROOT/$1"; fi
 }
+# mix links _build/<env>/lib/polianka/priv to ../../../../priv, which resolves to $LOCAL/priv: point it at the worktree's priv
+if [ "$(readlink "$LOCAL/priv")" != "$ROOT/priv" ]; then rm -f "$LOCAL/priv"; ln -s "$ROOT/priv" "$LOCAL/priv"; fi
 link deps "$LOCAL/deps"
 link _build "$LOCAL/_build"
 link tmp "$LOCAL/tmp"
