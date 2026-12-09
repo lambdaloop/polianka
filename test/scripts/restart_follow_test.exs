@@ -67,7 +67,7 @@ defmodule Polianka.Scripts.RestartFollowTest do
     refute File.exists?(ctx.out)
   end
 
-  test "follow_nodes never falls back to the live topics dir when the unit names none", ctx do
+  test "follow_nodes skips when the unit cannot be read and names no topics dir", ctx do
     bin = Path.join(ctx.base, "bin")
     File.mkdir_p!(bin)
     systemctl = Path.join(bin, "systemctl")
@@ -90,6 +90,31 @@ defmodule Polianka.Scripts.RestartFollowTest do
     assert out =~ "node follow skipped"
     assert out =~ "after"
     refute File.exists?(ctx.out)
+  end
+
+  test "follow_nodes runs the default topics dir when the readable unit names none", ctx do
+    bin = Path.join(ctx.base, "bin")
+    File.mkdir_p!(bin)
+    systemctl = Path.join(bin, "systemctl")
+    File.write!(systemctl, "#!/usr/bin/env bash\necho 'POLIANKA_ROLE=core POLIANKA_DATA=/nvme1/x'\n")
+    File.chmod!(systemctl, 0o755)
+    {real, 0} = System.cmd("readlink", ["-f", Path.join(ctx.base, "var/releases/current")], env: [])
+
+    script =
+      "set -euo pipefail\nROOT=#{ctx.base}\nunit=polianka-elixir\n" <> follow_nodes_fn() <> "follow_nodes\necho after\n"
+
+    assert {out, 0} =
+             System.cmd("bash", ["-c", script],
+               env: [
+                 {"POLIANKA_TOPICS_DIR", ""},
+                 {"FAKE_OUT", ctx.out},
+                 {"PATH", bin <> ":" <> System.get_env("PATH", "")}
+               ],
+               stderr_to_stdout: true
+             )
+
+    refute out =~ "node follow skipped"
+    assert wait_file(ctx.out) == "|#{String.trim(real)}\n"
   end
 
   test "restart.sh calls follow_nodes on a healthy restart and after a healthy rollback" do

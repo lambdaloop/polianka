@@ -42,11 +42,14 @@ health() {
 # topic nodes follow the release the hub now runs (scripts/node-hot-load.sh: a hot load, else a pending follow).
 # Detached with setsid: the nodes are separate processes, and the unit stop of a later attempt must not cut the run.
 follow_nodes() {
-  local topics=${POLIANKA_TOPICS_DIR:-} cur
-  [ -n "$topics" ] || topics=$(systemctl --user show "$unit" -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^POLIANKA_TOPICS_DIR=//p' | tail -1 || true)
+  local topics=${POLIANKA_TOPICS_DIR:-} unit_env cur
+  # The unit's environment names the topics dir when it sets one. Otherwise the topics dir is left empty so
+  # node-hot-load.sh uses its default, the same dir the hot reload uses. An unreadable unit skips the follow.
+  unit_env=$(systemctl --user show "$unit" -p Environment --value 2>/dev/null) || unit_env=""
+  [ -n "$topics" ] || topics=$(printf '%s\n' "$unit_env" | tr ' ' '\n' | sed -n 's/^POLIANKA_TOPICS_DIR=//p' | tail -1 || true)
   cur=$(readlink -f "$ROOT/var/releases/current" 2>/dev/null || true)
-  if [ -z "$topics" ] || [ -z "$cur" ] || [ ! -e "$cur" ]; then
-    echo "node follow skipped: needs POLIANKA_TOPICS_DIR (the unit's environment) and var/releases/current" >&2
+  if { [ -z "$topics" ] && [ -z "$unit_env" ]; } || [ -z "$cur" ] || [ ! -e "$cur" ]; then
+    echo "node follow skipped: needs the unit's environment and var/releases/current" >&2
     return 0
   fi
   POLIANKA_TOPICS_DIR="$topics" HOT_RELOAD_LOG="$ROOT/var/hot-reload.log" \
