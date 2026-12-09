@@ -247,7 +247,7 @@ defmodule PoliankaWeb.HomeLive do
     assigns = assign(assigns, x: n.kids != [], done: n[:done] || false, sess: sess)
 
     ~H"""
-    <div class={["ht-node ht-#{@n.kind}", @done && "ht-done", @n.hot && "hot", @sess && @n[:unread] == :report && @n.status != "needs_you" && "unread"]} role="none" data-key={@n.key} data-done-hide={@done && !@n.hot && is_nil(@n[:unread])} data-auto={if @n.hot, do: "1", else: "0"} data-x={@x}>
+    <div class={node_class(@n, @x, @sess, @done)} role="none" data-key={@n.key} data-done-hide={@done && !@n.hot && is_nil(@n[:unread])} data-auto={if @n.hot, do: "1", else: "0"} data-x={@x}>
       <div class="ht-row">
         <button :if={@x} type="button" class="ht-tw" tabindex="-1" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
         <span :if={!@x} class="ht-sp" aria-hidden="true"></span>
@@ -263,5 +263,18 @@ defmodule PoliankaWeb.HomeLive do
       <div :if={@x} class="ht-kids" role="group"><.hnode :for={k <- shown(@n.kids, @show_done)} n={k} show_done={@show_done} /></div>
     </div>
     """
+  end
+
+  @doc false
+  # a hot node with children is open from the first byte, as the client script would open it
+  # when the browser has no saved choice: no reflow when the script runs
+  def node_class(n, x, sess, done) do
+    [
+      "ht-node ht-#{n.kind}",
+      done && "ht-done",
+      n.hot && "hot",
+      x && n.hot && "open",
+      sess && n[:unread] == :report && n.status != "needs_you" && "unread"
+    ]
   end
 end
