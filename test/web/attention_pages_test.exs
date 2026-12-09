@@ -190,9 +190,18 @@ defmodule PoliankaWeb.AttentionPagesTest do
   end
 
   describe "Nav.bar/1" do
-    test "five tabs, the active one marked, a count only on Needs you" do
+    test "six tabs (Table last), the active one marked, a count only on Needs you" do
       html = Phoenix.LiveViewTest.rendered_to_string(Nav.bar(%{active: :loose, needs: 4, __changed__: nil}))
-      assert Enum.map(Nav.tabs(), &elem(&1, 2)) == ["Sessions", "Needs you", "Findings", "Loose ends", "Activity"]
+
+      assert Enum.map(Nav.tabs(), &elem(&1, 2)) == [
+               "Sessions",
+               "Needs you",
+               "Findings",
+               "Loose ends",
+               "Activity",
+               "Table"
+             ]
+
       assert html =~ ~r/class="on"[^>]*data-tab="loose"/
       assert html =~ "<i>4</i>"
       refute Phoenix.LiveViewTest.rendered_to_string(Nav.bar(%{active: :loose, needs: 0, __changed__: nil})) =~ "<i>"
