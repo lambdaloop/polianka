@@ -1,0 +1,99 @@
+/* /table: the hub on a wooden table (TableLive + table.js). Loaded by the table page only. */
+.tbl{position:fixed;inset:0;z-index:60;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;
+ font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#6b4a33;
+ background-image:radial-gradient(ellipse at 50% 40%,rgba(255,220,170,.22),rgba(0,0,0,.35) 75%),
+ repeating-linear-gradient(90deg,rgba(0,0,0,.05) 0 3px,rgba(255,255,255,.025) 3px 7px,rgba(0,0,0,.04) 7px 15px);
+ background-size:auto,15px 100%}
+.tbl *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+.tbl-world{position:absolute;left:0;top:0;transform-origin:0 0}
+.tbl-strings{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;z-index:1;pointer-events:none}
+.tbl-strings path{fill:none;stroke-linecap:round;stroke-dasharray:.1 10;stroke-width:4.5;opacity:.9;
+ filter:drop-shadow(0 1px 1px rgba(0,0,0,.35));transition:opacity .3s}
+
+/* topic note */
+.tnote{position:absolute;z-index:3;width:240px;min-height:130px;padding:10px 12px;background:var(--c);color:#1d1b18;
+ text-align:center;border-radius:2px 2px 14px 2px;box-shadow:0 8px 14px rgba(0,0,0,.3);cursor:grab;
+ transition:box-shadow .15s,transform .15s,opacity .35s}
+.tnote img{display:block;margin:0 auto;width:48px;height:48px;object-fit:contain;image-rendering:pixelated;pointer-events:none}
+.tnote b{display:block;font-size:19px;margin-top:2px;overflow-wrap:normal}
+.tnote .tcount{font-size:13px;opacity:.7}
+.tnote .tmore{display:none;text-align:left}
+.tnote.open{width:300px;z-index:9999!important;cursor:default;box-shadow:0 2px 3px rgba(0,0,0,.2),0 24px 48px rgba(0,0,0,.5)}
+.tnote.open img{width:84px;height:84px}.tnote.open b{font-size:22px}
+.tnote.open .tmore{display:block}
+.tnote .tbrief{margin:6px 0 0;font-size:15px;line-height:1.35}
+.tnote .tk{font-size:11px;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin-top:10px}
+.tnote .trel{margin-top:5px;display:flex;flex-wrap:wrap;gap:6px}
+.tnote .trel i{font-style:normal;font-size:13px;padding:3px 9px;border-radius:3px;background:#fbf8f1;cursor:pointer}
+.tnote .tall{margin-top:12px;font-size:14px;text-decoration:underline;cursor:pointer;opacity:.8}
+.tnote .tgo{display:block;margin-top:8px;padding:11px;border-radius:7px;background:#2b2622;color:#fbf8f1;text-align:center;
+ font-size:16px;font-weight:600;text-decoration:none}
+
+/* session card, in the hub's own look */
+.tcard{position:absolute;z-index:2;width:230px;height:158px;overflow:hidden;padding:10px 8px 6px;background:#392a2f;
+ border:1px solid #695960;border-radius:8px;color:#f3eef0;cursor:grab;
+ box-shadow:0 1px 1px rgba(0,0,0,.25),0 6px 14px rgba(0,0,0,.28);transition:box-shadow .15s,transform .15s,opacity .35s}
+.tcard:before{content:"";position:absolute;left:0;right:0;top:0;height:5px;border-radius:7px 7px 0 0;background:var(--c)}
+.tcard .tpic{height:110px;margin:3px 0 6px;border-radius:5px;background:#2c2024 center/48px no-repeat;
+ image-rendering:pixelated;opacity:.55}
+.tcard .trow{display:flex;align-items:center;gap:7px;min-height:22px}
+.tcard .tn{flex:1;min-width:0;font-size:13.5px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tcard .tstar{flex:none;width:14px;height:14px;fill:#ea9955}
+.tcard .tap{display:none;font-size:12px;line-height:1.3;color:#cfc4c9;font-style:italic;margin:4px 0 0 16px;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tcard .tmore{display:none}
+.tcard .tk{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#8f96a4;margin-top:9px}
+.tcard .tmore p{margin:2px 0 0;font-size:13px;line-height:1.35;color:#f3eef0}
+.tcard .tgo{display:block;margin-top:12px;padding:11px;border-radius:7px;background:#4a9eff;color:#fff;text-align:center;
+ font-size:16px;font-weight:600;text-decoration:none}
+.tcard[data-new]{box-shadow:0 0 0 1px rgba(255,214,107,.7),0 0 12px 2px rgba(255,214,107,.28)}
+.tcard.open{width:310px;height:auto;padding:12px 12px 12px;z-index:9999!important;cursor:default;
+ box-shadow:0 2px 3px rgba(0,0,0,.2),0 24px 48px rgba(0,0,0,.5)}
+.tcard.open .tpic{height:150px;background-size:72px}
+.tcard.open .tn{font-size:17px;font-weight:600;white-space:normal}
+.tcard.open .tap{display:none}
+.tcard.open .tmore{display:block}
+.tnote.lift,.tcard.lift{box-shadow:0 2px 3px rgba(0,0,0,.2),0 22px 40px rgba(0,0,0,.45);cursor:grabbing}
+.tnote.lift:not(.open),.tcard.lift:not(.open){transform:scale(1.04)}
+
+/* the sidebar's status dot */
+.tbl .ldot{flex:none;width:9px;height:9px;border-radius:50%;background:none}
+.tbl .ldot.lk-done{background:#7bd88f}.tbl .ldot.lk-ask{background:#ea9955}.tbl .ldot.lk-errored{background:#e5534b}
+.tbl .ldot.lk-working{background:#6aa7ff;box-shadow:0 0 0 3px rgba(106,167,255,.35)}
+.tbl .ldot.hollow{background:none;border:2px solid #6aa7ff;box-shadow:none}
+
+/* zoom levels: far = notes and big names, near = one line of what it is trying */
+.tbl.zfar .tcard:not(.open){height:120px;display:flex;align-items:center}
+.tbl.zfar .tcard:not(.open) .tpic,.tbl.zfar .tcard:not(.open) .tstar{display:none}
+.tbl.zfar .tcard:not(.open) .trow{width:100%;gap:12px}
+.tbl.zfar .tcard:not(.open) .ldot{transform:scale(2.2);margin:0 4px 0 8px}
+.tbl.zfar .tcard:not(.open) .tn{font-size:22px;font-weight:600;line-height:1.1;white-space:normal;max-height:110px}
+.tbl.zfar .tnote:not(.open) img{width:110px;height:110px}.tbl.zfar .tnote:not(.open) b{font-size:30px;line-height:1.05}
+.tbl.znear .tcard:not(.open){height:196px}.tbl.znear .tcard:not(.open) .tap{display:block}
+
+/* find */
+.tcard.dim,.tnote.dim{opacity:.15}.tcard.hit{box-shadow:0 0 0 2px #fff,0 8px 20px rgba(0,0,0,.4)}
+
+/* chrome */
+.ttop{position:fixed;left:0;right:0;top:0;z-index:20;padding:12px 16px;display:flex;justify-content:space-between;
+ align-items:center;color:#f6ead8;pointer-events:none}
+.ttop b{font-size:18px;text-shadow:0 1px 3px rgba(0,0,0,.5)}
+.tseg{display:flex;background:rgba(40,26,16,.7);border-radius:20px;padding:3px;pointer-events:auto}
+.tseg>*{padding:6px 14px;border-radius:17px;font-size:15px;color:#d9c8b0;text-decoration:none}
+.tseg .on{background:#f6ead8;color:#2b2622}
+.tdock{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:20;display:flex;gap:8px;align-items:center;
+ max-width:calc(100vw - 16px);padding:8px 10px;background:rgba(40,26,16,.75);border-radius:16px;backdrop-filter:blur(8px)}
+.tdock .tb{flex:none;width:42px;height:42px;border:0;border-radius:50%;display:flex;align-items:center;justify-content:center;
+ color:#f4e9d8;font-size:21px;background:rgba(255,255,255,.08);cursor:pointer;padding:0}
+.tdock .tsep{flex:none;width:1px;align-self:stretch;background:rgba(255,255,255,.18);margin:4px 2px}
+.tdock .tpics{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;min-width:0}
+.tdock .tpics img{flex:none;width:42px;height:42px;image-rendering:pixelated;border-radius:8px;background:var(--c);padding:2px;cursor:pointer}
+.tfind{display:none;position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:30;align-items:center;gap:10px;
+ background:rgba(40,26,16,.88);backdrop-filter:blur(8px);border-radius:14px;padding:8px 12px;color:#f3eef0;font-size:15px}
+.tfind.on{display:flex}
+.tfind input{background:#2a1019;border:1px solid #695960;border-radius:9px;color:#f3eef0;font-size:16px;padding:8px 10px;
+ width:min(300px,62vw);outline:none}
+.tfind span{min-width:20px;color:#ffd66b;font-weight:600}
+@media (max-width:600px){.tcard.open{width:min(340px,calc(100vw - 24px))}.ttop{padding:10px 12px}}
+/* until the camera has placed the world, show only the wood (no jump on first paint) */
+.tbl:not(.ready) .tbl-world{visibility:hidden}

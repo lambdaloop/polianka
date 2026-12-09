@@ -148,6 +148,7 @@ defmodule PoliankaWeb.Router do
         PoliankaWeb.Ack
       ] do
       live "/", HomeLive
+      live "/table", TableLive
       live "/machine", MachineIndexLive
       # a full page load of /t/:tid 302s to the manager's session before any LiveView mounts
       scope "/" do

@@ -68,6 +68,7 @@ GET /t/:tid/results
 GET /t/:tid/sessions
 GET /t/:tid/settings
 GET /t/:tid/watches
+GET /table
 GET /table/:sha
 PATCH /api/uploads/:uid
 POST /api/dup_beacon

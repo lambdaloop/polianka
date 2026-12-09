@@ -1,0 +1,201 @@
+defmodule PoliankaWeb.TableTest do
+  # the layout lives in the event store's meta table: serial
+  use ExUnit.Case, async: false
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias PoliankaWeb.{Fixtures, TableLayout}
+  alias PoliankaWeb.TableLive.View
+
+  @endpoint PoliankaWeb.Endpoint
+
+  setup_all do
+    PoliankaWeb.PagesTestEndpoint.ensure()
+    Fixtures.start_core()
+    {:ok, ids: %{topic: "t_tbl", child: "s_tbl_w"}}
+  end
+
+  # a sidebar model like Sidebar.Model builds it: one topic with a working session, one that needs Lili, one done
+  defp node(id, over) do
+    Map.merge(
+      %{
+        key: "s:" <> id,
+        topic: "t_tbl",
+        id: id,
+        name: id,
+        status: "running",
+        live: true,
+        done: false,
+        unread: nil,
+        kids: [],
+        rep_new: 0,
+        opened: 0,
+        at: DateTime.to_iso8601(DateTime.utc_now()),
+        jobs: 0,
+        href: "/n/" <> id,
+        cost: 0.42,
+        now: "trying the wood grain",
+        now_kind: :step
+      },
+      over
+    )
+  end
+
+  defp side do
+    kids = [
+      node("s_tbl_w", %{}),
+      node("s_tbl_ask", %{status: "needs_you", unread: :report}),
+      node("s_tbl_done", %{done: true})
+    ]
+
+    [
+      %{
+        kind: "topic",
+        key: "t:t_tbl",
+        id: "t_tbl",
+        name: "Table topic",
+        kids: kids,
+        need: 1,
+        fail: 0,
+        n: 3,
+        n_done: 1,
+        n_unseen: 0,
+        href: "/t/t_tbl",
+        alt: "/n/s_tbl_m",
+        status: "working",
+        manager: "s_tbl_m",
+        unread: nil,
+        done_open: false,
+        prefs: PoliankaWeb.SidebarPrefs.empty()
+      }
+    ]
+  end
+
+  defp user, do: "table-test-#{System.unique_integer([:positive])}"
+
+  # mounted alone (no live_session hooks), then given the sidebar model the Sidebar hook would assign
+  defp open_table(u) do
+    conn = build_conn() |> Plug.Test.init_test_session(%{"user" => u})
+    {:ok, lv, _} = live_isolated(conn, PoliankaWeb.TableLive, session: %{"user" => u})
+    :sys.replace_state(lv.pid, fn st -> %{st | socket: Phoenix.Component.assign(st.socket, :side, side())} end)
+    send(lv.pid, :side_changed)
+    lv
+  end
+
+  defp table_with(lv, key) do
+    html = render(lv)
+    assert html =~ ~s(id="#{key}")
+    html
+  end
+
+  describe "layout store" do
+    test "a saved position is read back and merged over earlier ones" do
+      u = user()
+      assert {:ok, %{"t:a" => {1.0, 2.0}}} = TableLayout.put(u, [%{"id" => "t:a", "x" => 1, "y" => 2}])
+      assert {:ok, m} = TableLayout.put(u, [%{"id" => "s:b", "x" => -3.5, "y" => 4}])
+      assert m == %{"t:a" => {1.0, 2.0}, "s:b" => {-3.5, 4.0}}
+      assert TableLayout.get(u) == m
+    end
+
+    test "a malformed payload is refused as a whole and leaves the stored copy alone" do
+      u = user()
+      {:ok, _} = TableLayout.put(u, [%{"id" => "t:a", "x" => 1, "y" => 2}])
+
+      for bad <- [
+            [%{"id" => "t:a", "x" => "10", "y" => 2}],
+            [%{"id" => "t:a", "x" => nil, "y" => 2}],
+            [%{"id" => "t:a", "x" => 1.0e9, "y" => 2}],
+            [%{"id" => "x:a", "x" => 1, "y" => 2}],
+            [%{"id" => "t:a b", "x" => 1, "y" => 2}],
+            [%{"id" => "t:a", "x" => 1}],
+            [%{"id" => "t:ok", "x" => 5, "y" => 5}, "nope"],
+            "nope"
+          ] do
+        assert {:error, :bad_item} = TableLayout.put(u, bad), inspect(bad)
+      end
+
+      assert TableLayout.get(u) == %{"t:a" => {1.0, 2.0}}
+      assert {:error, :too_many} = TableLayout.put(u, for(i <- 1..2_001, do: %{"id" => "t:#{i}", "x" => 0, "y" => 0}))
+    end
+
+    test "a stored copy with junk entries keeps only the good ones" do
+      assert {:ok, %{"t:a" => {1.0, 2.0}}} = TableLayout.decode(~s({"t:a":[1,2],"t:b":["x",2],"bad id":[1,1]}))
+      assert :error = TableLayout.decode("[1,2]")
+    end
+  end
+
+  describe "/table" do
+    test "shows the topic note with its open session card, dot and string target", %{ids: ids} do
+      html = table_with(open_table(user()), "t:#{ids.topic}")
+      assert html =~ ~s(id="s:#{ids.child}")
+      assert html =~ ~s(data-t="t:#{ids.topic}")
+      assert html =~ ~s(class="ldot lk-working)
+      assert html =~ ~s(class="ldot lk-ask)
+      # the done session is not on the table, the one Lili has not seen has a gold edge
+      refute html =~ ~s(id="s:s_tbl_done")
+      assert html =~ ~r/id="s:s_tbl_ask"[^>]*data-new/
+      assert html =~ "2 open"
+      assert html =~ "Waiting on you"
+      assert html =~ "Open manager"
+      assert html =~ "Open session"
+      assert html =~ ~s(phx-hook="TableCam")
+      # the Table | Sessions switch goes back to the hub
+      assert html =~ ~s(href="/")
+    end
+
+    test "a moved card stays where it was put after a remount, for that user only", %{ids: ids} do
+      u = user()
+      lv = open_table(u)
+      table_with(lv, "s:#{ids.child}")
+      ref = "s:#{ids.child}"
+
+      render_hook(lv, "layout", %{"items" => [%{"id" => ref, "x" => 1234, "y" => -56}]})
+      assert_reply(lv, %{ok: true})
+
+      html = table_with(open_table(u), ref)
+      assert html =~ ~r/id="#{ref}"[^>]*data-x="1234\.0"[^>]*data-y="-56\.0"/
+
+      other = table_with(open_table(user()), ref)
+      refute other =~ ~r/id="#{ref}"[^>]*data-x="1234\.0"/
+    end
+
+    test "a layout event with an unknown id or a bad value is refused", %{ids: ids} do
+      u = user()
+      lv = open_table(u)
+      table_with(lv, "s:#{ids.child}")
+
+      render_hook(lv, "layout", %{"items" => [%{"id" => "s:not-on-the-table", "x" => 1, "y" => 1}]})
+      assert_reply(lv, %{ok: false, error: "unknown_item"})
+
+      render_hook(lv, "layout", %{"items" => [%{"id" => "s:#{ids.child}", "x" => "1", "y" => 1}]})
+      assert_reply(lv, %{ok: false, error: "bad_item"})
+
+      render_hook(lv, "layout", %{"items" => "x"})
+      assert_reply(lv, %{ok: false, error: "bad_item"})
+
+      assert TableLayout.get(u) == %{}
+    end
+
+    test "cards of a moved note keep their place relative to it, a moved card stays put", %{ids: ids} do
+      lv = open_table(user())
+      table_with(lv, "s:#{ids.child}")
+      side = side()
+      prefs = PoliankaWeb.SidebarPrefs.empty()
+      tk = "t:#{ids.topic}"
+      sk = "s:#{ids.child}"
+
+      base = View.build(side, prefs, %{})
+      n0 = Enum.find(base.notes, &(&1.key == tk))
+      c0 = Enum.find(base.cards, &(&1.key == sk))
+      assert c0.color == n0.color
+
+      moved = View.build(side, prefs, %{tk => {n0.x + 100, n0.y + 40}})
+      c1 = Enum.find(moved.cards, &(&1.key == sk))
+      assert {c1.x, c1.y} == {c0.x + 100, c0.y + 40}
+
+      pinned = View.build(side, prefs, %{tk => {n0.x + 100, n0.y + 40}, sk => {7.0, 8.0}})
+      assert %{x: 7.0, y: 8.0} = Enum.find(pinned.cards, &(&1.key == sk))
+      assert MapSet.member?(base.keys, tk) and MapSet.member?(base.keys, sk)
+    end
+  end
+end
