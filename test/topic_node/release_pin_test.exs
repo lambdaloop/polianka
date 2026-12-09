@@ -88,6 +88,54 @@ defmodule Polianka.TopicNode.ReleasePinTest do
     assert Flock.held?(Path.join(old, ".in-use"))
   end
 
+  test "a node holds the lock on the release it boots from, and drops it when it ends", %{base: base} do
+    boot = Path.join(base, "boot")
+    topics = Path.join(base, "topics")
+    File.mkdir_p!(boot)
+    File.mkdir_p!(Path.join(topics, "p2"))
+    in_use = Path.join(boot, ".in-use")
+
+    start_supervised!(
+      {Holders,
+       [
+         name: :boot_holders,
+         cfg: [id: "p2", topics_dir: topics],
+         boot_release: boot,
+         cli: :none,
+         holders_ms: 60_000,
+         presence_dir: nil
+       ]}
+    )
+
+    Polianka.TestWait.until(fn -> Flock.held?(in_use) end)
+    assert {:error, :busy} = Flock.take(in_use)
+
+    :ok = stop_supervised(Holders)
+    Polianka.TestWait.until(fn -> match?({:ok, _}, take_and_release(in_use)) end)
+  end
+
+  test "a boot release that appears after start is locked on a later check", %{base: base} do
+    boot = Path.join(base, "late")
+    topics = Path.join(base, "topics")
+    File.mkdir_p!(Path.join(topics, "p3"))
+
+    start_supervised!(
+      {Holders,
+       [
+         name: :late_holders,
+         cfg: [id: "p3", topics_dir: topics],
+         boot_release: boot,
+         cli: :none,
+         holders_ms: 200,
+         presence_dir: nil
+       ]}
+    )
+
+    refute File.dir?(boot)
+    File.mkdir_p!(boot)
+    Polianka.TestWait.until(fn -> Flock.held?(Path.join(boot, ".in-use")) end)
+  end
+
   defp take_and_release(path) do
     with {:ok, lock} <- Flock.take(path) do
       Flock.release(lock)

@@ -12,6 +12,11 @@ defmodule Polianka.TopicNode.Holders do
   release directory to `topics/<id>/release`, so `Polianka.Janitor` leaves that release alone. A hot load
   into the node (cli.sock `hot_load`) pins the new release as well (`pin_release/3`): the marker then names
   the release whose modules run, and the lock on the boot release stays (its ERTS and deps still run).
+
+  The release this BEAM runs from (`running_release/0`) is locked too: `boot_lock/1` takes its shared lock on the
+  first check, and retries on later checks until it holds it. A node that booted before this lock existed takes it
+  once the new code is loaded (a hot load is enough). Without it the janitor prunes the release a running node runs
+  from, and its MuonTrap path breaks (`enoent`).
   """
   use GenServer
   require Logger
@@ -100,9 +105,11 @@ defmodule Polianka.TopicNode.Holders do
       presence_dir: Keyword.get(opts, :presence_dir, default_presence_dir()),
       need: opts[:empty_checks] || @empty_checks,
       empty: 0,
-      pin: pin(cfg[:release_dir], cfg[:topics_dir], cfg[:id])
+      pin: pin(cfg[:release_dir], cfg[:topics_dir], cfg[:id]),
+      boot_dir: opts[:boot_release]
     }
 
+    st = boot_lock(st)
     schedule(st)
     {:ok, st}
   end
@@ -118,7 +125,7 @@ defmodule Polianka.TopicNode.Holders do
 
   @impl true
   def handle_info(:check, st) do
-    st = check(st)
+    st = st |> boot_lock() |> check()
     schedule(st)
     {:noreply, st}
   end
@@ -184,6 +191,43 @@ defmodule Polianka.TopicNode.Holders do
       {:error, reason} ->
         Logger.warning("topic node: release #{release} not pinned (#{inspect(reason)})")
         nil
+    end
+  end
+
+  @doc """
+  The release directory this BEAM runs from (`<release>/lib/polianka-<vsn>` sits under it, next to `bin/`),
+  or nil outside a built release (tests, dev checkouts).
+  """
+  @spec running_release() :: Path.t() | nil
+  def running_release do
+    case :code.lib_dir(:polianka) do
+      {:error, _} ->
+        nil
+
+      lib ->
+        root = Path.expand(Path.join(to_string(lib), "../.."))
+        if File.dir?(Path.join(root, "bin")) and File.dir?(Path.join(root, "lib")), do: root
+    end
+  end
+
+  # the shared lock on the running release, kept by the janitor from pruning it. Skipped when the dir is gone (the
+  # node then needs a restart onto a present release). Old states (before this key existed) read as nil, not crash.
+  defp boot_lock(st) do
+    dir = Map.get(st, :boot_dir) || running_release()
+
+    if Map.get(st, :boot) == nil and dir != nil and File.dir?(dir) do
+      case Flock.take(Path.join(dir, ".in-use"), mode: :shared) do
+        {:ok, port} ->
+          Map.put(st, :boot, port)
+
+        {:error, reason} ->
+          if Map.get(st, :boot_err) != reason,
+            do: Logger.warning("topic node: boot release #{dir} not locked (#{inspect(reason)})")
+
+          Map.put(st, :boot_err, reason)
+      end
+    else
+      st
     end
   end
 end
