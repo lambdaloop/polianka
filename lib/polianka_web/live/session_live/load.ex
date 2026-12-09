@@ -308,8 +308,10 @@ defmodule PoliankaWeb.SessionLive.Load do
     end
   end
 
-  # a page cut at its size has older rows behind it: the connected page adds them (Transcript.fill_older)
-  defp fill_later(socket, nid, page), do: if(connected?(socket) and cut?(page), do: send(self(), {:fill_older, nid}))
+  # a page cut at its size has older rows behind it: a later patch adds them (Transcript.fill_older)
+  defp fill_later(socket, nid, page) do
+    if connected?(socket) and cut?(page), do: Process.send_after(self(), {:fill_older, nid}, 300)
+  end
 
   defp cut?({:ok, page}), do: length(g(page, :entries) || []) >= @first and g(page, :cursor) != nil
   defp cut?(_), do: false

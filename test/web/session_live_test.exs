@@ -1628,8 +1628,8 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert length(Enum.uniq(Regex.scan(~r/id="e-a\d+"|id="e-u\d+"/, dead))) == 20
 
       {:ok, lv, _} = live(conn, "/n/n1")
+      Polianka.TestWait.until(fn -> length(ooo_order(lv)) == 100 end)
       order = ooo_order(lv)
-      assert length(order) == 100
       assert List.first(order) == "e-a314"
       assert List.last(order) == "e-a413"
     end
