@@ -67,21 +67,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     done(assign(socket, renaming: false), :rename_topic, tid, safe(fn -> actions_mod(a).rename_topic(tid, name) end))
   end
 
-  def handle_event("srename_save", %{"name" => name}, socket) do
-    a = socket.assigns
-    nid = get(a.node, :id)
-
-    case safe(fn -> actions_mod(a).rename_session(nid, name) end) do
-      {:ok, _} = ok -> done(assign(socket, renaming: false), :rename_session, nid, ok)
-      {:error, r} -> {:noreply, assign(socket, error: err_text(r), renaming: true)}
-    end
-  end
-
-  def handle_event("srename_undo", _p, socket) do
-    a = socket.assigns
-    nid = get(a.node, :id)
-    done(socket, :undo_session_rename, nid, safe(fn -> actions_mod(a).undo_session_rename(nid) end))
-  end
+  def handle_event("srename_" <> what, p, socket), do: srename(what, p, socket)
 
   def handle_event("where", _p, socket), do: {:noreply, assign(socket, where: true, renaming: false, error: nil)}
 
@@ -96,6 +82,23 @@ defmodule PoliankaWeb.Controls.SessionMenu do
 
   def handle_event("complete", _p, socket), do: {:noreply, assign(socket, completing: true)}
   def handle_event("close", _p, socket), do: {:noreply, assign(socket, show: false, completing: false)}
+
+  # a refused session rename keeps the form open beside its error line
+  defp srename("save", %{"name" => name}, socket) do
+    a = socket.assigns
+    nid = get(a.node, :id)
+
+    case safe(fn -> actions_mod(a).rename_session(nid, name) end) do
+      {:ok, _} = ok -> done(assign(socket, renaming: false), :rename_session, nid, ok)
+      {:error, r} -> {:noreply, assign(socket, error: err_text(r), renaming: true)}
+    end
+  end
+
+  defp srename("undo", _p, socket) do
+    a = socket.assigns
+    nid = get(a.node, :id)
+    done(socket, :undo_session_rename, nid, safe(fn -> actions_mod(a).undo_session_rename(nid) end))
+  end
 
   @simple_ops ~w(abort resume kill reopen archive unarchive delete send_now)
 

@@ -109,9 +109,8 @@ defmodule Polianka.Tools.Hub.Lifecycle do
     |> Enum.map(fn {c, i} -> ev(ctx, i, "ask.cancelled", %{"ask" => c["id"], "reason" => "session_killed"}) end)
   end
 
-  # hub_session (root.ts:4434): manager only; an agent acts only when Lili's latest words ask (D53)
-  @doc false
-  def hub_session(%{"op" => op} = a, ctx) when op in ["rename", "undo_rename"] do
+  @doc "hub_session op rename|undo_rename: manager only, never the manager's own row."
+  def hub_rename(%{"op" => op} = a, ctx) do
     rec = local_session(ctx, find_session(ctx, a["name"] || a["id"]))
 
     cond do
@@ -121,6 +120,9 @@ defmodule Polianka.Tools.Hub.Lifecycle do
       true -> rename_op(op, rec, a, ctx)
     end
   end
+
+  # hub_session (root.ts:4434): manager only; an agent acts only when Lili's latest words ask (D53)
+  @doc false
 
   def hub_session(a, ctx) do
     op = to_string(a["op"] || "")

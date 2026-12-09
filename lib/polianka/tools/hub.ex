@@ -46,6 +46,10 @@ defmodule Polianka.Tools.Hub do
   def build("hub_send", %ToolCall.HubSend{} = a, ctx), do: Send.hub_send(a, ctx)
   def build("contact_parent", %ToolCall.ContactParent{} = a, ctx), do: Send.contact_parent(a, ctx)
   def build("hub_kill", a, ctx), do: Lifecycle.hub_kill(a, ctx)
+
+  def build("hub_session", %{"op" => op} = a, ctx) when op in ["rename", "undo_rename"],
+    do: Lifecycle.hub_rename(a, ctx)
+
   def build("hub_session", a, ctx), do: Lifecycle.hub_session(a, ctx)
   def build("hub_handoff", a, ctx), do: Lifecycle.hub_handoff(a, ctx)
   def build("hub_delegate", a, ctx), do: Delegation.hub_delegate(a, ctx)
