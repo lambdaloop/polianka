@@ -449,6 +449,12 @@ defmodule Polianka.TopicNode.Link do
       gap? and upto == st.acked and upto < st.sent ->
         pump(%{st | sent: upto})
 
+      # the hub's position is below what the node had acked (a false ack from before the hub lost a write): move the
+      # ack back to the hub's position and send from there, or the window stays full and the stream stalls
+      gap? and upto < (st.acked || 0) ->
+        EventStore.meta_put(st.store, "hub_acked_seq", Integer.to_string(upto))
+        pump(%{st | acked: upto, sent: upto})
+
       true ->
         st
     end

@@ -193,6 +193,22 @@ defmodule Polianka.TopicNode.LinkTest do
     assert {:ok, "3"} = EventStore.meta_get(c.store, "hub_acked_seq")
   end
 
+  # live 12-09: the node had acked 1028550 (a false ack from before the id fix) while the hub held 1028549; the
+  # hub's gap at its own position is below the node's ack, which the rewind above did not cover: stalled from 05:42Z
+  test "a gap below the node's ack rewinds the stream to the hub's position", c do
+    seed(c.store, 6)
+    link = start_link!(c, page: 1)
+    {conn, _} = hello!(link)
+    hub(link, conn, Proto.welcome(@topic, %{"acked_seq" => 0}))
+    for s <- 1..4, do: assert_receive({:sent, ^conn, %{"t" => "events", "from_seq" => ^s}}, 1_000)
+
+    hub(link, conn, Proto.ack(3))
+    hub(link, conn, Proto.gap(1))
+    assert_receive {:sent, ^conn, %{"t" => "events", "from_seq" => 2}}, 1_000
+    assert %{acked: 1} = Link.state(link)
+    assert {:ok, "1"} = EventStore.meta_get(c.store, "hub_acked_seq")
+  end
+
   test "a proto nack stops the link for good", c do
     link = start_link!(c)
     {conn, _} = hello!(link)
