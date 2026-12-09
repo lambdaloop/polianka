@@ -28,6 +28,7 @@ defmodule PoliankaWeb.TableLive.View do
       layout: layout,
       own: Keyword.get(opts, :own, %{}),
       cards: Keyword.get(opts, :cards, %{}),
+      starts: Keyword.get(opts, :starts, %{}),
       names: names(side)
     }
 
@@ -43,18 +44,24 @@ defmodule PoliankaWeb.TableLive.View do
 
   defp place(t, heights, %{layout: layout} = ctx) do
     open = t.kids |> Model.flatten() |> Enum.reject(& &1.done)
-    {col, y0, heights} = slot(heights, length(open))
     tid = to_string(t.id)
+    starts = Map.get(ctx.starts, tid, [])
+    {col, y0, heights} = slot(heights, length(open) + length(starts))
     view = PoliankaWeb.SidebarPrefs.topic_view(ctx.prefs, tid)
     def_note = {col * @col_w + (@card_w * 2 - 240) / 2, y0 / 1}
     note = note(t, tid, view, open, Map.get(layout, t.key, def_note))
+    note = %{note | waiting: note.waiting ++ Enum.map(starts, &%{key: start_key(&1), name: "start " <> &1.name})}
     # cards of a moved note travel with it: their default place is relative to the note's actual one
     origin = {col * @col_w + note.x - elem(def_note, 0), y0 + @note_h + note.y - elem(def_note, 1)}
 
     cards =
       for {s, i} <- Enum.with_index(open), do: card(s, note, ctx, view.pic, Map.get(layout, s.key, at(origin, i)))
 
-    {{note, cards}, heights}
+    pending =
+      for {p, i} <- Enum.with_index(starts, length(open)),
+          do: start(p, note, Map.get(layout, start_key(p), at(origin, i)))
+
+    {{note, cards ++ pending}, heights}
   end
 
   # the shortest column takes the next topic; it grows by the note and two columns of cards
@@ -109,6 +116,56 @@ defmodule PoliankaWeb.TableLive.View do
       y: y
     }
   end
+
+  # a session waiting for Lili's start card: a card that opens the card (Start / Edit / Cancel)
+  defp start(p, note, {x, y}) do
+    %{
+      key: start_key(p),
+      start: true,
+      aid: p.aid,
+      tid: note.id,
+      name: p.name,
+      take: p.take,
+      pop: "/frag/start/#{p.aid}?topic=#{URI.encode_www_form(note.id)}",
+      color: note.color,
+      x: x,
+      y: y
+    }
+  end
+
+  defp start_key(p), do: "s:start-" <> p.aid
+
+  @doc """
+  The open start cards in a topic's `asks` rows, oldest first: `[%{aid, name, take}]`. Failed starts (Retry /
+  Stop) and closed cards are left out.
+  """
+  def starts(rows) when is_list(rows) do
+    for r <- rows,
+        is_map(r),
+        to_string(r["status"] || "open") == "open",
+        r = Map.update(r, "access", nil, &jmap/1),
+        Polianka.Projection.Inbox.start_card?(r),
+        is_binary(r["id"]) and r["id"] =~ ~r/\A[A-Za-z0-9_.\-]{1,70}\z/ do
+      %{
+        aid: r["id"],
+        name: to_string(r["access"]["session_name"] || "session"),
+        take: r["takeaway"],
+        at: r["created_at"]
+      }
+    end
+    |> Enum.sort_by(&to_string(&1.at))
+  end
+
+  def starts(_), do: []
+
+  defp jmap(v) when is_binary(v) do
+    case JSON.decode(v) do
+      {:ok, %{} = m} -> m
+      _ -> nil
+    end
+  end
+
+  defp jmap(v), do: v
 
   @doc """
   `%{session id => picture url}` from `session_cards` rows: the session's own picture (`hub_picture`) as a

@@ -26,7 +26,15 @@ defmodule PoliankaWeb.TableLive do
     end
 
     {:ok,
-     assign(socket, page_title: "Table", user: user, places: TableLayout.get(user), own: %{}, cards: %{}, pics_at: nil)}
+     assign(socket,
+       page_title: "Table",
+       user: user,
+       places: TableLayout.get(user),
+       own: %{},
+       cards: %{},
+       starts: %{},
+       pics_at: nil
+     )}
   end
 
   @impl true
@@ -72,8 +80,8 @@ defmodule PoliankaWeb.TableLive do
   def handle_info(_, socket), do: {:noreply, socket}
 
   @impl true
-  def handle_async(:pics, {:ok, %{own: own, cards: cards}}, socket),
-    do: {:noreply, assign(socket, own: own, cards: cards)}
+  def handle_async(:pics, {:ok, %{own: own, cards: cards} = r}, socket),
+    do: {:noreply, assign(socket, own: own, cards: cards, starts: Map.get(r, :starts, %{}))}
 
   def handle_async(:pics, _, socket), do: {:noreply, socket}
 
@@ -93,15 +101,19 @@ defmodule PoliankaWeb.TableLive do
   # Each session's picture (the figure of its newest claim, else the one it set with hub_picture) and its
   # session_cards row (approach, brief, choices, related, switches).
   defp read_pics(tids) do
-    for tid <- tids, reduce: %{own: %{}, cards: %{}} do
+    for tid <- tids, reduce: %{own: %{}, cards: %{}, starts: %{}} do
       acc ->
+        acc = put_starts(acc, tid, View.starts(rows(tid, "asks")))
         cards = rows(tid, "session_cards")
         own = View.own_pics(cards)
         figs = View.figure_pics(rows(tid, "results"), rows(tid, "attachments"))
         by_sid = for r <- cards, is_map(r), is_binary(r["sid"]), into: %{}, do: {r["sid"], r}
-        %{own: acc.own |> Map.merge(own) |> Map.merge(figs), cards: Map.merge(acc.cards, by_sid)}
+        %{acc | own: acc.own |> Map.merge(own) |> Map.merge(figs), cards: Map.merge(acc.cards, by_sid)}
     end
   end
+
+  defp put_starts(acc, _tid, []), do: acc
+  defp put_starts(acc, tid, l), do: %{acc | starts: Map.put(acc.starts, tid, l)}
 
   defp rows(tid, tb) do
     case Pages.read(:table, [tid, tb]) do
@@ -110,7 +122,8 @@ defmodule PoliankaWeb.TableLive do
     end
   end
 
-  defp model(%{assigns: a}), do: View.build(a.side || [], prefs(a.side), a.places, own: a.own, cards: a.cards)
+  defp model(%{assigns: a}),
+    do: View.build(a.side || [], prefs(a.side), a.places, own: a.own, cards: a.cards, starts: a.starts)
 
   defp prefs([t | _]), do: t[:prefs] || SidebarPrefs.empty()
   defp prefs(_), do: SidebarPrefs.empty()
@@ -125,7 +138,10 @@ defmodule PoliankaWeb.TableLive do
       <div id="tbl-world" class="tbl-world" phx-mounted={JS.ignore_attributes(["style"])}>
         <svg id="tbl-strings" class="tbl-strings" phx-update="ignore"></svg>
         <.note :for={n <- @m.notes} n={n} />
-        <.card :for={c <- @m.cards} c={c} />
+        <%= for c <- @m.cards do %>
+          <.start :if={c[:start]} c={c} />
+          <.card :if={!c[:start]} c={c} />
+        <% end %>
       </div>
       <.chrome notes={@m.notes} />
     </div>
@@ -157,6 +173,27 @@ defmodule PoliankaWeb.TableLive do
         <div :if={@n.n_open > 0} class="tall" data-show={@n.key}>Show its sessions</div>
         <.link :if={@n.manager} navigate={@n.manager} class="tgo">Open manager →</.link>
       </div>
+    </div>
+    """
+  end
+
+  attr :c, :map, required: true
+
+  defp start(assigns) do
+    ~H"""
+    <div
+      id={@c.key}
+      class="tcard tstart"
+      data-x={@c.x}
+      data-y={@c.y}
+      data-t={"t:" <> @c.tid}
+      data-q={View.q(@c)}
+      style={"left:#{@c.x}px;top:#{@c.y}px;--c:#{@c.color}"}
+      phx-mounted={JS.ignore_attributes(["style", "class"])}
+    >
+      <div class="trow"><span class="tn">start {@c.name}?</span></div>
+      <div class="tap">Waiting for your start card</div>
+      <button type="button" class="tgo tstart-b" data-pop={@c.pop}>Start / Edit / Cancel…</button>
     </div>
     """
   end
