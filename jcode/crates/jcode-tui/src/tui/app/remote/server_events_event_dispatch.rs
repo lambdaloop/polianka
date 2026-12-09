@@ -69,8 +69,16 @@ pub(in crate::tui::app) fn handle_server_event(
             let paced_replay = matches!(&*event, ServerEvent::Done { .. })
                 && app.deferred_stream_done_identity.as_ref() == Some(&identity)
                 && app.remote_turn_fence.is_latest(&identity);
+            // A cancel that wins the race with turn registration scopes the
+            // in-flight message's Done to the last completed turn. Message ids
+            // are unique, so the id match keeps a stale Done from settling it.
+            let in_flight_done = matches!(
+                &*event,
+                ServerEvent::Done { id } if app.current_message_id == Some(*id)
+            ) && app.remote_turn_fence.is_latest(&identity);
             if !app.remote_turn_fence.accepts(&identity)
                 && !paced_replay
+                && !in_flight_done
                 && !(matches!(&*event, ServerEvent::Interrupted)
                     && app.remote_turn_fence.is_latest(&identity))
             {

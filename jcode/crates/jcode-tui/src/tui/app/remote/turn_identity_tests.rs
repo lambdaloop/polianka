@@ -471,3 +471,65 @@ fn unscoped_terminal_cannot_idle_scoped_observer() {
     handle_server_event(&mut app, ServerEvent::Done { id: 1 }, &mut remote);
     assert!(app.is_processing);
 }
+
+#[test]
+fn scoped_done_for_in_flight_message_settles_before_its_turn_identity_registers() {
+    // Stop can arrive after a message is dispatched but before the server
+    // registers its turn. The cancel then scopes Done(2) to the last completed
+    // turn 1. That Done must settle message 2 instead of being dropped.
+    let mut app = create_test_app();
+    app.is_remote = true;
+    app.auto_poke_incomplete_todos = false;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
+    let mut remote = RemoteConnection::dummy();
+    remote.mark_history_loaded();
+    start(&mut app, &mut remote, "runtime", 1);
+    handle_server_event(
+        &mut app,
+        scoped("runtime", 1, ServerEvent::Done { id: 1 }),
+        &mut remote,
+    );
+    assert!(!app.is_processing);
+    app.is_processing = true;
+    app.current_message_id = Some(2);
+    handle_server_event(
+        &mut app,
+        scoped("runtime", 1, ServerEvent::Done { id: 2 }),
+        &mut remote,
+    );
+    assert!(
+        !app.is_processing,
+        "Done for in-flight message 2 must settle it"
+    );
+    assert_eq!(app.current_message_id, None);
+}
+
+#[test]
+fn scoped_done_for_previous_message_does_not_settle_in_flight_message() {
+    let mut app = create_test_app();
+    app.is_remote = true;
+    app.auto_poke_incomplete_todos = false;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
+    let mut remote = RemoteConnection::dummy();
+    remote.mark_history_loaded();
+    start(&mut app, &mut remote, "runtime", 1);
+    handle_server_event(
+        &mut app,
+        scoped("runtime", 1, ServerEvent::Done { id: 1 }),
+        &mut remote,
+    );
+    app.is_processing = true;
+    app.current_message_id = Some(2);
+    handle_server_event(
+        &mut app,
+        scoped("runtime", 1, ServerEvent::Done { id: 1 }),
+        &mut remote,
+    );
+    assert!(
+        app.is_processing,
+        "stale Done for message 1 must not settle message 2"
+    );
+    assert_eq!(app.current_message_id, Some(2));
+}
