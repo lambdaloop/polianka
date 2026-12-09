@@ -2,6 +2,7 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   @moduledoc "G21/G22/G23/G31/C41/C52: hub_spawn start cards, routine bounds, proposals, start failure."
   use ExUnit.Case, async: false
   alias Polianka.Projection
+  alias Polianka.Projection.Inbox
   alias Polianka.Test.ToolHost
   alias Polianka.Tools.Hub
   alias Polianka.Tools.Hub.Starts
@@ -130,14 +131,14 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     p = await(h, &(prop(&1, "rn") != nil))
     a = await(h, &(ask(&1, prop(p, "rn")["ask"]) != nil)) |> ask(prop(p, "rn")["ask"])
     refute a["route"] == "manager"
-    refute Polianka.Projection.Inbox.manager_routed?(a)
-    assert [_] = Polianka.Projection.Inbox.for_lili([a])
+    refute Inbox.manager_routed?(a)
+    assert [_] = Inbox.for_lili([a])
 
     # a card stamped for the manager before this change is still Lili's
-    assert Polianka.Projection.Inbox.start_card?(Map.put(a, "route", "manager"))
-    refute Polianka.Projection.Inbox.manager_routed?(put_in(a, ["access", "route"], "manager"))
+    assert Inbox.start_card?(Map.put(a, "route", "manager"))
+    refute Inbox.manager_routed?(put_in(a, ["access", "route"], "manager"))
     # a failed start's Retry/Stop card keeps its route
-    assert Polianka.Projection.Inbox.manager_routed?(%{
+    assert Inbox.manager_routed?(%{
              "route" => "manager",
              "access" => %{"op" => "start", "failed" => "x"}
            })
