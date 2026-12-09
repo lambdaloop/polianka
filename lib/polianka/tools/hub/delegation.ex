@@ -604,11 +604,19 @@ defmodule Polianka.Tools.Hub.Delegation do
       else: {:error, "hub_approve: topic-wide access is Lili's to approve (she answers that card herself)"}
   end
 
+  # only Lili starts a session; withdrawing a start nobody needs is always the manager's
   defp approve_check(%{"access" => %{"op" => "start"}} = ask, opt, ctx) do
-    if Inbox.start_card?(ask) and opt not in ~w(cancel deny reject),
-      do:
-        {:error, "hub_approve: only Lili starts a session, from its start card (cancel is yours if it is not needed)"},
-      else: approve_check_any(ask, opt, ctx)
+    cond do
+      not Inbox.start_card?(ask) ->
+        approve_check_any(ask, opt, ctx)
+
+      opt in ~w(cancel deny reject) ->
+        {:ok, chk} = chk("start_cancel", "a start nobody needs", "access", ask["session"])
+        {:ok, chk, %{"id" => "start cancel"}}
+
+      true ->
+        {:error, "hub_approve: only Lili starts a session, from its start card (cancel is yours if it is not needed)"}
+    end
   end
 
   defp approve_check(ask, opt, ctx), do: approve_check_any(ask, opt, ctx)

@@ -106,7 +106,7 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     refute_receive {:pushed, %{"cmd" => %{"op" => "answer_ask"}}}, 50
   end
 
-  test "hub_approve answers a routine start card inside the roots without a delegation; irreversible stays Lili's", %{
+  test "hub_approve never starts a session, even inside the roots; irreversible stays Lili's", %{
     h: h,
     folder: folder
   } do
@@ -132,13 +132,9 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
 
     start.("ask_s", %{"write" => [folder <> "/**"], "network" => "off"})
     r = call(h, 2, "hub_approve", %{"ask" => "ask_s", "option" => "start"}, @root)
-    assert r["ok"], inspect(r)
-    assert text(r) =~ "inside the approved project roots"
-    assert_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => "ask_s", "option" => "start"}}}
-    start.("ask_n", %{"write" => [folder <> "/**"], "network" => "on"})
-    r = call(h, 3, "hub_approve", %{"ask" => "ask_n", "option" => "start"}, @root)
     refute r["ok"]
-    assert text(r) =~ "outside the project roots"
+    assert text(r) =~ "only Lili starts a session"
+    refute_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => "ask_s"}}}, 50
 
     inject(
       h,
@@ -194,7 +190,7 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     assert text(r) =~ "Allowed at once", inspect(r)
   end
 
-  test "a card the manager approves is no longer open for Lili", %{h: h, folder: folder} do
+  test "a start card the manager cancels is no longer open for Lili", %{h: h, folder: folder} do
     kid = spawn_kid(h, 1)
 
     inject(
@@ -217,10 +213,8 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
       kid
     )
 
-    r = call(h, 2, "hub_approve", %{"ask" => "ask_m", "option" => "start"}, @root)
+    r = call(h, 2, "hub_approve", %{"ask" => "ask_m", "option" => "cancel"}, @root)
     assert r["ok"], inspect(r)
-    d = Enum.filter(events(), &(&1["type"] == "approval.delegated"))
-    assert [_] = d
     assert Db.get(ToolHost.projection(h), "asks", "ask_m")["status"] == "answered"
   end
 

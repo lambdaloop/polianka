@@ -100,7 +100,7 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
     assert "deny" in ids(bad)
   end
 
-  test "a start card goes to the manager, and so does a broad one", %{h: h} do
+  test "a start card stays with Lili, even a broad one; the manager can only cancel it", %{h: h} do
     r =
       call(
         h,
@@ -113,10 +113,10 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
     assert r["ok"], inspect(r)
     assert r["details"]["access_pending"] == true
     a = start_card(h, "in")
-    assert get_in(a, ["access", "route"]) == "manager"
+    refute get_in(a, ["access", "route"]) == "manager"
     refute get_in(a, ["access", "refusal"])
     assert ids(a) == ["start", "edit", "cancel"]
-    assert call(h, 2, "hub_approve", %{"ask" => a["id"], "option" => "start"}, @root)["ok"]
+    refute call(h, 2, "hub_approve", %{"ask" => a["id"], "option" => "start"}, @root)["ok"]
 
     r2 =
       call(
@@ -129,7 +129,7 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
 
     assert r2["ok"], inspect(r2)
     b = start_card(h, "out")
-    assert get_in(b, ["access", "route"]) == "manager"
+    refute get_in(b, ["access", "route"]) == "manager"
     refute get_in(b, ["access", "refusal"])
     assert ids(b) == ["start", "edit", "cancel"]
     assert call(h, 5, "hub_approve", %{"ask" => b["id"], "option" => "cancel"}, @root)["ok"]
