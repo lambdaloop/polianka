@@ -446,4 +446,24 @@ defmodule PoliankaWeb.PageCache do
   rescue
     ArgumentError -> f.()
   end
+
+  @doc """
+  A value kept past a fold (`PoliankaWeb.RootCards`): served as it is and replaced by a background build, so a fold
+  never leaves a reader waiting for a rebuild. `keep_get/1` is `[{ck, at_ms, value, :keep}]` or `[]`; the claim
+  allows one rebuild of a key at a time.
+  """
+  def keep_get(key), do: lookup({:keep, key})
+
+  @doc false
+  def keep_put(key, v) do
+    :ets.insert(@cache, {{:keep, key}, System.monotonic_time(:millisecond), v, :keep})
+  rescue
+    ArgumentError -> ets_missing(:keep_put)
+  end
+
+  @doc false
+  def keep_claim(key), do: claim_busy(:keep, key, System.monotonic_time(:millisecond))
+
+  @doc false
+  def keep_release(key), do: release_busy(:keep, key)
 end

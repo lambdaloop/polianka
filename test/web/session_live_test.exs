@@ -1623,4 +1623,12 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert length(Regex.scan(~r/#{@ooo_msg}/, render(lv))) == 1
     end
   end
+
+  test "the dead render hides the transcript until the pin script has pinned and revealed it", %{conn: conn} do
+    html = conn |> get("/n/n1") |> html_response(200)
+    assert html =~ ~r/id="transcript-n1"[^>]*style="visibility:hidden"/
+    assert html =~ ~s|finally{if(e)e.style.visibility=""}|
+    {:ok, _lv, live_html} = live(conn, "/n/n1")
+    refute live_html =~ "visibility:hidden"
+  end
 end

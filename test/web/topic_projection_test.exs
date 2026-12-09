@@ -144,4 +144,15 @@ defmodule PoliankaWeb.TopicProjectionTest do
     assert sliced != []
     refute inspect(sliced) =~ "other"
   end
+
+  test "limit keeps the first n rows after where, and none or zero keeps all" do
+    rows = for i <- 1..5, do: %{"id" => "r#{i}", "node" => if(rem(i, 2) == 0, do: "a", else: "b")}
+
+    assert Fields.take(rows, limit: 1) == [%{"id" => "r1", "node" => "b"}]
+    assert Fields.take(rows, where: [{"node", "a"}], limit: 1) == [%{"id" => "r2", "node" => "a"}]
+    assert length(Fields.take(rows, where: [{"node", "a"}], limit: 9)) == 2
+    assert Fields.take(rows, where: [{"node", "zz"}], limit: 1) == []
+    assert length(Fields.take(rows, limit: 0)) == 5
+    assert length(Fields.take(rows, [])) == 5
+  end
 end

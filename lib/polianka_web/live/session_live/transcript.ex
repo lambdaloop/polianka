@@ -395,7 +395,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   defp load_asks_now(socket) do
     root = Model.truthy(g(socket.assigns.node, :is_root))
     loaded = Timeline.load(socket.assigns.nid, Model.topic_id(socket.assigns.node), root)
-    cards = Timeline.cards(socket.assigns.nid, Model.topic_id(socket.assigns.node), root)
+    cards = PoliankaWeb.RootCards.cards(socket.assigns.nid, Model.topic_id(socket.assigns.node), root)
     apply_cards(socket, loaded, cards)
   end
 
@@ -407,7 +407,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     |> assign(cards_busy: nid, cards_again: false)
     |> start_async({:cards, nid}, fn ->
       asks = Task.async(fn -> Timeline.load(nid, tid, root) end)
-      cards = Timeline.cards(nid, tid, root)
+      cards = PoliankaWeb.RootCards.cards(nid, tid, root)
       {Task.await(asks, 5_000), cards}
     end)
   end

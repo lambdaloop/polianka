@@ -52,16 +52,24 @@ defmodule PoliankaWeb.SessionLive.Model do
     end
   end
 
+  # does this session have a report, a result, a post, an ask or an intent: one row of its own per table is
+  # enough (`where:`/`limit:`; a node that does not know them sends the whole table and the predicate decides)
   def report?(tid, nid) do
     ~w(reports results posts asks intents)
     |> Task.async_stream(
       fn tb ->
         key = if tb == "reports", do: :session, else: :node
 
-        case Data.read(:table, [tid, tb]) do
-          {:ok, l} when is_list(l) -> Enum.any?(l, &(to_string(g(&1, key) || g(&1, :session)) == nid))
-          _ -> false
-        end
+        [key, :session]
+        |> Enum.uniq()
+        |> Enum.any?(fn f ->
+          probe = [where: [{to_string(f), nid}], limit: 1]
+
+          case Data.read(:table, [tid, tb, probe]) do
+            {:ok, l} when is_list(l) -> Enum.any?(l, &(to_string(g(&1, key) || g(&1, :session)) == nid))
+            _ -> false
+          end
+        end)
       end,
       timeout: 5_000,
       on_timeout: :kill_task
@@ -316,10 +324,10 @@ defmodule PoliankaWeb.SessionLive.Model do
     nid = Phoenix.HTML.javascript_escape(to_string(nid))
 
     Phoenix.HTML.raw(
-      ~s|<script>(function(){try{history.scrollRestoration="manual";var e=document.getElementById("transcript-#{nid}");| <>
+      ~s|<script>(function(){var e;try{history.scrollRestoration="manual";e=document.getElementById("transcript-#{nid}");| <>
         ~s|for(var n=e&&e.parentElement;n&&n!==document.body;n=n.parentElement){var o=getComputedStyle(n).overflowY;| <>
         ~s|if((o==="auto"\|\|o==="scroll")&&n.scrollHeight>n.clientHeight+1){n.scrollTop=n.scrollHeight;return}}| <>
-        ~s|var s=document.scrollingElement\|\|document.documentElement;s.scrollTop=s.scrollHeight}catch(x){}})();</script>|
+        ~s|var s=document.scrollingElement\|\|document.documentElement;s.scrollTop=s.scrollHeight}catch(x){}finally{if(e)e.style.visibility=""}})();</script>|
     )
   end
 

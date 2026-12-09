@@ -3,14 +3,15 @@ defmodule PoliankaWeb.Read.Fields do
   Field projection and row slices for the page reads. A table read with `fields: [...]` keeps only those keys of
   each row, so the node sends fewer bytes over its link (a session row carries megabytes of prompts on a big
   topic). `where: [{field, value}]` keeps the rows whose field equals the value (a list of values: any of them),
-  so a session page reads its own rows, not the whole table. Without either the rows are returned as they are,
+  so a session page reads its own rows, not the whole table. `limit: n` keeps the first n of those rows (an existence
+  probe reads one). Without any of them the rows are returned as they are,
   so a caller that does not ask gets the full rows.
   """
 
   @doc "The rows matching `where:` (string compare, as the chat feed does) with only the `fields` keys."
   @spec take([map()], keyword()) :: [map()]
   def take(rows, opts) when is_list(rows) do
-    rows = slice(rows, Keyword.get(opts, :where))
+    rows = rows |> slice(Keyword.get(opts, :where)) |> first(Keyword.get(opts, :limit))
 
     case Keyword.get(opts, :fields) do
       fields when is_list(fields) -> Enum.map(rows, &Map.take(&1, fields))
@@ -43,6 +44,9 @@ defmodule PoliankaWeb.Read.Fields do
   end
 
   defp slice(rows, _), do: rows
+
+  defp first(rows, n) when is_integer(n) and n > 0, do: Enum.take(rows, n)
+  defp first(rows, _), do: rows
 
   defp eq?(row, field, values) when is_list(values), do: Enum.any?(values, &eq?(row, field, &1))
   defp eq?(row, field, value), do: is_map(row) and str(Map.get(row, field)) == str(value)

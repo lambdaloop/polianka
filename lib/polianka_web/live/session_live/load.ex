@@ -5,7 +5,7 @@ defmodule PoliankaWeb.SessionLive.Load do
   use Phoenix.Component
   import Phoenix.LiveView
   alias PoliankaWeb.Components.Data
-  alias PoliankaWeb.Read.{Jobs, Timeline}
+  alias PoliankaWeb.{Read.Jobs, RootCards}
   alias PoliankaWeb.SessionLive.LiveText
   alias PoliankaWeb.SessionLive.{Model, Streaming, Transcript}
   import PoliankaWeb.Components.Data, only: [g: 2]
@@ -172,7 +172,7 @@ defmodule PoliankaWeb.SessionLive.Load do
       page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
       # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
       asks: if(root, do: fn -> {:ok, []} end, else: fn -> Data.read(:open_asks, [nid]) end),
-      cards: fn -> memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid) end,
+      cards: fn -> memo({:cards, nid}, fn -> RootCards.cards(nid, tid, root) end, scope: tid) end,
       report: if(tid && not root && not late?, do: fn -> Model.report?(tid, nid) end, else: fn -> false end),
       task: fn -> Data.read(:spawn_task, [nid]) end,
       # the subagent rows (a whole-table copy) feed the badge only when it is computed here (not `late?`)
@@ -184,7 +184,7 @@ defmodule PoliankaWeb.SessionLive.Load do
     nid = socket.assigns.nid
     tid = Model.topic_id(socket.assigns.node)
     root = Model.truthy(g(socket.assigns.node, :is_root))
-    memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid)
+    memo({:cards, nid}, fn -> RootCards.cards(nid, tid, root) end, scope: tid)
   end
 
   # the header's job badge (jobs tick): reads the topic, watches and subagents again

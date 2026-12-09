@@ -152,7 +152,7 @@ defmodule PoliankaWeb.SessionLive do
           <.task_card :if={assigns[:task]} t={@task} nid={@nid} node={@node} />
           <Panels.older :if={@more} />
           <p :if={Lag.hint(assigns[:lag])} class="muted lag-hint" role="status">{Lag.hint(assigns[:lag])}</p>
-          <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream" phx-hook="TxStick">
+          <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream" phx-hook="TxStick" style={assigns[:dead] && "visibility:hidden"}>
             <.entry :for={{id, e} <- @streams.entries} id={id} e={e} q={@root} me={g(@node, :name)} nid={@nid} />
           </div>
           <div id={"pending-#{@nid}"} class="pending" role="status" aria-live="polite">
