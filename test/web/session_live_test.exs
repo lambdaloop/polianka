@@ -1589,15 +1589,15 @@ defmodule PoliankaWeb.SessionLiveTest do
       push_events(lv, [%{node: "n1", kind: "entry"}])
       assert has_element?(lv, "#e-u414")
 
-      # more agent rows push 414 out of the first paint; switch away and back in the same LiveView
-      ooo_store(ooo_agent(421, 470))
+      # 110 more agent rows push 414 out of the newest @first (100) window; switch away and back in the same LiveView
+      ooo_store(ooo_agent(421, 530))
       push_events(lv, [%{node: "n1", kind: "entry"}])
       render_patch(lv, "/n/n2")
       render_patch(lv, "/n/n1")
       refute has_element?(lv, "#e-u414")
 
       render_hook(lv, "load_older", %{})
-      ooo_store(ooo_agent(471, 475))
+      ooo_store(ooo_agent(531, 535))
       push_events(lv, [%{node: "n1", kind: "entry"}])
 
       order = ooo_order(lv)
@@ -1606,7 +1606,7 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert length(Regex.scan(~r/#{@ooo_msg}/, render(lv))) == 1
       i = Enum.find_index(order, &(&1 == "e-u414"))
       assert Enum.at(order, i - 1) == "e-a413" and Enum.at(order, i + 1) == "e-a415"
-      assert List.last(order) == "e-a475"
+      assert List.last(order) == "e-a535"
     end
 
     test "a stored replay of the same command is shown once", %{conn: conn} do

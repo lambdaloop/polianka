@@ -13,7 +13,7 @@ defmodule PoliankaWeb.SessionLive.Load do
   @jobs_tick_ms 30_000
   on_mount PoliankaWeb.CardPop
   # first paint: the newest @first entries only; older pages load on scroll-up (hook TxStick)
-  @first 40
+  @first 100
   # the dead render's reads are kept this long for the connected mount of the same page
   @snap_ms 10_000
 
