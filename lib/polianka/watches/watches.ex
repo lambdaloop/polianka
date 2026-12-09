@@ -20,6 +20,7 @@ defmodule Polianka.Watches do
     guard_config: &__MODULE__.nil1/1,
     infra_now: &__MODULE__.nil0/0,
     hard_stop: &__MODULE__.noop2/2,
+    manager_line: &__MODULE__.noop2/2,
     now: &__MODULE__.now_ms/0,
     run: &Runner.run/4,
     run_sandboxed: &Runner.run/5,

@@ -79,6 +79,14 @@ Run it in your own worktree from a session sandbox. It needs no host command and
 
 Flow for one change: edit, `git commit` (one line), run `scripts/gate.sh`. A clean tree that passes writes `tmp/gate-stamp.json` with the commit sha. Then `git merge --ff-only <own branch>` in the main checkout runs with no card (`Polianka.Broker.AutoRun`, bound `own_merge`), but only when the stamp names the branch tip. A dirty tree still runs the gate and prints PASS, without a stamp.
 
+**When main moved after your gate** (another session landed first), the stamped commit is no longer a fast-forward and git refuses the merge. You do not poll main for this. `Polianka.Broker.Land` handles it in order:
+
+1. If the rebase onto main is clean, the broker rebases your branch, re-runs `scripts/gate.sh` on the new tip, and fast-forwards main only on a PASS of that exact sha (never a force). Your one message says so ("main moved after your gate ... re-ran the gate (PASS) and landed <sha>"). Nothing to do. The switch is `land_auto_restamp`.
+2. If the rebase conflicts or the gate is red, the branch is left as it was and you get ONE message: the reason, the stamped sha, the new main sha, and "rebase onto main and re-run scripts/gate.sh". Fix it and ask for the merge again.
+3. If the branch is still not on main `land_nudge_ms` (10 min) after that message, or the same branch failed 3 times, the manager gets a wake ("land failed and needs the manager") with the names and shas, and nudges you or approves a retry.
+
+Every step (stamped, not a fast-forward, re-stamped, landed, stopped) reaches the manager as a muted line. `scripts/lands.py` lists every worktree's land state with ages: no stamp, stamped, STALE (main moved), landed. A watch that passes its `max_runtime` wakes its owner once with "timed out, condition not met" (and the manager). `timeout` on `hub_watch` is only the per-check kill time (at most 600 s): a longer value is taken as the deadline.
+
 The first run compiles deps and `_build` (several minutes); later runs reuse the local copy. `--lint-only` runs lint alone.
 
 Pick by change: docs only, none; one module, its test file plus `mix lint`; process state, delivery or

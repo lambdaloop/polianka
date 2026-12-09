@@ -154,6 +154,48 @@ defmodule Polianka.Watches.ReconcilerTest do
       assert Monitor.watch_resolves(store, now.()) == []
     end
 
+    # chat-load-fast, 12-09: `main contains 14e3812f` armed with timeout 30m, which only killed one check (cap 600 s):
+    # the deadline stayed the 14 d default, so nothing ever timed out and the session slept until Lili said hello
+    test "timeout 30m is the deadline: the watch times out, wakes its owner once and the manager", %{store: store} do
+      {a, now} = clock()
+      me = self()
+
+      h =
+        hub(store, fn _, _, _, _ -> r("") end, %{
+          manager_line: fn sid, text ->
+            send(me, {:manager_line, sid, text})
+            :ok
+          end
+        })
+
+      run = runner(store, h, %{now: now})
+
+      spec = %{
+        name: "main-has-14e3812f",
+        check: "git log --format=%h main | grep -q 14e3812f && echo yes",
+        done_when: %{regex: "yes"},
+        wake: "land",
+        every: 1,
+        timeout: "30m"
+      }
+
+      {:ok, _, %{"id" => id}} = Watches.register(h, spec, @caller)
+
+      assert %{"timeout" => 600, "max_runtime" => 1800} =
+               Map.take(Store.get(store, "watch", id, "wanted").data["spec"], ["timeout", "max_runtime"])
+
+      Agent.update(a, fn _ -> 31 * 60_000 end)
+      send(run, {:enqueue, {"watch", id}})
+      assert eventually(fn -> ended?(store, id) end)
+      assert %{state: "expired"} = seen(store, id)
+      assert [w] = Enum.filter(wakes(store), &(&1.data["verdict"] == "expired"))
+      assert w.data["session"] == "s1" and w.data["text"] =~ "timed out, condition not met"
+      assert_receive {:manager_line, "s1", line}, 1_000
+      assert line =~ "timed out" and line =~ "main-has-14e3812f"
+      refute_receive {:manager_line, _, _}, 200
+      assert length(Enum.filter(wakes(store), &(&1.data["verdict"] == "expired"))) == 1
+    end
+
     test "ablation no_watch_rules: the monitor sees the watch that never resolves", %{store: store} do
       {a, now} = clock()
       h = hub(store, fn _, _, _, _ -> r("ssh: connection refused", 255) end)

@@ -13,8 +13,13 @@ defmodule Polianka.Broker.AutoRun do
 
     `--ff-only` makes git refuse anything but a fast-forward, so the merge itself cannot rewrite main.
 
-  A request with a class (publish, data_delete, jobs, upload) never matches, and nor does any other argv. The broker
-  checks these after the class checks (`Polianka.Broker.Check`), so a bound never overrides a refusal.
+  A request of class publish, data_delete or upload never matches, and nor does any other argv. The broker
+  reads the class from the argv (`Polianka.Broker.Check.kind/2`): a plain `git merge` is class `jobs`, the default
+  kind, so `jobs` (like no class) is eligible. The bound is checked after the class checks, so it never overrides a
+  refusal.
+
+  When the merge is refused because main moved after the gate, `Polianka.Broker.Land` takes over: it rebases onto
+  main, re-runs the gate and merges again (never forced), or tells the session once why it could not.
 
   A bounded run keeps its broker record: `approver` is `"auto: own_merge"`, `decided` is `"auto_bounded"` and
   `bound` is `"own_merge"`. It runs through the same path as a granted run (honest result, Jobs row).
@@ -30,7 +35,7 @@ defmodule Polianka.Broker.AutoRun do
   """
   def bound(r, session, opts \\ [])
 
-  def bound(%{"class" => class} = r, session, opts) when class in [nil, ""] and is_binary(session) do
+  def bound(%{"class" => class} = r, session, opts) when class in [nil, "", "jobs"] and is_binary(session) do
     owner = opts[:owner] || (&Git.owner_info/1)
     if own_merge?(r, session, owner), do: "own_merge", else: nil
   end
@@ -40,6 +45,27 @@ defmodule Polianka.Broker.AutoRun do
   @doc "The broker record for a bounded run: approver, decision and bound name, shown in the audit row and Jobs."
   def mark(rec, bound) do
     Map.merge(rec, %{"approver" => "auto: " <> bound, "decided" => "auto_bounded", "bound" => bound})
+  end
+
+  @doc """
+  Where a bounded merge request lands: `{:ok, %{main, branch, tree}}` (the main checkout, the branch and the
+  worktree that has it checked out), or `:error` when the request is not shaped like an own-branch merge.
+  """
+  def target(r) do
+    with {:ok, main, branch} <- request_repo(r),
+         {:ok, tree} <- branch_tree(main, branch) do
+      {:ok, %{main: main, branch: branch, tree: tree}}
+    end
+  end
+
+  @doc "The gate stamp of a worktree (`tmp/gate-stamp.json`) as `{:ok, map}` with its commit and result, or `:error`."
+  def stamp(tree) do
+    with {:ok, body} <- File.read(Path.join(tree, @stamp)),
+         {:ok, %{"commit" => _, "result" => _} = st} <- Jason.decode(body) do
+      {:ok, st}
+    else
+      _ -> :error
+    end
   end
 
   defp own_merge?(r, session, owner) do

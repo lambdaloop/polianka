@@ -43,6 +43,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
         default_cwd: &__MODULE__.cwd_of/1,
         scope_of: &__MODULE__.scope_of/1,
         guard_config: &__MODULE__.guard_config/1,
+        manager_line: &__MODULE__.manager_line/2,
         sandboxed: sandboxed?(),
         # c11 wait_session reads the other session here; the records store lets the watch switch (lane J) apply
         # (no switch record keeps every watch old)

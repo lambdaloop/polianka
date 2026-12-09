@@ -1654,7 +1654,8 @@
       "type": "string"
      },
      "timeout": {
-      "type": "string"
+      "type": "string",
+      "description": "Kill time of ONE check run, at most 600s. Longer than that and no max_runtime, it becomes the deadline: the watch ends expired and wakes you with 'timed out, condition not met'."
      },
      "cwd": {
       "type": "string"
@@ -1797,7 +1798,8 @@
       ]
      },
      "max_runtime": {
-      "type": "string"
+      "type": "string",
+      "description": "Deadline of the whole watch (default 14d). Past it the watch ends expired and wakes you once: 'timed out, condition not met'."
      },
      "near_limit": {
       "type": "object",

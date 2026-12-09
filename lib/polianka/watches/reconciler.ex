@@ -118,6 +118,7 @@ defmodule Polianka.Watches.Reconciler do
     # a report a watch raised before the switch retired (`"mode"` old or shadow) already woke the old way
     wake? = rep["wake"] == true and rep["mode"] in ["new", nil]
     if wake?, do: wake!(store, w, Records.wake_id(w.id, w.version, state), rep)
+    if wake? and state == "expired", do: timed_out(hub, w, rep)
     Process.put(:watch_records_ack, {hub, w.id, :all})
     {:seen, state, rep["reason"], Records.end_data(rep, state, wake?)}
   end
@@ -133,12 +134,36 @@ defmodule Polianka.Watches.Reconciler do
       "owner" => get_in(w.data, ["caller", "owner"]),
       "name" => spec["name"],
       "note" => spec["wake"],
-      "digest" => "the watch did not end by its deadline#{if pid, do: "; stopped", else: "; no watch process"}"
+      "digest" =>
+        "timed out, condition not met: the watch did not end by its deadline#{if pid, do: "; stopped", else: "; no watch process"}"
     }
 
     wake!(store, w, Records.wake_id(w.id, w.version, "expired"), rep)
+    timed_out(hub, w, rep)
     if hub, do: Process.put(:watch_records_ack, {hub, w.id, :all})
     {:seen, "expired", why, Records.end_data(rep, "expired", true)}
+  end
+
+  # a timed-out watch also reaches the topic's manager (it wakes it: "timed out" is a needs-the-manager line), so a
+  # session that cannot be woken, or does not act, is not left asleep unseen
+  defp timed_out(nil, _w, _rep), do: :ok
+
+  defp timed_out(hub, w, rep) do
+    owner = rep["owner"]
+
+    with f when is_function(f, 2) <- Watches.cfg(hub)[:manager_line], true <- is_binary(owner) do
+      name = (Watches.cfg(hub)[:owner_name] || (&Function.identity/1)).(owner)
+
+      f.(
+        owner,
+        "[polianka] watch #{rep["name"] || w.id} of #{name} timed out, condition not met (#{rep["reason"]}). " <>
+          "The session was woken; if it does not act, nudge it."
+      )
+    end
+
+    :ok
+  rescue
+    _ -> :ok
   end
 
   defp events(store, hub, w, reps) do

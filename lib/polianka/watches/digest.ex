@@ -166,7 +166,7 @@ defmodule Polianka.Watches.Digest do
     %{
       "done" => "DONE after #{ran}",
       "failed" => "FAILED after #{ran}",
-      "expired" => "EXPIRED after #{ran}",
+      "expired" => "EXPIRED after #{ran}: timed out, condition not met",
       "broken" => "BROKEN: the check keeps failing",
       "unmatched" => "ENDED UNMATCHED: the work ended but neither done nor failed",
       "error" => "CHECK ERRORS (3 in a row)",

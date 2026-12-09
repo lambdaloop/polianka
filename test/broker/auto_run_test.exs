@@ -53,6 +53,11 @@ defmodule Polianka.Broker.AutoRunTest do
     assert bound(req(main, ["git", "-C", main, "merge", "--ff-only", @branch])) == "own_merge"
   end
 
+  test "the class the broker reads from a plain git merge (jobs) is eligible", %{main: main} do
+    assert bound(req(main, ["git", "merge", "--ff-only", @branch], %{"class" => "jobs"})) == "own_merge"
+    assert bound(req(main, ["git", "merge", "--ff-only", @branch], %{"class" => "publish"})) == nil
+  end
+
   test "no card is skipped without a PASS stamp for the branch tip", %{main: main, wt: wt, commit: commit} do
     argv = ["git", "merge", "--ff-only", @branch]
     File.rm!(Path.join(wt, "tmp/gate-stamp.json"))

@@ -53,7 +53,20 @@ defmodule Polianka.Broker.Glue do
   @doc false
   def cb_create_grant(sid, gr), do: Defaults.deps().create_grant.(grant_attrs(sid, gr))
   @doc false
-  def cb_emit(type, m), do: Defaults.deps().emit.(type, m[:session], stringify(m), nil)
+  def cb_emit(type, m) do
+    if type == "land.event", do: land_line(m)
+    Defaults.deps().emit.(type, m[:session], stringify(m), nil)
+  end
+
+  # every land step is a line for the topic's manager; only a `stuck` text carries a word that wakes it
+  defp land_line(%{session: sid, text: text}) when is_binary(sid) and is_binary(text) do
+    line = Polianka.Config.get(:test_broker_manager_line) || (&Polianka.Edge.Runtime.HostDeps.manager_line/2)
+    line.(sid, text)
+  catch
+    _, _ -> :ok
+  end
+
+  defp land_line(_m), do: :ok
   @doc false
   def cb_deliver(sid, r), do: wake(sid, result_text(r))
   @doc false
@@ -379,7 +392,12 @@ defmodule Polianka.Broker.Glue do
   @doc "The one message a session gets with the outcome."
   def result_text(r) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
-    if r["denied"], do: "hub_run_approved #{r["id"]}: denied, not run.", else: run_text(r)
+
+    cond do
+      r["denied"] -> "hub_run_approved #{r["id"]}: denied, not run."
+      is_binary(r["text"]) -> "hub_run_approved #{r["id"]}: exit #{inspect(r["exit"])}\n#{r["text"]}"
+      true -> run_text(r)
+    end
   end
 
   @read_only_hint "[hint: host commands cannot write /tmp or the session folder (both read-only here); put logs and deps under the worktree's tmp/ folder, which is gitignored]"
