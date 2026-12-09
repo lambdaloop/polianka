@@ -19,6 +19,8 @@ defmodule Polianka.Latency.ToolUnderRenderTest do
 
   alias Polianka.Test.ToolHost
 
+  setup do: ToolHost.lili_starts()
+
   @topic "tp_load"
   @root "s_root"
 

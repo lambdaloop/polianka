@@ -8,26 +8,47 @@ defmodule Polianka.Tools.Hub.StartQuestionsTest do
     at = "2024-11-20T00:00:00Z"
 
     ev = fn id, type, p ->
-      %{"id" => id, "seq" => 0, "rowid" => 0, "type" => type, "topic" => @topic, "ts" => at, "received_at" => at, "payload" => p}
+      %{
+        "id" => id,
+        "seq" => 0,
+        "rowid" => 0,
+        "type" => type,
+        "topic" => @topic,
+        "ts" => at,
+        "received_at" => at,
+        "payload" => p
+      }
     end
 
-    hello = ev.("hello", "topic.hello", %{"topic" => %{"id" => @topic, "name" => "t", "root_session" => "s_root", "host" => "h"}})
+    hello =
+      ev.("hello", "topic.hello", %{
+        "topic" => %{"id" => @topic, "name" => "t", "root_session" => "s_root", "host" => "h"}
+      })
 
     spawned =
       for s <- sessions,
-          do: ev.("sp_" <> s["id"], "session.spawned", %{"session" => Map.merge(%{"parent" => "s_root", "status" => "idle"}, s)})
+          do:
+            ev.("sp_" <> s["id"], "session.spawned", %{
+              "session" => Map.merge(%{"parent" => "s_root", "status" => "idle"}, s)
+            })
 
     Enum.reduce([hello | spawned], Polianka.Projection.new(), &Polianka.Projection.apply(&2, &1))
   end
 
   defp ctx(frame, p \\ proj()) do
-    Hub.ctx(Map.merge(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, frame), @topic, p)
+    Hub.ctx(
+      Map.merge(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, frame),
+      @topic,
+      p
+    )
   end
 
   @ask %{"takeaway" => "Which loss should the run use?", "options" => ["l1", "l2"], "recommended" => "l1"}
 
   test "a question after the first turn, in a turn the session started, is refused with the hub_choice hint" do
-    assert {:error, msg} = Hub.build("hub_ask", @ask, ctx(%{"actor" => "agent", "last_settled_at" => 1_700_000_000_000}))
+    assert {:error, msg} =
+             Hub.build("hub_ask", @ask, ctx(%{"actor" => "agent", "last_settled_at" => 1_700_000_000_000}))
+
     assert msg =~ "mid_work" and msg =~ "hub_choice"
     assert {:error, _} = Hub.build("hub_ask", @ask, ctx(%{"last_settled_at" => "2024-11-20T00:00:00Z"}))
   end

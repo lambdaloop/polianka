@@ -1,5 +1,5 @@
 defmodule Polianka.FewerAsksTest do
-  # only irreversible asks reach Lili: rooted starts, commit/.git and worktrees, delegated answers
+  # only irreversible asks reach Lili: commit/.git and worktrees, delegated answers
   # leave her open cards, registry hosts by default
   use ExUnit.Case, async: true
   alias Polianka.Tools.Hub.Starts
@@ -10,81 +10,8 @@ defmodule Polianka.FewerAsksTest do
   @pi "/groups/lab/home/u/projects/pi"
   @jcode @pi <> "/jcode"
 
-  describe "rule 1: starts inside project roots need no Start card" do
-    test "swarm-wake-idle shape: writes jcode/crates/**, jcode/tests/** from the topic folder above the root" do
-      acc = %{"write" => ["jcode/crates/**", "jcode/tests/**"], "commit" => true, "network" => "on"}
-      assert {:ok, "project_root"} = Starts.without_card(acc, "build", nil, nil, %{root: @pi, project_roots: [@jcode]})
-    end
-
-    test "same with the topic folder being the root (relative crates/**, tests/**)" do
-      acc = %{"write" => ["crates/**", "tests/**"], "network" => "off"}
-      assert {:ok, _} = Starts.without_card(acc, "build", nil, nil, %{root: @jcode, project_roots: [@jcode]})
-    end
-
-    test "a research start writing inside the roots starts too (writes inside roots are routine)" do
-      acc = %{"write" => ["jcode/src/**"]}
-
-      assert {:ok, "project_root"} =
-               Starts.without_card(acc, "research", nil, nil, %{root: @pi, project_roots: [@jcode]})
-    end
-
-    test "outside the roots, data areas and jobs still get a card" do
-      o = %{root: @pi, project_roots: [@jcode]}
-      assert {:card, _} = Starts.without_card(%{"write" => ["/etc/x/**"]}, "build", nil, nil, o)
-
-      assert {:card, _} =
-               Starts.without_card(%{"write" => ["jcode/**"], "data_write" => ["/data/x"]}, "build", nil, nil, o)
-
-      assert {:card, _} =
-               Starts.without_card(
-                 %{"write" => ["jcode/**"], "jobs" => true, "job_hosts" => ["h"]},
-                 "build",
-                 nil,
-                 nil,
-                 o
-               )
-    end
-
-    test "network wider than the mode template still needs the task to ask for it" do
-      o = %{root: @pi, project_roots: [@jcode]}
-      assert {:card, _} = Starts.without_card(%{"write" => ["jcode/x/**"], "network" => "on"}, "studio", nil, nil, o)
-
-      assert {:ok, _} =
-               Starts.without_card(
-                 %{"write" => ["jcode/x/**"], "network" => "on"},
-                 "studio",
-                 nil,
-                 nil,
-                 Map.put(o, :task_wants_network, true)
-               )
-    end
-
-    test "auto-approve off for the topic is respected" do
-      assert {:card, _} =
-               Starts.without_card(%{"write" => ["jcode/x/**"]}, "build", nil, nil, %{
-                 root: @pi,
-                 project_roots: [@jcode],
-                 auto_approve: false
-               })
-    end
-
-    test "in-template, network-free, jobs-free starts still start without roots" do
-      assert {:ok, "auto_approve_start"} =
-               Starts.without_card(%{"write" => ["src/**"], "network" => "off"}, "build", nil, nil, %{root: @jcode})
-    end
-  end
-
   describe "rule 2: commit makes .git and worktree dirs count as inside" do
     test "a root's .git only with commit" do
-      assert {:ok, _} =
-               Starts.without_card(
-                 %{"write" => [@jcode <> "/.git/**", "jcode/src/**"], "commit" => true},
-                 "build",
-                 nil,
-                 nil,
-                 %{root: @pi, project_roots: [@jcode]}
-               )
-
       assert {:error, why} = ProjectRoots.routine_add(%{"write" => [@jcode <> "/.git/**"]}, [@jcode], @pi)
       assert why =~ "git internals need commit"
       assert {:ok, _} = ProjectRoots.routine_add(%{"write" => [@jcode <> "/.git/**"]}, [@jcode], @pi, commit: true)
@@ -100,12 +27,6 @@ defmodule Polianka.FewerAsksTest do
       assert {:error, _} = ProjectRoots.routine_add(%{"write" => ["var/worktrees/s_1/**"], "commit" => true}, [], @pi)
       assert {:ok, _} = ProjectRoots.routine_add(%{"write" => ["dev/worktrees/w/**"]}, [], @pi)
       assert {:error, _} = ProjectRoots.routine_add(%{"write" => ["src/**"]}, [], @pi)
-
-      assert {:ok, "project_root"} =
-               Starts.without_card(%{"write" => ["dev/worktrees/s_9/**"], "commit" => true}, "build", nil, nil, %{
-                 root: @pi,
-                 project_roots: []
-               })
     end
 
     test "the template route (no roots): with commit, the checkout's .git is no longer protected" do

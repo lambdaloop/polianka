@@ -274,6 +274,8 @@ defmodule Polianka.Contract.DeliveryHubTest do
   @moduletag :tmp_dir
 
   alias Polianka.Test.ToolHost
+
+  setup do: ToolHost.lili_starts()
   alias Polianka.Watches
 
   @topic "tp_ct"
