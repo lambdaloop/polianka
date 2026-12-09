@@ -12,14 +12,20 @@ defmodule PoliankaWeb.TableLive do
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias Phoenix.LiveView.JS
+  alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.{SidebarPrefs, TableLayout}
   alias PoliankaWeb.TableLive.View
 
   @impl true
   def mount(_params, session, socket) do
     user = to_string((is_map(session) && session["user"]) || "human")
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Polianka.PubSub, TableLayout.topic())
-    {:ok, assign(socket, page_title: "Table", user: user, places: TableLayout.get(user))}
+
+    if connected?(socket) do
+      Phoenix.PubSub.subscribe(Polianka.PubSub, TableLayout.topic())
+      send(self(), :tbl_pics)
+    end
+
+    {:ok, assign(socket, page_title: "Table", user: user, places: TableLayout.get(user), own: %{}, pics_at: nil)}
   end
 
   @impl true
@@ -43,16 +49,43 @@ defmodule PoliankaWeb.TableLive do
     if user == socket.assigns.user, do: {:noreply, assign(socket, :places, places)}, else: {:noreply, socket}
   end
 
+  # the sessions' own pictures (hub_picture) come from each topic's session_cards table, read off the render
+  # path: once on connect and again when the sidebar model reloads (topic events), at most every @pics_ms
+  def handle_info(:tbl_pics, socket), do: {:noreply, load_pics(socket)}
+  def handle_info(:side_reload, socket), do: {:noreply, load_pics(socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
-  defp model(%{assigns: a}), do: View.build(a.side || [], prefs(a.side), a.places)
+  @impl true
+  def handle_async(:pics, {:ok, own}, socket) when is_map(own), do: {:noreply, assign(socket, :own, own)}
+  def handle_async(:pics, _, socket), do: {:noreply, socket}
+
+  @pics_ms 5_000
+
+  defp load_pics(socket) do
+    now = System.monotonic_time(:millisecond)
+    tids = for t <- socket.assigns.side || [], t[:kind] == "topic", do: to_string(t.id)
+
+    if tids == [] or (socket.assigns.pics_at && now - socket.assigns.pics_at < @pics_ms) do
+      socket
+    else
+      socket |> assign(:pics_at, now) |> start_async(:pics, fn -> read_pics(tids) end)
+    end
+  end
+
+  defp read_pics(tids) do
+    for tid <- tids, {:ok, rows} <- [Pages.read(:table, [tid, "session_cards"])], reduce: %{} do
+      acc -> Map.merge(acc, View.own_pics(rows))
+    end
+  end
+
+  defp model(%{assigns: a}), do: View.build(a.side || [], prefs(a.side), a.places, own: a.own)
 
   defp prefs([t | _]), do: t[:prefs] || SidebarPrefs.empty()
   defp prefs(_), do: SidebarPrefs.empty()
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :m, View.build(assigns.side || [], prefs(assigns.side), assigns.places))
+    assigns = assign(assigns, :m, View.build(assigns.side || [], prefs(assigns.side), assigns.places, own: assigns.own))
 
     ~H"""
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("table.css")} />
@@ -108,6 +141,7 @@ defmodule PoliankaWeb.TableLive do
       data-t={"t:" <> @c.tid}
       data-q={View.q(@c)}
       data-new={@c.new && "1"}
+      data-own={@c.own && "1"}
       style={"left:#{@c.x}px;top:#{@c.y}px;--c:#{@c.color}"}
       phx-mounted={JS.ignore_attributes(["style", "class"])}
     >

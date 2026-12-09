@@ -198,4 +198,61 @@ defmodule PoliankaWeb.TableTest do
       assert MapSet.member?(base.keys, tk) and MapSet.member?(base.keys, sk)
     end
   end
+
+  describe "pictures" do
+    test "own_pics keeps rows whose picture is a sha256 blob and leaves the rest out" do
+      rows = [
+        %{"sid" => "s1", "picture" => %{"blob" => "sha256:#{String.duplicate("a", 64)}", "caption" => "x"}},
+        %{"sid" => "s2", "picture" => nil},
+        %{"sid" => "s3", "picture" => %{"blob" => "sha256:../../etc"}},
+        %{"sid" => "s4", "picture" => %{"blob" => 42}},
+        "junk"
+      ]
+
+      assert View.own_pics(rows) == %{"s1" => "/blob/#{String.duplicate("a", 64)}/d/thumb480"}
+      assert View.own_pics(nil) == %{}
+    end
+
+    test "a card shows its session's own picture when set, else its topic's picture", %{ids: ids} do
+      prefs = PoliankaWeb.SidebarPrefs.empty()
+      topic_pic = PoliankaWeb.SidebarPrefs.topic_view(prefs, ids.topic).pic
+      own = %{ids.child => "/blob/#{String.duplicate("b", 64)}/d/thumb480"}
+      m = View.build(side(), prefs, %{}, own: own)
+      by = Map.new(m.cards, &{&1.id, &1})
+
+      assert %{pic: "/blob/" <> _, own: true} = by[ids.child]
+      assert %{pic: ^topic_pic, own: false} = by["s_tbl_ask"]
+      assert is_binary(topic_pic) and topic_pic != ""
+    end
+
+    test "the page reads session_cards and renders the own picture on that card", %{ids: ids} do
+      h = String.duplicate("c", 64)
+      prev = Application.get_env(:polianka, :test_web_read)
+      Application.put_env(:polianka, :test_web_read, __MODULE__.CardsRead)
+
+      :persistent_term.put({__MODULE__, :rows}, [
+        %{"sid" => ids.child, "topic" => ids.topic, "picture" => %{"blob" => "sha256:" <> h}}
+      ])
+
+      on_exit(fn ->
+        if prev,
+          do: Application.put_env(:polianka, :test_web_read, prev),
+          else: Application.delete_env(:polianka, :test_web_read)
+      end)
+
+      lv = open_table(user())
+      send(lv.pid, :tbl_pics)
+      html = render_async(lv)
+      [card] = Regex.run(~r/<div[^>]*id="s:#{ids.child}"[^>]*>.*?<\/div>/s, html)
+      assert card =~ ~s(data-own="1")
+      assert html =~ "/blob/#{h}/d/thumb480"
+      refute Regex.run(~r/<div[^>]*id="s:s_tbl_ask"[^>]*>/s, html) |> hd() =~ "data-own"
+    end
+  end
+
+  defmodule CardsRead do
+    @moduledoc false
+    def table(_tid, "session_cards"), do: {:ok, :persistent_term.get({PoliankaWeb.TableTest, :rows}, [])}
+    def table(_tid, _), do: {:ok, []}
+  end
 end
