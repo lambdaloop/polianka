@@ -71,6 +71,17 @@ defmodule Polianka.Records.Kit.HubKitTest do
         {"page", t}
       end,
       writer: "hub",
+      # a stale read settles a page at the old address until the next sweep re-reads it (the production sweep is
+      # 60 s): settle waits for the seen address to name the home's current address, then the check runs
+      settled?: fn ctx, {"page", t} = key ->
+        home = ctx.state.address.()
+
+        Polianka.Records.ReconcilerKit.Property.settled?(ctx, key) and
+          case Store.get(ctx.store, "page", t, "wanted") do
+            %{state: "ending"} -> true
+            _ -> match?(%{data: %{"address" => ^home}}, Store.get(ctx.store, "page", t, "seen"))
+          end
+      end,
       check: fn ctx ->
         addr = Agent.get(Process.get(:kit_addr), & &1)
 
