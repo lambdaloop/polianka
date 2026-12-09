@@ -121,7 +121,7 @@ defmodule Polianka.TopicAccessTest do
       assert_receive {:card, "ask.created", _, %{"irreversible_class" => "jobs"} = p0, _}, 2000
       assert p0["route"] == "manager"
       refute p0["refusal"]
-      assert Enum.map(p0["options"], & &1["id"]) == ["once", "deny"]
+      assert Enum.map(p0["options"], & &1["id"]) == ["once", "once_lift", "deny"]
 
       # with the grant: the card goes to the manager (once or deny) and nothing runs yet
       grant!(gp, "t1", %{"jobs" => true})
@@ -131,7 +131,7 @@ defmodule Polianka.TopicAccessTest do
                       _},
                      2000
 
-      assert Enum.map(p1["options"], & &1["id"]) == ["once", "deny"]
+      assert Enum.map(p1["options"], & &1["id"]) == ["once", "once_lift", "deny"]
       refute_received {:exec, _}
 
       # the manager's once runs it

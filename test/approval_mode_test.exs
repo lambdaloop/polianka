@@ -78,7 +78,7 @@ defmodule Polianka.ApprovalModeTest do
 
         routed = Glue.manager_route(publish_spec(), r, "t1", "/none/grants.json")
         assert routed["route"] == "manager"
-        assert Enum.map(routed["options"], & &1["id"]) == ["once", "deny"]
+        assert Enum.map(routed["options"], & &1["id"]) == ["once", "once_lift", "deny"]
       end
     end
 

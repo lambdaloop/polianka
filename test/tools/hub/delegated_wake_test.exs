@@ -189,9 +189,7 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
       ask(id, "access")
       |> Map.put("access", %{"op" => "request", "route" => "manager", "session" => @kid, "add" => add, "current" => %{}})
 
-  defp refuse(ask, why), do: update_in(ask, ["access", "refusal"], fn _ -> why end)
-
-  test "a routed request wakes the manager with no delegation; a refused broad write wakes it to decline" do
+  test "a routed request wakes the manager with no delegation; a broad write wakes it the same way, to decide" do
     p = Db.replace(proj(nil), "grants", @grant)
     line = woken(Hub.wake_for_delegated_card(p, @topic, routed("a_r1", %{"jobs" => true}), @now))
     assert line =~ "under the topic's approval mode"
@@ -199,13 +197,13 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
 
     assert line =~ "a_r1"
 
-    # a broad write the manager may not grant wakes it only to decline, with the refusal
-    refused = refuse(routed("a_r2", %{"write" => ["/"]}), "a broad write (/, *, ~)")
-    line2 = woken(Hub.wake_for_delegated_card(p, @topic, refused, @now))
-    assert line2 =~ "outside your bounds"
-    assert line2 =~ ~s(hub_approve{ask: "a_r2", option: "deny"})
+    # a broad write is no longer refused: the manager allows or declines it like any routed card
+    broad = woken(Hub.wake_for_delegated_card(p, @topic, routed("a_r2", %{"write" => ["/**"]}), @now))
+    assert broad =~ "under the topic's approval mode"
+    assert broad =~ ~s(hub_approve{ask: "a_r2", option: "allow"})
+    refute broad =~ "outside your bounds"
 
-    assert line2 =~ "a_r2"
+    assert broad =~ "a_r2"
   end
 
   defp move_card(id, route, dir) do

@@ -153,7 +153,7 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
-| `access_masks` | list | `nil` | global, user | extra paths masked from sandboxed host commands (read as `/dev/null`); the node cookies, `node.env` and control sockets are always masked |
+| `access_masks` | list | `nil` | global, user | extra paths masked from sandboxed host commands (read as /dev/null); the node cookies, node.env and control sockets are always masked |
 | `backup_dir` | path | `(computed)` | global, user | directory the event store writes its backups to (default <data_dir>/backups) |
 | `blob_mirror_dir` | path | `nil` | global, user | directory mirroring blobs for backup (off when nil) |
 | `cache_dir` | path | `nil` | global, user | directory of the shared build caches handed to sandboxed builds |

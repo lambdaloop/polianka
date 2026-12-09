@@ -57,7 +57,7 @@ defmodule Polianka.Broker.GlueTest do
     assert_receive {:card, "ask.created", "s1", card, _take}, 2000
     assert card["id"] == id and card["irreversible_class"] == "jobs" and card["topic"] == "t_glue_lili"
     assert card["route"] == "manager"
-    assert Enum.map(card["options"], & &1["id"]) == ["once", "deny"]
+    assert Enum.map(card["options"], & &1["id"]) == ["once", "once_lift", "deny"]
     refute_received {:exec, _}
 
     assert {:ok, :running} = Glue.answer(b, id, "lili", "once")
@@ -82,7 +82,7 @@ defmodule Polianka.Broker.GlueTest do
     assert_receive {:card, "ask.created", "s1", card, _take}, 2000
     assert card["irreversible_class"] == "jobs"
     assert card["route"] == "manager"
-    assert Enum.map(card["options"], & &1["id"]) == ["once", "deny"]
+    assert Enum.map(card["options"], & &1["id"]) == ["once", "once_lift", "deny"]
   end
 
   test "identical pending request attaches", ctx do

@@ -67,4 +67,18 @@ defmodule Polianka.ProjectRootsTest do
     assert PR.for_topic("t", f) == [@r <> "/a"]
     assert PR.for_topic("u", f) == []
   end
+
+  test "broad absolute writes (/**, /*, /, ~) are never routine, even with a base folder" do
+    base = @r <> "/jcode/task"
+    roots = [@r <> "/jcode"]
+
+    for g <- ["/**", "/*", "/", "~/x/**", "~/**"] do
+      assert {:error, _} = PR.routine_add(%{"write" => [g]}, roots, base), "#{g} must not be routine"
+    end
+
+    assert {:error, _} = PR.routine_add(%{"write" => ["/**"]}, [], base)
+    assert PR.glob_dir("/**", base) == "/"
+    assert PR.glob_dir("**", base) == base
+    assert {:ok, _} = PR.routine_add(%{"write" => ["**"]}, roots, base)
+  end
 end

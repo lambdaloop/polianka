@@ -36,30 +36,32 @@ defmodule Polianka.Broker.Confine do
   defp layout(r) do
     rw = Enum.uniq([r["cwd"] | r["paths"]]) |> Enum.filter(&File.exists?/1)
     files = Enum.filter(r["paths"], &File.regular?/1)
-
-    # a listed dir is removed through its parent too: bound on its own it is a mountpoint, and rmdir
-    # of a mountpoint fails with EBUSY even when it is empty ("/" is never bound as a parent)
-    via_parent =
-      if r["class"] == "data_delete",
-        do: Enum.filter(r["paths"], &(File.dir?(&1) and Path.dirname(&1) != "/")),
-        else: []
+    via_parent = removed_dirs(r)
 
     # a listed file is deleted through its parent dir; bind the parent rw and pin everything else in it
     parents = Enum.uniq(Enum.map(files ++ via_parent, &Path.dirname/1))
     dirs = Enum.reject(rw, &(&1 in files or &1 in via_parent))
     binds = Enum.uniq(dirs ++ parents)
 
-    pinned =
-      for d <- parents,
-          {:ok, es} = File.ls(d),
-          e <- es,
-          p = Path.join(d, e),
-          p not in r["paths"],
-          not Enum.any?(binds, &inside?(&1, p)),
-          match?({:ok, %{type: t}} when t != :symlink, File.lstat(p)),
-          do: p
+    {binds, pinned(parents, binds, r["paths"])}
+  end
 
-    {binds, pinned}
+  # a listed dir is removed through its parent too: bound on its own it is a mountpoint, and rmdir
+  # of a mountpoint fails with EBUSY even when it is empty ("/" is never bound as a parent)
+  defp removed_dirs(%{"class" => "data_delete", "paths" => paths}),
+    do: Enum.filter(paths, &(File.dir?(&1) and Path.dirname(&1) != "/"))
+
+  defp removed_dirs(_r), do: []
+
+  defp pinned(parents, binds, paths) do
+    for d <- parents,
+        {:ok, es} = File.ls(d),
+        e <- es,
+        p = Path.join(d, e),
+        p not in paths,
+        not Enum.any?(binds, &inside?(&1, p)),
+        match?({:ok, %{type: t}} when t != :symlink, File.lstat(p)),
+        do: p
   end
 
   # the node cookies and control sockets are masked: an empty file is bound over each, after the writable

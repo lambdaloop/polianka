@@ -108,9 +108,13 @@ defmodule Polianka.ProjectRoots do
   def glob_dir(g, base) do
     lit = g |> String.split(~r/[*?\[{]/, parts: 2) |> hd() |> String.trim_trailing("/")
     lit = String.replace_prefix(lit, "./", "")
+    # `/**` and `/*` have an empty literal prefix: that is the filesystem root, never the base
+    lit = if lit == "" and String.starts_with?(g, "/"), do: "/", else: lit
 
     cond do
       PathSafe.dotdot?(g) -> nil
+      # home-relative globs are not resolved here: nil is outside every root
+      String.starts_with?(g, "~") -> nil
       String.starts_with?(lit, "/") -> Path.expand(lit)
       is_binary(base) and String.starts_with?(base, "/") -> Path.expand(lit, base)
       true -> nil
