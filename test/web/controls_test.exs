@@ -459,10 +459,11 @@ defmodule PoliankaWeb.ControlsTest do
       assert a =~ "Unarchive"
     end
 
-    test "Mark complete is the first item of the menu" do
+    test "Rename session leads the menu and Mark complete is the first state item" do
       h = render_component(SessionMenu, id: "sm", node: %{@node | status: "idle"})
       [_, list] = String.split(h, ~s(class="smenu-list">), parts: 2)
-      assert list =~ ~r/^\s*<button id="sm-complete"/
+      assert list =~ ~r/^\s*<button data-mi="srename" id="sm-srename"/
+      assert Enum.take(mi(h), 2) == ["srename", "complete"]
     end
 
     test "ops call Actions and close; complete opens the dialog" do
@@ -536,7 +537,8 @@ defmodule PoliankaWeb.ControlsTest do
             {%{status: "complete", archived_at: "2026-01-01"}, ~w(reopen unarchive delete)}
           ] do
         h = render_component(SessionMenu, id: "sm", node: Map.merge(@node, extra), actions: Fake)
-        assert mi(h) == want, inspect(extra)
+        # Rename session sits outside the eight state items, so it leads every session menu
+        assert mi(h) == ["srename" | want], inspect(extra)
         assert length(want) <= 8
         for g <- @gone ++ ["Rename topic", "Where to"], do: refute(h =~ g, g)
       end
