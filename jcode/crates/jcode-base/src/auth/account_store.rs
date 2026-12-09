@@ -45,23 +45,7 @@ impl Drop for StoreLockGuard {
 /// load-time migration calling save. Unix also serializes independent processes.
 /// Other platforms retain process-local serialization (no cross-process flock).
 pub(crate) fn lock_store(home: &Path, store_name: &str) -> Result<StoreLockGuard> {
-    anyhow::ensure!(
-        !store_name.is_empty()
-            && store_name != "."
-            && store_name != ".."
-            && store_name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.'),
-        "Unsafe account store name"
-    );
-    std::fs::create_dir_all(home)?;
-    let metadata = std::fs::symlink_metadata(home)?;
-    anyhow::ensure!(
-        metadata.is_dir() && !metadata.file_type().is_symlink(),
-        "Unsafe account store directory"
-    );
-    let home = std::fs::canonicalize(home)?;
-    let path = home.join(format!(".{store_name}.lock"));
+    let (home, path) = store_lock_path(home, store_name)?;
     let lock = STORE_LOCKS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -86,6 +70,41 @@ pub(crate) fn lock_store(home: &Path, store_name: &str) -> Result<StoreLockGuard
         lock,
         _not_send: std::marker::PhantomData,
     })
+}
+
+/// Resolve the sidecar lock file of a store, after checking the store name and
+/// that its directory is a real directory and not a symlink.
+fn store_lock_path(
+    home: &Path,
+    store_name: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    anyhow::ensure!(
+        !store_name.is_empty()
+            && store_name != "."
+            && store_name != ".."
+            && store_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.'),
+        "Unsafe account store name"
+    );
+    std::fs::create_dir_all(home)?;
+    let metadata = std::fs::symlink_metadata(home)?;
+    anyhow::ensure!(
+        metadata.is_dir() && !metadata.file_type().is_symlink(),
+        "Unsafe account store directory"
+    );
+    let home = std::fs::canonicalize(home)?;
+    let path = home.join(format!(".{store_name}.lock"));
+    Ok((home, path))
+}
+
+/// Exclusive cross-process lock on a sidecar file beside a store, without the
+/// in-process guard. The returned `File` is `Send`, so the lock can be held
+/// across an await; dropping it releases the lock. Other platforms take no
+/// flock, as with [`lock_store`].
+pub(crate) fn lock_file(home: &Path, store_name: &str) -> Result<std::fs::File> {
+    let (home, path) = store_lock_path(home, store_name)?;
+    open_store_lock(&home, &path)
 }
 
 #[cfg(unix)]

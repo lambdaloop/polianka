@@ -437,6 +437,18 @@ pub(crate) fn lock_store() -> Result<crate::auth::account_store::StoreLockGuard>
     crate::auth::account_store::lock_store(&home, &name)
 }
 
+/// Cross-process lock held across a Claude refresh, so every jcode process that
+/// shares this credentials store spends a rotating refresh token only once. The
+/// returned `File` releases the lock when dropped.
+pub(crate) fn lock_refresh() -> Result<std::fs::File> {
+    let path = store_path()?;
+    let home = match path.parent() {
+        Some(parent) => parent.to_path_buf(),
+        None => crate::storage::jcode_dir()?,
+    };
+    crate::auth::account_store::lock_file(&home, "claude-refresh")
+}
+
 // ---- Multi-account helpers ----
 
 /// Fold a leftover per-home copy of the store into the shared store.

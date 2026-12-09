@@ -776,6 +776,7 @@ fn claude_refresh_error_is_invalid_scope(err: &anyhow::Error) -> bool {
 }
 
 async fn send_claude_refresh_request(
+    token_url: &str,
     refresh_token: &str,
     scope: Option<&'static str>,
 ) -> Result<ClaudeRefreshTokenResponse> {
@@ -788,7 +789,7 @@ async fn send_claude_refresh_request(
 
     let client = crate::provider::shared_http_client();
     let resp = client
-        .post(claude::TOKEN_URL)
+        .post(token_url)
         .header("Content-Type", "application/json")
         .timeout(Duration::from_secs(CLAUDE_TOKEN_TIMEOUT_SECS))
         .json(&payload)
@@ -811,16 +812,16 @@ async fn send_claude_refresh_request(
 /// Exchange a refresh token for new tokens. Nothing is persisted here: the
 /// caller commits the result under the store lock so a refresh that lost a
 /// cross-process race cannot overwrite the winner.
-async fn refresh_claude_tokens_inner(refresh_token: &str) -> Result<OAuthTokens> {
+async fn refresh_claude_tokens_inner(token_url: &str, refresh_token: &str) -> Result<OAuthTokens> {
     let scoped_result =
-        send_claude_refresh_request(refresh_token, Some(claude::REFRESH_SCOPES)).await;
+        send_claude_refresh_request(token_url, refresh_token, Some(claude::REFRESH_SCOPES)).await;
     let tokens = match scoped_result {
         Ok(tokens) => tokens,
         Err(err) if claude_refresh_error_is_invalid_scope(&err) => {
             crate::logging::warn(
                 "Claude token refresh rejected Claude Code scopes; retrying without an explicit scope for legacy token compatibility",
             );
-            match send_claude_refresh_request(refresh_token, None).await {
+            match send_claude_refresh_request(token_url, refresh_token, None).await {
                 Ok(tokens) => tokens,
                 Err(fallback_err) => {
                     anyhow::bail!(
@@ -885,6 +886,17 @@ pub async fn refresh_claude_tokens_for_account(
     refresh_token: &str,
     label: &str,
 ) -> Result<OAuthTokens> {
+    refresh_claude_tokens_for_account_at(claude::TOKEN_URL, refresh_token, label).await
+}
+
+/// [`refresh_claude_tokens_for_account`] against an explicit token endpoint, so
+/// tests can run the real refresh flow against a loopback server.
+pub async fn refresh_claude_tokens_for_account_at(
+    token_url: &str,
+    refresh_token: &str,
+    label: &str,
+) -> Result<OAuthTokens> {
+    let token_url = token_url.to_string();
     let observed_refresh = refresh_token.to_string();
     let label = label.to_string();
     // The commit closure moves its own copy: the label is still needed below to
@@ -910,6 +922,31 @@ pub async fn refresh_claude_tokens_for_account(
                 .map(|tokens| tokens.refresh_token)
                 .filter(|token| !token.is_empty())
                 .unwrap_or(observed_refresh);
+            // Anthropic rotates refresh tokens and every jcode process sharing
+            // this store spends them, so take the cross-process lock before
+            // spending. Holding it across the POST and the commit means a process
+            // that waited reloads the rotated token below instead of spending the
+            // old one a second time. Failing here also covers a read-only session,
+            // which cannot persist the replacement.
+            let _refresh_lock = tokio::task::spawn_blocking(claude_auth::lock_refresh)
+                .await
+                .map_err(|err| anyhow::anyhow!("Claude refresh lock task failed: {err}"))?
+                .map_err(|err| {
+                    anyhow::anyhow!("Claude credentials are not writable here: {err:#}")
+                })?;
+            // Re-read under the lock: another process may have rotated the token
+            // while this one waited. Spend only the newest token.
+            let token = match stored_claude_tokens(&commit_label) {
+                Some(newest)
+                    if newest.refresh_token != token && !newest.refresh_token.is_empty() =>
+                {
+                    if crate::auth::refresh_coordinator::expiry_is_fresh(newest.expires_at) {
+                        return Ok(newest);
+                    }
+                    newest.refresh_token
+                }
+                _ => token,
+            };
             // Check the newest stored token under the flight lock, not the
             // caller's possibly superseded token. Usage polling used to bypass
             // the terminal-rejection guard and retry invalid_grant forever.
@@ -918,12 +955,7 @@ pub async fn refresh_claude_tokens_for_account(
                 &token,
                 "Run `/login claude` to sign in again.",
             )?;
-            // Do not spend a rotating refresh token when this process cannot
-            // persist its replacement (for example, in a read-only session).
-            drop(crate::auth::claude::lock_store().map_err(|err| {
-                anyhow::anyhow!("Claude credentials are not writable here: {err:#}")
-            })?);
-            let refreshed = refresh_claude_tokens_inner(&token).await?;
+            let refreshed = refresh_claude_tokens_inner(&token_url, &token).await?;
             // Commit only if this refresh still owns the account; a concurrent
             // login or refresh that already landed wins and its token is
             // returned instead.
