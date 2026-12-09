@@ -39,6 +39,21 @@ health() {
   return 1
 }
 
+# topic nodes follow the release the hub now runs (scripts/node-hot-load.sh: a hot load, else a pending follow).
+# Detached with setsid: the nodes are separate processes, and the unit stop of a later attempt must not cut the run.
+follow_nodes() {
+  local topics=${POLIANKA_TOPICS_DIR:-} cur
+  [ -n "$topics" ] || topics=$(systemctl --user show "$unit" -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^POLIANKA_TOPICS_DIR=//p' | tail -1 || true)
+  cur=$(readlink -f "$ROOT/var/releases/current" 2>/dev/null || true)
+  if [ -z "$topics" ] || [ -z "$cur" ] || [ ! -e "$cur" ]; then
+    echo "node follow skipped: needs POLIANKA_TOPICS_DIR (the unit's environment) and var/releases/current" >&2
+    return 0
+  fi
+  POLIANKA_TOPICS_DIR="$topics" HOT_RELOAD_LOG="$ROOT/var/hot-reload.log" \
+    setsid nohup "$ROOT/scripts/node-hot-load.sh" "$cur" >/dev/null 2>>"$ROOT/var/hot-reload.log" </dev/null &
+  return 0
+}
+
 if [[ "${1:-}" == "--check" ]]; then
   health
   exit
@@ -79,13 +94,14 @@ prev=$(readlink -f "$rels/current.prev" 2>/dev/null || true)
 echo "release: $cur (commit $(cat "$cur/.commit" 2>/dev/null || echo unknown))"
 systemctl --user daemon-reload
 systemctl --user restart "$unit"
-if health; then exit 0; fi
+if health; then follow_nodes; exit 0; fi
 if [ -n "$prev" ] && [ "$prev" != "$cur" ] && [ -x "$prev/bin/polianka" ]; then
   echo "ROLLBACK: $cur is not healthy, switching back to $prev" >&2
   ln -sfn "$prev" "$rels/current.new" && mv -T "$rels/current.new" "$rels/current"
   ln -sfn "$cur" "$rels/current.failed"
   systemctl --user restart "$unit"
   if health; then
+    follow_nodes
     PE_NOTE="rolled back to $prev"
     echo "rolled back to $prev (the failed release is var/releases/current.failed)" >&2
   else

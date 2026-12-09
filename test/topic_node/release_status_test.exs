@@ -59,6 +59,16 @@ defmodule Polianka.TopicNode.ReleaseStatusTest do
     assert warning == "topic node t3 stayed on old22222: follow to new33333 rolled_back: start failed"
   end
 
+  test "a follow being retried is a warning too, until it gives up", ctx do
+    follow = %{from: ctx.old, to: ctx.new, state: "retrying", reason: "start failed; attempt 1 of 5 failed", since: "t"}
+    node!(ctx.topics, "t4", %{"release" => ctx.old, "follow.json" => JSON.encode!(follow)})
+
+    assert [%{topic: "t4", warning: warning}] = ReleaseStatus.warnings(ReleaseStatus.report(ctx.topics, ctx.current))
+
+    assert warning ==
+             "topic node t4 stayed on old22222: follow to new33333 retrying: start failed; attempt 1 of 5 failed"
+  end
+
   test "a node with an empty release marker reads unknown, and a dir with no marker is not a node", ctx do
     node!(ctx.topics, "t4", %{"release" => ""})
     node!(ctx.topics, "stray", %{"node.log" => "x"})

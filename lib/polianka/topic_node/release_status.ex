@@ -9,7 +9,7 @@ defmodule Polianka.TopicNode.ReleaseStatus do
   here contacts a node: an unreadable file reads as unknown, so `/health` never waits on a node.
   """
 
-  @failed ~w(rolled_back stop_failed node_down)
+  @failed ~w(rolled_back stop_failed node_down retrying)
 
   @doc "`%{current: short sha | nil, nodes: [%{topic, release, state, to, reason, since}]}`, one row per node dir."
   def report(topics_dir \\ Polianka.Machine.Pages.topics_dir(), current_dir \\ current_dir()) do

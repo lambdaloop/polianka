@@ -2,7 +2,7 @@
 # Hot load for topic nodes: every topic node that answers on its cli.sock gets the modules of release NEW that differ
 # from the release it runs (topics/<id>/release, which a load rewrites), through the node's `hot_load` verb: the hub's
 # own scripts/hot_load.exs runs inside the node, with the same refusals (supervisors, a changed @vsn, old code running).
-# A node that needs a restart (dependencies, runtime config, ERTS, a refused module, or no hot_load verb yet) is not
+# A node that needs a restart (dependencies, runtime config, ERTS, a refused module, or no hot_load verb yet, or a hot load that fails) is not
 # loaded: it is marked pending in topics/<id>/follow.json and scripts/node-follow.sh moves it onto NEW when none of its
 # sessions is live. A node that is down is never started from here (its next open starts var/releases/current, NEW).
 # scripts/hot-reload.sh calls this before it loads the hub. Every decision goes to var/hot-reload.log.
@@ -83,7 +83,7 @@ for dir in "$TOPICS"/*/; do
       case "$err" in
         *"unknown verb"*) pending "$dir" "$id" "$old" "its release has no hot_load verb yet" ;;
         *"needs a restart"*) pending "$dir" "$id" "$old" "${err:0:200}" ;;
-        *) log "node $id: hot load failed: ${err:-no answer: $reply}" ;;
+        *) pending "$dir" "$id" "$old" "hot load failed: ${err:-no answer: ${reply:0:120}}" ;;
       esac ;;
   esac
 done

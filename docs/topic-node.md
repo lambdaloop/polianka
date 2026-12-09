@@ -203,7 +203,10 @@ While no holder is attached it waits and says so (`waiting: no holder attached`)
 restarts the node mid-turn; an idle node is restarted at once. The restart stops the node, starts NEW with
 `bin/polianka-node start` (`POLIANKA_RELEASE`), re-attaches the holders that are still alive, and checks that the node
 runs NEW. Sessions are detached daemons and survive the stop; the node log says `idle:` or `mid-turn:` for each restart. If NEW
-does not come up, the follower starts the old release once, records `rolled_back` and stops; `stop_failed` is
-recorded when the node does not stop. The state is in `/health` under `topic_nodes` (node, pinned release, state,
-reason) and in `topics/<id>/node.log`; `rolled_back`, `stop_failed` and `node_down` are health warnings.
+does not come up, the follower starts the old release, records `rolled_back`, and tries again: `POLIANKA_FOLLOW_RETRIES`
+attempts in all (default 5), `POLIANKA_FOLLOW_RETRY_WAIT` s more after each failed one (default 60, then 120, 180 ...), and
+then gives up with the reason kept (`gave up after N attempt(s)`). While it waits between attempts the state is `retrying`.
+`stop_failed` is recorded when the node does not stop. A hot load that fails for any other reason is marked pending with
+its error, and a hub restart (`scripts/restart.sh`) runs the same hot load for the nodes once the new release is healthy. The state is in `/health` under `topic_nodes` (node, pinned release, state,
+reason) and in `topics/<id>/node.log`; `rolled_back`, `stop_failed`, `retrying` and `node_down` are health warnings.
 `Polianka.TopicNode.Link` and `CliSocket` are listed in `docs/hot-load-audit.md`.

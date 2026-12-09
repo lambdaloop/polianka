@@ -24,11 +24,12 @@ DIR=$TOPICS/$id SOCK=$TOPICS/$id/cli.sock FOLLOW=$TOPICS/$id/follow.json MARK=$T
 POLL=${POLIANKA_FOLLOW_POLL:-10} STOP_WAIT=${POLIANKA_FOLLOW_STOP_WAIT:-60} BOOT_WAIT=${POLIANKA_FOLLOW_BOOT_WAIT:-90}
 LAUNCHER=${POLIANKA_FOLLOW_LAUNCHER:-$ROOT/bin/polianka-node}
 GRACE=${POLIANKA_FOLLOW_GRACE:-20} GRACE_POLL=${POLIANKA_FOLLOW_GRACE_POLL:-2} BUSY_SINCE="" SLEEP_FOR=""
+RETRIES=${POLIANKA_FOLLOW_RETRIES:-5} RETRY_WAIT=${POLIANKA_FOLLOW_RETRY_WAIT:-60}
 
 # one follower per topic: a second one exits at once (the running one reads the target again on every round)
 [ -d "$DIR" ] || exit 1
 exec 8>>"$DIR/follow.lock" || exit 1
-flock -n 8 || exit 0
+flock -n 8 || { echo "[node-follow $(date -u +%H:%M:%SZ)] node $id: another follower holds follow.lock: it reads the target again each round" >>"$DIR/node.log"; exit 0; }
 
 log() {
   local line="[node-follow $(date -u +%H:%M:%SZ)] node $id: $*"
@@ -198,14 +199,29 @@ decide() {
   return 1
 }
 
+# a failed restart is tried again: RETRIES attempts in all, RETRY_WAIT s more after each failed one, then it gives up
+# (the reason stays in follow.json and /health until the next hot reload). A node that is down is not retried here.
 main() {
-  local rc
+  local rc tries=0 why
   while :; do
     decide
     rc=$?
     case $rc in
       4) [ -n "${POLIANKA_FOLLOW_ONCE:-}" ] && exit 0; sleep "$SLEEP_FOR" ;;
-      5) ;;
+      5) tries=0 ;;
+      1)
+        tries=$((tries + 1))
+        why=$(jq -r '.reason // empty' "$FOLLOW" 2>/dev/null || true)
+        if ! answers; then exit 1; fi
+        if [ "$tries" -ge "$RETRIES" ]; then
+          set_state "$(jq -r '.state // "failed"' "$FOLLOW" 2>/dev/null || echo failed)" "$why; gave up after $tries attempt(s)"
+          log "gave up after $tries attempt(s): $why"
+          exit 1
+        fi
+        set_state retrying "$why; attempt $tries of $RETRIES failed, trying again in $((RETRY_WAIT * tries)) s"
+        log "attempt $tries of $RETRIES failed ($why): trying again in $((RETRY_WAIT * tries)) s"
+        sleep $((RETRY_WAIT * tries))
+        ;;
       *) exit "$rc" ;;
     esac
   done

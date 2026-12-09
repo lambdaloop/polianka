@@ -27,6 +27,7 @@ defmodule Polianka.Scripts.NodeFollowTest do
       echo "{\"ok\":true,\"os_pid\":$node,\"live\":$live,\"holders\":$holders,\"closing\":false,\"release\":null}" ;;
     attach) jq -r '"\(.pid) \(.kind)"' <<< "$req" >> "$dir/fake.attached"; echo '{"ok":true,"holders":1}' ;;
     stop) echo '{"ok":true,"stopping":true}'; kill -TERM "$node" ;;
+    hot_load) cat "$dir/fake.hot" 2>/dev/null || echo '{"ok":false,"error":"unknown verb"}' ;;
     *) echo '{"ok":false,"error":"unknown verb"}' ;;
   esac
   """
@@ -142,7 +143,9 @@ defmodule Polianka.Scripts.NodeFollowTest do
       {"FAKE_TOPICS", ctx.base},
       {"FAKE_HANDLER", ctx.handler},
       {"POLIANKA_FOLLOW_ONCE", "1"},
-      {"POLIANKA_FOLLOW_GRACE", "600"}
+      {"POLIANKA_FOLLOW_GRACE", "600"},
+      {"POLIANKA_FOLLOW_RETRIES", "1"},
+      {"POLIANKA_FOLLOW_RETRY_WAIT", "0"}
     ]
 
     # extra comes first: its value wins over the default for the same name
@@ -301,5 +304,42 @@ defmodule Polianka.Scripts.NodeFollowTest do
     assert {0, _} = run_follow(ctx)
     assert %{"state" => "node_down"} = follow(ctx)
     refute File.exists?(Path.join(ctx.topic, "fake-launch.log"))
+  end
+
+  test "a failed hot load marks the node pending with its error and sends no restart in place", ctx do
+    old = release(ctx.base, "old", ctx.socat)
+    write_marker(ctx, old)
+    start_node(ctx, old)
+    new = release(ctx.base, "new", ctx.socat)
+    File.write!(Path.join(new, "lib/polianka-1/ebin/Elixir.A.beam"), "changed")
+
+    File.write!(
+      Path.join(ctx.topic, "fake.hot"),
+      ~s({"ok":false,"error":"no function clause matching in Enum.take_list/2"})
+    )
+
+    assert {0, out} = run_hot(ctx, [new])
+    assert out =~ "hot load failed: no function clause matching in Enum.take_list/2: not loaded, it follows"
+    assert %{"state" => "pending", "to" => ^new, "from" => ^old, "reasons" => reasons} = follow(ctx)
+    assert reasons == "hot load failed: no function clause matching in Enum.take_list/2"
+    assert requests(ctx) =~ "hot_load"
+    assert read(ctx, "release") == old
+  end
+
+  test "a failed start is tried again, then given up with the reason kept in follow.json", ctx do
+    old = release(ctx.base, "old", ctx.socat)
+    new = release(ctx.base, "new", ctx.socat)
+    write_marker(ctx, old)
+    h = holder(ctx.topic)
+    start_node(ctx, old, holder: h)
+    File.write!(Path.join(ctx.base, "fake.fail"), "new")
+    write_follow(ctx, new)
+
+    assert {1, _} = run_follow(ctx, [{"POLIANKA_FOLLOW_RETRIES", "2"}])
+    assert read(ctx, "fake-launch.log") == "start #{new}\nstart #{old}\nstart #{new}\nstart #{old}\n"
+    assert %{"state" => "rolled_back", "reason" => reason} = follow(ctx)
+    assert reason =~ "gave up after 2 attempt(s)"
+    assert read(ctx, "node.log") =~ "attempt 1 of 2 failed"
+    assert read(ctx, "release") == old
   end
 end
