@@ -12,6 +12,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   alias PoliankaWeb.SessionLive.{Load, Model, Pending}
   alias PoliankaWeb.SessionLive.Cards
   alias PoliankaWeb.SessionLive.LiveTools
+  alias PoliankaWeb.SessionLive.Order
   alias PoliankaWeb.SessionLive.ThinkSum
   import PoliankaWeb.Components.Data, only: [g: 2]
 
@@ -141,34 +142,15 @@ defmodule PoliankaWeb.SessionLive.Transcript do
 
         entries = if keep, do: Enum.filter(entries, keep), else: entries
 
-        if not first? and out_of_order?(entries, socket) do
-          socket
-          |> reorder_reset()
-          |> apply_page(res)
-          |> Pending.reinsert()
-        else
-          apply_entries(socket, page, entries, first?)
-        end
+        apply_entries(socket, page, entries, first?)
 
       {:error, _} ->
         assign(socket, tx_error: true)
     end
   end
 
-  # B32 (TS 0c776d3): rows are placed by their one position key (ord). A stream insert lands at the bottom, so
-  # an entry new to the page whose ord lies at or below the newest shown one (a late entry stored mid-session,
-  # or one stored at the newest position, which pushes the shown row down) would show out of order: the page
-  # rebuilds its newest window in ord order instead (rare; same dom ids, no dupes).
-  defp out_of_order?(entries, socket) do
-    top = socket.assigns.top
-    ids = socket.assigns[:shown] || MapSet.new()
-
-    is_number(top) and
-      Enum.any?(entries, fn e ->
-        o = g(e, :ord)
-        is_number(o) and o <= top and not MapSet.member?(ids, Model.entry_key(e))
-      end)
-  end
+  # B32 (TS 0c776d3): rows are placed by their one position key (ord). A late entry (stored mid-session at or
+  # below the newest shown one) goes to its index in the stream (Order), so it shows in ord order with no rebuild.
 
   # One message, one row: a user row is known by its command id (base, without a resend's "~n"). A stored copy of a
   # row already on the page (a recovery replay wrote the same message again under another entry id) is skipped;
@@ -193,7 +175,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
         end
       end)
 
-    # a skipped copy counts as shown: it is not "new to the page" (out_of_order? would rebuild on every refresh)
+    # a skipped copy counts as shown: it is not "new to the page" (a new one would be placed by Order)
     shown = Enum.into(skip, socket.assigns[:shown] || MapSet.new())
     {out, assign(socket, row_cmds: seen, shown: shown)}
   end
@@ -208,21 +190,6 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     assign(socket, shown: ids, live_tools: LiveTools.settle(socket.assigns[:live_tools], entries))
   end
 
-  defp reorder_reset(socket) do
-    socket
-    |> stream(:entries, [], reset: true)
-    |> assign(
-      cursor: nil,
-      empty: true,
-      top: nil,
-      shown: MapSet.new(),
-      row_cmds: %{},
-      calls: %{},
-      older_n: 0,
-      more: false
-    )
-  end
-
   defp apply_entries(socket, page, entries, first?) do
     {entries, socket} = one_per_command(entries, socket)
     before = socket.assigns[:shown] || MapSet.new()
@@ -233,7 +200,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
       Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
 
     {paired, socket} = pair(entries, socket, page)
-    socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
+    socket = Order.insert(socket, paired, limit: -@max_dom)
     ThinkSum.ensure_all(entries)
     socket = assign(socket, cache_us: Model.cache_track(socket.assigns.cache_us, entries))
 
@@ -278,43 +245,68 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   # B87: a pair the page window cuts in two stays one row: `ext_results` (results stored after the page) attach
   # to their calls, a result whose call lies before the page (`ext_calls`) is hidden until that page loads.
   def pair(entries, socket, page) do
-    cid = fn e -> g(g(g(e, :body) || %{}, :tool) || %{}, :call_id) end
-    kind = fn e -> to_string(g(e, :kind)) end
-    ext = g(page, :ext_results) || %{}
-    results = for e <- entries, kind.(e) == "tool_result", c = cid.(e), into: ext, do: {c, e}
+    results = pair_results(entries, page)
     known = socket.assigns[:calls] || %{}
-    in_batch = for e <- entries, kind.(e) == "tool_call", c = cid.(e), into: MapSet.new(), do: c
-    before = MapSet.new(g(page, :ext_calls) || [])
 
-    paired =
-      Enum.flat_map(entries, fn e ->
-        c = cid.(e)
+    ctx = %{
+      results: results,
+      in_batch: batch_call_ids(entries),
+      known: known,
+      before: MapSet.new(g(page, :ext_calls) || [])
+    }
 
-        case kind.(e) do
-          "tool_call" ->
-            e = Model.job_of(e, socket.assigns[:wmap] || %{})
-            [if(r = results[c], do: Map.put(e, :_res, r), else: e)]
-
-          "tool_result" ->
-            cond do
-              MapSet.member?(in_batch, c) -> [Map.put(e, :_folded, true)]
-              call = known[c] -> [Map.put(call, :_res, e), Map.put(e, :_folded, true)]
-              MapSet.member?(before, c) -> [Map.put(e, :_folded, true)]
-              true -> [e]
-            end
-
-          _ ->
-            [e]
-        end
-      end)
-
-    calls =
-      Enum.reduce(entries, known, fn e, acc ->
-        if kind.(e) == "tool_call" and cid.(e), do: Map.put(acc, cid.(e), e), else: acc
-      end)
-      |> cap_calls()
-
+    wmap = socket.assigns[:wmap] || %{}
+    paired = Enum.flat_map(entries, &pair_entry(&1, ctx, wmap))
+    calls = remember_calls(entries, known)
     {paired, assign(socket, calls: calls)}
+  end
+
+  defp call_id(e), do: g(g(g(e, :body) || %{}, :tool) || %{}, :call_id)
+  defp kind(e), do: to_string(g(e, :kind))
+
+  # page results by call id; a result stored after the page (`ext_results`) joins its call here
+  defp pair_results(entries, page) do
+    ext = g(page, :ext_results) || %{}
+    for e <- entries, kind(e) == "tool_result", c = call_id(e), into: ext, do: {c, e}
+  end
+
+  defp batch_call_ids(entries) do
+    for e <- entries, kind(e) == "tool_call", c = call_id(e), into: MapSet.new(), do: c
+  end
+
+  defp pair_entry(e, ctx, wmap) do
+    c = call_id(e)
+
+    case kind(e) do
+      "tool_call" ->
+        e = Model.job_of(e, wmap)
+        [if(r = ctx.results[c], do: Map.put(e, :_res, r), else: e)]
+
+      "tool_result" ->
+        pair_result(e, c, ctx)
+
+      _ ->
+        [e]
+    end
+  end
+
+  # a result folds into its call: a call in this batch, a call in memory, or a call before the page (hidden until
+  # that page loads); anything else stays a row
+  defp pair_result(e, c, ctx) do
+    cond do
+      MapSet.member?(ctx.in_batch, c) -> [Map.put(e, :_folded, true)]
+      call = ctx.known[c] -> [Map.put(call, :_res, e), Map.put(e, :_folded, true)]
+      MapSet.member?(ctx.before, c) -> [Map.put(e, :_folded, true)]
+      true -> [e]
+    end
+  end
+
+  # the call memory: every call in this batch, newest 200 kept once it passes 400
+  defp remember_calls(entries, known) do
+    entries
+    |> Enum.filter(&(kind(&1) == "tool_call" and call_id(&1)))
+    |> Enum.reduce(known, &Map.put(&2, call_id(&1), &1))
+    |> cap_calls()
   end
 
   # the call memory keeps the newest 200 once it passes 400
@@ -387,7 +379,7 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     {entries, socket} = one_per_command(g(page, :entries) || [], socket)
     entries = Timeline.merge(entries, Load.all_cards(socket), complete: g(page, :cursor) == nil, newest: false)
     {paired, socket} = pair(entries, shown(socket, entries), page)
-    socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
+    socket = Order.prepend(socket, paired)
     ThinkSum.ensure_all(entries)
     socket = assign(socket, cache_us: Model.cache_track(socket.assigns.cache_us, entries))
     lo = Model.card_lo(entries, g(page, :cursor))

@@ -113,14 +113,6 @@ defmodule PoliankaWeb.SessionLive.Pending do
     drop(socket, pending, gone)
   end
 
-  # after a rebuild of the page in stored order (transcript.ex) the bubbles still in flight stay in their container.
-  # A delivered or read bubble still pending here has no matching row in the rebuilt page (its row lies outside the
-  # newest window or does not match by command id), so it is dropped, not re-placed below the newer rows.
-  def reinsert(socket) do
-    {done, live} = Enum.split_with(socket.assigns[:pending] || [], &(Map.get(&1, :state) in [:delivered, :read]))
-    drop(socket, live, done)
-  end
-
   # a bubble the hub reports delivered or read is the message whose row the page already shows, by command id or
   # text, even when the row came first and the bubble's state arrived later (the row missed the clock check then)
   defp drop_shown(socket, states) do

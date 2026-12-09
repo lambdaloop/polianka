@@ -76,6 +76,7 @@ defmodule PoliankaWeb.SessionLive.Load do
     socket
     |> assign(blank(nid))
     |> assign(job_sheet: nil, card_pop: nil, card_extra: nil)
+    |> assign(order: [])
     |> stream(:entries, [], reset: true)
     |> Streaming.live_clear()
     |> load(nid)

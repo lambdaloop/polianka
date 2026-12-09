@@ -4,7 +4,7 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   """
   use Phoenix.Component
   import Phoenix.LiveView
-  alias PoliankaWeb.SessionLive.{Components, LiveText, LiveTools, Model, Transcript}
+  alias PoliankaWeb.SessionLive.{Components, LiveText, LiveTools, Model, Order, Transcript}
   import PoliankaWeb.Components.Data, only: [g: 2]
 
   @wait_ms 400
@@ -175,9 +175,12 @@ defmodule PoliankaWeb.SessionLive.Streaming do
   def info({:tool_settle, cid}, socket) do
     case socket.assigns[:live_tools] do
       %{^cid => _} = live ->
+        dom = Components.entry_dom_id(%{"entry_id" => "tc:" <> cid})
+
         socket
         |> assign(live_tools: Map.delete(live, cid))
-        |> stream_delete_by_dom_id(:entries, Components.entry_dom_id(%{"entry_id" => "tc:" <> cid}))
+        |> stream_delete_by_dom_id(:entries, dom)
+        |> Order.forget(dom)
 
       _ ->
         socket

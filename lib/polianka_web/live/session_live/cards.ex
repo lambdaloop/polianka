@@ -1,9 +1,9 @@
 defmodule PoliankaWeb.SessionLive.Cards do
   @moduledoc "Inline transcript cards on the session page: windowing and merging into the entries stream."
   import Phoenix.Component, only: [assign: 2]
-  import Phoenix.LiveView, only: [stream_insert: 3]
   import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.Read.Timeline
+  alias PoliankaWeb.SessionLive.Order
 
   def merge(socket, cards) do
     old = MapSet.new(socket.assigns.cards)
@@ -13,7 +13,7 @@ defmodule PoliankaWeb.SessionLive.Cards do
       cards
       |> Enum.reject(&MapSet.member?(old, &1))
       |> Enum.filter(&in_window?(&1, lo))
-      |> Enum.reduce(socket, &stream_insert(&2, :entries, &1))
+      |> then(&Order.insert(socket, &1))
 
     # only the window is kept on the socket
     assign(socket, cards: Enum.filter(cards, &in_window?(&1, lo)))
