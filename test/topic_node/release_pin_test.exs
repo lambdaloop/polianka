@@ -88,6 +88,41 @@ defmodule Polianka.TopicNode.ReleasePinTest do
     assert Flock.held?(Path.join(old, ".in-use"))
   end
 
+  test "a pin that fails at first is taken on a later check", %{base: base} do
+    release = Path.join(base, "new")
+    topics = Path.join(base, "topics")
+    File.mkdir_p!(Path.join(topics, "p3"))
+    File.mkdir_p!(release)
+    in_use = Path.join(release, ".in-use")
+    File.chmod!(release, 0o555)
+
+    start_supervised!(
+      {Holders,
+       [name: :retry_holders, cfg: [id: "p3", topics_dir: topics], cli: :none, holders_ms: 100, presence_dir: nil]}
+    )
+
+    # a read-only directory refuses the lock file, as a release whose lock file is not yet creatable does;
+    # root ignores the mode, so there is nothing to test there
+    if writable?(release) do
+      File.chmod!(release, 0o755)
+    else
+      refute Holders.pin_release(:retry_holders, release, topics)
+      refute File.exists?(in_use)
+      File.chmod!(release, 0o755)
+      Polianka.TestWait.until(fn -> File.read(Path.join([topics, "p3", "release"])) == {:ok, release} end)
+      assert Flock.held?(in_use)
+    end
+  end
+
+  defp writable?(dir) do
+    probe = Path.join(dir, "probe")
+
+    case File.write(probe, "") do
+      :ok -> File.rm!(probe) && true
+      _ -> false
+    end
+  end
+
   test "a node holds the lock on the release it boots from, and drops it when it ends", %{base: base} do
     boot = Path.join(base, "boot")
     topics = Path.join(base, "topics")

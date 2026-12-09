@@ -118,14 +118,14 @@ defmodule Polianka.TopicNode.Holders do
   # the extra pins live under a key added on first use, so the state of a running node keeps its shape
   def handle_call({:pin_release, release, topics_dir}, _from, st) do
     case pin(release, topics_dir, st.id) do
-      nil -> {:reply, false, st}
-      port -> {:reply, true, Map.update(st, :pins, [port], &[port | &1])}
+      nil -> {:reply, false, Map.put(st, :pin_wanted, {release, topics_dir})}
+      port -> {:reply, true, st |> Map.delete(:pin_wanted) |> Map.update(:pins, [port], &[port | &1])}
     end
   end
 
   @impl true
   def handle_info(:check, st) do
-    st = st |> boot_lock() |> check()
+    st = st |> boot_lock() |> retry_pin() |> check()
     schedule(st)
     {:noreply, st}
   end
@@ -178,9 +178,29 @@ defmodule Polianka.TopicNode.Holders do
       nil
   end
 
+  # a pin that failed (its lock file could not be opened yet) is tried again on every check until it holds
+  defp retry_pin(%{pin_wanted: {release, topics_dir}} = st) do
+    case pin(release, topics_dir, st.id) do
+      nil -> st
+      port -> st |> Map.delete(:pin_wanted) |> Map.update(:pins, [port], &[port | &1])
+    end
+  end
+
+  defp retry_pin(st), do: st
+
   defp pin(nil, _, _), do: nil
 
   defp pin(release, topics_dir, id) do
+    if File.dir?(release), do: take_pin(release, topics_dir, id), else: gone_pin(release)
+  end
+
+  # Flock.take creates missing directories, so a pruned release must be refused before the lock is taken
+  defp gone_pin(release) do
+    Logger.warning("topic node: release #{release} is gone, not pinned")
+    nil
+  end
+
+  defp take_pin(release, topics_dir, id) do
     lock = Path.join(release, ".in-use")
 
     case Flock.take(lock, mode: :shared) do
@@ -189,7 +209,7 @@ defmodule Polianka.TopicNode.Holders do
         port
 
       {:error, reason} ->
-        Logger.warning("topic node: release #{release} not pinned (#{inspect(reason)})")
+        Logger.warning("topic node: release #{release} not pinned (#{inspect(reason)}), retrying on the next check")
         nil
     end
   end
