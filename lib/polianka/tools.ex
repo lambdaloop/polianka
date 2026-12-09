@@ -46,7 +46,7 @@ defmodule Polianka.Tools do
   Writes return at once with the edge ULID. Reads come from the cache with their age, or
   from core on a miss. Only a blocking ask and a spawn (cross-machine) wait on core.
   """
-  alias Polianka.Tools.{Defs, Id, Schema}
+  alias Polianka.Tools.{Attachments, Defs, Id, Schema}
   alias Polianka.Tools.Worktree.LandJobs
   require Logger
 
@@ -217,7 +217,15 @@ defmodule Polianka.Tools do
   defp attachments(%{raw_attachments: true}, _name, args), do: {:ok, args}
 
   defp attachments(ctx, name, args) when name in ["hub_post", "hub_result"],
-    do: Polianka.Tools.Attachments.prepare(ctx, args)
+    do: Attachments.prepare(ctx, args)
+
+  # hub_picture: the image file becomes a blob here, so the core builder only sees the ref
+  defp attachments(ctx, "hub_picture", %{"path" => p} = args) when is_binary(p) and p != "" do
+    case Attachments.prepare(ctx, %{"attachments" => [p]}) do
+      {:ok, %{"attachments" => [a]}} -> {:ok, Map.put(args, "picture", Map.take(a, ~w(blob kind mime name)))}
+      e -> e
+    end
+  end
 
   defp attachments(_ctx, _name, args), do: {:ok, args}
 

@@ -13,7 +13,19 @@ defmodule Polianka.Tools.Hub do
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
   alias Polianka.Boundary.ToolCall
-  alias Polianka.Tools.Hub.{AccessRequests, Asks, Delegation, Ledger, Lifecycle, ReportTool, Send, Spawn, WatchIntent}
+
+  alias Polianka.Tools.Hub.{
+    AccessRequests,
+    Asks,
+    Cards,
+    Delegation,
+    Ledger,
+    Lifecycle,
+    ReportTool,
+    Send,
+    Spawn,
+    WatchIntent
+  }
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
     hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
@@ -49,6 +61,10 @@ defmodule Polianka.Tools.Hub do
   def build("hub_list", a, ctx), do: Lifecycle.hub_list(a, ctx)
   def build("hub_view_cookie", a, ctx), do: Lifecycle.hub_view_cookie(a, ctx)
   def build("hub_access", a, ctx), do: AccessRequests.hub_access(a, ctx)
+  def build("hub_brief", a, ctx), do: Cards.hub_brief(a, ctx)
+  def build("hub_approach", a, ctx), do: Cards.hub_approach(a, ctx)
+  def build("hub_picture", a, ctx), do: Cards.hub_picture(a, ctx)
+  def build("hub_choice", a, ctx), do: Cards.hub_choice(a, ctx)
 
   def build(tool, a, ctx) when tool in ~w(hub_watch hub_unwatch hub_watches intent_begin intent_end),
     do: WatchIntent.build(tool, a, ctx)

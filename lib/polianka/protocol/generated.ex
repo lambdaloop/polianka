@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "7f26cb8382d05498"
+  def schema_hash, do: "2c8c6632d62e9a7a"
 
   def events do
     %{
@@ -34,6 +34,41 @@ defmodule Polianka.Protocol.Generated do
         takeaway_required: true
       },
       "build.gate" => %{class: "control", payload: "BuildGatePayload", takeaway_required: true},
+      "card.approach_set" => %{
+        class: "behavior",
+        payload: "CardApproachSetPayload",
+        takeaway_required: false
+      },
+      "card.approach_switched" => %{
+        class: "behavior",
+        payload: "CardApproachSwitchedPayload",
+        takeaway_required: false
+      },
+      "card.brief_set" => %{
+        class: "behavior",
+        payload: "CardBriefSetPayload",
+        takeaway_required: false
+      },
+      "card.choice_added" => %{
+        class: "behavior",
+        payload: "CardChoiceAddedPayload",
+        takeaway_required: false
+      },
+      "card.choice_picked" => %{
+        class: "behavior",
+        payload: "CardChoicePickedPayload",
+        takeaway_required: false
+      },
+      "card.picture_set" => %{
+        class: "behavior",
+        payload: "CardPictureSetPayload",
+        takeaway_required: false
+      },
+      "card.related_set" => %{
+        class: "behavior",
+        payload: "CardRelatedSetPayload",
+        takeaway_required: false
+      },
       "command.created" => %{
         class: "control",
         payload: "CommandCreatedPayload",
@@ -422,6 +457,13 @@ defmodule Polianka.Protocol.Generated do
       "BuildChangedPayload",
       "BuildGatePayload",
       "ByeFrame",
+      "CardApproachSetPayload",
+      "CardApproachSwitchedPayload",
+      "CardBriefSetPayload",
+      "CardChoiceAddedPayload",
+      "CardChoicePickedPayload",
+      "CardPictureSetPayload",
+      "CardRelatedSetPayload",
       "CmdError",
       "CmdFrame",
       "CmdReqFrame",

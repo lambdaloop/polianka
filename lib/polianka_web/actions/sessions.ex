@@ -331,6 +331,79 @@ defmodule PoliankaWeb.Actions.Sessions do
     end
   end
 
+  @doc """
+  Lili picks another option for a choice a session made for her (table card). Appends one
+  `card.choice_picked` and sends the session one message to switch; the command id is keyed on
+  the choice and option, so a repeated tap sends nothing new. Returns `{:ok, cmd_id}`.
+  """
+  @spec pick_choice(String.t(), String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
+  def pick_choice(nid, cid, option, opts \\ [])
+
+  def pick_choice(nid, cid, option, opts) when is_binary(cid) and is_binary(option) do
+    t = Read.timeout(opts)
+
+    with {:ok, tid} <- Read.topic_of(nid, t),
+         {:ok, c} <- card_choice(tid, nid, cid, opts),
+         :ok <- if(option in (c["options"] || []), do: :ok, else: {:error, {:bad_arg, "not one of the options"}}),
+         {:ok, _} <- picked(tid, nid, c, option, t) do
+      msg =
+        ~s(Lili picked "#{option}" for your choice "#{c["text"]}" \(you had chosen "#{c["chosen"]}"\). ) <>
+          "Switch to it and redo what depended on it."
+
+      send(nid, msg, Keyword.merge(opts, mode: :follow_up, idem_key: "pick:#{nid}:#{cid}:#{option}"))
+    end
+  end
+
+  def pick_choice(_, _, _, _), do: {:error, {:bad_arg, "choice and option are text"}}
+
+  @doc "Lili edits a session's brief on its table card (kept in the brief history, by lili)."
+  @spec edit_brief(String.t(), String.t(), keyword) :: {:ok, map} | {:error, term}
+  def edit_brief(nid, text, opts \\ [])
+
+  def edit_brief(nid, text, opts) when is_binary(text) do
+    t = Read.timeout(opts)
+    text = text |> String.replace(~r/\s+/, " ") |> String.trim()
+
+    cond do
+      text == "" ->
+        {:error, {:bad_arg, "empty brief"}}
+
+      String.length(text) > 600 ->
+        {:error, {:bad_arg, "brief over 600 chars"}}
+
+      true ->
+        with {:ok, tid} <- Read.topic_of(nid, t),
+             {:ok, _} <- card_event(tid, nid, "card.brief_set", %{"text" => text, "by" => "lili"}, t),
+             do: {:ok, %{"node" => nid, "brief" => text}}
+    end
+  end
+
+  def edit_brief(_, _, _), do: {:error, {:bad_arg, "brief is text"}}
+
+  defp card_choice(tid, nid, cid, opts) do
+    with {:ok, rows} <- Read.table(tid, "session_cards", opts) do
+      row = Enum.find(rows, &(&1["sid"] == nid)) || %{}
+
+      Enum.find(row["choices"] || [], {:error, :not_found}, &(&1["cid"] == cid))
+      |> then(&if(is_map(&1), do: {:ok, &1}, else: &1))
+    end
+  end
+
+  defp picked(_tid, _nid, %{"picked" => %{"option" => o}}, o, _t), do: {:ok, :already}
+
+  defp picked(tid, nid, c, o, t),
+    do: card_event(tid, nid, "card.choice_picked", %{"cid" => c["cid"], "option" => o, "by" => "lili"}, t)
+
+  defp card_event(tid, nid, type, payload, t) do
+    ev = %{"type" => type, "node" => nid, "class" => "behavior", "payload" => Map.put(payload, "sid", nid)}
+
+    case Cmd.safe(fn -> Topic.append(tid, [ev], t) end) do
+      {:ok, _} = ok -> ok
+      {:error, e} -> {:error, e}
+      other -> {:error, other}
+    end
+  end
+
   defp archivable(_s, false), do: :ok
   defp archivable(%{"is_root" => r}, true) when r in [true, 1], do: {:error, :manager_cannot_archive}
   defp archivable(%{"status" => st}, true) when st in @archivable, do: :ok

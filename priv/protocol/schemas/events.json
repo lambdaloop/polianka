@@ -3617,6 +3617,217 @@
         }
       },
       "additionalProperties": true
+    },
+    "CardBriefSetPayload": {
+      "type": "object",
+      "description": "table card: the session's one-paragraph brief changed (by = agent or lili)",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sid",
+        "text"
+      ],
+      "additionalProperties": true
+    },
+    "CardApproachSetPayload": {
+      "type": "object",
+      "description": "table card: what the session is trying, how, what it ruled out and what is next (absent fields keep their value)",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "trying": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "how": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruled_out": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sid"
+      ],
+      "additionalProperties": true
+    },
+    "CardApproachSwitchedPayload": {
+      "type": "object",
+      "description": "table card: the session changed approach (a knot on its string)",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "was": {
+          "type": "string"
+        },
+        "now": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sid",
+        "was",
+        "now",
+        "why"
+      ],
+      "additionalProperties": true
+    },
+    "CardPictureSetPayload": {
+      "type": "object",
+      "description": "table card: the session's living picture (a blob ref)",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "blob": {
+          "type": "string"
+        },
+        "caption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sid",
+        "blob"
+      ],
+      "additionalProperties": true
+    },
+    "CardChoiceAddedPayload": {
+      "type": "object",
+      "description": "table card: a choice the session made for Lili, with the options it weighed",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "cid": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "chosen": {
+          "type": "string"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sid",
+        "cid",
+        "text",
+        "options",
+        "chosen"
+      ],
+      "additionalProperties": true
+    },
+    "CardChoicePickedPayload": {
+      "type": "object",
+      "description": "table card: Lili picked another option for a choice",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "cid": {
+          "type": "string"
+        },
+        "option": {
+          "type": "string"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cmd_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sid",
+        "cid",
+        "option"
+      ],
+      "additionalProperties": true
+    },
+    "CardRelatedSetPayload": {
+      "type": "object",
+      "description": "table card: sessions this one works with",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "related": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "sid",
+        "related"
+      ],
+      "additionalProperties": true
     }
   },
   "x-event-catalog": {
@@ -4094,6 +4305,41 @@
       "class": "control",
       "takeaway_required": false,
       "payload": "TopicRootMovedPayload"
+    },
+    "card.brief_set": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "CardBriefSetPayload"
+    },
+    "card.approach_set": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "CardApproachSetPayload"
+    },
+    "card.approach_switched": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "CardApproachSwitchedPayload"
+    },
+    "card.picture_set": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "CardPictureSetPayload"
+    },
+    "card.choice_added": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "CardChoiceAddedPayload"
+    },
+    "card.choice_picked": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "CardChoicePickedPayload"
+    },
+    "card.related_set": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "CardRelatedSetPayload"
     }
   }
 }

@@ -29,13 +29,13 @@ defmodule Polianka.Tools.AdvertisedSnapshotTest do
     c = current() |> Map.new(fn {k, v} -> {k, length(v)} end)
 
     assert c == %{
-             "_all" => 38,
-             "manager" => 31,
-             "thread" => 27,
-             "operator" => 27,
-             "builder" => 28,
-             "worker" => 20,
-             "studio" => 24,
+             "_all" => 42,
+             "manager" => 35,
+             "thread" => 31,
+             "operator" => 31,
+             "builder" => 32,
+             "worker" => 24,
+             "studio" => 28,
              "reviewer" => 11,
              "treevee_init" => 21
            }

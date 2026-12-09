@@ -44,7 +44,11 @@
   "hub_propose_roots",
   "hub_request_topic_access",
   "hub_delegate",
-  "hub_git"
+  "hub_git",
+  "hub_brief",
+  "hub_approach",
+  "hub_picture",
+  "hub_choice"
  ],
  "roles": {
   "manager": [
@@ -83,7 +87,11 @@
    "intent_begin",
    "intent_end",
    "hub_claim",
-   "hub_note"
+   "hub_note",
+   "hub_brief",
+   "hub_approach",
+   "hub_picture",
+   "hub_choice"
   ],
   "thread": [
    "hub_post",
@@ -115,7 +123,11 @@
    "hub_worktree",
    "hub_suggest",
    "hub_claim",
-   "hub_note"
+   "hub_note",
+   "hub_brief",
+   "hub_approach",
+   "hub_picture",
+   "hub_choice"
   ],
   "operator": [
    "hub_post",
@@ -148,7 +160,11 @@
    "hub_suggest",
    "propose_skill",
    "hub_claim",
-   "hub_note"
+   "hub_note",
+   "hub_brief",
+   "hub_approach",
+   "hub_picture",
+   "hub_choice"
   ],
   "builder": [
    "hub_post",
@@ -181,7 +197,11 @@
    "hub_fix",
    "hub_worktree",
    "hub_claim",
-   "hub_note"
+   "hub_note",
+   "hub_brief",
+   "hub_approach",
+   "hub_picture",
+   "hub_choice"
   ],
   "worker": [
    "hub_post",
@@ -206,7 +226,11 @@
    "intent_end",
    "hub_worktree",
    "hub_claim",
-   "hub_note"
+   "hub_note",
+   "hub_brief",
+   "hub_approach",
+   "hub_picture",
+   "hub_choice"
   ],
   "studio": [
    "hub_post",
@@ -235,7 +259,11 @@
    "hub_studio",
    "hub_suggest",
    "hub_claim",
-   "hub_note"
+   "hub_note",
+   "hub_brief",
+   "hub_approach",
+   "hub_picture",
+   "hub_choice"
   ],
   "reviewer": [
    "hub_post",
@@ -2804,6 +2832,130 @@
     },
     "required": [
      "text"
+    ]
+   }
+  },
+  {
+   "name": "hub_brief",
+   "label": "Hub brief",
+   "description": "Set your card's brief on Lili's table: 1-3 plain sentences on what this session is for and where it stands (keeps history; Lili can edit it). why: one line on what changed.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "1-3 plain sentences, no ids"
+     },
+     "why": {
+      "type": "string",
+      "description": "one line: why the brief changed"
+     }
+    },
+    "required": [
+     "text"
+    ]
+   }
+  },
+  {
+   "name": "hub_approach",
+   "label": "Hub approach",
+   "description": "Update your card's approach block on Lili's table: what you are trying, how, what you ruled out, what is next (send only what changed). When you change approach, add switch {was, now, why}: it shows as a knot on your card's string. related: names or ids of sessions you work with.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "trying": {
+      "type": "string"
+     },
+     "how": {
+      "type": "string"
+     },
+     "ruled_out": {
+      "type": "string"
+     },
+     "next": {
+      "type": "string"
+     },
+     "switch": {
+      "type": "object",
+      "properties": {
+       "was": {
+        "type": "string"
+       },
+       "now": {
+        "type": "string"
+       },
+       "why": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "was",
+       "now",
+       "why"
+      ]
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "hub_picture",
+   "label": "Hub picture",
+   "description": "Set your card's living picture on Lili's table: one image file (png, jpg, gif, webp, svg) that shows where the work stands now; replace it as the work moves (earlier pictures are kept).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "image file path"
+     },
+     "caption": {
+      "type": "string",
+      "description": "one line"
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  },
+  {
+   "name": "hub_choice",
+   "label": "Hub choice",
+   "description": "Record a choice you made for Lili without asking (shown on your card): the question, the options you weighed, the one you chose and why. Lili can tap another option; you then get one message to switch and redo what depended on it.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "the choice, one line"
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "2-5 short options"
+     },
+     "chosen": {
+      "type": "string",
+      "description": "one of options"
+     },
+     "why": {
+      "type": "string",
+      "description": "one line"
+     }
+    },
+    "required": [
+     "text",
+     "options",
+     "chosen"
     ]
    }
   }

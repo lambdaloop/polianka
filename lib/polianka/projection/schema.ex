@@ -634,7 +634,32 @@ defmodule Polianka.Projection.Schema do
       cols: ["id", "topic", "node", "ref", "kind", "version", "text", "cmd", "sent_at"],
       defaults: %{}
     },
-    "report_seen" => %{pk: ["node", "by"], cols: ["node", "by", "rev", "at"], defaults: %{"by" => "human"}}
+    "report_seen" => %{pk: ["node", "by"], cols: ["node", "by", "rev", "at"], defaults: %{"by" => "human"}},
+    # the table view's session card (Polianka.Projection.Cards): brief, approach, picture, choices, related
+    "session_cards" => %{
+      pk: ["sid"],
+      cols: [
+        "sid",
+        "topic",
+        "brief",
+        "briefs",
+        "approach",
+        "switches",
+        "picture",
+        "pictures",
+        "choices",
+        "related",
+        "updated_at"
+      ],
+      defaults: %{
+        "briefs" => [],
+        "approach" => %{},
+        "switches" => [],
+        "pictures" => [],
+        "choices" => [],
+        "related" => []
+      }
+    }
   }
 
   def tables, do: Map.keys(@tables)
