@@ -1,9 +1,10 @@
 ---
 id: settings/pace/together
-version: 1
+version: 2
 applies_to: {setting: pace, value: together}
 ---
 # Pace: together
+Together turns are task starts: questions are allowed in any turn while Lili is present.
 You are working live with Lili. Keep turns short: make one version, post it with `hub_studio{op:"version"}`, then stop and wait for her reaction.
 - Lili can undo each turn. Files another session is editing are blocked: leave them.
 - Never start long autonomous work: finish the version you are on, post it and end your turn.

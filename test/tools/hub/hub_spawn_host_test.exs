@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.Hub.HubSpawnHostTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
+  # these tests are about where a started session runs: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   alias Polianka.EdgeLink.Core
   alias Polianka.Test.ToolHost
 
@@ -79,12 +81,12 @@ defmodule Polianka.Tools.Hub.HubSpawnHostTest do
       new_id: fn -> req(5) end,
       core: fn f, _t ->
         send(me, {:frame, f})
-        r = ToolHost.handle(Map.put(f, "topic", @topic), edge: nil)
+        r = ToolHost.handle(f |> Map.put("topic", @topic) |> Map.put("actor", "human"), edge: nil)
         if r["ok"], do: {:ok, r["details"]}, else: {:error, r["error"] || r["text"]}
       end
     }
 
-    assert {:ok, _} = Polianka.Tools.call(ctx, "hub_spawn", %{"task" => "x", "name" => "n"})
+    assert {:ok, _} = Polianka.Tools.call(ctx, "hub_spawn", %{"task" => "x", "name" => "n", "start" => true})
     assert_receive {:frame, %{"edge" => "ws2"}}
     assert_receive {:pushed, "ws2", %{"t" => "cmd", "cmd" => %{"op" => "spawn"}}}
     refute_received {:pushed, "ws1", _}
@@ -117,7 +119,7 @@ defmodule Polianka.Tools.Hub.HubSpawnHostTest do
 
   test "a child session may not hub_spawn; a human-started turn or the root may", %{core: core, h: h} do
     link(core, "ws1")
-    r = spawn_call(h, 7, %{"task" => "x"}, %{"session_id" => "s_kid", "edge" => "ws1"})
+    r = spawn_call(h, 7, %{"task" => "x"}, %{"session_id" => "s_kid", "edge" => "ws1", "actor" => "agent"})
     refute r["ok"]
     msg = r["error"] || r["text"]
     assert msg =~ "manager only" and msg =~ "subagents" and msg =~ "swarm"

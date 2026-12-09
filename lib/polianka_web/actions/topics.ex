@@ -5,7 +5,7 @@ defmodule PoliankaWeb.Actions.Topics do
   alias PoliankaWeb.Actions.{Cmd, Review}
   alias PoliankaWeb.Read
 
-  @topic_settings ~w(llm_ranking auto_approve_starts auto_relaunch specs_to_manager approval_mode)
+  @topic_settings ~w(llm_ranking auto_relaunch approval_mode)
   @modes ~w(research ops build studio)
   @stop ~w(the a an and or to of for in on at with from by is are be please can you could should it this that my our all into then check)
 
@@ -117,7 +117,7 @@ defmodule PoliankaWeb.Actions.Topics do
   @spec close_topic(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def close_topic(tid, opts \\ []), do: Cmd.topic_cmd(tid, "close_topic", %{"topic" => tid}, opts)
 
-  @doc "Topic switches (TS /llm_ranking, /auto_approve_starts, /auto_relaunch): `topic_settings {patch}`; the ext validates."
+  @doc "Topic switches (TS /llm_ranking, /auto_relaunch): `topic_settings {patch}`; the ext validates."
   @spec topic_settings(String.t(), map, keyword) :: PoliankaWeb.Actions.cmd_result()
   def topic_settings(tid, patch, opts \\ []) when is_map(patch) do
     patch = for {k, v} <- patch, k = to_string(k), k in @topic_settings, into: %{}, do: {k, switch_value(k, v)}

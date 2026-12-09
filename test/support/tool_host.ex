@@ -98,9 +98,38 @@ defmodule Polianka.Test.ToolHost do
 
   @doc "A tool_req frame; the req id is ULID-shaped with the call number `n` as suffix."
   def frame(n, tool, args, sid, topic, extra \\ %{}) do
-    base = %{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => sid, "cwd" => "/w"}
+    {args, base} = lili_start(tool, args, %{})
+
+    base =
+      Map.merge(base, %{
+        "t" => "tool_req",
+        "req_id" => req(n),
+        "tool" => tool,
+        "args" => args,
+        "session_id" => sid,
+        "cwd" => "/w"
+      })
+
     base |> Map.put("topic", topic) |> Map.merge(extra)
   end
+
+  @doc """
+  Make every hub_spawn in the calling test a start Lili asked for (actor human, start true), so tests
+  about what a started session does need no start card. Tests of the start card itself don't call it.
+  """
+  def lili_starts do
+    Application.put_env(:polianka, :test_lili_starts, true)
+    ExUnit.Callbacks.on_exit(fn -> Application.delete_env(:polianka, :test_lili_starts) end)
+    :ok
+  end
+
+  defp lili_start("hub_spawn", args, base) when is_map(args) do
+    if Application.get_env(:polianka, :test_lili_starts),
+      do: {Map.put_new(args, "start", true), Map.put(base, "actor", "human")},
+      else: {args, base}
+  end
+
+  defp lili_start(_tool, args, base), do: {args, base}
 
   def req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
 

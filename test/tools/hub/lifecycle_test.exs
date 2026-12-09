@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.Hub.LifecycleTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
+  # these tests are about started sessions: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   alias Polianka.Projection.Db
   alias Polianka.Projection.Inbox
   alias Polianka.Test.ToolHost

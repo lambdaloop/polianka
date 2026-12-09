@@ -18,9 +18,10 @@ defmodule Polianka.Prompts.EvalCasesTest do
     %{lib: PromptEvals.library(@shipped), cases: PromptEvals.load(@evals)}
   end
 
-  test "one case per research incident and per rule K1-K6", %{cases: cases} do
+  # K6 (an ask's deadline falls back to a recorded assumption) is retired: asks happen only at the start
+  test "one case per research incident and per rule K1-K5", %{cases: cases} do
     assert Enum.count(cases, &Map.has_key?(&1, "incident")) >= 4
-    assert ~w(K1 K2 K3 K4 K5 K6) -- Enum.map(cases, & &1["rule"]) == []
+    assert ~w(K1 K2 K3 K4 K5) -- Enum.map(cases, & &1["rule"]) == []
     assert cases |> Enum.map(& &1["id"]) |> Enum.uniq() |> length() == length(cases)
   end
 

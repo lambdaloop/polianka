@@ -1117,6 +1117,10 @@
       "type": "string",
       "description": "required for a new name; optional when revising a waiting proposal"
      },
+     "brief": {
+      "type": "string",
+      "description": "required for a new session: 2-4 sentences on what it is for, what done means for its first task and what is out of scope; shown on Lili's start card and becomes the brief on its card"
+     },
      "task_edits": {
       "type": "array",
       "items": {

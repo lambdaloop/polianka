@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.Hub.ProjectRootsTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
+  # these tests are about started sessions: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   alias Polianka.Projection.Db
   alias Polianka.Test.ToolHost
 
@@ -157,7 +159,7 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     assert Db.get(ToolHost.projection(h), "asks", "ask_u")
   end
 
-  test "a build spawn writing inside the root launches at once (no Start card)", %{h: h} do
+  test "a build spawn Lili asked for, writing inside the root, launches at once (no Start card)", %{h: h} do
     r =
       call(
         h,
@@ -222,16 +224,23 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     assert Db.get(ToolHost.projection(h), "asks", "ask_m")["status"] == "answered"
   end
 
-  test "B034: only Lili's words, not the agent's task text, let a network start skip the card", %{h: h, folder: folder} do
+  test "B034: an agent's network start waits on the card; only a start Lili asked for launches", %{h: h, folder: folder} do
     access = %{"write" => [Path.join(folder, "src/**")], "network" => "on", "commit" => true}
 
     r =
-      call(
+      ToolHost.call(
         h,
         30,
         "hub_spawn",
-        %{"task" => "download and fetch http", "name" => "n1", "role" => "reviewer", "access" => access},
-        @root
+        %{
+          "task" => "download and fetch http",
+          "brief" => "fetch it",
+          "name" => "n1",
+          "role" => "reviewer",
+          "access" => access
+        },
+        @root,
+        %{"actor" => "agent"}
       )
 
     assert r["details"]["access_pending"] == true, inspect(r)

@@ -4,6 +4,8 @@ defmodule Polianka.Tools.Hub.SlowReportIoTest do
   # A named pipe stands in for the slow file: reading it blocks until a writer opens it.
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
+  # these tests are about started sessions: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir

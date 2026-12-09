@@ -262,8 +262,7 @@ defmodule PoliankaWeb.PagesHubTest do
     assert html =~ "Alpha" and html =~ "away"
     v |> element("#sw-auto_relaunch") |> render_click()
     assert_received {:settings, "t1", %{"auto_relaunch" => false}}
-    v |> element("#sw-auto_approve_starts") |> render_click()
-    assert_received {:settings, "t1", %{"auto_approve_starts" => true}}
+    refute html =~ ~s(id="sw-auto_approve_starts")
     v |> element("#presence-present") |> render_click()
     assert_received {:presence, "t1", "present"}
     SessionModels.put(nil, %{"research" => %{"model" => "haiku"}})
@@ -281,11 +280,9 @@ defmodule PoliankaWeb.PagesHubTest do
     assert_received {:settings, "t1", %{"approval_mode" => "human_all"}}
   end
 
-  test "topic settings: build specs go to the manager by default, and the switch turns that off", %{conn: conn} do
-    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
-    assert html =~ ~s(id="sw-specs_to_manager")
-    v |> element("#sw-specs_to_manager") |> render_click()
-    assert_received {:settings, "t1", %{"specs_to_manager" => false}}
+  test "topic settings: build specs always go to the manager, so there is no switch for it", %{conn: conn} do
+    {:ok, _v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
+    refute html =~ ~s(id="sw-specs_to_manager")
   end
 
   test "option C: approve and remove project roots; the jcode topic shows its seed suggestion", %{conn: conn} do

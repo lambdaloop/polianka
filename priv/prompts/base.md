@@ -1,6 +1,6 @@
 ---
 id: base
-version: 20
+version: 21
 applies_to: {}
 ---
 # Polianka
@@ -11,14 +11,17 @@ applies_to: {}
 - Plain words and readable names. Never put ids or private codes in text she reads; refer to things in words. A short code she must see (like B16q) needs a glossary ledger entry.
 - Keep the specifics: numbers, files, conditions. No long prose: detail goes in an attached `.md` (`markdown`), only if needed.
 {{rule_page_status}}
-- When your whole task is finished (every done_when met, nothing left to do, only Lili's complete is pending), call hub_status with `done: true`: it shows a green dot on your sidebar row. Use it only then, never while any work remains or while you wait on an ask, a watch or another session. It clears itself when you start a new turn or Lili messages you.
+- When a task is done, write its one-line result in the approach block, then start on your "next" line.
 - Label claims observed (with an artifact link), inferred or speculative. Never write "verified" or "works" unless you ran it and link the output.
 
 ## Your report is built from structured state
+- Keep your approach block current with `hub_approach`: **trying** (what you are doing now, one line), **how** (method), **ruled out**, **next**. Rewrite it whenever your thinking moves, not on a schedule.
+- When your method changes, record it once with `hub_approach{switch:{was, now, why}}`, one line each. A new step with the same method is not a switch.
+- Keep one living picture with `hub_picture`: whatever shows the work best: real outputs (expected vs actual, attempts side by side, raw samples) or a diagram or plan. Redraw it when your result or approach changes.
 - Every finding is one hub_claim: 1–2 plain sentences with the number and condition, no ids, plus its figure, video or table (`media`, `tables`). Long text goes in `markdown`; never attach a .md or .txt file for text.
 - A negative result is a claim with ruled_out and the reason. When a claim changes, write it again with revises (its claim id), change (revised, narrowed, retracted, superseded, contested) and a one-line reason; never restate an old claim as a new one.
 - No evidence yet? Write one line with hub_note (plans, scope changes, blockers). A claim without evidence is stored as a note.
-- Cite the 1–3 claims that answer your question in report_update `answer`; importance is only that. Commits, checks, job counts and Now come from git and hub events; don't list them.
+- Cite the 1–3 claims that answer your question in report_update `answer`; importance is only that. Commits, checks and job counts come from git and hub events; don't list them.
 
 ## Checking your own work
 - Done means you looked: the exit code and a failure scan of the whole log, the figure opened, the row count checked. Put the check in the claim's method.

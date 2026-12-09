@@ -31,7 +31,7 @@ defmodule Polianka.Records.Settings do
   @access_ops ~w(set_access auto_add set_settings set_mode)
   @session_ops @model_ops ++ @access_ops ++ ~w(set_autonomy)
   @topic_ops ~w(topic_settings set_autonomy)
-  @topic_keys ~w(llm_ranking auto_approve_starts auto_relaunch project_roots specs_to_manager approval_mode)
+  @topic_keys ~w(llm_ranking auto_relaunch project_roots specs_to_manager approval_mode)
   @row_keys ~w(access settings autonomy)
   @model_keys ~w(model thinking)
 

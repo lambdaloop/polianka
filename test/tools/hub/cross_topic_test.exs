@@ -2,6 +2,8 @@ defmodule Polianka.Tools.Hub.CrossTopicTest do
   # Agent tool calls run inside the topic's Topic.Server (Polianka.Tools.Dispatch). A call still sees other
   # topics: a session id or ledger text of another topic is visible through Polianka.Tools.Hub.Lookup.
   use ExUnit.Case, async: false
+  # these tests are about started sessions: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   alias Polianka.Core.Indexes
   alias Polianka.Test.ToolHost
   alias Polianka.Topic

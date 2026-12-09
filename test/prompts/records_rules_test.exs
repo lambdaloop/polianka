@@ -42,10 +42,10 @@ defmodule Polianka.Prompts.RecordsRulesTest do
 
   test "every fragment has a rule id and a summary", %{lib: lib} do
     frags = PromptRules.fragments(lib)
-    assert map_size(frags) == 11
+    assert map_size(frags) == 9
 
     for {name, f} <- frags do
-      assert f.meta["rule"] in ~w(K1 K2 K3 K4 K5 K6), name
+      assert f.meta["rule"] in ~w(K1 K2 K3 K4 K5), name
       assert is_binary(f.meta["summary"]), name
     end
   end

@@ -21,6 +21,7 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   end
 
   defp spawn_call(h, n, args, extra \\ %{}) do
+    args = Map.put_new(args, "brief", "what it is for, what done means, what is out of scope")
     ToolHost.call(h, n, "hub_spawn", args, Map.get(extra, "session_id", @root), Map.delete(extra, "session_id"))
   end
 
@@ -58,17 +59,34 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     assert Enum.map(a["options"], & &1["id"]) == ~w(start edit cancel)
   end
 
-  test "G22: a routine start (template access) launches without a card", %{h: h} do
+  test "G22: even a routine start (template access) waits on the start card", %{h: h} do
     r = spawn_call(h, 2, %{"task" => "read", "name" => "r"})
-    assert r["details"]["launch"] == true
-    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
-  end
-
-  @tag settings: %{"auto_approve_starts" => false}
-  test "G22: auto_approve_starts false sends even routine starts to the card", %{h: h} do
-    r = spawn_call(h, 3, %{"task" => "read", "name" => "r"})
     assert r["details"]["access_pending"] == true
     refute_received {:pushed, _}
+  end
+
+  test "G22: a start without a brief is refused and nothing launches", %{h: h} do
+    r = spawn_call(h, 3, %{"task" => "read", "name" => "r", "brief" => " "})
+    refute r["ok"]
+    assert r["text"] =~ "brief is required"
+    refute_received {:pushed, _}
+  end
+
+  test "the start's brief lands on the new session's card", %{h: h} do
+    r =
+      spawn_call(h, 5, %{"task" => "read", "name" => "b", "start" => true, "brief" => "reads the logs"}, %{
+        "actor" => "human"
+      })
+
+    sid = r["details"]["session"]
+    p = await(h, &(Polianka.Projection.Db.get(&1, "session_cards", sid) != nil))
+    assert Polianka.Projection.Db.get(p, "session_cards", sid)["brief"] == "reads the logs"
+  end
+
+  test "G22: a start Lili asked for in her own turn launches at once", %{h: h} do
+    r = spawn_call(h, 4, %{"task" => "read", "name" => "r", "start" => true}, %{"actor" => "human"})
+    assert r["details"]["launch"] == true
+    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
   end
 
   @tag seed: [
@@ -92,14 +110,15 @@ defmodule Polianka.Tools.Hub.StartCardTest do
            }
          }
        ]
-  test "G23: access within the parent's starts at once", %{h: h} do
+  test "G23: even access within the parent's waits on the start card", %{h: h} do
     r =
       spawn_call(h, 4, %{"task" => "edit data", "name" => "g", "access" => %{"write" => ["/data/x/y"]}}, %{
         "session_id" => "s_kid",
         "actor" => "human"
       })
 
-    assert r["details"]["launch"] == true, inspect(r)
+    assert r["details"]["access_pending"] == true, inspect(r)
+    refute_received {:pushed, _}
 
     r =
       spawn_call(h, 5, %{"task" => "edit other", "name" => "g2", "access" => %{"write" => ["/data/z/**"]}}, %{

@@ -191,26 +191,6 @@ defmodule Polianka.Tools.Hub.Spawn do
     end
   end
 
-  defp starts_without_card(ctx, a, plan) do
-    topic = Db.get(ctx.proj, "topics", ctx.topic)
-    set = topic["settings"] || %{}
-    root = topic["folder"] || ctx.cwd || "/"
-
-    parent_acc =
-      if root?(ctx), do: nil, else: Polianka.Tools.Hub.Starts.parent_access(Lookup.get(ctx, "sessions", ctx.session))
-
-    # only Lili's own words can say the task needs the network: the task text is the agent's
-    task = lili_words(ctx, to_string(a["task"] || ""))
-
-    Polianka.Tools.Hub.Starts.without_card(plan.access || %{}, plan.family, plan.role, parent_acc, %{
-      auto_approve: set["auto_approve_starts"] != false,
-      root: root,
-      project_roots: Polianka.ProjectRoots.paths(set),
-      extra_roots: Polianka.Tools.Hub.Starts.routine_roots(set["routine_roots"], System.get_env("HOME")),
-      task_wants_network: Regex.match?(~r/\b(internet|download|web|network|fetch|pip install|npm install|http)/i, task)
-    })
-  end
-
   defp open_proposal(_ctx, n) when not is_binary(n) or n == "", do: nil
 
   defp open_proposal(ctx, n),
@@ -269,7 +249,8 @@ defmodule Polianka.Tools.Hub.Spawn do
       "context" => a["context"],
       "harness" => a["harness"],
       "host" => a["host"],
-      "waiting_on" => a["waiting_on"]
+      "waiting_on" => a["waiting_on"],
+      "brief" => a["brief"]
     }
     |> then(&if(a["not_covered"], do: Map.put(&1, "not_covered", a["not_covered"]), else: &1))
   end
@@ -289,6 +270,7 @@ defmodule Polianka.Tools.Hub.Spawn do
       "model" => body["model"],
       "thinking" => body["thinking"],
       "task" => body["title"],
+      "brief" => body["brief"],
       "proposed" => acc,
       "lines" => [Polianka.Root.Access.access_line(acc)],
       "why" => reasons,
@@ -328,7 +310,10 @@ defmodule Polianka.Tools.Hub.Spawn do
   defp start_ask_text(name, body, reasons, failed) do
     head = if failed, do: "**#{name}** could not start: #{failed}", else: "Start **#{name}** (#{start_settings(body)})?"
 
+    brief = if blank?(body["brief"]), do: "", else: "\n\nBrief: " <> trunc(to_string(body["brief"]), 300)
+
     head <>
+      brief <>
       "\n\n" <>
       trunc(to_string(body["task_md"] || ""), 600) <>
       "\n\nAccess: #{Polianka.Root.Access.access_line(body["access"] || %{})}" <>
@@ -592,6 +577,7 @@ defmodule Polianka.Tools.Hub.Spawn do
       "harness" => b["harness"],
       "host" => b["host"],
       "waiting_on" => b["waiting_on"],
+      "brief" => b["brief"],
       "model" => b["model"],
       "thinking" => b["thinking"],
       "start" => true
@@ -696,7 +682,7 @@ defmodule Polianka.Tools.Hub.Spawn do
 
     case routed do
       :ok ->
-        evs = SpawnLaunch.events(ctx, a, name, sid, p, prop)
+        evs = SpawnLaunch.events(ctx, a, name, sid, p, prop) ++ brief_events(ctx, a, sid)
 
         ok(
           evs,
@@ -711,12 +697,29 @@ defmodule Polianka.Tools.Hub.Spawn do
     end
   end
 
-  defp spawn_new(ctx, a, plan, name, human_start) do
-    # G21/G22/G23 (accessrt.ts startsWithoutCard): widening starts wait for Lili's Start card
-    case if(human_start, do: {:ok, "human"}, else: starts_without_card(ctx, a, plan)) do
-      {:ok, _via} -> launch(ctx, a, plan, name, nil)
-      {:card, reasons} -> propose(ctx, a, plan, name, nil, reasons)
-    end
+  # every start waits on Lili's start card (no auto-approved starts); only her own Start launches at once
+  defp spawn_new(ctx, a, plan, name, true), do: launch(ctx, a, plan, name, nil)
+
+  defp spawn_new(ctx, a, plan, name, _human_start) do
+    if blank?(a["brief"]),
+      do:
+        {:error,
+         "hub_spawn: brief is required: what the session is for, what done means for its first task, what is out of scope"},
+      else: propose(ctx, a, plan, name, nil, ["every start waits for Lili's start card"])
+  end
+
+  # the start card's brief opens the new session's card brief (Lili, the manager or the session edit it later)
+  defp brief_events(ctx, a, sid) do
+    if blank?(a["brief"]),
+      do: [],
+      else: [
+        ev(ctx, 90, "card.brief_set", %{
+          "sid" => sid,
+          "text" => trunc(a["brief"], 2000),
+          "why" => "start",
+          "by" => "start card"
+        })
+      ]
   end
 
   defp live_named(_ctx, n) when not is_binary(n) or n == "", do: nil

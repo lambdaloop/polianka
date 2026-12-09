@@ -1,12 +1,11 @@
 defmodule Polianka.Tools.Hub.Starts do
   @moduledoc """
-  Which hub_spawn starts need Lili's Start card (TS access/bounds.ts `routineAccess`, accessrt.ts
+  Access checks for hub_spawn starts (every start waits on Lili's Start card) (TS access/bounds.ts `routineAccess`, accessrt.ts
   `startsWithoutCard`, access/index.ts `widening`/`within`). Pure.
 
   * `within?(child, parent)`: the child adds nothing over its parent's access (G23: starts at once).
   * `routine(acc, mode, role, root, opts)`: the mode template plus the task's own narrow paths
     (G22: topic setting `auto_approve_starts`, default on; `routine_roots` from `.pi/hub.json`).
-  * `without_card(acc, mode, role, parent_access, o)` -> `{:ok, via} | {:card, reasons}`.
   """
   alias Polianka.Root.Access
 
@@ -16,29 +15,6 @@ defmodule Polianka.Tools.Hub.Starts do
   @work_product ~r{(^|/)(scratch)(/|$)|(^|/)dev/(reports|sessions)(/|$)}
   @shared_tmp ~r{^/(var/)?tmp(/|$)}
   @glob ~r/[*?\[{]/
-
-  @doc "Start without a card? `o`: %{auto_approve: bool, root: folder, extra_roots: [abs], mounts: [abs], autostart: bool}"
-  def without_card(acc, mode, role, parent_access, o \\ %{}) do
-    cond do
-      o[:autostart] == true ->
-        {:ok, "test_autostart"}
-
-      is_map(parent_access) and parent_within?(acc, parent_access, o) ->
-        {:ok, "within_parent"}
-
-      o[:auto_approve] == false ->
-        {:card, ["auto-approve is off for this topic"]}
-
-      rooted_start?(acc, mode, role, o) ->
-        {:ok, "project_root"}
-
-      true ->
-        case routine(acc, mode, role, o[:root] || "/", o) do
-          {true, _} -> {:ok, "auto_approve_start"}
-          {false, rs} -> {:card, rs}
-        end
-    end
-  end
 
   @doc """
   A start whose writes all lie inside the topic's approved project roots (or its worktree dirs;
@@ -90,14 +66,6 @@ defmodule Polianka.Tools.Hub.Starts do
       %{"source" => "declared"} -> row["access"]
       r -> r
     end
-  end
-
-  # a parent with a published access record (`Polianka.Access`): what the child will get
-  # (`Access.for_spawn/3` over the topic root) against what the parent's sandbox really has
-  defp parent_within?(acc, parent, o) do
-    if Polianka.Access.record?(parent),
-      do: Polianka.Access.within?(Polianka.Access.for_spawn(acc, o[:root] || parent["root"] || "/"), parent),
-      else: within?(acc, parent)
   end
 
   defp rank(n), do: Polianka.Access.Policy.rank(n, 2)

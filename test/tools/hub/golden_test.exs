@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.Hub.GoldenTest do
   # Agent tool calls end to end through the topic's server (Polianka.Tools.Dispatch).
   use ExUnit.Case, async: false
+  # these tests are about started sessions: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   alias Polianka.Projection.Db
   alias Polianka.Test.ToolHost
 

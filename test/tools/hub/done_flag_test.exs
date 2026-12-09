@@ -2,6 +2,8 @@ defmodule Polianka.Tools.Hub.DoneFlagTest do
   # A session that files its final report (contact_parent reason "done") is flagged as finished,
   # so Loose ends can offer "finished, waiting for you to mark it complete".
   use ExUnit.Case, async: false
+  # these tests are about started sessions: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir

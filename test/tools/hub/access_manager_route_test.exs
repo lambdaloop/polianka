@@ -27,7 +27,9 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
   defp ids(a), do: Enum.map(a["options"], & &1["id"])
 
   defp spawn_kid(h, n, args) do
-    assert call(h, n, "hub_spawn", Map.merge(%{"task" => "x"}, args), @root)["ok"]
+    # a start Lili asked for: no start card
+    args = Map.merge(%{"task" => "x", "start" => true}, args)
+    assert ToolHost.call(h, n, "hub_spawn", args, @root, %{"actor" => "human"})["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     sid(n)
   end
@@ -104,7 +106,7 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
         h,
         1,
         "hub_spawn",
-        %{"task" => "edit", "name" => "in", "access" => %{"write" => ["/elsewhere/src/**"]}},
+        %{"task" => "edit", "brief" => "edit src", "name" => "in", "access" => %{"write" => ["/elsewhere/src/**"]}},
         @root
       )
 
@@ -116,7 +118,15 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
     assert ids(a) == ["start", "edit", "cancel"]
     assert call(h, 2, "hub_approve", %{"ask" => a["id"], "option" => "start"}, @root)["ok"]
 
-    r2 = call(h, 3, "hub_spawn", %{"task" => "edit", "name" => "out", "access" => %{"write" => ["/**"]}}, @root)
+    r2 =
+      call(
+        h,
+        3,
+        "hub_spawn",
+        %{"task" => "edit", "brief" => "edit all", "name" => "out", "access" => %{"write" => ["/**"]}},
+        @root
+      )
+
     assert r2["ok"], inspect(r2)
     b = start_card(h, "out")
     assert get_in(b, ["access", "route"]) == "manager"

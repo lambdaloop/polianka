@@ -4,6 +4,8 @@ defmodule Polianka.Tools.Hub.TopicNodeCommandsTest do
   # There they go straight to the node's own Edge.Runtime (stubbed by :test_node_apply).
   # global app env (:roles, :test_node_apply): not async
   use ExUnit.Case, async: false
+  # these tests are about started sessions: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir

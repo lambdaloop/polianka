@@ -22,14 +22,38 @@ defmodule Polianka.Tools.Hub.Asks do
   # hub_ask (asks.ts create): ask.created
   @doc false
   def hub_ask(a, ctx) do
-    if blank?(a["takeaway"]) do
-      {:error, "hub_ask: takeaway is required"}
-    else
-      case ask_errors(a, ctx) do
-        # R13: no presence modes; every ask opens a card (Root.LateConversion goes ahead after 10 min)
-        [] -> build_ask(a, ctx)
-        errs -> {:error, "hub_ask: " <> Enum.join(errs, "; ")}
-      end
+    cond do
+      blank?(a["takeaway"]) ->
+        {:error, "hub_ask: takeaway is required"}
+
+      mid_work?(a, ctx) ->
+        {:error,
+         "hub_ask: mid_work: no questions in the middle of the work. Take your recommended option, record it with hub_choice{text, options, chosen, why} and keep going; Lili can switch it on your card. Questions are for the start: your first turn, or a turn Lili started."}
+
+      true ->
+        case ask_errors(a, ctx) do
+          # R13: no presence modes; every ask opens a card (Root.LateConversion goes ahead after 10 min)
+          [] -> build_ask(a, ctx)
+          errs -> {:error, "hub_ask: " <> Enum.join(errs, "; ")}
+        end
+    end
+  end
+
+  @doc """
+  A session's questions go to Lili only at a task start: its first turn (no turn settled yet) or a turn
+  Lili started. The topic manager, together-pace sessions and irreversible asks are not gated.
+  """
+  def mid_work?(a, ctx) do
+    settled?(ctx[:last_settled_at]) and ctx[:actor] != "human" and not is_binary(a["irreversible_class"]) and
+      not root?(ctx) and pace(ctx) != "together"
+  end
+
+  defp settled?(at), do: is_integer(at) or (is_binary(at) and at != "")
+
+  defp pace(ctx) do
+    case Lookup.get(ctx, "sessions", ctx.session) do
+      %{"settings" => %{"pace" => p}} -> p
+      _ -> nil
     end
   end
 

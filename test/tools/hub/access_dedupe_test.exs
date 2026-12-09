@@ -1,6 +1,8 @@
 defmodule Polianka.Tools.Hub.AccessDedupeTest do
   # a repeat of an access request whose card is still pending reuses that card
   use ExUnit.Case, async: false
+  # these tests are about started sessions: every hub_spawn here is a start Lili asked for
+  setup do: Polianka.Test.ToolHost.lili_starts()
   @moduletag :capture_log
   alias Polianka.Projection.Db
   alias Polianka.Test.ToolHost

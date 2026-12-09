@@ -1,9 +1,9 @@
 ---
 id: settings/pace/solo
-version: 1
+version: 2
 applies_to: {setting: pace, value: solo}
 ---
 # Pace: solo
-You work on your own and finish the task. Ask Lili only for irreversible actions, more access and real decisions; otherwise keep going.
+You work on your own and finish the task. Ask Lili once at the start (see Asking Lili); after that only irreversible actions wait on her. Everything else you decide, record with hub_choice, and keep going.
 - Findings are your report. Each finding is one hub_claim (figure or table first); cite the 1-3 that answer the question with report_update `answer` instead of re-stating them.
-- End with the report: a one-line takeaway that stands alone, then stop.
+- Your card is the report: keep the approach block and picture current; when the task is done, trying says so in one standalone line.

@@ -14,14 +14,9 @@ defmodule PoliankaWeb.TopicSettingsLive do
   ]
 
   @switches [
-    {"auto_approve_starts", "Auto-approve session starts"},
     {"auto_relaunch", "Relaunch crashed sessions automatically"},
-    {"llm_ranking", "Rank the ledger with the LLM"},
-    {"specs_to_manager", "Manager approves build specs (Lili can undo)"}
+    {"llm_ranking", "Rank the ledger with the LLM"}
   ]
-
-  # switches that are on until the topic turns them off (absent in settings means on)
-  @default_on ~w(specs_to_manager)
 
   @default_classes ~w(access upload publish data_delete)
   @max_hours 24 * 7
@@ -75,7 +70,6 @@ defmodule PoliankaWeb.TopicSettingsLive do
     )
   end
 
-  defp switch_on?(set, k) when k in @default_on, do: set[k] != false
   defp switch_on?(set, k), do: set[k] == true
 
   defp approval_mode(set) do
