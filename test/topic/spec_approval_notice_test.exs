@@ -174,4 +174,25 @@ defmodule Polianka.Topic.SpecApprovalNoticeTest do
 
     assert "spec.answer_undelivered" in event_types(1000)
   end
+
+  test "a second approve after the edge rejected the answer for good re-issues the notice as a new command" do
+    %{topic: t, manager: m} = create("redo #{System.unique_integer([:positive])}")
+    rel = "dev/specs/widget.md"
+    dir = new_dir(rel)
+    {:ok, _} = Topic.append(t, [hello(t, m, dir)])
+    {ctx, ask} = submit_spec(t, m, dir, rel)
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, first} = approve(t, m, ask)
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    send(task, {:reply, {:error, "bad request"}})
+    assert "spec.answer_undelivered" in event_types(1000)
+
+    {:ok, second} = approve(t, m, ask)
+    assert second["id"] != first["id"]
+    assert_receive {:native, task2, "edge-a", _, %{"op" => "answer_ask", "args" => %{"option" => "approve"}}}, 5_000
+    send(task2, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, second["id"], 2000)
+    assert Files.get(ctx, rel)["state"] == "approved"
+  end
 end

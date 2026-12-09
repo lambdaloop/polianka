@@ -26,6 +26,13 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
     if blank?(a["ask"]) and is_binary(done), do: {:ok, done}
   end
 
+  # a second approve of a card the manager already answered with the same option (delegated): the topic re-sends the
+  # notice when it never reached the session, instead of this refusing the approve
+  defp redelivery?(ask, opt) do
+    is_map(ask["answer"]) and ask["answer"]["via"] == "delegation" and
+      to_string(ask["answer"]["option"]) == to_string(opt)
+  end
+
   def check(%{"irreversible_class" => "build_spec"} = ask, opt, ctx) do
     settings = (Db.get(ctx.proj, "topics", ctx.topic) || %{})["settings"]
 
@@ -34,7 +41,7 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
         {:error, nil}
 
       # the rerun after this approve's own answer sees the card answered: that is the answer, not a refusal
-      ask["status"] != "open" and io_done(:spec_answer) != ask["id"] ->
+      ask["status"] != "open" and io_done(:spec_answer) != ask["id"] and not redelivery?(ask, opt) ->
         {:error, "the spec card is #{ask["status"]}"}
 
       truthy?(ask["reopened"]) and opt != "reject" ->
@@ -71,7 +78,7 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
       not specs_to_manager?(settings) ->
         {:error, nil}
 
-      ask["status"] != "open" and io_done(:spec_answer) != ask["id"] ->
+      ask["status"] != "open" and io_done(:spec_answer) != ask["id"] and not redelivery?(ask, opt) ->
         {:error, "the small-fix card is #{ask["status"]}"}
 
       opt not in ~w(approve reject) ->
@@ -107,6 +114,8 @@ defmodule Polianka.Tools.Hub.SpecDelegation do
            15_000
          ) do
       {:ok, _} -> {:ok, :topic}
+      # a second approve re-sent the notice (topic side): the session gets it, so this is not a refusal
+      {:error, {:notice_resent, _}} -> {:ok, :topic}
       {:error, e} -> {:error, "the spec answer was refused: #{inspect(e)}"}
       other -> {:error, "the spec answer did not run: #{inspect(other)}"}
     end

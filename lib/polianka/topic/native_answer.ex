@@ -129,7 +129,7 @@ defmodule Polianka.Topic.NativeAnswer do
 
     cond do
       ask["status"] != "open" ->
-        redrive_or_refuse(st, ask, option)
+        redrive_or_refuse(st, cmd, ask, option)
 
       option != nil and ids != [] and to_string(option) not in ids ->
         {:refused, {:invalid_option, ids}, st}
@@ -589,18 +589,30 @@ defmodule Polianka.Topic.NativeAnswer do
 
   # a second approve of a spec card whose answer is not receipted yet: the same answer command goes out again (the edge
   # dedupes by its id), so its notice is not lost. Any other repeat is refused as already answered.
-  defp redrive_or_refuse(st, ask, option) do
-    in_flight =
-      Enum.find(Map.values(st.commands), fn c ->
-        c["op"] == "answer_ask" and get_in(c, ["args", "ask"]) == ask["id"] and c["status"] in ["queued", "sent"] and
-          spec_answer?(c) and to_string(get_in(c, ["args", "option"])) == to_string(option)
+  # a second approve of a delegated spec answer re-sends the notice instead of refusing it. An answer still in flight
+  # is re-sent under its own id (the edge dedupes by it); one that died, expired or failed, with no delivered answer for
+  # the same option, is re-issued as a new answer command carrying the same args (the notice text included)
+  defp redrive_or_refuse(st, cmd, ask, option) do
+    mine =
+      Enum.filter(Map.values(st.commands), fn c ->
+        c["op"] == "answer_ask" and get_in(c, ["args", "ask"]) == ask["id"] and spec_answer?(c) and
+          to_string(get_in(c, ["args", "option"])) == to_string(option)
       end)
 
-    if in_flight do
-      CommandLog.send_native(st, in_flight)
-      {:refused, {:notice_resent, in_flight["id"]}, st}
-    else
-      {:refused, {:already_answered, ask["status"]}, st}
+    in_flight = Enum.find(mine, &(&1["status"] in ["queued", "sent"]))
+    delivered? = Enum.any?(mine, &(&1["status"] == "ok"))
+    lost = Enum.find(mine, &(&1["status"] in ["dead", "expired", "failed"]))
+
+    cond do
+      in_flight ->
+        CommandLog.send_native(st, in_flight)
+        {:refused, {:notice_resent, in_flight["id"]}, st}
+
+      lost != nil and not delivered? ->
+        {:ok, st, Map.put(cmd, "args", lost["args"])}
+
+      true ->
+        {:refused, {:already_answered, ask["status"]}, st}
     end
   end
 
