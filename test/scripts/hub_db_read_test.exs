@@ -24,7 +24,7 @@ defmodule Polianka.Scripts.HubDbReadTest do
     assert {out, 0} = read(ctx.db, "select id, v from t order by id")
 
     assert Jason.decode!(out) == %{
-             "source" => "live",
+             "source" => "snapshot",
              "columns" => ["id", "v"],
              "rows" => [[1, "a"], [2, "b"]]
            }

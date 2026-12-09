@@ -3,10 +3,11 @@
 
 Usage: hub_db_read.py [--snapshot] <db> <sql>
 
-The hub keeps its dbs in WAL mode, and a sandboxed session cannot write the -shm file, so a plain
-read-only open fails with "database is locked". Then the helper copies the db and its -wal into a
-private temp dir and reads the copy, so rows still in the WAL are seen. --snapshot always reads a copy.
-Output says "source": "live" or "snapshot".
+The hub holds its dbs locked (the node's writer), and a sandboxed session cannot write the -shm file. So
+the helper never opens the live file (an open takes a lock the hub's writer can wait on; scripts/db-snapshot.sh
+says never to open a live core.db from outside). It copies the db and its -wal into a private temp dir and
+reads the copy, so rows still in the WAL are seen. Output says "source": "snapshot". --snapshot is accepted
+and changes nothing.
 
 Snapshot consistency: the db is copied first, then the -wal. The WAL header salt is read before and after
 the copy; when it changed, the hub reset its WAL during the copy and the copy is retried (3 tries). A
@@ -33,7 +34,6 @@ ALLOWED = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, 
 # read-only pragmas that take a table or index name (`PRAGMA table_info(t)`), and ones that take none
 PRAGMA_WITH_NAME = {"table_info", "table_xinfo", "index_list", "index_info", "index_xinfo", "foreign_key_list"}
 PRAGMA_NO_ARG = {"table_list", "database_list", "page_count", "page_size", "schema_version", "user_version", "collation_list"}
-LOCKED_MARKERS = ("database is locked", "unable to open database file")
 # a statement must start with one of these: sqlite rejects some writes (DELETE FROM sqlite_master) before the authorizer runs
 READ_LEADS = {"select", "with", "values", "pragma"}
 SNAPSHOT_FREE_MARGIN = 1 << 30
@@ -90,19 +90,8 @@ def snapshot(db):
     raise SnapshotError(f"the hub reset its WAL during the copy in all {SNAPSHOT_TRIES} tries: retry")
 
 
-def open_db(db, force_snapshot):
-    """Returns (connection, source, temp dir to remove or None)."""
-    if not force_snapshot:
-        con = None
-        try:
-            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
-            con.execute("SELECT count(*) FROM sqlite_master").fetchone()
-            return con, "live", None
-        except sqlite3.Error as e:
-            if con is not None:
-                con.close()
-            if not any(marker in str(e) for marker in LOCKED_MARKERS):
-                raise
+def open_db(db):
+    """Returns (connection, source, temp dir to remove). Always a copy: opening the live file takes a lock the writer can wait on."""
     tmp, copy = snapshot(db)
     return sqlite3.connect(f"file:{copy}?mode=rw", uri=True, timeout=5), "snapshot", tmp
 
@@ -114,8 +103,7 @@ def cleanup(tmp):
 
 def main(argv):
     args = argv[1:]
-    force = bool(args) and args[0] == "--snapshot"
-    if force:
+    if args and args[0] == "--snapshot":
         args = args[1:]
     if len(args) != 2:
         print("usage: hub_db_read.py [--snapshot] <db> <sql>", file=sys.stderr)
@@ -130,7 +118,7 @@ def main(argv):
         print(f"open {db}: no such database (not created)", file=sys.stderr)
         return 1
     try:
-        con, source, tmp = open_db(db, force)
+        con, source, tmp = open_db(db)
     except (sqlite3.Error, SnapshotError) as e:
         print(f"open {db}: {e}", file=sys.stderr)
         return 1
