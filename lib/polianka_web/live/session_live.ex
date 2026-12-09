@@ -115,6 +115,7 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   def handle_info(:load_cmds, socket), do: {:noreply, Pending.load_cmds_async(socket)}
+  def handle_info({:fill_older, nid}, socket), do: {:noreply, Transcript.fill_older(socket, nid)}
   def handle_info({:stop_timeout, nid}, socket), do: {:noreply, Composer.stop_timeout(nid, socket)}
   # a committed assistant row that came in by the page cursor ends the live draft under it (no double message)
   def handle_info({:page_cursor, _} = m, socket),

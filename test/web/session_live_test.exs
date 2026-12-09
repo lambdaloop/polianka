@@ -1622,6 +1622,17 @@ defmodule PoliankaWeb.SessionLiveTest do
       refute "e-u418" in order
       assert length(Regex.scan(~r/#{@ooo_msg}/, render(lv))) == 1
     end
+
+    test "the first paint carries 20 rows and the connected page adds the rest of the window above them", %{conn: conn} do
+      dead = conn |> get("/n/n1") |> html_response(200)
+      assert length(Enum.uniq(Regex.scan(~r/id="e-a\d+"|id="e-u\d+"/, dead))) == 20
+
+      {:ok, lv, _} = live(conn, "/n/n1")
+      order = ooo_order(lv)
+      assert length(order) == 100
+      assert List.first(order) == "e-a314"
+      assert List.last(order) == "e-a413"
+    end
   end
 
   test "the dead render hides the transcript until the pin script has pinned and revealed it", %{conn: conn} do
