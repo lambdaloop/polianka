@@ -20,6 +20,9 @@ defmodule Polianka.Records.SettingsEdgeTest do
   alias Polianka.Test.SettingsEdge.Harness
 
   setup do
+    # the gate table is node-wide and outlives a test: a gate an earlier test left on "s1" at a higher version
+    # would keep this test's lift from ever reaching its pick version, so clear it first
+    Settings.ungate("s1", :all)
     Polianka.Test.SettingsEdge.start()
   end
 
