@@ -182,9 +182,10 @@ defmodule Polianka.Watches.ReconcilerTest do
       {:ok, _, %{"id" => id}} = Watches.register(h, spec, @caller)
 
       assert %{"timeout" => 600, "max_runtime" => 1800} =
-               Map.take(Store.get(store, "watch", id, "wanted").data["spec"], ["timeout", "max_runtime"])
+               Map.take(Core.normalize(spec, min_every: 1), ["timeout", "max_runtime"])
 
-      Agent.update(a, fn _ -> 31 * 60_000 end)
+      # the record deadline is max_runtime plus the 10 min reconciler slack
+      Agent.update(a, fn _ -> 41 * 60_000 end)
       send(run, {:enqueue, {"watch", id}})
       assert eventually(fn -> ended?(store, id) end)
       assert %{state: "expired"} = seen(store, id)

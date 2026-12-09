@@ -31,7 +31,7 @@ defmodule Polianka.Scripts.LandsScriptTest do
   end
 
   defp lands(main) do
-    {out, 0} = System.cmd("python3", [@script, "--repo", main, "--json"], stderr_to_stdout: true)
+    {out, 0} = System.cmd("python3", [@script, "--repo", main, "--json"], stderr_to_stdout: true, env: @env)
     out |> Jason.decode!() |> Map.new(&{&1["worktree"], &1})
   end
 
@@ -73,7 +73,7 @@ defmodule Polianka.Scripts.LandsScriptTest do
     stamp(fresh, git!(fresh, ["rev-parse", "HEAD"]))
     assert lands(main)["fresh"]["state"] == "stamped"
 
-    {table, 0} = System.cmd("python3", [@script, "--repo", main], stderr_to_stdout: true)
+    {table, 0} = System.cmd("python3", [@script, "--repo", main], stderr_to_stdout: true, env: @env)
     assert table =~ "STALE" and table =~ "landed"
   end
 end
