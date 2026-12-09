@@ -9,6 +9,9 @@ defmodule PoliankaWeb.AuditUITest do
     def topics, do: {:ok, [%{id: "t1", title: "Alpha", archived: false}]}
     def topic(tid), do: {:ok, %{topic: %{"id" => tid}, manager: "n1", sessions: []}}
 
+    # the page reads ask for projected rows; these stubs ignore the options
+    def table(t, tb, _opts), do: table(t, tb)
+
     def table("t1", "inbox_items"),
       do:
         {:ok,

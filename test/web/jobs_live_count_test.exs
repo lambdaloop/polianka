@@ -21,6 +21,9 @@ defmodule PoliankaWeb.JobsLiveCountTest do
     def open_asks(_), do: {:ok, []}
     def models(_), do: {:ok, %{models: [], current: "m", effort: "high"}}
 
+    # the page reads ask for projected rows; these stubs ignore the options
+    def table(t, tb, _opts), do: table(t, tb)
+
     def table("t1", "subagents") do
       now = System.os_time(:second)
       n = :persistent_term.get({__MODULE__, :n}, 1)

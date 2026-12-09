@@ -11,6 +11,7 @@ defmodule PoliankaWeb.Read.HomeTopic do
   """
   alias Polianka.Pages.Views
   alias Polianka.Topic.Tables
+  alias PoliankaWeb.Read.Fields
   alias PoliankaWeb.Read.Nodes
 
   @funs [:topic, :manager, :feed, :table, :overview]
@@ -18,20 +19,31 @@ defmodule PoliankaWeb.Read.HomeTopic do
   @doc "The reads this module serves (first argument the topic id, last the options)."
   def funs, do: @funs
 
-  @doc "`%{topic: row, sessions: [row with last_update], manager: root nid | nil}` (as `Read.Topics.topic/2`)."
+  @doc """
+  `%{topic: row, sessions: [row with last_update], manager: root nid | nil}` (as `Read.Topics.topic/2`).
+  `sessions: false` returns the topic row with no session rows (and no `last_updates` query).
+  """
   def topic(tid, opts \\ []) do
-    with {:ok, row} <- topic_row(tid), {:ok, ss} <- rows(tid, "sessions") do
-      upd = last_updates(tid, opts)
-
-      sessions =
-        for s <- ss, s["topic"] == tid do
-          case upd[s["id"]] do
-            nil -> s
-            {take, ts} -> Map.merge(s, %{"last_update" => take, "last_update_at" => ts})
-          end
-        end
-
+    with {:ok, row} <- topic_row(tid), {:ok, sessions} <- session_rows(tid, opts) do
       {:ok, %{topic: row, sessions: sessions, manager: row["root_session"]}}
+    end
+  end
+
+  defp session_rows(tid, opts) do
+    if Keyword.get(opts, :sessions, true) == false do
+      {:ok, []}
+    else
+      with {:ok, ss} <- rows(tid, "sessions") do
+        upd = last_updates(tid, opts)
+
+        {:ok,
+         for s <- ss, s["topic"] == tid do
+           case upd[s["id"]] do
+             nil -> s
+             {take, ts} -> Map.merge(s, %{"last_update" => take, "last_update_at" => ts})
+           end
+         end}
+      end
     end
   end
 
@@ -61,9 +73,10 @@ defmodule PoliankaWeb.Read.HomeTopic do
     end
   end
 
-  @doc "The rows of one of the topic's tables (as `PoliankaWeb.Read.table/3`)."
-  def table(tid, table, _opts \\ []) do
-    with {:ok, l} <- rows(tid, table), do: {:ok, Enum.filter(l, &(&1["topic"] in [tid, nil]))}
+  @doc "The rows of one of the topic's tables (as `PoliankaWeb.Read.table/3`), projected to `fields:` when given."
+  def table(tid, table, opts \\ []) do
+    with {:ok, l} <- rows(tid, table),
+         do: {:ok, l |> Enum.filter(&(&1["topic"] in [tid, nil])) |> Fields.take(opts)}
   end
 
   @doc "The Overview's raw data (as `Read.Reports.overview/2`)."

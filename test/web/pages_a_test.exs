@@ -8,6 +8,9 @@ defmodule PoliankaWeb.PagesATest do
   @endpoint PoliankaWeb.Endpoint
 
   defmodule FakeRead do
+    # the page reads ask for projected rows; these stubs ignore the options
+    def table(t, tb, _opts), do: table(t, tb)
+
     def table("t1", "audit_rows"),
       do:
         {:ok,

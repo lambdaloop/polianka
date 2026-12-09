@@ -146,14 +146,15 @@ defmodule PoliankaWeb.SessionLive.Load do
   end
 
   # node first (it names the topic), then everything else at once
-  # `late?`: the watches and the "has a report" probe (6 more reads, only header chips) are left out of
+  # `late?`: the watches, the "has a report" probe, the subagent copy and the header badge are left out of
   # the first paint and fill in a moment later (`late/2`).
   defp fetch(nid, late? \\ false) do
     with {:ok, node} <- Data.read(:node, [nid]) do
       tid = Model.topic_id(node)
       root = Model.truthy(g(node, :is_root))
       d = gather(jobs(nid, tid, root, late?), 5_000)
-      jb = badge(d, nid, node)
+      # a live page's header chip comes with the late message; otherwise the badge is computed here
+      jb = if late?, do: nil, else: badge(d, nid, node)
       d = d |> Map.put(:topic, Model.slim_topic(d.topic)) |> Map.put(:jb, jb) |> Map.put(:node, node)
       {:ok, Map.update!(d, :cards, &Model.window_cards(&1, d.page))}
     end
@@ -164,9 +165,9 @@ defmodule PoliankaWeb.SessionLive.Load do
     no = fn -> {:error, :no_topic} end
 
     [
-      # only the header facts: the full topic read (every session row) is megabytes on a big topic.
-      # The session rows stay until the badge is computed (`badge/3`), then `Model.slim_topic/1` drops them.
-      topic: if(tid, do: fn -> slim_topic_read(tid) end, else: no),
+      # only the header facts: the full topic read (every session row) is megabytes on a big topic. A live page
+      # reads the topic row alone; otherwise the session rows stay until the badge is computed (`badge/3`).
+      topic: if(tid, do: fn -> topic_for(tid, late?) end, else: no),
       watches: if(tid && not late?, do: fn -> Model.own_watches(Data.read(:watches, [tid]), nid) end, else: no),
       page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
       # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
@@ -174,8 +175,8 @@ defmodule PoliankaWeb.SessionLive.Load do
       cards: fn -> memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid) end,
       report: if(tid && not root && not late?, do: fn -> Model.report?(tid, nid) end, else: fn -> false end),
       task: fn -> Data.read(:spawn_task, [nid]) end,
-      # the subagent rows of the topic, read once: the badge is computed from them below
-      subs: if(tid, do: fn -> Jobs.subagents(tid) end, else: fn -> [] end)
+      # the subagent rows (a whole-table copy) feed the badge only when it is computed here (not `late?`)
+      subs: if(tid && not late?, do: fn -> Jobs.subagents(tid) end, else: fn -> [] end)
     ]
   end
 
@@ -213,11 +214,17 @@ defmodule PoliankaWeb.SessionLive.Load do
 
   # the session rows without effective_access/sandbox/prompt (megabytes on a big topic); stub read modules
   # in tests may only have topic/1
-  defp slim_topic_read(tid) do
+  defp slim_topic_read(tid), do: topic_read(tid, slim: true)
+
+  # a live page's first paint: the topic row alone (`sessions: false`), see `jobs/4`
+  defp topic_for(tid, true), do: topic_read(tid, sessions: false)
+  defp topic_for(tid, false), do: slim_topic_read(tid)
+
+  defp topic_read(tid, opts) do
     mod = Data.read_mod()
 
     if Code.ensure_loaded?(mod) and function_exported?(mod, :topic, 2),
-      do: Data.read(:topic, [tid, [slim: true]]),
+      do: Data.read(:topic, [tid, opts]),
       else: Data.read(:topic, [tid])
   end
 

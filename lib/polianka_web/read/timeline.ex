@@ -258,7 +258,7 @@ defmodule PoliankaWeb.Read.Timeline do
   """
   def cards(nid, tid, root?, read \\ &Data.read/2) do
     tab = fn t -> table_rows(read, tid, t) end
-    sessions = tab.("sessions")
+    sessions = table_rows(read, tid, "sessions", fields: ~w(id name title archived_at completed_at parent outcome))
     names = Map.new(sessions, &{to_string(g(&1, :id)), to_string(g(&1, :name) || g(&1, :title) || g(&1, :id))})
     from = fn id -> id && names[to_string(id)] end
     # a session's own turn reports (the manager chat already has them as polianka.report entries)
@@ -281,8 +281,8 @@ defmodule PoliankaWeb.Read.Timeline do
     )
   end
 
-  defp table_rows(read, tid, table) do
-    case is_binary(tid) && read.(:table, [tid, table]) do
+  defp table_rows(read, tid, table, opts \\ nil) do
+    case is_binary(tid) && table_read(read, tid, table, opts) do
       {:ok, l} when is_list(l) -> l
       _ -> []
     end
@@ -554,4 +554,7 @@ defmodule PoliankaWeb.Read.Timeline do
     via = g(gr, :via)
     {verb, String.slice(what, 0, 160), via && to_string(via)}
   end
+
+  defp table_read(read, tid, table, nil), do: read.(:table, [tid, table])
+  defp table_read(read, tid, table, opts), do: read.(:table, [tid, table, opts])
 end

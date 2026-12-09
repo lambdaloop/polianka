@@ -14,6 +14,9 @@ defmodule PoliankaWeb.InboxSubscribeTest do
       {:ok, for(i <- 1..n, do: %{"id" => "t#{i}", "title" => "Topic #{i}"})}
     end
 
+    # the page reads ask for projected rows; these stubs ignore the options
+    def table(t, tb, _opts), do: table(t, tb)
+
     def table(_, _), do: {:ok, []}
   end
 

@@ -17,6 +17,9 @@ defmodule PoliankaWeb.JobSheetTest do
 
     def watches("t1"), do: {:ok, []}
 
+    # the page reads ask for projected rows; these stubs ignore the options
+    def table(t, tb, _opts), do: table(t, tb)
+
     def table("t1", "subagents") do
       now = System.os_time(:second)
 

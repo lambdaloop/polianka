@@ -84,7 +84,7 @@ defmodule PoliankaWeb.Read.Topics do
     t = Read.timeout(opts)
 
     with {:ok, row} <- topic_row(tid, t),
-         {:ok, sessions} <- if(opts[:slim], do: Read.slim_rows(tid, "sessions", t), else: Read.rows(tid, "sessions", t)) do
+         {:ok, sessions} <- session_rows(tid, opts, t) do
       upd = last_updates(tid, t)
 
       sessions =
@@ -226,7 +226,8 @@ defmodule PoliankaWeb.Read.Topics do
   end
 
   def topic_table(tid, table, opts) do
-    with {:ok, l} <- Read.rows(tid, table, Read.timeout(opts)), do: {:ok, Enum.filter(l, &(&1["topic"] in [tid, nil]))}
+    with {:ok, l} <- Read.rows(tid, table, Read.timeout(opts)),
+         do: {:ok, l |> Enum.filter(&(&1["topic"] in [tid, nil])) |> Read.Fields.take(opts)}
   end
 
   # Latest post/result/stop takeaway per session (the TS sidebar status line).
@@ -306,5 +307,14 @@ defmodule PoliankaWeb.Read.Topics do
     :ets.insert(:polianka_web_page_cache, {{PoliankaWeb.Read, k}, v})
   rescue
     ArgumentError -> false
+  end
+
+  # sessions: false skips the sessions copy (the page header needs only the topic row)
+  defp session_rows(tid, opts, t) do
+    cond do
+      Keyword.get(opts, :sessions, true) == false -> {:ok, []}
+      opts[:slim] -> Read.slim_rows(tid, "sessions", t)
+      true -> Read.rows(tid, "sessions", t)
+    end
   end
 end
