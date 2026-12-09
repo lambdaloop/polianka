@@ -35,6 +35,7 @@ defmodule Polianka.TopicNode.CliSocket do
   alias Polianka.EventStore.Reader
   alias Polianka.Topic.Store
   alias Polianka.TopicNode.Boot
+  alias Polianka.TopicNode.HalfLoad
   alias Polianka.TopicNode.Holders
   alias Polianka.TopicNode.VmInfo
 
@@ -254,7 +255,7 @@ defmodule Polianka.TopicNode.CliSocket do
   defp hot_load(req, ctx) do
     apply? = req["apply"] == true
 
-    case Polianka.TopicNode.HalfLoad.check(ctx.id, apply?) do
+    case HalfLoad.check(ctx.id, apply?) do
       :ok ->
         eval_hot_load(req, ctx, apply?)
 
@@ -286,12 +287,12 @@ defmodule Polianka.TopicNode.CliSocket do
         Code.eval_string(src, binding)
       rescue
         e ->
-          if apply?, do: Polianka.TopicNode.HalfLoad.mark(ctx.id, Exception.message(e))
+          if apply?, do: HalfLoad.mark(ctx.id, Exception.message(e))
           reraise e, __STACKTRACE__
       end
 
     if apply? and not match?({:ok, _}, out),
-      do: Polianka.TopicNode.HalfLoad.mark(ctx.id, "the load answered #{inspect(out, limit: 5)}")
+      do: HalfLoad.mark(ctx.id, "the load answered #{inspect(out, limit: 5)}")
 
     pinned = apply? and match?({:ok, _}, out) and is_binary(req["release"]) and pin(ctx, req["release"])
     Logger.info("topic node #{ctx.id}: hot load: #{inspect(out, limit: 50)}, pinned: #{inspect(pinned)}")
