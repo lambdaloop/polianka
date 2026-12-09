@@ -73,9 +73,14 @@ in `Polianka.Sandbox.CredMasks`, unchanged here.
   is bounded at 900 s; if the copy fails the run does not start ("not run"). The copies are listed on the run record as
   `db_backups` (`db`, `copy`, `bytes`). The audit row is the `broker.ran` event: who approved, the argv, the cwd and the
   paths.
-- Reads of a hub database: `priv/scripts/hub_db_read.py <db> <sql>` opens the file read-only (`mode=ro`, 5 s busy
-  timeout) and its authorizer allows only `SELECT` and read-only `PRAGMA`. Anything else exits with status 2 and is not
-  run.
+- Reads of a hub database: `priv/scripts/hub_db_read.py [--snapshot] <db> <sql>`. The statement must start with `SELECT`,
+  `WITH`, `VALUES` or `PRAGMA`, and the authorizer allows only `SELECT` and read-only `PRAGMA`. Anything else exits with
+  status 2 and is not run.
+- The helper first opens the file read-only. On core.db that failed with "database is locked" (12-09), so it reads a copy:
+  the db is copied, then its `-wal` (the WAL header salt is checked, and the copy is retried if the hub reset its WAL in
+  between). The copy holds no lock on the hub's file. The output's `source` says `live` or `snapshot`. A snapshot of
+  core.db (3.6 GB) took about 8 s and needs that much free space in the temp dir plus 1 GiB. A snapshot shows the state at
+  the time the WAL was copied, not a locked point in time.
 - Repairs: reviewed one-off repair scripts live in `priv/scripts/db_repairs/`. Run one through `hub_run_approved` with
   the target db and a new backup path as argv; the backup and audit steps above apply.
 
