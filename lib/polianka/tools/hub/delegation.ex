@@ -216,6 +216,7 @@ defmodule Polianka.Tools.Hub.Delegation do
   end
 
   defp answer_via(ctx, %{chk: %{class: "build_spec"}} = r, _cmd), do: SpecDelegation.answer(ctx, r)
+  defp answer_via(_ctx, %{chk: %{kind: "start_cancel"}}, _cmd), do: {:ok, :recorded}
   defp answer_via(ctx, r, cmd), do: edge_cmd(ctx, r.asker, "ans:" <> ctx.key, cmd)
 
   defp approve_events(ctx, r, how) do
@@ -237,7 +238,6 @@ defmodule Polianka.Tools.Hub.Delegation do
     title = String.slice("manager #{r.what} #{r.summary} #{under(r.d)}", 0, 120)
     evs = [on(ev(ctx, 0, "approval.delegated", p, title), r.asker)]
 
-    # no edge link: the answer is recorded on core alone
     if how == :recorded,
       do:
         evs ++

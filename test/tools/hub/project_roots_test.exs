@@ -216,6 +216,9 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     r = call(h, 2, "hub_approve", %{"ask" => "ask_m", "option" => "cancel"}, @root)
     assert r["ok"], inspect(r)
     assert Db.get(ToolHost.projection(h), "asks", "ask_m")["status"] == "answered"
+    # recorded on core: the edge never sees a start card, so it is not asked to answer one
+    refute_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => "ask_m"}}}, 50
+    assert Enum.any?(events(), &(&1["type"] == "ask.answered" and &1["payload"]["ask"] == "ask_m"))
   end
 
   test "B034: an agent's network start waits on the card; only Lili's Start on the card launches", %{
