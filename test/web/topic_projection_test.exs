@@ -69,4 +69,78 @@ defmodule PoliankaWeb.TopicProjectionTest do
     assert normalize(Timeline.cards("m", "t1", false, reader(true))) ==
              normalize(Timeline.cards("m", "t1", false, reader(false)))
   end
+  describe "where slices" do
+    @rows [
+      %{"id" => "a", "node" => "n1", "post" => "p1"},
+      %{"id" => "b", "node" => "n2", "post" => "p2"},
+      %{"id" => "c", "node" => 7, "post" => "p3"},
+      %{"id" => "d", "post" => "p1"}
+    ]
+
+    test "an equal value keeps the rows with it, a list keeps any of them, a missing key keeps none" do
+      assert Enum.map(Fields.take(@rows, where: [{"node", "n1"}]), & &1["id"]) == ["a"]
+      assert Enum.map(Fields.take(@rows, where: [{"post", ["p1", "p3"]}]), & &1["id"]) == ["a", "c", "d"]
+      assert Fields.take(@rows, where: [{"nope", "x"}]) == []
+      assert Enum.map(Fields.take(@rows, where: [{"node", "7"}]), & &1["id"]) == ["c"]
+    end
+
+    test "where and fields work together" do
+      assert Fields.take(@rows, where: [{"node", "n2"}], fields: ["id"]) == [%{"id" => "b"}]
+    end
+
+    test "the ETS guards select the same rows as take for string values" do
+      tab = :ets.new(:fields_guard, [:ordered_set])
+      Enum.each(@rows, &:ets.insert(tab, {{"posts", &1["id"]}, &1}))
+
+      for where <- [[{"node", "n1"}], [{"post", ["p1", "p2"]}], [{"nope", "x"}]] do
+        got = :ets.select(tab, [{{{"posts", :_}, :"$1"}, Fields.guards(where: where), [:"$1"]}])
+        assert Enum.sort_by(got, & &1["id"]) == Fields.take(@rows, where: where)
+      end
+
+      assert Fields.guards([]) == []
+      assert Fields.guards(where: [{"node", 7}]) == []
+    end
+  end
+
+  # one session's own rows of posts, results, grants and attachments out of a topic that has two sessions' rows
+  defp sliced_reader(slices?) do
+    posts = [
+      %{"id" => "p1", "node" => "c1", "text" => "hello", "at" => "2026-12-08T10:00:00Z"},
+      %{"id" => "p2", "node" => "c2", "text" => "other", "at" => "2026-12-08T10:01:00Z"}
+    ]
+
+    results = [
+      %{"id" => "r1", "post" => "p1", "node" => "c1", "status" => "done", "at" => "2026-12-08T10:05:00Z"},
+      %{"id" => "r2", "post" => "p2", "node" => "c2", "status" => "done", "at" => "2026-12-08T10:06:00Z"}
+    ]
+
+    atts = [
+      %{"id" => "a1", "post" => "p1", "name" => "x.txt", "idx" => 0},
+      %{"id" => "a2", "post" => "p2", "name" => "y.txt", "idx" => 0}
+    ]
+
+    grants = [%{"id" => "g1", "session" => "c1"}, %{"id" => "g2", "session" => "c2"}]
+    all = %{"posts" => posts, "results" => results, "attachments" => atts, "grants" => grants}
+
+    fn
+      :table, [_tid, "sessions"] -> {:ok, @sessions}
+      :table, [_tid, "sessions", opts] -> {:ok, Fields.take(@sessions, opts)}
+      :table, [_tid, t] -> {:ok, Map.get(all, t, [])}
+      :table, [_tid, t, opts] -> {:ok, Map.get(all, t, []) |> maybe_take(slices?, opts)}
+      :reported, _ -> {:ok, []}
+      _, _ -> {:ok, []}
+    end
+  end
+
+  defp maybe_take(rows, true, opts), do: Fields.take(rows, opts)
+  defp maybe_take(rows, false, _opts), do: rows
+
+  test "a session page's cards are the same whether the node slices the rows or sends them whole" do
+    sliced = Timeline.cards("c1", "t1", false, sliced_reader(true))
+    whole = Timeline.cards("c1", "t1", false, sliced_reader(false))
+
+    assert normalize(sliced) == normalize(whole)
+    assert sliced != []
+    refute inspect(sliced) =~ "other"
+  end
 end

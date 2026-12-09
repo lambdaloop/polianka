@@ -75,7 +75,7 @@ defmodule PoliankaWeb.Read.HomeTopic do
 
   @doc "The rows of one of the topic's tables (as `PoliankaWeb.Read.table/3`), projected to `fields:` when given."
   def table(tid, table, opts \\ []) do
-    with {:ok, l} <- rows(tid, table),
+    with {:ok, l} <- table_rows(tid, table, opts),
          do: {:ok, l |> Enum.filter(&(&1["topic"] in [tid, nil])) |> Fields.take(opts)}
   end
 
@@ -151,6 +151,20 @@ defmodule PoliankaWeb.Read.HomeTopic do
     case Keyword.get(opts, :store) do
       nil -> {:error, :no_store}
       st -> Views.q(st, sql, params, timeout: min(Keyword.get(opts, :timeout, 1_000), 1_000))
+    end
+  end
+
+  # a `where:` slice is cut inside the ETS select (the rows that do not match are never copied out of the table)
+  defp table_rows(tid, table, opts) do
+    case Fields.guards(opts) do
+      [] ->
+        rows(tid, table)
+
+      guards ->
+        case Tables.select(tid, table, guards) do
+          {:ok, l} -> {:ok, l}
+          :miss -> {:error, :not_ready}
+        end
     end
   end
 end

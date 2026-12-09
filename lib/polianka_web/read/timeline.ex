@@ -558,13 +558,17 @@ defmodule PoliankaWeb.Read.Timeline do
   defp table_read(read, tid, table, nil), do: read.(:table, [tid, table])
   defp table_read(read, tid, table, opts), do: read.(:table, [tid, table, opts])
 
-  # every table a page's cards need, read at once (each read copies a whole table: they ran one after another)
+  # every table a page's cards need, read at once (each read copies a whole table: they ran one after another).
+  # A session's own page reads only its own rows of posts, results and grants (`where:`), and the attachments of
+  # those posts: the cards it shows are built from nothing else (`chat_items/3`, `grant_cards/4`, `report_rows/3`)
   defp card_tables(read, tid, nid, root?) do
     sess = ~w(id name title archived_at completed_at parent outcome)
-    plain = ~w(grants posts results attachments) ++ if(root?, do: ["asks"], else: [])
+    plain = if(root?, do: ~w(grants posts results attachments asks), else: [])
     own = fn -> if root?, do: [], else: own_reports(read, nid) end
+    mine = fn t -> table_rows(read, tid, t, where: [{"node", nid}]) end
 
     [{"sessions", fn -> table_rows(read, tid, "sessions", fields: sess) end}, {"reports", own}]
+    |> Kernel.++(if root?, do: [], else: for(t <- ~w(grants posts results), do: {t, fn -> mine.(t) end}))
     |> Kernel.++(for t <- plain, do: {t, fn -> table_rows(read, tid, t) end})
     |> Task.async_stream(fn {k, f} -> {k, f.()} end, timeout: 5_000, on_timeout: :kill_task, ordered: false)
     |> Enum.flat_map(fn
@@ -572,6 +576,19 @@ defmodule PoliankaWeb.Read.Timeline do
       _ -> []
     end)
     |> Map.new()
+    |> own_attachments(read, tid, root?)
+  end
+
+  defp own_attachments(tabs, _read, _tid, true), do: tabs
+
+  defp own_attachments(tabs, read, tid, false) do
+    ids = for r <- Map.get(tabs, "posts", []), is_binary(r["id"]), do: r["id"]
+    ids = ids ++ for r <- Map.get(tabs, "results", []), is_binary(r["post"]), do: r["post"]
+
+    case Enum.uniq(ids) do
+      [] -> tabs
+      ids -> Map.put(tabs, "attachments", table_rows(read, tid, "attachments", where: [{"post", ids}]))
+    end
   end
 
   # the chat items only change when a post, result or attachment does: kept per page while those rows are the same

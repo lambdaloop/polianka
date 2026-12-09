@@ -42,7 +42,7 @@ defmodule PoliankaWeb.TimelineCardsParallelTest do
     assert Timeline.cards("n2", "t1", false, spy_read(self())) == []
 
     got =
-      for _ <- 1..5,
+      for _ <- 1..4,
           do:
             (receive do
                {:read, t} -> t
@@ -50,8 +50,58 @@ defmodule PoliankaWeb.TimelineCardsParallelTest do
                1_000 -> nil
              end)
 
-    refute "asks" in got
-    refute_receive {:read, "asks"}, 50
+    assert Enum.sort(got) == ~w(grants posts results sessions)
+    refute_receive {:read, _}, 50
+  end
+
+  test "a child page reads only its own rows of posts, results and grants, and the attachments of its posts" do
+    me = self()
+
+    read = fn
+      :table, [_tid, table, opts] ->
+        send(me, {:read, table, opts})
+
+        case table do
+          "posts" -> {:ok, [%{"id" => "p1", "node" => "n2"}]}
+          "results" -> {:ok, [%{"id" => "r1", "post" => "p9", "node" => "n2"}]}
+          _ -> {:ok, []}
+        end
+
+      :table, [_tid, table] ->
+        send(me, {:read, table, []})
+        {:ok, []}
+
+      _, _ ->
+        {:ok, []}
+    end
+
+    Timeline.cards("n2", "t1", false, read)
+
+    for t <- ~w(posts results grants) do
+      assert_receive {:read, ^t, [where: [{"node", "n2"}]]}
+    end
+
+    assert_receive {:read, "attachments", [where: [{"post", ids}]]}
+    assert Enum.sort(ids) == ["p1", "p9"]
+  end
+
+  test "the manager page reads whole tables, without slices" do
+    me = self()
+
+    read = fn
+      :table, [_tid, table | rest] ->
+        send(me, {:read, table, rest})
+        {:ok, []}
+
+      _, _ ->
+        {:ok, []}
+    end
+
+    Timeline.cards("n1", "t1", true, read)
+
+    for t <- ~w(posts results grants attachments asks) do
+      assert_receive {:read, ^t, []}
+    end
   end
 
   test "the content cache keeps a value while its hash is the same and rebuilds on a new hash" do
