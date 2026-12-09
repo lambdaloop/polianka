@@ -384,9 +384,21 @@ defmodule Polianka.Worktrees.Git do
         {out, c} -> {:ok, out, c}
       end
     rescue
-      e -> {:ok, Exception.message(e), 127}
+      e -> {:ok, failure_text(e), 127}
     end
   end
+
+  @doc false
+  # The text of a git call that could not start. The MuonTrap binary of a node lives in the release it booted from:
+  # when that release dir is gone, say so (the operator restarts the node) instead of a bare enoent.
+  def failure_text(%ErlangError{original: {:enoent, path}} = e) do
+    case Regex.run(~r{^(.*/releases/[^/]+)/}, to_string(path)) do
+      [_, rel] -> if File.dir?(rel), do: Exception.message(e), else: "release dir removed, restart node: #{rel}"
+      _ -> Exception.message(e)
+    end
+  end
+
+  def failure_text(e), do: Exception.message(e)
 
   @doc "`git rev-parse` to a sha (trimmed)."
   def rev(dir, ref, opts \\ []) do
