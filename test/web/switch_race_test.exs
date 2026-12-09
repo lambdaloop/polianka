@@ -74,4 +74,11 @@ defmodule PoliankaWeb.SwitchRaceTest do
     assert nav =~ "var bot = cp ? Math.max(0, innerHeight - cp.getBoundingClientRect().top) : 0;"
     assert nav =~ "if (bot) sk.style.bottom = bot + 'px';"
   end
+
+  # The cloned session header is sticky at top: var(--top-h) inside the overlay, which itself starts below the tab bar:
+  # it painted one bar height (42 px, 90 px on a phone) too low for 1-8 frames and jumped up when the page arrived.
+  test "the switch overlay restarts sticky offsets at its own top" do
+    nav = File.read!(Path.join(Assets.static_dir(), "nav.js"))
+    assert nav =~ "sk.style.setProperty('--top-h', '0px');"
+  end
 end

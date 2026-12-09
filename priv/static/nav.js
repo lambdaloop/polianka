@@ -56,6 +56,9 @@
       var top = Math.max(r.top, ts ? ts.getBoundingClientRect().bottom : 0, 0);
       var bot = cp ? Math.max(0, innerHeight - cp.getBoundingClientRect().top) : 0;
       sk.style.left = r.left + 'px'; sk.style.width = r.width + 'px'; sk.style.top = top + 'px';
+      // the overlay already starts below the tab bar, so a cloned sticky header (top: var(--top-h)) would sit one bar
+      // height lower than the real one and jump up when the page arrives: sticky offsets restart at the overlay's top
+      sk.style.setProperty('--top-h', '0px');
       if (bot) sk.style.bottom = bot + 'px';
       document.body.appendChild(sk);
     }
