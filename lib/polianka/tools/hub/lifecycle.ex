@@ -4,7 +4,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
   """
 
   alias Polianka.Projection.Db
-  alias Polianka.SessionNames
+  alias Polianka.Projection.SessionNames
   alias Polianka.Tools.Hub.{Lookup, ReportTool}
   alias PoliankaWeb.SidebarPrefs
   require Logger

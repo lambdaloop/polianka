@@ -3,6 +3,7 @@ defmodule PoliankaWeb.Actions.Sessions do
   Session-level actions: send, abort, answer an ask, model, complete, resume, archive and delete.
   """
   alias Polianka.Machine.Pages, as: MachinePages
+  alias Polianka.Projection.SessionNames
   alias Polianka.Topic
   alias PoliankaWeb.Actions.Access
   alias PoliankaWeb.Actions.Cmd
@@ -405,7 +406,7 @@ defmodule PoliankaWeb.Actions.Sessions do
 
   @doc """
   Lili renames a session (session menu, sidebar row menu). One `session.renamed` event; the id, folders and
-  branches stay and the old name keeps reaching it. Errors are readable text (`Polianka.SessionNames.error_text/1`).
+  branches stay and the old name keeps reaching it. Errors are readable text (`Polianka.Projection.SessionNames.error_text/1`).
   Returns `{:ok, %{"node", "name", "from"}}`.
   """
   @spec rename_session(String.t(), String.t(), keyword) :: {:ok, map} | {:error, String.t()}
@@ -424,7 +425,7 @@ defmodule PoliankaWeb.Actions.Sessions do
            {:ok, names} <- Read.table(tid, "session_names", opts),
            %{} = s <- Enum.find(sessions, &(&1["id"] == nid)) || {:error, :not_found},
            :ok <- if(s["is_root"] in [1, true], do: {:error, :root}, else: :ok),
-           {:ok, to, undo_of} <- Polianka.SessionNames.target(what, sessions, names, nid) do
+           {:ok, to, undo_of} <- SessionNames.target(what, sessions, names, nid) do
         p = rename_payload(s["name"], to, undo_of)
 
         with {:ok, _} <- card_event(tid, nid, "session.renamed", p, t, "control"),
@@ -432,7 +433,7 @@ defmodule PoliankaWeb.Actions.Sessions do
       end
 
     case res do
-      {:error, r} -> {:error, Polianka.SessionNames.error_text(r)}
+      {:error, r} -> {:error, SessionNames.error_text(r)}
       other -> other
     end
   end

@@ -2,7 +2,7 @@ defmodule Polianka.Projection.SessionRenamedTest do
   # session.renamed: the name changes, the old name stays reserved, a later snapshot keeps the new name, undo
   use ExUnit.Case, async: true
   alias Polianka.Projection
-  alias Polianka.SessionNames
+  alias Polianka.Projection.SessionNames
 
   defp ev(type, payload) do
     %{

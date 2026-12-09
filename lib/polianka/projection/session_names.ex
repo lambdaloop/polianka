@@ -1,4 +1,4 @@
-defmodule Polianka.SessionNames do
+defmodule Polianka.Projection.SessionNames do
   @moduledoc """
   Rules for renaming a session (Lili's menu and the manager's `hub_session{op: "rename"}`): the slug, and the
   check that a new name is free in its topic. Pure: callers pass the topic's `sessions` rows and its
