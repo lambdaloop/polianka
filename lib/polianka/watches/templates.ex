@@ -32,6 +32,17 @@ defmodule Polianka.Watches.Templates do
   @doc "The default wake states (c11: every final verdict wakes, broken and unmatched included)."
   def wake_on, do: @wake_on
 
+  @doc """
+  The deadline (max_runtime, seconds) of a spec. `timeout` kills ONE check (at most 600 s). A caller who passes a longer
+  one means "give up after that long": with no max_runtime of its own it becomes the deadline, so the watch ends
+  `expired` (a wake, "timed out, condition not met") instead of running to the 14 d default.
+  """
+  def deadline(s, asked) do
+    if asked > 600 and s["max_runtime"] in [nil, ""],
+      do: asked,
+      else: Polianka.Watches.Core.parse_duration(s["max_runtime"], 14 * 86_400)
+  end
+
   @base ["job", "file", "timer", "check", nil, ""]
   @templates ~w(lsf_job training_run outputs download_copy local_run service_up wait_session)
 

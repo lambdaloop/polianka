@@ -72,7 +72,7 @@ defmodule Polianka.Broker do
   alias Polianka.Broker.DeleteAudit
   alias Polianka.Broker.GrantArgs
   alias Polianka.Broker.JobKill
-  alias Polianka.Broker.Land
+  alias Polianka.Broker.LandFlow
   alias Polianka.Broker.Preview
   alias Polianka.Broker.RemoteCommand
   alias Polianka.Broker.Safeguard
@@ -417,12 +417,8 @@ defmodule Polianka.Broker do
         st.deliver.(rec["session"], result(rec))
         st
 
-      # a failed own-branch land still waiting for its session after a restart: the nudge timer starts again
-      {_id, %{"land" => %{"state" => "failed"} = land} = rec}, st ->
-        if land["nudged"] != true,
-          do: Process.send_after(self(), {:land_nudge, rec["id"]}, Polianka.Config.get(:land_nudge_ms))
-
-        st
+      {_id, %{"land" => _} = rec}, st ->
+        LandFlow.arm(st, rec)
 
       _, st ->
         st
@@ -613,25 +609,7 @@ defmodule Polianka.Broker do
     end
   end
 
-  def handle_info({:land_nudge, id}, st) do
-    case st.recs[id] do
-      %{} = rec ->
-        if Land.unresolved?(rec),
-          do:
-            {:noreply,
-             nudge(
-               st,
-               rec,
-               "is still not on main #{div(Polianka.Config.get(:land_nudge_ms), 60_000)} min after the session was told"
-             )},
-          else: {:noreply, st}
-
-      _ ->
-        {:noreply, st}
-    end
-  end
-
-  def handle_info(_, st), do: {:noreply, st}
+  def handle_info(msg, st), do: LandFlow.info(msg, st, &put/2)
 
   @impl true
   def code_change(_old, st, _extra), do: {:ok, migrate(st)}
@@ -694,46 +672,20 @@ defmodule Polianka.Broker do
   defp start_run(st, rec) do
     rec = Map.merge(rec, %{"state" => "started", "started_at" => now()})
     st = put(st, rec)
-    exec = st.exec
-    timeout = st.timeout_ms
-    home = st.home
+    {exec, timeout, home} = {st.exec, st.timeout_ms, st.home}
     parent = self()
     id = rec["id"]
-    land = land_ctx(st, exec, timeout)
+    land = LandFlow.ctx(st, exec, timeout, rec)
 
     {_pid, mref} =
-      spawn_monitor(fn -> send(parent, {:broker_res, id, run(exec, rec, timeout, home, land)}) end)
+      spawn_monitor(fn ->
+        send(parent, {:broker_res, id, LandFlow.settle(rec, run(exec, rec, timeout, home), land)})
+      end)
 
     %{st | tasks: Map.put(st.tasks, mref, id)}
   end
 
-  # what `Land` needs around an own-branch merge: the event sink, the sandboxed runner and the switches
-  defp land_ctx(st, exec, timeout) do
-    sh = fn argv, cwd, paths, tmo ->
-      Capture.start()
-
-      r =
-        exec.(Confine.bwrap_argv(%{"argv" => argv, "cwd" => cwd, "paths" => paths, "class" => nil}), %{
-          cwd: cwd,
-          timeout_ms: tmo,
-          on_output: &Capture.keep/1,
-          env: nil
-        })
-
-      {r[:code], Capture.output(r, tmo)}
-    end
-
-    %{
-      emit: st.emit,
-      sh: sh,
-      auto: Polianka.Config.get(:land_auto_restamp) != false,
-      gate_ms: Polianka.Config.get(:land_gate_ms),
-      merge_ms: timeout
-    }
-  end
-
-  defp run(exec, rec, timeout, home, land) do
-    if Land.own_merge?(rec), do: Land.started(rec, land)
+  defp run(exec, rec, timeout, home) do
     t0 = System.monotonic_time(:millisecond)
     {extra, tmp} = Confine.publish_sandbox(rec, home)
     deleted = if rec["class"] == "data_delete", do: DeleteAudit.measure(rec["paths"])
@@ -765,7 +717,6 @@ defmodule Polianka.Broker do
     }
     |> then(&if deleted, do: Map.put(&1, :deleted, deleted), else: &1)
     |> Map.put(:safeguard, safeguard)
-    |> then(&if(Land.own_merge?(rec), do: Land.settle(rec, &1, land), else: &1))
   end
 
   defp finish(st, id, res) do
@@ -781,7 +732,7 @@ defmodule Polianka.Broker do
             "job_ids" => if(res.exit == 0, do: JobKill.job_ids(res.output_tail), else: []),
             "result" => %{"exit" => res.exit, "output_tail" => res.output_tail, "ms" => res.ms}
           })
-          |> land_fields(res)
+          |> LandFlow.fields(res)
 
         st = put(st, rec)
 
@@ -789,7 +740,7 @@ defmodule Polianka.Broker do
         emit_delegated(st, rec, "ran", res)
 
         for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], result(rec))
-        {:noreply, follow_land(st, rec)}
+        {:noreply, LandFlow.follow(st, rec, &put/2)}
 
       _ ->
         {:noreply, st}
@@ -838,34 +789,6 @@ defmodule Polianka.Broker do
     r = rec["result"] || %{}
     base = %{id: rec["id"], exit: r["exit"], output_tail: r["output_tail"], ms: r["ms"]}
     if is_binary(r["text"]), do: Map.put(base, :text, r["text"]), else: base
-  end
-
-  # ------------------------------------------------------------------ own-branch land follow-up
-
-  # `Land.settle` found main had moved (or git refused): its message and state ride on the record
-  defp land_fields(rec, %{land: land} = res) when is_map(land) do
-    rec = Map.put(rec, "land", land)
-    if is_binary(res[:text]), do: put_in(rec, ["result", "text"], res.text), else: rec
-  end
-
-  defp land_fields(rec, _res), do: rec
-
-  # level 3: a failed land the session does not act on within the nudge time, or that fails again and again,
-  # wakes the manager once. Level 2 (the session's one message) already went out in `finish`.
-  defp follow_land(st, %{"land" => %{"state" => "failed"}} = rec) do
-    if Land.failures(st.recs, rec) >= Land.stuck_after() do
-      nudge(st, rec, "failed #{Land.stuck_after()} times in a row")
-    else
-      Process.send_after(self(), {:land_nudge, rec["id"]}, Polianka.Config.get(:land_nudge_ms))
-      st
-    end
-  end
-
-  defp follow_land(st, _rec), do: st
-
-  defp nudge(st, rec, why) do
-    Land.stuck_event(rec, why, %{emit: st.emit})
-    put(st, put_in(rec, ["land", "nudged"], true))
   end
 
   # ------------------------------------------------------------------ util

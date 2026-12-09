@@ -70,7 +70,10 @@ defmodule Polianka.Broker.Land do
 
   # ------------------------------------------------------------------ the merge ran
 
-  defp loop(rec, %{exit: 0} = res, t, st, ctx) do
+  defp loop(rec, %{exit: 0} = res, t, st, ctx), do: landed(rec, res, t, st, ctx)
+  defp loop(rec, res, t, st, ctx), do: refused(rec, res, t, st, ctx)
+
+  defp landed(rec, res, t, st, ctx) do
     sha = ok_or(head(t), st.tip)
 
     event(
@@ -95,7 +98,7 @@ defmodule Polianka.Broker.Land do
     end
   end
 
-  defp loop(rec, res, t, st, ctx) do
+  defp refused(rec, res, t, st, ctx) do
     main = ok_or(head(t), "unknown")
     st = Map.put(st, :main, main)
 
@@ -110,59 +113,50 @@ defmodule Polianka.Broker.Land do
         stop(rec, res, t, st, ctx, "main moved again while the broker was re-running the gate (#{st.rebases} rebases)")
 
       true ->
-        if st.rebases == 0 do
-          event(
-            ctx,
-            rec,
-            t,
-            "not_ff",
-            %{stamped: st.first, main: main},
-            "land: #{t.branch} stamp #{s10(st.first)} is not a fast-forward of main #{s10(main)} (main moved); rebasing and re-running the gate"
-          )
-        end
-
-        case restamp(t, main, ctx) do
-          {:ok, new} ->
-            event(
-              ctx,
-              rec,
-              t,
-              "restamped",
-              %{stamped: new, main: main},
-              "land: #{t.branch} rebased onto main #{s10(main)}, gate PASS at #{s10(new)}; merging again"
-            )
-
-            {code, out} = ctx.sh.(rec["argv"], rec["cwd"], rec["paths"] || [], ctx.merge_ms)
-            loop(rec, %{exit: code, output_tail: out, ms: res[:ms]}, t, %{st | tip: new, rebases: st.rebases + 1}, ctx)
-
-          {:conflict, files} ->
-            stop(
-              rec,
-              res,
-              t,
-              st,
-              ctx,
-              "main moved and the auto-rebase hit conflicts in #{Enum.join(files, ", ")} (rebase aborted, your branch is unchanged)"
-            )
-
-          {:red, tail} ->
-            stop(
-              rec,
-              res,
-              t,
-              st,
-              ctx,
-              "the branch was rebased onto main but the gate is red:\n#{tail}\nthe branch is now rebased and unstamped"
-            )
-
-          {:dirty} ->
-            stop(rec, res, t, st, ctx, "main moved and the worktree has uncommitted changes, so it was not rebased")
-
-          {:other, tail} ->
-            stop(rec, res, t, st, ctx, "main moved and the auto-rebase could not run: #{tail}")
-        end
+        rebase(rec, res, t, st, ctx, main)
     end
   end
+
+  defp rebase(rec, res, t, st, ctx, main) do
+    if st.rebases == 0 do
+      event(
+        ctx,
+        rec,
+        t,
+        "not_ff",
+        %{stamped: st.first, main: main},
+        "land: #{t.branch} stamp #{s10(st.first)} is not a fast-forward of main #{s10(main)} (main moved); rebasing and re-running the gate"
+      )
+    end
+
+    case restamp(t, main, ctx) do
+      {:ok, new} ->
+        event(
+          ctx,
+          rec,
+          t,
+          "restamped",
+          %{stamped: new, main: main},
+          "land: #{t.branch} rebased onto main #{s10(main)}, gate PASS at #{s10(new)}; merging again"
+        )
+
+        {code, out} = ctx.sh.(rec["argv"], rec["cwd"], rec["paths"] || [], ctx.merge_ms)
+        loop(rec, %{exit: code, output_tail: out, ms: res[:ms]}, t, %{st | tip: new, rebases: st.rebases + 1}, ctx)
+
+      failed ->
+        stop(rec, res, t, st, ctx, why(failed))
+    end
+  end
+
+  defp why({:conflict, files}),
+    do:
+      "main moved and the auto-rebase hit conflicts in #{Enum.join(files, ", ")} (rebase aborted, your branch is unchanged)"
+
+  defp why({:red, tail}),
+    do: "the branch was rebased onto main but the gate is red:\n#{tail}\nthe branch is now rebased and unstamped"
+
+  defp why({:dirty}), do: "main moved and the worktree has uncommitted changes, so it was not rebased"
+  defp why({:other, tail}), do: "main moved and the auto-rebase could not run: #{tail}"
 
   # level 2: ONE message for the session; the manager only sees a muted line
   defp stop(rec, res, t, st, ctx, reason) do

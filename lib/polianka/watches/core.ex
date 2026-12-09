@@ -346,14 +346,7 @@ defmodule Polianka.Watches.Core do
     if every < min_every, do: bad.("every: at least #{min_every}s")
     s = Map.put(s, "every", every)
     asked = parse_duration(s["timeout"], min(every, 120))
-    s = Map.put(s, "timeout", min(asked, 600))
-    # `timeout` is the kill time of ONE check (at most 600 s). A caller who passes a longer one means "give up after
-    # that long": with no max_runtime of its own it becomes the deadline, so the watch ends `expired` (a wake, "timed
-    # out, condition not met") instead of running to the 14 d default
-    deadline =
-      if asked > 600 and s["max_runtime"] in [nil, ""], do: asked, else: parse_duration(s["max_runtime"], 14 * 86_400)
-
-    {Map.put(s, "max_runtime", deadline), every}
+    {Map.merge(s, %{"timeout" => min(asked, 600), "max_runtime" => Templates.deadline(s, asked)}), every}
   end
 
   defp check_regexes(s, bad) do
