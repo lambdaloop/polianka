@@ -257,12 +257,12 @@ defmodule PoliankaWeb.Read.Timeline do
   session and ✔ lines of its children (asks keep their own box there).
   """
   def cards(nid, tid, root?, read \\ &Data.read/2) do
-    tab = fn t -> table_rows(read, tid, t) end
-    sessions = table_rows(read, tid, "sessions", fields: ~w(id name title archived_at completed_at parent outcome))
-    names = Map.new(sessions, &{to_string(g(&1, :id)), to_string(g(&1, :name) || g(&1, :title) || g(&1, :id))})
+    tabs = card_tables(read, tid, nid, root?)
+    tab = &Map.get(tabs, &1, [])
+    names = Map.new(tab.("sessions"), &{to_string(g(&1, :id)), to_string(g(&1, :name) || g(&1, :title) || g(&1, :id))})
     from = fn id -> id && names[to_string(id)] end
     # a session's own turn reports (the manager chat already has them as polianka.report entries)
-    reports = if root?, do: [], else: own_reports(read, nid)
+    reports = tab.("reports")
     posts = if reports == [] or root?, do: [], else: tab.("posts") ++ tab.("results")
     items = chat_items(tab, nid, root?)
 
@@ -272,7 +272,7 @@ defmodule PoliankaWeb.Read.Timeline do
       %{
         asks: if(root?, do: Inbox.for_lili(tab.("asks")), else: []),
         grants: tab.("grants"),
-        sessions: sessions,
+        sessions: tab.("sessions"),
         reports: reports,
         posts: posts,
         items: items
@@ -297,12 +297,12 @@ defmodule PoliankaWeb.Read.Timeline do
 
   # the manager chat shows every session's claims, notes and key results at their time; a session's own
   # page shows each of its posts and results as a card at its time
-  defp chat_items(tab, _nid, true) do
-    PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), all: true, notes: true)
+  defp chat_items(tab, nid, true) do
+    cached_items(tab, nid, all: true, notes: true)
   end
 
   defp chat_items(tab, nid, _root?) do
-    PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), only: nid)
+    cached_items(tab, nid, only: nid)
   end
 
   @doc false
@@ -557,4 +557,29 @@ defmodule PoliankaWeb.Read.Timeline do
 
   defp table_read(read, tid, table, nil), do: read.(:table, [tid, table])
   defp table_read(read, tid, table, opts), do: read.(:table, [tid, table, opts])
+
+  # every table a page's cards need, read at once (each read copies a whole table: they ran one after another)
+  defp card_tables(read, tid, nid, root?) do
+    sess = ~w(id name title archived_at completed_at parent outcome)
+    plain = ~w(grants posts results attachments) ++ if(root?, do: ["asks"], else: [])
+    own = fn -> if root?, do: [], else: own_reports(read, nid) end
+
+    [{"sessions", fn -> table_rows(read, tid, "sessions", fields: sess) end}, {"reports", own}]
+    |> Kernel.++(for t <- plain, do: {t, fn -> table_rows(read, tid, t) end})
+    |> Task.async_stream(fn {k, f} -> {k, f.()} end, timeout: 5_000, on_timeout: :kill_task, ordered: false)
+    |> Enum.flat_map(fn
+      {:ok, kv} -> [kv]
+      _ -> []
+    end)
+    |> Map.new()
+  end
+
+  # the chat items only change when a post, result or attachment does: kept per page while those rows are the same
+  # (a fold of any other table, or a status change, would otherwise rebuild them, about 200 ms on a big topic)
+  defp cached_items(tab, nid, opts) do
+    {p, r, a} = {tab.("posts"), tab.("results"), tab.("attachments")}
+    hash = :erlang.phash2({p, r, a, opts}, 4_294_967_296)
+    alias PoliankaWeb.ReportLive.Model, as: Feed
+    PoliankaWeb.PageCache.content({:items, nid}, hash, fn -> Feed.chat_items(p, r, a, opts) end)
+  end
 end

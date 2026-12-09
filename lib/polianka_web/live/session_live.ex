@@ -202,6 +202,11 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_async(:cmds, _, socket), do: {:noreply, socket}
 
+  # the cards build of a page: a result for a session no longer on the page is dropped
+  def handle_async({:cards, nid}, res, socket) do
+    if nid == socket.assigns.nid, do: {:noreply, Transcript.cards_done(socket, res)}, else: {:noreply, socket}
+  end
+
   # public entry points used outside this module (tests, warmer, report/topic pages); the logic lives in the sections
   defdelegate window_cards(cards, page), to: Model
   defdelegate cache_track(us, entries), to: Model

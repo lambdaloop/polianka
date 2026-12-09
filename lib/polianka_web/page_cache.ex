@@ -425,4 +425,25 @@ defmodule PoliankaWeb.PageCache do
         %{st | dirty: Map.put(st.dirty, tid, MapSet.new(keys))}
     end
   end
+
+  @doc """
+  `f.()` kept under `key` for one input `hash` and the current code version: the same hash gives the stored value, a
+  new hash computes and replaces it (one entry per key). A fold does not drop it: the hash of the inputs decides.
+  """
+  def content(key, hash, f) do
+    ck = {:content, key}
+    want = {code_vsn(), hash}
+
+    case :ets.lookup(@cache, ck) do
+      [{_, _, {^want, v}, _}] ->
+        v
+
+      _ ->
+        v = f.()
+        :ets.insert(@cache, {ck, System.monotonic_time(:millisecond), {want, v}, :content})
+        v
+    end
+  rescue
+    ArgumentError -> f.()
+  end
 end

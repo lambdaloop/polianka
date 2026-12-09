@@ -349,20 +349,20 @@ defmodule PoliankaWeb.SessionLive.Transcript do
   end
 
   def load_asks(socket) do
-    root = Model.truthy(g(socket.assigns.node, :is_root))
-
-    case Timeline.load(socket.assigns.nid, Model.topic_id(socket.assigns.node), root) do
-      {:ok, %{open: open, decided: decided}} -> assign(socket, asks: open, decided: decided)
-      :error -> socket
+    cond do
+      not connected?(socket) -> load_asks_now(socket)
+      socket.assigns[:cards_busy] == socket.assigns.nid -> assign(socket, cards_again: true)
+      true -> start_cards(socket)
     end
-    |> load_cards(root)
   end
 
   # new or changed inline cards: same dom id updates in place, a new one lands at the bottom (it is the newest).
   # Cards older than the loaded transcript window stay out (they come in with "load older"), except open asks:
   # those must stay answerable, so an old open ask is shown at the bottom.
-  defp load_cards(socket, root),
-    do: Cards.merge(socket, Timeline.cards(socket.assigns.nid, Model.topic_id(socket.assigns.node), root))
+  def apply_cards(socket, {:ok, %{open: open, decided: decided}}, cards),
+    do: socket |> assign(asks: open, decided: decided) |> Cards.merge(cards)
+
+  def apply_cards(socket, _, cards), do: Cards.merge(socket, cards)
 
   # "Load earlier messages": the page before the cursor, inserted at the top of the stream
   def load_older(%{assigns: %{cursor: nil}} = socket), do: socket
@@ -388,5 +388,39 @@ defmodule PoliankaWeb.SessionLive.Transcript do
     n = (socket.assigns[:older_n] || 0) + length(paired)
     more = g(page, :cursor) != nil and n < @max_dom
     assign(socket, cursor: g(page, :cursor), more: more, empty: false, card_lo: lo, older_n: n)
+  end
+
+  # the asks and cards of a page are built off the LiveView process (a topic manager has thousands of cards, a
+  # build is about half a second): one build at a time, a request that comes meanwhile runs once more after it
+  defp load_asks_now(socket) do
+    root = Model.truthy(g(socket.assigns.node, :is_root))
+    loaded = Timeline.load(socket.assigns.nid, Model.topic_id(socket.assigns.node), root)
+    cards = Timeline.cards(socket.assigns.nid, Model.topic_id(socket.assigns.node), root)
+    apply_cards(socket, loaded, cards)
+  end
+
+  defp start_cards(socket) do
+    {nid, tid} = {socket.assigns.nid, Model.topic_id(socket.assigns.node)}
+    root = Model.truthy(g(socket.assigns.node, :is_root))
+
+    socket
+    |> assign(cards_busy: nid, cards_again: false)
+    |> start_async({:cards, nid}, fn ->
+      asks = Task.async(fn -> Timeline.load(nid, tid, root) end)
+      cards = Timeline.cards(nid, tid, root)
+      {Task.await(asks, 5_000), cards}
+    end)
+  end
+
+  @doc "The result of the build `start_cards/1` started for the page's own nid."
+  def cards_done(socket, {:ok, {loaded, cards}}) when is_list(cards),
+    do: socket |> apply_cards(loaded, cards) |> cards_next()
+
+  def cards_done(socket, _), do: cards_next(socket)
+
+  defp cards_next(socket) do
+    again = socket.assigns[:cards_again]
+    socket = assign(socket, cards_busy: nil, cards_again: false)
+    if again, do: load_asks(socket), else: socket
   end
 end
