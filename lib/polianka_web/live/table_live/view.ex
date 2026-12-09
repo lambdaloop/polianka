@@ -48,11 +48,7 @@ defmodule PoliankaWeb.TableLive.View do
     starts = Map.get(ctx.starts, tid, [])
     {col, y0, heights} = slot(heights, length(open) + length(starts))
     view = PoliankaWeb.SidebarPrefs.topic_view(ctx.prefs, tid)
-    def_note = {col * @col_w + (@card_w * 2 - 240) / 2, y0 / 1}
-    note = note(t, tid, view, open, Map.get(layout, t.key, def_note))
-    note = %{note | waiting: note.waiting ++ Enum.map(starts, &%{key: start_key(&1), name: "start " <> &1.name})}
-    # cards of a moved note travel with it: their default place is relative to the note's actual one
-    origin = {col * @col_w + note.x - elem(def_note, 0), y0 + @note_h + note.y - elem(def_note, 1)}
+    {note, origin} = placed_note(t, tid, view, open, starts, layout, {col * @col_w, y0})
 
     cards =
       for {s, i} <- Enum.with_index(open), do: card(s, note, ctx, view.pic, Map.get(layout, s.key, at(origin, i)))
@@ -62,6 +58,14 @@ defmodule PoliankaWeb.TableLive.View do
           do: start(p, note, Map.get(layout, start_key(p), at(origin, i)))
 
     {{note, cards ++ pending}, heights}
+  end
+
+  # cards of a moved note travel with it: their default place is relative to the note's actual one
+  defp placed_note(t, tid, view, open, starts, layout, {cx, y0}) do
+    {dx, dy} = def_note = {cx + (@card_w * 2 - 240) / 2, y0 / 1}
+    note = note(t, tid, view, open, Map.get(layout, t.key, def_note))
+    note = %{note | waiting: note.waiting ++ Enum.map(starts, &%{key: start_key(&1), name: "start " <> &1.name})}
+    {note, {cx + note.x - dx, y0 + @note_h + note.y - dy}}
   end
 
   # the shortest column takes the next topic; it grows by the note and two columns of cards
