@@ -37,8 +37,9 @@ defmodule Polianka.Watches.WakePinTest do
     assert steer
     assert String.contains?(text, "t1") and String.contains?(text, "t2")
     assert Enum.sort(d["kinds"]) == ["done", "failed"]
+    # done is a result: it steers a running turn too (see WakeSteerTest)
     {_, _, _, steer2} = Wake.compose([item(1, "done")], &Core.wake_order/1)
-    refute steer2
+    assert steer2
   end
 
   defp start(name, cfg) do

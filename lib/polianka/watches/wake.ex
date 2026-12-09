@@ -19,10 +19,13 @@ defmodule Polianka.Watches.Wake do
   @doc "Delay in ms before the next flush: now when the batch is full."
   def flush_delay(items, batch_ms), do: if(length(items) >= @max_batch, do: 0, else: batch_ms)
 
+  # results (done), status (near_limit, expired) and failures steer a running turn; other kinds wait for it to end
+  @steer_kinds ~w(done near_limit expired failed stalled idle error broken unmatched)
+
   @doc "`{items sorted by kind, text, details, steer?}` of a flushed batch."
   def compose(items, order) do
     items = Enum.sort_by(items, &order.(&1.kind))
-    steer = Enum.any?(items, &(&1.kind in ["failed", "stalled", "idle", "error", "broken", "unmatched"]))
+    steer = Enum.any?(items, &(&1.kind in @steer_kinds))
     details = %{"watches" => Enum.map(items, & &1.id), "kinds" => Enum.map(items, & &1.kind)}
     {items, Enum.map_join(items, "\n\n", & &1.text), details, steer}
   end

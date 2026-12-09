@@ -103,18 +103,23 @@ defmodule Polianka.Edge.TopicEdge.Calls do
 
   defp do_call_2(msg, f, st), do: do_call_2_2(msg, f, st)
 
-  defp do_call_2_2({:host_wake, owner, text, deadline}, f, st) do
+  defp host_wake_now(st, owner, text, mode) do
+    if Roots.live?(st, owner) and Sessions.held?(st, owner),
+      do: {:reply, :delivered, Sessions.hold_input(st, owner, text, true)},
+      else: Host.host_wake(st, owner, text, mode)
+  end
+
+  defp do_call_2_2({:host_wake, owner, text, deadline}, f, st),
+    do: do_call_2_2({:host_wake, owner, text, deadline, :followUp}, f, st)
+
+  defp do_call_2_2({:host_wake, owner, text, deadline, mode}, _f, st) do
     # the caller gave up at its deadline and holds the wake as pending: applying it now would send it twice
     if System.monotonic_time(:millisecond) > deadline,
       do: {:reply, :pending_resume, st},
-      else: do_call_2_2({:host_wake, owner, text}, f, st)
+      else: host_wake_now(st, owner, text, mode)
   end
 
-  defp do_call_2_2({:host_wake, owner, text}, _f, st) do
-    if Roots.live?(st, owner) and Sessions.held?(st, owner),
-      do: {:reply, :delivered, Sessions.hold_input(st, owner, text, true)},
-      else: Host.host_wake(st, owner, text)
-  end
+  defp do_call_2_2({:host_wake, owner, text}, _f, st), do: host_wake_now(st, owner, text, :followUp)
 
   defp do_call_2_2({:parked_send, sid, text}, _f, st), do: Polianka.Edge.Runtime.Parked.send_now(st, sid, text)
 

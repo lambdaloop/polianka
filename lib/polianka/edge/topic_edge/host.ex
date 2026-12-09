@@ -19,15 +19,24 @@ defmodule Polianka.Edge.TopicEdge.Host do
   end
 
   # the notes that rode along are cleared before this runs: when the send fails they are queued again
-  defp wake_send(st, {m, root, owner}, msg, text, notes) do
+  defp wake_send(st, {m, root, owner}, msg, text, notes, mode) do
     if is_pid(root), do: Answers.catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
-    res = Answers.catch_exit(fn -> m.send_message(owner, msg) end)
+    res = Answers.catch_exit(fn -> wake_deliver(m, owner, msg, mode) end)
     if notes != [], do: Notes.requeue_unless_sent(st, owner, notes, res)
     res
   end
 
+  # a steer reaches a busy session at once, as a host note does; an idle session or a follow-up gets a message
+  defp wake_deliver(m, owner, msg, :steer) do
+    if Roots.idle?(m, owner),
+      do: m.send_message(owner, msg),
+      else: m.request(owner, H.steer_text(msg, false))
+  end
+
+  defp wake_deliver(m, owner, msg, _mode), do: m.send_message(owner, msg)
+
   @doc false
-  def host_wake(st, owner, text) do
+  def host_wake(st, owner, text, mode) do
     if Roots.live?(st, owner) and Lease.attached?(st) do
       m = mod(st)
       s = row(st, owner)
@@ -35,7 +44,7 @@ defmodule Polianka.Edge.TopicEdge.Host do
       root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
       # queued notes ride along with the wake (TS: handed over at the earliest moment)
       {msg, st, notes} = wake_message(st, s, owner, text)
-      run(st, fn -> wake_send(st, {m, root, owner}, msg, text, notes) end)
+      run(st, fn -> wake_send(st, {m, root, owner}, msg, text, notes, mode) end)
       {:reply, :delivered, st}
     else
       {:reply, :pending_resume, st}

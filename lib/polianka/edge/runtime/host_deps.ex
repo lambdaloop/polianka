@@ -147,11 +147,11 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   end
 
   @doc "A watch wake for `owner`: `:delivered` when live, else `:pending_resume` (held until `owner_resumed`)."
-  def wake(owner, text, _details, _mode) do
+  def wake(owner, text, _details, mode) do
     # a call that times out against a busy edge is taken as pending by the caller, so the edge must not apply it
     # later too (the wake would go out again when the owner resumes): the message carries its deadline
     deadline = System.monotonic_time(:millisecond) + @call_ms
-    call(owner, {:host_wake, owner, text, deadline}, :pending_resume)
+    call(owner, {:host_wake, owner, text, deadline, mode}, :pending_resume)
   end
 
   def resolve_owner(owner), do: call(owner, {:host_owner, owner}, {owner, nil})
