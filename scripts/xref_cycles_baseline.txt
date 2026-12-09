@@ -35,12 +35,12 @@ lib/polianka/broker/broker.ex
 lib/polianka/broker/check.ex
 lib/polianka/broker/confine.ex
 lib/polianka/broker/enrich.ex
-lib/polianka/broker/floor.ex
 lib/polianka/broker/git_state.ex
 lib/polianka/broker/glue.ex
 lib/polianka/broker/grants.ex
 lib/polianka/broker/job_kill.ex
 lib/polianka/broker/jobs_cap.ex
+lib/polianka/broker/masks.ex
 lib/polianka/broker/preview.ex
 lib/polianka/broker/regenerable.ex
 lib/polianka/broker/remote.ex
@@ -337,7 +337,6 @@ lib/polianka/tools/hub/access_delta.ex
 lib/polianka/tools/hub/access_requests.ex
 lib/polianka/tools/hub/action_cards.ex
 lib/polianka/tools/hub/asks.ex
-lib/polianka/tools/hub/broker_cards.ex
 lib/polianka/tools/hub/card_escalation.ex
 lib/polianka/tools/hub/common.ex
 lib/polianka/tools/hub/coverage.ex
