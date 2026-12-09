@@ -84,14 +84,15 @@ defmodule Polianka.Machine.Pages.Node do
 
   def run({:index, host}, id, st), do: %{serves: Pages.serves_in?(st, id, host), cards: cards(id)}
 
-  def run({:send_on, nid, opts}, id, st) when is_binary(nid) and is_list(opts),
-    do: Send.on?(nid, Keyword.merge(clean(opts), topic: id, store: st))
+  def run({:send_on, nid, opts}, id, st) when is_binary(nid), do: Send.on?(nid, here(opts, id, st))
 
   def run({:send, nid, text, opts}, id, st) when is_binary(nid) and is_binary(text) and is_list(opts),
     do: Send.send(nid, text, Keyword.merge(clean(opts), topic: id, store: st))
 
-  def run({:answer, aid, answer, opts}, id, st) when is_binary(aid) and is_list(opts),
-    do: PoliankaWeb.Actions.Sessions.answer_here(aid, answer, Keyword.merge(clean(opts), topic: id, store: st))
+  def run({:answer, aid, answer, opts}, id, st) when is_binary(aid),
+    do: PoliankaWeb.Actions.Sessions.answer_here(aid, answer, here(opts, id, st))
+
+  defp here(opts, id, st), do: Keyword.merge(clean(opts), topic: id, store: st)
 
   # what a machine passes is options only: the topic and store are this node's
   defp clean(opts), do: Keyword.drop(opts, [:store, :machine, :topic])
