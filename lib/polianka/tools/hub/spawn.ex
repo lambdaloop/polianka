@@ -279,11 +279,8 @@ defmodule Polianka.Tools.Hub.Spawn do
       "access" => start_access(pid, name, body, reasons, failed)
     }
 
-    # the manager decides a start card (past its bounds, only a cancel); a failed start waits for its Retry or Stop
-    ask =
-      if failed,
-        do: Polianka.Tools.Hub.AccessRequests.route_failed_start(ask, ctx),
-        else: Polianka.Tools.Hub.AccessRequests.route_to_manager(ask, ctx)
+    # only Lili starts a session: a start card is always hers; a failed start waits for its Retry or Stop
+    ask = if failed, do: Polianka.Tools.Hub.AccessRequests.route_failed_start(ask, ctx), else: ask
 
     {id, ev(ctx, n, "ask.created", ask, ask["takeaway"])}
   end
@@ -360,11 +357,9 @@ defmodule Polianka.Tools.Hub.Spawn do
 
     {evs, verb} = proposed_events(ctx, prev, base, card)
 
-    waiter = if Polianka.Tools.Hub.AccessRequests.manager_routes?(ctx), do: "your manager", else: "Lili"
-
     ok(
       evs,
-      "#{verb} #{name} (#{pid}, v#{ver}). Its start card waits for #{waiter} (Start / Edit / Cancel); nothing runs until it is started." <>
+      "#{verb} #{name} (#{pid}, v#{ver}). Its start card waits for Lili (Start / Edit / Cancel); nothing runs until it is started." <>
         if(reasons not in [nil, []], do: " Needs her because: #{Enum.join(reasons, "; ")}.", else: ""),
       %{"proposal" => pid, "name" => name, "version" => ver, "ask" => ask, "access_pending" => true, "launch" => false}
     )

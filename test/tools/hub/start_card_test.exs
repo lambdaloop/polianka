@@ -119,6 +119,35 @@ defmodule Polianka.Tools.Hub.StartCardTest do
            }
          }
        ]
+  test "a start card is Lili's even when the topic lets the manager decide access; the manager can't Start it", %{
+    h: h
+  } do
+    Polianka.Config.put_test(:approval_mode_default, "manager_all")
+    on_exit(fn -> Polianka.Config.delete_test(:approval_mode_default) end)
+
+    r = spawn_call(h, 1, %{"task" => "rename", "name" => "rn"})
+    assert r["text"] =~ "waits for Lili"
+    p = await(h, &(prop(&1, "rn") != nil))
+    a = await(h, &(ask(&1, prop(p, "rn")["ask"]) != nil)) |> ask(prop(p, "rn")["ask"])
+    refute a["route"] == "manager"
+    refute Polianka.Projection.Inbox.manager_routed?(a)
+    assert [_] = Polianka.Projection.Inbox.for_lili([a])
+
+    # a card stamped for the manager before this change is still Lili's
+    assert Polianka.Projection.Inbox.start_card?(Map.put(a, "route", "manager"))
+    refute Polianka.Projection.Inbox.manager_routed?(put_in(a, ["access", "route"], "manager"))
+    # a failed start's Retry/Stop card keeps its route
+    assert Polianka.Projection.Inbox.manager_routed?(%{
+             "route" => "manager",
+             "access" => %{"op" => "start", "failed" => "x"}
+           })
+
+    r2 = ToolHost.call(h, 2, "hub_approve", %{"ask" => a["id"], "option" => "start"}, @root)
+    refute r2["ok"]
+    assert r2["text"] =~ "only Lili starts a session"
+    refute_received {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+  end
+
   test "G23: even access within the parent's waits on the start card", %{h: h} do
     r =
       spawn_call(h, 4, %{"task" => "edit data", "name" => "g", "access" => %{"write" => ["/data/x/y"]}}, %{

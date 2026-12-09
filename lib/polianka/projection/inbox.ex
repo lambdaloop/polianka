@@ -32,10 +32,23 @@ defmodule Polianka.Projection.Inbox do
   """
   def manager_routed?(%{} = ask) do
     route = g(ask["access"], "route") || ask["route"]
-    route == "manager" or (route != "lili" and (broker_card?(ask) or spec_card?(ask)))
+
+    not start_card?(ask) and
+      (route == "manager" or (route != "lili" and (broker_card?(ask) or spec_card?(ask))))
   end
 
   def manager_routed?(_), do: false
+
+  @doc """
+  A session's start card (not a failed start's Retry/Stop): only Lili starts a session, so it is hers in every
+  topic, whatever route an older card was stamped with.
+  """
+  def start_card?(%{} = ask) do
+    acc = ask["access"]
+    is_map(acc) and acc["op"] == "start" and acc["failed"] in [nil, false, ""]
+  end
+
+  def start_card?(_), do: false
 
   # a broker card (job, publish, upload, delete) is the manager's in every topic: a card made by an edge that
   # did not mark it (older code) is still the manager's, never Lili's
