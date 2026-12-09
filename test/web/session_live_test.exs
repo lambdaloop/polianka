@@ -154,7 +154,12 @@ defmodule PoliankaWeb.SessionLiveTest do
       do:
         (
           send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts})
-          if ans == "boom", do: {:error, {:bad_arg, "answers: required"}}, else: {:ok, "c3"}
+
+          case ans do
+            "boom" -> {:error, {:bad_arg, "answers: required"}}
+            "slow" -> {:error, :still_running}
+            _ -> {:ok, "c3"}
+          end
         )
   end
 
@@ -1081,6 +1086,14 @@ defmodule PoliankaWeb.SessionLiveTest do
                     [{:idem_key, "ask:a1:" <> _}, {:node, "n1"} | _]}
 
     refute Map.has_key?(m, "q2")
+  end
+
+  test "an answer still running past the page's cap is on its way, not refused", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> render_hook("answer", %{"ask" => "a1", "answer" => "slow"})
+    assert_receive {:act, :answer, "a1", "slow", _}
+    refute_push_event(lv, "toast", %{kind: "err"})
+    refute render(lv) =~ "Answer not sent"
   end
 
   test "an empty single answer raises the same error toast instead of doing nothing", %{conn: conn} do

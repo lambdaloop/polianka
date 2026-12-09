@@ -51,17 +51,22 @@ defmodule PoliankaWeb.SessionLive.Commands do
 
     case Data.act(:answer_ask, [aid, body, opts]) do
       {:ok, _} ->
-        asks =
-          Enum.map(
-            socket.assigns.asks,
-            &if(to_string(g(&1, :id)) == aid, do: Map.put(&1, :status, "answered"), else: &1)
-          )
+        mark_ask(socket, aid, "answered")
 
-        assign(socket, asks: asks)
+      # a busy topic took longer than the page's cap: the answer runs on in its task (idempotent by idem_key), so it
+      # is on its way, not refused; the timeline shows the real state once the hub records it
+      {:error, r} when r in [:still_running, :timeout] ->
+        mark_ask(socket, aid, "sending")
 
       {:error, r} ->
         Pending.err(socket, "Answer not sent (#{Model.fmt(r)}).")
     end
+  end
+
+  defp mark_ask(socket, aid, status) do
+    assign(socket,
+      asks: Enum.map(socket.assigns.asks, &if(to_string(g(&1, :id)) == aid, do: Map.put(&1, :status, status), else: &1))
+    )
   end
 
   defp topic_op(op, socket) do
