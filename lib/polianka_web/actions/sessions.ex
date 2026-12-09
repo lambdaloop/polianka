@@ -2,6 +2,7 @@ defmodule PoliankaWeb.Actions.Sessions do
   @moduledoc """
   Session-level actions: send, abort, answer an ask, model, complete, resume, archive and delete.
   """
+  alias Polianka.Machine.Pages, as: MachinePages
   alias Polianka.Topic
   alias PoliankaWeb.Actions.Access
   alias PoliankaWeb.Actions.Cmd
@@ -42,6 +43,27 @@ defmodule PoliankaWeb.Actions.Sessions do
   @doc "Answer an ask. `answer`: option string, `%{\"text\" => ..}`, `%{\"option\" => ..}` or `%{\"answers\" => ..}`. Needs `topic:` or `node:` opt."
   @spec answer_ask(String.t(), term, keyword) :: PoliankaWeb.Actions.cmd_result()
   def answer_ask(aid, answer, opts \\ []) do
+    case machine_topic(opts) do
+      nil -> answer_here(aid, answer, opts)
+      tid -> unwrap(MachinePages.call(tid, {:answer, aid, answer, Keyword.drop(opts, [:topic, :node])}))
+    end
+  end
+
+  # On a machine serving a topic's pages (`Polianka.Machine.Pages`) this BEAM holds only a stale copy of the topic:
+  # the answer runs in the topic's node, which reads the ask and records `ask.answered` from its own store.
+  defp machine_topic(opts) do
+    case {opts[:topic], opts[:node]} do
+      {tid, _} when is_binary(tid) -> PoliankaWeb.Read.Select.machine_topic(tid)
+      {_, nid} when is_binary(nid) -> PoliankaWeb.Read.Select.machine(nid)
+      _ -> nil
+    end
+  end
+
+  defp unwrap({:ok, res}), do: res
+  defp unwrap(err), do: err
+
+  @doc false
+  def answer_here(aid, answer, opts) do
     with {:ok, ask} <- Read.ask(aid, opts) do
       args = answer_args(ask, answer)
       args = wrap_question_set(ask, args)

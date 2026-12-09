@@ -177,6 +177,38 @@ defmodule PoliankaWeb.MachinePagesTest do
     assert inspect(r.data) =~ "from the machine"
   end
 
+  test "a start card filed in the node opens and is answered in the node, not from this BEAM's copy" do
+    aid = "a_mach_start"
+
+    ask = %{
+      "id" => aid,
+      "topic" => @tid,
+      "node" => @nid,
+      "status" => "open",
+      "irreversible_class" => "access",
+      "takeaway" => "start jcode-core?",
+      "access" => ~s({"op":"start","session_name":"jcode-core"})
+    }
+
+    Fx.tables(@tid, [{"sessions", @nid, %{"id" => @nid, "topic" => @tid, "status" => "idle"}}, {"asks", aid, ask}], 2)
+    assert {:ok, %{}} = PoliankaWeb.Components.StartCard.load(aid, topic: @tid)
+
+    me = self()
+    :erlang.trace_pattern({Polianka.Machine.Pages.Node, :run, 3}, true, [:local])
+    :erlang.trace(:all, true, [:call, {:tracer, me}])
+
+    try do
+      PoliankaWeb.Actions.Sessions.answer_ask(aid, "start", node: @nid, idem_key: "start-pop:m")
+    after
+      :erlang.trace(:all, false, [:call])
+      :erlang.trace_pattern({Polianka.Machine.Pages.Node, :run, 3}, false, [:local])
+    end
+
+    assert_receive {:trace, _, :call, {Polianka.Machine.Pages.Node, :run, [{:answer, ^aid, "start", opts}, @tid, _]}}
+    assert opts[:idem_key] == "start-pop:m"
+    refute Keyword.has_key?(opts, :node)
+  end
+
   test "the topic's node is down: the page and the reads say so at once", %{cli: cli} do
     stop_supervised!(cli)
     Application.put_env(:polianka, :machine_pages_call_ms, 300)

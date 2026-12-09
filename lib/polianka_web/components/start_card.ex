@@ -28,7 +28,7 @@ defmodule PoliankaWeb.Components.StartCard do
 
         prop =
           with true <- is_binary(pid) and is_binary(tid),
-               {:ok, l} <- Read.table(tid, "proposals") do
+               {:ok, l} <- PoliankaWeb.Read.Select.table(tid, "proposals") do
             Enum.find(l, &(&1["id"] == pid))
           else
             _ -> nil

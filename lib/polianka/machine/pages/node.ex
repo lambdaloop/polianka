@@ -19,6 +19,8 @@ defmodule Polianka.Machine.Pages.Node do
     * `{:cursor_start, nid}`, `{:pull, cursor}`: the page cursor (`Polianka.Pages.PageCursor`) and its delta
     * `{:index, host}`: `%{serves, cards}` for the machine index
     * `{:send_on, nid, opts}`, `{:send, nid, text, opts}`: a page send (`Polianka.Pages.Send`); the node writes
+    * `{:answer, aid, answer, opts}`: a page answer to an ask of this topic (`PoliankaWeb.Actions.Sessions`), read and
+      recorded here, so a start card answered on a machine starts its session
   """
   alias Polianka.Machine.Pages
   alias Polianka.Pages.{PageCursor, Send, Views}
@@ -27,7 +29,15 @@ defmodule Polianka.Machine.Pages.Node do
   # a session's transcript rows (indexed by kind, topic), else any event of it (a session with no entry yet)
   @entry_sql "SELECT 1 FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 LIMIT 1"
   @event_sql "SELECT 1 FROM events WHERE node = ?1 LIMIT 1"
-  @op_modules [Home, HomeTopic, PageCursor, Send, Views, PoliankaWeb.SessionLive.Transcript]
+  @op_modules [
+    Home,
+    HomeTopic,
+    PageCursor,
+    Send,
+    Views,
+    PoliankaWeb.SessionLive.Transcript,
+    PoliankaWeb.Actions.Sessions
+  ]
 
   @doc "Answer one `page` request (`call` the base64 ETF operation) for topic `id`, as the cli.sock reply map."
   def verb(call, id) when is_binary(call) and is_binary(id) do
@@ -79,6 +89,9 @@ defmodule Polianka.Machine.Pages.Node do
 
   def run({:send, nid, text, opts}, id, st) when is_binary(nid) and is_binary(text) and is_list(opts),
     do: Send.send(nid, text, Keyword.merge(clean(opts), topic: id, store: st))
+
+  def run({:answer, aid, answer, opts}, id, st) when is_binary(aid) and is_list(opts),
+    do: PoliankaWeb.Actions.Sessions.answer_here(aid, answer, Keyword.merge(clean(opts), topic: id, store: st))
 
   # what a machine passes is options only: the topic and store are this node's
   defp clean(opts), do: Keyword.drop(opts, [:store, :machine, :topic])

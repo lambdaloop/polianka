@@ -172,12 +172,27 @@ defmodule PoliankaWeb.Read.Nodes do
     tid =
       case {opts[:topic], opts[:node]} do
         {tid, _} when is_binary(tid) -> {:ok, tid}
-        {_, nid} when is_binary(nid) -> Topics.topic_of(nid, t)
+        {_, nid} when is_binary(nid) -> machine_or_topic_of(nid, t)
         _ -> {:error, :not_found}
       end
 
-    with {:ok, tid} <- tid, {:ok, asks} <- Read.rows(tid, "asks", t) do
+    with {:ok, tid} <- tid, {:ok, asks} <- ask_rows(tid, opts, t) do
       Read.find(asks, aid)
+    end
+  end
+
+  # on a machine serving the topic's pages the asks are the node's rows (this BEAM's copy of the topic is stale)
+  defp ask_rows(tid, opts, t) do
+    case opts[:store] == nil && PoliankaWeb.Read.Select.machine_topic(tid) do
+      x when x in [nil, false] -> Read.rows(tid, "asks", t)
+      tid -> PoliankaWeb.Read.Select.table(tid, "asks", [])
+    end
+  end
+
+  defp machine_or_topic_of(nid, t) do
+    case PoliankaWeb.Read.Select.machine(nid) do
+      nil -> Topics.topic_of(nid, t)
+      tid -> {:ok, tid}
     end
   end
 
