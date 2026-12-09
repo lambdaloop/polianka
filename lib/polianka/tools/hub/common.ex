@@ -33,6 +33,8 @@ defmodule Polianka.Tools.Hub.Common do
       actor: frame["actor"],
       last_human: frame["last_human"],
       last_settled_at: frame["last_settled_at"],
+      # set only by hub-internal callers (never from a session's tool args): this call is Lili's Start on a start card
+      start_card: frame["start_card"] == true,
       # C3: the caller's available models (`[%{"provider", "id"}]`); nil = catalog unknown, the model passes through
       models: frame["models"]
     }

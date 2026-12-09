@@ -114,7 +114,7 @@ defmodule Polianka.Test.ToolHost do
   end
 
   @doc """
-  Make every hub_spawn in the calling test a start Lili asked for (actor human, start true), so tests
+  Make every hub_spawn in the calling test Lili's Start on its card (actor human, start_card, start true), so tests
   about what a started session does need no start card. Tests of the start card itself don't call it.
   """
   def lili_starts do
@@ -125,7 +125,7 @@ defmodule Polianka.Test.ToolHost do
 
   defp lili_start("hub_spawn", args, base) when is_map(args) do
     if Application.get_env(:polianka, :test_lili_starts),
-      do: {Map.put_new(args, "start", true), Map.put(base, "actor", "human")},
+      do: {Map.put_new(args, "start", true), base |> Map.put("actor", "human") |> Map.put("start_card", true)},
       else: {args, base}
   end
 

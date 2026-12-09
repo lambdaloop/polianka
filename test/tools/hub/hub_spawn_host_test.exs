@@ -81,7 +81,12 @@ defmodule Polianka.Tools.Hub.HubSpawnHostTest do
       new_id: fn -> req(5) end,
       core: fn f, _t ->
         send(me, {:frame, f})
-        r = ToolHost.handle(f |> Map.put("topic", @topic) |> Map.put("actor", "human"), edge: nil)
+
+        r =
+          ToolHost.handle(f |> Map.put("topic", @topic) |> Map.put("actor", "human") |> Map.put("start_card", true),
+            edge: nil
+          )
+
         if r["ok"], do: {:ok, r["details"]}, else: {:error, r["error"] || r["text"]}
       end
     }

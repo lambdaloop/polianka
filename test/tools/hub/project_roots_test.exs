@@ -224,7 +224,7 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
     assert Db.get(ToolHost.projection(h), "asks", "ask_m")["status"] == "answered"
   end
 
-  test "B034: an agent's network start waits on the card; only a start Lili asked for launches", %{h: h, folder: folder} do
+  test "B034: an agent's network start waits on the card; only Lili's Start on the card launches", %{h: h, folder: folder} do
     access = %{"write" => [Path.join(folder, "src/**")], "network" => "on", "commit" => true}
 
     r =
@@ -240,7 +240,7 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
           "access" => access
         },
         @root,
-        %{"actor" => "agent"}
+        %{"actor" => "agent", "start_card" => false}
       )
 
     assert r["details"]["access_pending"] == true, inspect(r)
@@ -257,6 +257,7 @@ defmodule Polianka.Tools.Hub.ProjectRootsTest do
         @root,
         %{
           "actor" => "human",
+          "start_card" => true,
           "last_human" => last
         }
       )

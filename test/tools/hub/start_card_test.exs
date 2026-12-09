@@ -75,7 +75,8 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   test "the start's brief lands on the new session's card", %{h: h} do
     r =
       spawn_call(h, 5, %{"task" => "read", "name" => "b", "start" => true, "brief" => "reads the logs"}, %{
-        "actor" => "human"
+        "actor" => "human",
+        "start_card" => true
       })
 
     sid = r["details"]["session"]
@@ -83,10 +84,18 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     assert Polianka.Projection.Db.get(p, "session_cards", sid)["brief"] == "reads the logs"
   end
 
-  test "G22: a start Lili asked for in her own turn launches at once", %{h: h} do
-    r = spawn_call(h, 4, %{"task" => "read", "name" => "r", "start" => true}, %{"actor" => "human"})
+  test "G22: Lili's Start on the start card launches at once", %{h: h} do
+    r =
+      spawn_call(h, 4, %{"task" => "read", "name" => "r", "start" => true}, %{"actor" => "human", "start_card" => true})
+
     assert r["details"]["launch"] == true
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+  end
+
+  test "G22: the manager in a turn Lili began still waits on the start card", %{h: h} do
+    r = spawn_call(h, 6, %{"task" => "read", "name" => "m", "start" => true}, %{"actor" => "human"})
+    assert r["details"]["access_pending"] == true
+    refute_received {:pushed, _}
   end
 
   @tag seed: [

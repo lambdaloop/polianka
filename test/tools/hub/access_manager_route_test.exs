@@ -27,9 +27,9 @@ defmodule Polianka.Tools.Hub.AccessManagerRouteTest do
   defp ids(a), do: Enum.map(a["options"], & &1["id"])
 
   defp spawn_kid(h, n, args) do
-    # a start Lili asked for: no start card
+    # Lili's Start on its card
     args = Map.merge(%{"task" => "x", "start" => true}, args)
-    assert ToolHost.call(h, n, "hub_spawn", args, @root, %{"actor" => "human"})["ok"]
+    assert ToolHost.call(h, n, "hub_spawn", args, @root, %{"actor" => "human", "start_card" => true})["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     sid(n)
   end

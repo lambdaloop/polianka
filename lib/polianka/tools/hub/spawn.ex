@@ -86,7 +86,8 @@ defmodule Polianka.Tools.Hub.Spawn do
     {:ok, model, thinking} = spawn_model(a, ctx)
     a = a |> Map.put("model", model) |> Map.put("thinking", a["thinking"] || thinking)
     name = a["name"] || "child-#{String.slice(ctx.key, -6, 6)}"
-    human_start = ctx[:actor] == "human" and truthy?(a["start"])
+    # only Lili's answer on a start card launches (ctx :start_card); a session in a turn she began still proposes
+    human_start = ctx[:start_card] == true and truthy?(a["start"])
     # Option E (#7): what the task mentions beyond the planned access, warned once at spawn
     cov = Polianka.Tools.Hub.Coverage.uncovered(a["task"], plan.access, spawn_root(ctx))
     a = if cov != [], do: Map.put(a, "not_covered", cov), else: a
@@ -119,8 +120,9 @@ defmodule Polianka.Tools.Hub.Spawn do
       truthy?(a["cancel"]) and ctx[:actor] == "human" ->
         cancel_proposal(ctx, prop, "cancelled")
 
-      truthy?(a["start"]) and ctx[:actor] != "human" ->
-        {:error, "hub_spawn: not_started: only Lili starts a session (the start card for #{name} is with her)"}
+      truthy?(a["start"]) and ctx[:start_card] != true ->
+        {:error,
+         "hub_spawn: not_started: only Lili starts a session, from its start card (the card for #{name} is with her)"}
 
       truthy?(a["start"]) ->
         launch(ctx, a, plan, name, prop)
@@ -518,6 +520,7 @@ defmodule Polianka.Tools.Hub.Spawn do
       cwd: nil,
       edge: nil,
       actor: "human",
+      start_card: true,
       models: nil,
       req: nil
     }
@@ -700,7 +703,7 @@ defmodule Polianka.Tools.Hub.Spawn do
     end
   end
 
-  # every start waits on Lili's start card (no auto-approved starts); only her own Start launches at once
+  # every start waits on Lili's start card (no auto-approved starts); only her Start on that card launches
   defp spawn_new(ctx, a, plan, name, true), do: launch(ctx, a, plan, name, nil)
 
   defp spawn_new(ctx, a, plan, name, _human_start) do
