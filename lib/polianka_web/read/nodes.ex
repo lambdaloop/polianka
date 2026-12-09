@@ -3,6 +3,7 @@ defmodule PoliankaWeb.Read.Nodes do
   Node-level reads (transcript, asks, commands, feed, media) behind `PoliankaWeb.Read`.
   """
   alias PoliankaWeb.Read
+  alias PoliankaWeb.Read.Select
   alias PoliankaWeb.Read.Topics
 
   @pair_span 400
@@ -183,14 +184,14 @@ defmodule PoliankaWeb.Read.Nodes do
 
   # on a machine serving the topic's pages the asks are the node's rows (this BEAM's copy of the topic is stale)
   defp ask_rows(tid, opts, t) do
-    case opts[:store] == nil && PoliankaWeb.Read.Select.machine_topic(tid) do
+    case opts[:store] == nil && Select.machine_topic(tid) do
       x when x in [nil, false] -> Read.rows(tid, "asks", t)
-      tid -> PoliankaWeb.Read.Select.table(tid, "asks", [])
+      tid -> Select.table(tid, "asks", [])
     end
   end
 
   defp machine_or_topic_of(nid, t) do
-    case PoliankaWeb.Read.Select.machine(nid) do
+    case Select.machine(nid) do
       nil -> Topics.topic_of(nid, t)
       tid -> {:ok, tid}
     end

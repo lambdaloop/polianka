@@ -7,6 +7,7 @@ defmodule PoliankaWeb.Actions.Sessions do
   alias PoliankaWeb.Actions.Access
   alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Read
+  alias PoliankaWeb.Read.Select
 
   @archivable ~w(complete stopped)
 
@@ -53,8 +54,8 @@ defmodule PoliankaWeb.Actions.Sessions do
   # the answer runs in the topic's node, which reads the ask and records `ask.answered` from its own store.
   defp machine_topic(opts) do
     case {opts[:topic], opts[:node]} do
-      {tid, _} when is_binary(tid) -> PoliankaWeb.Read.Select.machine_topic(tid)
-      {_, nid} when is_binary(nid) -> PoliankaWeb.Read.Select.machine(nid)
+      {tid, _} when is_binary(tid) -> Select.machine_topic(tid)
+      {_, nid} when is_binary(nid) -> Select.machine(nid)
       _ -> nil
     end
   end

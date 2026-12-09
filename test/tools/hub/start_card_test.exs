@@ -6,6 +6,7 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   alias Polianka.Test.ToolHost
   alias Polianka.Tools.Hub
   alias Polianka.Tools.Hub.Starts
+  alias PoliankaWeb.Components.StartCard
 
   @moduletag :tmp_dir
   @topic "tp_start"
@@ -51,9 +52,9 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     assert r["ok"], inspect(r)
     aid = r["details"]["ask"]
     await(h, &(ask(&1, aid) != nil))
-    assert {:ok, v} = PoliankaWeb.Components.StartCard.load(aid, topic: @topic)
+    assert {:ok, v} = StartCard.load(aid, topic: @topic)
     assert v.name == "pop"
-    assert {:ok, _} = PoliankaWeb.Components.StartCard.load(aid, node: @root)
+    assert {:ok, _} = StartCard.load(aid, node: @root)
   end
 
   test "G21: a widening start waits on a Start/Edit/Cancel card and launches nothing", %{h: h} do
