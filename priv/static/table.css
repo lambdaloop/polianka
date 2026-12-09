@@ -97,3 +97,23 @@
 @media (max-width:600px){.tcard.open{width:min(340px,calc(100vw - 24px))}.ttop{padding:10px 12px}}
 /* until the camera has placed the world, show only the wood (no jump on first paint) */
 .tbl:not(.ready) .tbl-world{visibility:hidden}
+
+/* open card: session data, choices Lili can switch, knots, time slider */
+.tbl-strings circle{pointer-events:auto;cursor:pointer;stroke:#2a1a12;stroke-width:2}
+.tcard.tgone{display:none}
+.tcard .trel{margin-top:5px;display:flex;flex-wrap:wrap;gap:6px}
+.tcard .trel i{font-style:normal;font-size:14px;padding:3px 9px;border-radius:3px;background:#4a383e;color:#f3eef0;cursor:pointer}
+.tcard .trel i:not([data-fly]){opacity:.55;cursor:default}
+.tcard .tchoice{margin:4px 0 8px}
+.tcard .topts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+.tcard .topts button{font:inherit;font-size:14px;padding:5px 10px;border-radius:7px;border:1px solid #695960;background:#2a1019;color:#f3eef0;cursor:pointer}
+.tcard .topts button.on{background:#f2e6c9;color:#2a1a12;border-color:#f2e6c9;font-weight:700}
+.tcard .twhy,.tcard .tby{color:#bba9b0;font-size:13px}
+.tcard .tchg{font-size:14px;margin:3px 0}
+.tcard .tchg s{color:#bba9b0}
+.ttime{display:none;position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:30;align-items:center;gap:10px;
+  background:#392a2f;border:1px solid #695960;border-radius:12px;padding:8px 12px;color:#f3eef0;width:min(520px,92vw)}
+.ttime.on{display:flex}
+.ttime input{flex:1;min-width:0}
+.ttime button{flex:none;width:36px;height:36px;border-radius:50%;border:0;background:#4a383e;color:#f3eef0;font-size:15px;cursor:pointer}
+.ttime span{flex:none;min-width:84px;text-align:right;font-size:14px;white-space:nowrap}

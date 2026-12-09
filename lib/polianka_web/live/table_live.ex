@@ -25,7 +25,8 @@ defmodule PoliankaWeb.TableLive do
       send(self(), :tbl_pics)
     end
 
-    {:ok, assign(socket, page_title: "Table", user: user, places: TableLayout.get(user), own: %{}, pics_at: nil)}
+    {:ok,
+     assign(socket, page_title: "Table", user: user, places: TableLayout.get(user), own: %{}, cards: %{}, pics_at: nil)}
   end
 
   @impl true
@@ -44,6 +45,21 @@ defmodule PoliankaWeb.TableLive do
 
   def handle_event("layout", _, socket), do: {:reply, %{ok: false, error: "bad_item"}, socket}
 
+  # Lili switches a choice the session made for her: one message to it, keyed on the choice and option
+  def handle_event("pick", %{"sid" => sid, "cid" => cid, "opt" => opt}, socket)
+      when is_binary(sid) and is_binary(cid) and is_binary(opt) do
+    if MapSet.member?(model(socket).keys, "s:" <> sid) do
+      case Pages.action(:pick_choice, [sid, cid, opt, []]) do
+        {:ok, _} -> {:reply, %{ok: true}, socket |> assign(:pics_at, nil) |> load_pics()}
+        {:error, why} -> {:reply, %{ok: false, error: inspect(why)}, socket}
+      end
+    else
+      {:reply, %{ok: false, error: "unknown_item"}, socket}
+    end
+  end
+
+  def handle_event("pick", _, socket), do: {:reply, %{ok: false, error: "bad_item"}, socket}
+
   @impl true
   def handle_info({:table_layout, user, places}, socket) do
     if user == socket.assigns.user, do: {:noreply, assign(socket, :places, places)}, else: {:noreply, socket}
@@ -56,7 +72,9 @@ defmodule PoliankaWeb.TableLive do
   def handle_info(_, socket), do: {:noreply, socket}
 
   @impl true
-  def handle_async(:pics, {:ok, own}, socket) when is_map(own), do: {:noreply, assign(socket, :own, own)}
+  def handle_async(:pics, {:ok, %{own: own, cards: cards}}, socket),
+    do: {:noreply, assign(socket, own: own, cards: cards)}
+
   def handle_async(:pics, _, socket), do: {:noreply, socket}
 
   @pics_ms 5_000
@@ -72,13 +90,16 @@ defmodule PoliankaWeb.TableLive do
     end
   end
 
-  # Each session's picture: the figure of its newest claim, else the one it set with hub_picture.
+  # Each session's picture (the figure of its newest claim, else the one it set with hub_picture) and its
+  # session_cards row (approach, brief, choices, related, switches).
   defp read_pics(tids) do
-    for tid <- tids, reduce: %{} do
+    for tid <- tids, reduce: %{own: %{}, cards: %{}} do
       acc ->
-        own = View.own_pics(rows(tid, "session_cards"))
+        cards = rows(tid, "session_cards")
+        own = View.own_pics(cards)
         figs = View.figure_pics(rows(tid, "results"), rows(tid, "attachments"))
-        acc |> Map.merge(own) |> Map.merge(figs)
+        by_sid = for r <- cards, is_map(r), is_binary(r["sid"]), into: %{}, do: {r["sid"], r}
+        %{own: acc.own |> Map.merge(own) |> Map.merge(figs), cards: Map.merge(acc.cards, by_sid)}
     end
   end
 
@@ -89,14 +110,14 @@ defmodule PoliankaWeb.TableLive do
     end
   end
 
-  defp model(%{assigns: a}), do: View.build(a.side || [], prefs(a.side), a.places, own: a.own)
+  defp model(%{assigns: a}), do: View.build(a.side || [], prefs(a.side), a.places, own: a.own, cards: a.cards)
 
   defp prefs([t | _]), do: t[:prefs] || SidebarPrefs.empty()
   defp prefs(_), do: SidebarPrefs.empty()
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :m, View.build(assigns.side || [], prefs(assigns.side), assigns.places, own: assigns.own))
+    assigns = assign(assigns, :m, model(%{assigns: assigns}))
 
     ~H"""
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("table.css")} />
@@ -153,6 +174,8 @@ defmodule PoliankaWeb.TableLive do
       data-q={View.q(@c)}
       data-new={@c.new && "1"}
       data-own={@c.own && "1"}
+      data-born={@c.born}
+      data-knots={Enum.map_join(@c.d.knots, ",", &(&1.at || 0))}
       style={"left:#{@c.x}px;top:#{@c.y}px;--c:#{@c.color}"}
       phx-mounted={JS.ignore_attributes(["style", "class"])}
     >
@@ -170,10 +193,64 @@ defmodule PoliankaWeb.TableLive do
         <p>{@c.word}<span :if={@c.cost != ""}> · {@c.cost}</span></p>
         <div :if={@c.now} class="tk">Now</div>
         <p :if={@c.now}>{@c.now}</p>
+        <.more c={@c} d={@c.d} />
         <.link navigate={@c.href} class="tgo">Open session →</.link>
       </div>
     </div>
     """
+  end
+
+  attr :c, :map, required: true
+  attr :d, :map, required: true
+
+  # the open card's session data: approach, brief, choices Lili can switch, changes, related sessions
+  defp more(assigns) do
+    ~H"""
+    <div :for={{k, v} <- [{"Trying", @d.trying}, {"Next", @d.next}, {"Ruled out", @d.ruled_out}, {"Brief", @d.brief}]} :if={v}>
+      <div class="tk">{k}</div>
+      <p>{v}</p>
+    </div>
+    <div :if={@d.choices != []} class="tk">Choices made for you</div>
+    <div :for={ch <- @d.choices} class="tchoice">
+      <p>{ch.text}<span :if={ch.by_lili} class="tby"> · you picked</span></p>
+      <div class="topts">
+        <button
+          :for={o <- ch.options}
+          type="button"
+          class={o == ch.chosen && "on"}
+          phx-click="pick"
+          phx-value-sid={@c.id}
+          phx-value-cid={ch.cid}
+          phx-value-opt={o}
+        >
+          {o}
+        </button>
+      </div>
+      <p :if={ch.why} class="twhy">{ch.why}</p>
+    </div>
+    <div :if={@d.knots != []} class="tk">Approach changes</div>
+    <p :for={k <- Enum.reverse(@d.knots)} class="tchg">
+      <s :if={k.was}>{k.was}</s> → {k.now}<span :if={k.why} class="twhy"> · {k.why}</span><span :if={k.at} class="twhy"> · {ago(k.at)}</span>
+    </p>
+    <div :if={@d.changes != []} class="tk">Brief changes</div>
+    <p :for={b <- Enum.take(@d.changes, 3)} class="tchg">
+      <b>{b.by}</b> {b.now}<span :if={b.why} class="twhy"> · {b.why}</span>
+    </p>
+    <div :if={@d.related != []} class="tk">Related</div>
+    <div :if={@d.related != []} class="trel">
+      <i :for={r <- @d.related} data-fly={r.here && r.key}>{r.name}</i>
+    </div>
+    """
+  end
+
+  defp ago(ms) do
+    m = div(max(System.system_time(:millisecond) - ms, 0), 60_000)
+
+    cond do
+      m < 60 -> "#{m} min ago"
+      m < 2880 -> "#{div(m, 60)} h ago"
+      true -> "#{div(m, 1440)} days ago"
+    end
   end
 
   # the top bar (Table | Sessions), the find box and the dock
@@ -192,6 +269,11 @@ defmodule PoliankaWeb.TableLive do
       <input id="tbl-fq" placeholder="find on the table" autocomplete="off" />
       <span id="tbl-fn"></span>
     </div>
+    <div id="tbl-time" class="ttime" phx-update="ignore">
+      <button type="button" id="tbl-play" aria-label="Play the last 7 days">▶</button>
+      <input id="tbl-tr" type="range" min="-168" max="0" step="1" value="0" aria-label="Hours ago" />
+      <span id="tbl-tn">now</span>
+    </div>
     <div id="tbl-dock" class="tdock">
       <button type="button" class="tb" data-act="find" aria-label="Find">
         <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg>
@@ -199,6 +281,7 @@ defmodule PoliankaWeb.TableLive do
       <button type="button" class="tb" data-act="in" aria-label="Zoom in">+</button>
       <button type="button" class="tb" data-act="out" aria-label="Zoom out">−</button>
       <button type="button" class="tb" data-act="fit" aria-label="Fit everything">◎</button>
+      <button type="button" class="tb" data-act="time" aria-label="Time">⏱</button>
       <span class="tsep"></span>
       <div class="tpics">
         <img

@@ -295,6 +295,88 @@ defmodule PoliankaWeb.TableTest do
     end
   end
 
+  describe "open card data" do
+    test "Card.data reads approach, choices with Lili's pick, knots oldest first and related names" do
+      row = %{
+        "approach" => %{"trying" => "pixel art", "next" => "try oils", "ruled_out" => "felt"},
+        "brief" => "paint the table",
+        "briefs" => [%{"text" => "paint the table", "by" => "lili"}, %{"text" => "paint", "by" => "agent"}],
+        "choices" => [
+          %{
+            "cid" => "ch1",
+            "text" => "colour",
+            "options" => ["brown", "green", 3],
+            "chosen" => "green",
+            "picked" => %{"option" => "brown"}
+          },
+          %{"cid" => "ch2", "text" => "bad", "options" => []},
+          "junk"
+        ],
+        "switches" => [%{"was" => "b", "now" => "c", "at" => 2_000_000_000_000}, %{"was" => "a", "now" => "b"}],
+        "related" => ["s_tbl_ask", "s_gone", 7]
+      }
+
+      d = PoliankaWeb.TableLive.Card.data(row, %{"s_tbl_ask" => "asker"})
+      assert {d.trying, d.next, d.ruled_out, d.brief} == {"pixel art", "try oils", "felt", "paint the table"}
+      assert [%{cid: "ch1", options: ["brown", "green"], chosen: "brown", by_lili: true}] = d.choices
+      assert [%{now: "b"}, %{now: "c"}] = d.knots
+      assert [%{name: "asker", here: true}, %{name: "s_gone", here: false}] = d.related
+      assert [%{by: "lili", was: "paint", now: "paint the table"}, %{by: "agent", was: nil}] = d.changes
+    end
+
+    test "the open card shows trying, choices, knots and related; a pick goes to that session", %{ids: ids} do
+      prev = Application.get_env(:polianka, :test_web_read)
+      prev_a = Application.get_env(:polianka, :test_web_actions)
+      Application.put_env(:polianka, :test_web_read, __MODULE__.CardsRead)
+      Application.put_env(:polianka, :test_web_actions, __MODULE__.PickActions)
+      Process.register(self(), :table_pick_test)
+
+      :persistent_term.put({__MODULE__, :rows}, [
+        %{
+          "sid" => ids.child,
+          "approach" => %{"trying" => "a wood table", "next" => "knots"},
+          "choices" => [
+            %{"cid" => "ch1", "text" => "wood colour", "options" => ["brown", "green"], "chosen" => "green"}
+          ],
+          "switches" => [%{"was" => "felt", "now" => "wood", "why" => "Lili", "at" => 1_700_000_000_000}],
+          "related" => ["s_tbl_ask"]
+        }
+      ])
+
+      on_exit(fn ->
+        :persistent_term.erase({__MODULE__, :rows})
+        restore(:test_web_read, prev)
+        restore(:test_web_actions, prev_a)
+      end)
+
+      lv = open_table(user())
+      send(lv.pid, :tbl_pics)
+      html = render_async(lv)
+      assert html =~ "a wood table"
+      assert html =~ "Choices made for you"
+      assert html =~ ~r/<button[^>]*class="on"[^>]*phx-value-opt="green"/s
+      assert html =~ ~s(data-knots="1700000000000")
+      assert html =~ ~s(data-fly="s:s_tbl_ask")
+      assert html =~ "Approach changes"
+
+      assert render_click(lv, "pick", %{"sid" => ids.child, "cid" => "ch1", "opt" => "brown"})
+      assert_receive {:picked, "s_tbl_w", "ch1", "brown"}
+      render_click(lv, "pick", %{"sid" => "s_elsewhere", "cid" => "ch1", "opt" => "brown"})
+      refute_receive {:picked, "s_elsewhere", _, _}, 100
+    end
+  end
+
+  defp restore(k, nil), do: Application.delete_env(:polianka, k)
+  defp restore(k, v), do: Application.put_env(:polianka, k, v)
+
+  defmodule PickActions do
+    @moduledoc false
+    def pick_choice(sid, cid, opt, _opts) do
+      send(:table_pick_test, {:picked, sid, cid, opt})
+      {:ok, "cmd"}
+    end
+  end
+
   defmodule CardsRead do
     @moduledoc false
     def table(_tid, "session_cards"), do: {:ok, :persistent_term.get({PoliankaWeb.TableTest, :rows}, [])}

@@ -8,7 +8,7 @@
   Hooks.TableCam = {
     mounted: function () {
       var self = this, V = this.el, W = V.querySelector("#tbl-world"), SV = V.querySelector("#tbl-strings");
-      var cam = { x: 0, y: 0, k: 1 }, z = 10, openEl = null, dirty = true;
+      var cam = { x: 0, y: 0, k: 1 }, z = 10, openEl = null, dirty = true, tAt = 0;
       this.cam = cam;
 
       var items = function () { return Array.prototype.slice.call(W.querySelectorAll(".tnote,.tcard")); };
@@ -64,9 +64,22 @@
             var bx = e.offsetLeft + e.offsetWidth / 2, by = e.offsetTop + e.offsetHeight / 2;
             var d = Math.hypot(bx - ax, by - ay), mx = (ax + bx) / 2, my = (ay + by) / 2 + d * 0.18;
             p.setAttribute("d", "M" + ax + "," + ay + " Q" + mx + "," + my + " " + bx + "," + by);
-            p.style.opacity = e.classList.contains("dim") ? 0.15 : 1;
+            var gone = e.classList.contains("tgone");
+            p.style.opacity = gone ? 0 : e.classList.contains("dim") ? 0.15 : 1;
+            // a knot on the string for each approach change (up to the time slider's moment)
+            var ks = (e.dataset.knots || "").split(",").filter(function (t) { return t !== "" && (!tAt || +t <= tAt); });
+            SV.querySelectorAll('circle[data-k="' + e.id + '"]').forEach(function (c) { c.remove(); });
+            if (gone) return;
+            ks.forEach(function (_, i) {
+              var t = 0.3 + 0.5 * (i + 1) / (ks.length + 1), u = 1 - t, c = document.createElementNS(NS, "circle");
+              c.setAttribute("cx", u * u * ax + 2 * u * t * mx + t * t * bx);
+              c.setAttribute("cy", u * u * ay + 2 * u * t * my + t * t * by);
+              c.setAttribute("r", 7); c.setAttribute("fill", p.getAttribute("stroke")); c.setAttribute("data-k", e.id);
+              SV.appendChild(c);
+            });
           });
           SV.querySelectorAll("path").forEach(function (p) { if (!seen[p.getAttribute("data-c")]) p.remove(); });
+          SV.querySelectorAll("circle").forEach(function (c) { if (!seen[c.getAttribute("data-k")]) c.remove(); });
         }
         self.raf = requestAnimationFrame(strings);
       }
@@ -120,8 +133,9 @@
       });
 
       W.addEventListener("click", function (ev) {
-        var f = ev.target.closest("[data-fly]"), s = ev.target.closest("[data-show]");
-        if (f) { ev.stopPropagation(); flyTo(f.dataset.fly, true); }
+        var f = ev.target.closest("[data-fly]"), s = ev.target.closest("[data-show]"), kn = ev.target.closest("circle[data-k]");
+        if (kn) { ev.stopPropagation(); flyTo(kn.getAttribute("data-k"), true); }
+        else if (f) { ev.stopPropagation(); flyTo(f.dataset.fly, true); }
         else if (s) { ev.stopPropagation(); close(); fly(bounds(group(s.dataset.show)), 500); }
       });
       function flyTo(key, openIt) {
@@ -198,7 +212,26 @@
         if (a === "in") { zoomAt(cx, cy, 1.3); anim(200); apply(); }
         if (a === "out") { zoomAt(cx, cy, 1 / 1.3); anim(200); apply(); }
         if (a === "fit") fly(bounds(items()), 500);
+        if (a === "time") { if (!TB.classList.toggle("on")) at(0); }
         if (a === "find") { if (FB.classList.toggle("on")) FQ.focus(); else { FQ.value = ""; findq(""); } }
+      });
+
+      // time slider: the last 7 days in hours; cards started later and later knots are hidden, ▶ plays to now
+      var TB = V.querySelector("#tbl-time"), TR = V.querySelector("#tbl-tr"), TN = V.querySelector("#tbl-tn"), TP = V.querySelector("#tbl-play");
+      function at(h) {
+        h = Math.round(h); TR.value = h;
+        tAt = h < 0 ? Date.now() + h * 3600e3 : 0;
+        TN.textContent = h === 0 ? "now" : -h < 48 ? -h + " h ago" : Math.round(-h / 24) + " days ago";
+        W.querySelectorAll(".tcard").forEach(function (c) { var b = +c.dataset.born; c.classList.toggle("tgone", !!tAt && b > tAt); });
+        dirty = true;
+      }
+      TR.addEventListener("input", function () { stop(); at(+TR.value); });
+      function stop() { if (self.play) { clearInterval(self.play); self.play = null; TP.textContent = "▶"; } }
+      TP.addEventListener("click", function () {
+        if (self.play) return stop();
+        var h = +TR.value >= 0 ? -168 : +TR.value;
+        TP.textContent = "❚❚"; at(h);
+        self.play = setInterval(function () { h += 2; at(Math.min(h, 0)); if (h >= 0) stop(); }, 60);
       });
 
       // a move from another device (or a new default place) arrives as data-x/data-y
@@ -224,6 +257,7 @@
     },
     destroyed: function () {
       cancelAnimationFrame(this.raf);
+      if (this.play) clearInterval(this.play);
       if (this.mo) this.mo.disconnect();
       document.removeEventListener("keydown", this.onKey);
       document.removeEventListener("pointerdown", this.onDown, true);

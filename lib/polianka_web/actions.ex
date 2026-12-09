@@ -12,6 +12,8 @@ defmodule PoliankaWeb.Actions do
   defdelegate send(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate abort(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate answer_ask(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Sessions
+  defdelegate pick_choice(a1, a2, a3, a4 \\ []), to: PoliankaWeb.Actions.Sessions
+  defdelegate edit_brief(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate set_model(a1, a2, a3, a4 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate complete(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate adopt(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions
