@@ -484,9 +484,11 @@ defmodule Polianka.Access do
     [
       %{
         "name" => "commands outside the sandbox",
-        "for" => "cluster jobs (bsub, bjobs, bkill), push, upload, deploys, deleting data you did not create",
+        "for" => "cluster jobs (bsub, bjobs, bkill), push, upload, deleting data you did not create",
         "call" =>
-          "hub_run_approved {argv: ['bsub', ...], cwd: '/abs/dir'} (the kind of command is read from argv). " <>
+          "Last resort. Run the command in your sandbox first, and ask for the write or credential you lack with hub_access_request. " <>
+            "Use hub_run_approved {argv: ['bsub', ...], cwd: '/abs/dir'} only for what cannot run in the sandbox; the kind of command is read from argv. " <>
+            "Deploys and reloads go through hub_action by name, not here. " <>
             "A sh/bash run stops at its first failing step and reports that step's exit code. " <>
             "Detached or background runs (setsid, nohup, trailing &) are refused: the run's process group is killed when its command returns, so use bsub for long work. " <>
             "An approved run sends a 'started' message when it begins, then one result message. " <>

@@ -49,10 +49,12 @@ defmodule Polianka.Tools.Hub.AccessDelta do
   @doc false
   def unknown_routes(keys) do
     hints = [
-      {~w(delete rm data_delete), "Deleting files: hub_run_approved with class data_delete."},
+      {~w(delete rm data_delete),
+       "Deleting files: last resort, hub_run_approved with class data_delete. Try the sandbox and hub_access_request first."},
       {~w(ssh bjobs bsub cluster lsf),
-       "Cluster jobs and ssh: ask for the ssh credential (credential: \"ssh\"), or use hub_run_approved."},
-      {~w(upload publish push), "Push/upload: hub_run_approved with class publish or upload."}
+       "Cluster jobs and ssh: ask for the ssh credential first (credential: \"ssh\"); hub_run_approved is the last resort."},
+      {~w(upload publish push),
+       "Push/upload: last resort, hub_run_approved with class publish or upload. Try the sandbox and hub_access_request first."}
     ]
 
     t =
