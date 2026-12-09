@@ -177,14 +177,21 @@ defmodule PoliankaWeb.SessionLive.Components do
   choice (and the Raw choice of a markdown arg) survives a re-render (H27, `Hooks.Fold` + the toggles in modal.js).
   """
   attr :out, :string, required: true
+  attr :src, :string, default: nil
 
   def tres(assigns) do
-    assigns = assign(assigns, n: assigns.out |> String.split("\n") |> length())
+    {shown, cut} = dom_cut(assigns.out, assigns.src)
+    assigns = assign(assigns, n: assigns.out |> String.split("\n") |> length(), shown: shown, cut: cut)
 
     ~H"""
-    <pre class="tres">{cap(@out)}</pre><div :if={@n > 24} class="tcfoot tresfoot"><button type="button" class="tcbtn" data-tres-all data-lines={@n}>Show all ({@n} lines)</button></div>
+    <pre class="tres">{@shown}</pre><div :if={@n > 24 or @cut} class="tcfoot tresfoot"><button type="button" class="tcbtn" data-tres-all data-lines={@n} data-src={@cut && @src}>Show all ({@n} lines)</button></div>
     """
   end
+
+  # an output with a way to fetch it whole puts only its first @tres_dom chars in the page; "Show all" loads the rest
+  @tres_dom 8_000
+  defp dom_cut(t, src) when is_binary(src) and byte_size(t) > @tres_dom, do: {String.slice(t, 0, @tres_dom), true}
+  defp dom_cut(t, _), do: {cap(t), false}
 
   defp cap(t) when byte_size(t) > 400_000,
     do: String.slice(t, 0, 200_000) <> "\n… (#{String.length(t) - 200_000} more chars)"
@@ -197,6 +204,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :text, :string
   attr :res, :any
   attr :pop, :any, default: nil
+  attr :src, :any, default: nil
 
   defp tool_row(assigns) do
     res = assigns.res
@@ -231,7 +239,7 @@ defmodule PoliankaWeb.SessionLive.Components do
           end}</span><span :if={!@pop} class="tname">{@name}</span><span :if={!@pop} class="targs">{@key}</span><span :if={@pop} class="tpop" data-pop={@pop} title="Open the card"><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tpop-ic" aria-hidden="true">↗</span></span><span :if={@outc} class={"tout#{if String.starts_with?(@outc, "✕"), do: " terr"}"} title={@outc}>→ {@outc}</span><span :if={!@res} class="tlive" id={"#{@id}-live"} phx-hook="ToolElapsed" data-since={@ts} phx-update="ignore"></span><span class="sr-only">{if @res, do: "done", else: "running"}</span></summary>
       <.argv_view :if={@argv} argv={@argv} />
       <.imgs list={@rimgs} />
-      <.tres :if={@out && @out != ""} out={@out} />
+      <.tres :if={@out && @out != ""} out={@out} src={@src} />
     </details>
     """
   end
@@ -246,8 +254,8 @@ defmodule PoliankaWeb.SessionLive.Components do
 
   defp tool_call(assigns) do
     ~H"""
-    <.tool_row :if={!g(@e, :_job)} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} />
-    <div :if={j = g(@e, :_job)} id={@id} style="display:contents"><.tool_row id={"#{@id}-t"} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} /><div class="entry xcard status mnr st-working"><PoliankaWeb.Sidebar.icon name="job" class="icon xc-ic j-working" /><span>Job <a href={"/watches/#{j.id}"}>{j.name}</a> started</span><time class="tiny muted">{job_ago(j.at)}</time></div></div>
+    <.tool_row :if={!g(@e, :_job)} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} src={tool_full(@nid, @e)} />
+    <div :if={j = g(@e, :_job)} id={@id} style="display:contents"><.tool_row id={"#{@id}-t"} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} src={tool_full(@nid, @e)} /><div class="entry xcard status mnr st-working"><PoliankaWeb.Sidebar.icon name="job" class="icon xc-ic j-working" /><span>Job <a href={"/watches/#{j.id}"}>{j.name}</a> started</span><time class="tiny muted">{job_ago(j.at)}</time></div></div>
     """
   end
 
@@ -266,6 +274,12 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% end %>
     </div>
     """
+  end
+
+  @doc "URL of the whole tool call (its output uncut), or nil: a tool output over the DOM cut loads from it on Show all."
+  def tool_full(nid, e) do
+    eid = g(e, :entry_id) || g(e, :id)
+    if is_binary(nid) and eid not in [nil, ""], do: "/frag/toolcall/#{nid}/#{eid}"
   end
 
   @doc "Card popup URL for a hub tool call (hub_spawn, hub_send, contact_parent, hub_action), or nil."

@@ -128,6 +128,18 @@
     if (!card || !card.id) return;
     ev.preventDefault();
     var w = b.hasAttribute("data-tres-all") ? "all" : "raw", on = !tcGet(card, w);
+    if (w === "all" && on && b.dataset.src && !b.dataset.loaded) {
+      // the page holds only the first part of a long output: fetch the whole call and swap its output in
+      b.dataset.loaded = "1"; b.textContent = "Loading…";
+      fetch(b.dataset.src, {credentials: "same-origin"}).then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+        .then(function (h) {
+          var full = new DOMParser().parseFromString(h, "text/html").querySelector("pre.tres"), pre = card.querySelector("pre.tres");
+          if (full && pre) pre.textContent = full.textContent;
+        })
+        .catch(function () { delete b.dataset.loaded; })
+        .then(function () { tcSet(card, w, on); setAll(card, on); });
+      return;
+    }
     tcSet(card, w, on);
     if (w === "all") setAll(card, on); else setRaw(card, on);
   });
