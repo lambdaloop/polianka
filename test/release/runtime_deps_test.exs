@@ -15,11 +15,15 @@ defmodule Polianka.Release.RuntimeDepsTest do
   @mix_only ~r/^Elixir\.(Mix\.Tasks\.|Polianka\.Lint|Polianka\.LandCheck)/
 
   test "every remote call in lib/ lands in an application the release starts" do
-    closure = closure([:polianka], MapSet.new(@base))
+    closure = closure([:polianka], MapSet.new(@base), non_prod())
 
     modules =
       Application.spec(:polianka, :modules)
-      |> Enum.reject(&(Atom.to_string(&1) =~ @mix_only or test_support?(&1)))
+      |> Enum.filter(&shipped?/1)
+      |> Enum.reject(&(Atom.to_string(&1) =~ @mix_only))
+
+    # guard: an empty module list would pass the check without testing anything
+    assert length(modules) > 50, "only #{length(modules)} lib/ modules found; the source filter is wrong"
 
     offenders =
       for mod <- modules,
@@ -37,23 +41,48 @@ defmodule Polianka.Release.RuntimeDepsTest do
     """
   end
 
-  # test/support modules are compiled with lib/ in the test env only
-  defp test_support?(mod) do
+  # only modules compiled from lib/ ship: test/support (and the Mox mocks defined there, which have no source file
+  # under lib/) exist in the test env only
+  defp shipped?(mod) do
     case mod.module_info(:compile)[:source] do
-      src when is_list(src) -> List.to_string(src) =~ "/test/"
+      src when is_list(src) -> Path.expand(List.to_string(src)) |> String.starts_with?(Path.expand("lib") <> "/")
       _ -> false
     end
   end
 
-  defp closure([], seen), do: seen
+  # Direct deps a release never ships: `only:` without :prod, or `runtime: false`. The test env's app specs list them
+  # (mox, stream_data, lazy_html, ...) and whatever they pull in (Jason), so walking them would count a module
+  # that production does not have as shipped.
+  defp non_prod do
+    (Mix.Project.config()[:deps] || [])
+    |> Enum.flat_map(fn
+      {name, opts} when is_list(opts) -> [{name, opts}]
+      {name, _req, opts} when is_list(opts) -> [{name, opts}]
+      _ -> []
+    end)
+    |> Enum.filter(fn {_name, opts} -> non_prod?(opts) end)
+    |> MapSet.new(fn {name, _opts} -> name end)
+  end
 
-  defp closure([app | rest], seen) do
-    if MapSet.member?(seen, app) and app != :polianka do
-      closure(rest, seen)
+  defp non_prod?(opts) do
+    opts[:runtime] == false or (opts[:only] != nil and :prod not in List.wrap(opts[:only]))
+  end
+
+  defp closure([], seen, _skip), do: seen
+
+  defp closure([app | rest], seen, skip) do
+    if app != :polianka and (MapSet.member?(seen, app) or MapSet.member?(skip, app)) do
+      closure(rest, seen, skip)
     else
       Application.load(app)
-      deps = (Application.spec(app, :applications) || []) ++ (Application.spec(app, :included_applications) || [])
-      closure(deps ++ rest, MapSet.put(seen, app))
+      # an optional dep is started only when something else in the release needs it (phoenix lists jason as optional)
+      optional = Application.spec(app, :optional_applications) || []
+
+      deps =
+        ((Application.spec(app, :applications) || []) -- optional) ++
+          (Application.spec(app, :included_applications) || [])
+
+      closure(deps ++ rest, MapSet.put(seen, app), skip)
     end
   end
 

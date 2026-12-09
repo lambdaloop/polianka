@@ -61,7 +61,7 @@ defmodule Polianka.Broker.AutoRun do
   @doc "The gate stamp of a worktree (`tmp/gate-stamp.json`) as `{:ok, map}` with its commit and result, or `:error`."
   def stamp(tree) do
     with {:ok, body} <- File.read(Path.join(tree, @stamp)),
-         {:ok, %{"commit" => _, "result" => _} = st} <- Jason.decode(body) do
+         {:ok, %{"commit" => _, "result" => _} = st} <- JSON.decode(body) do
       {:ok, st}
     else
       _ -> :error
@@ -138,7 +138,7 @@ defmodule Polianka.Broker.AutoRun do
 
   defp gate_passed?(tree, branch, main) do
     with {:ok, body} <- File.read(Path.join(tree, @stamp)),
-         {:ok, %{"commit" => commit, "result" => "PASS"}} <- Jason.decode(body),
+         {:ok, %{"commit" => commit, "result" => "PASS"}} <- JSON.decode(body),
          {:ok, tip} <- git(main, ["rev-parse", "--verify", "-q", "refs/heads/" <> branch]) do
       commit == tip
     else
