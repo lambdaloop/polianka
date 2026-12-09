@@ -82,6 +82,7 @@ for dir in "$TOPICS"/*/; do
       err=$(jq -r '.error // empty' <<< "$reply" 2>/dev/null || true)
       case "$err" in
         *"unknown verb"*) pending "$dir" "$id" "$old" "its release has no hot_load verb yet" ;;
+        *"needs a restart"*) pending "$dir" "$id" "$old" "${err:0:200}" ;;
         *) log "node $id: hot load failed: ${err:-no answer: $reply}" ;;
       esac ;;
   esac

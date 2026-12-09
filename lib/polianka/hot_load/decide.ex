@@ -113,10 +113,15 @@ defmodule Polianka.HotLoad.Decide do
     do: m |> Map.values() |> Enum.take(200) |> Enum.reduce(MapSet.new(), &MapSet.union(&2, structs_in(&1, d - 1)))
 
   def structs_in(l, d) when is_list(l),
-    do: l |> Enum.take(50) |> Enum.reduce(MapSet.new(), &MapSet.union(&2, structs_in(&1, d - 1)))
+    do: l |> proper_head(50) |> Enum.reduce(MapSet.new(), &MapSet.union(&2, structs_in(&1, d - 1)))
 
   def structs_in(t, d) when is_tuple(t) and tuple_size(t) <= 16, do: structs_in(Tuple.to_list(t), d)
   def structs_in(_, _), do: MapSet.new()
+
+  # The first `n` elements of a list. `Enum.take/2` fails on an improper list (`[a, b | c]`), so stop at its tail.
+  defp proper_head(l, n), do: proper_head(l, n, [])
+  defp proper_head([h | t], n, acc) when n > 0, do: proper_head(t, n - 1, [h | acc])
+  defp proper_head(_, _, acc), do: Enum.reverse(acc)
 
   @doc """
   Index `[{pid, owner_module, state}]` into `%{struct_mod => [{pid, owner}]}` for the structs in `of`.

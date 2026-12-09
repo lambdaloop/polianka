@@ -237,5 +237,19 @@ defmodule Polianka.TopicNode.CliSocketTest do
       assert %{"ok" => false, "error" => "boom"} = call(sock, req)
       assert %{"ok" => true, "pong" => true} = call(sock, %{"verb" => "ping"})
     end
+
+    test "an applied load that fails marks the node: later applied loads are refused, checks still run", ctx do
+      %{sock: sock, base: base} = ctx
+      on_exit(fn -> Polianka.TopicNode.HalfLoad.clear("t1") end)
+      bad = Path.join(base, "half_bad.exs")
+      ok = Path.join(base, "half_ok.exs")
+      File.write!(bad, ~s|raise "boom"|)
+      File.write!(ok, "{:ok, []}")
+      applied = %{"verb" => "hot_load", "script" => ok, "new_ebin" => "/x", "mods" => [], "apply" => true}
+
+      assert %{"ok" => false, "error" => "boom"} = call(sock, %{applied | "script" => bad})
+      assert %{"ok" => false, "error" => "needs a restart: " <> _} = call(sock, applied)
+      assert %{"ok" => true, "result" => "{:ok, []}"} = call(sock, %{applied | "apply" => false})
+    end
   end
 end

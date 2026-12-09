@@ -16,10 +16,12 @@ watch_s = Keyword.get(binding(), :watch_s, 0)
 
 beam = fn m -> Path.join(to_string(new_ebin), m <> ".beam") end
 
-# The decision modules come from the NEW release (they may not exist in the running one yet). Pure, so safe to load first.
+# The decision modules come from the NEW release (they may not exist in the running one yet). A check (apply false)
+# loads only the ones the node lacks, so it changes nothing in the running node. An applied load that fails after this
+# point leaves the node half-loaded: topic_node/cli_socket.ex marks it, and it refuses applied loads until it restarts.
 for m <- ["Elixir.Polianka.HotLoad.Decide", "Elixir.Polianka.HotLoad.Watch"], File.exists?(beam.(m)) do
   mod = String.to_atom(m)
-  if m in mods or :code.is_loaded(mod) == false do
+  if (apply? and m in mods) or :code.is_loaded(mod) == false do
     :code.soft_purge(mod)
     {:ok, bin} = File.read(beam.(m))
     {:module, ^mod} = :code.load_binary(mod, String.to_charlist(beam.(m)), bin)

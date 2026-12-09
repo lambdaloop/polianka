@@ -17,4 +17,10 @@ defmodule Polianka.PortCmdTest do
   test "a command past its timeout returns :timeout" do
     assert {"", :timeout} = PortCmd.cmd("sleep", ["5"], timeout: 200)
   end
+
+  test "a command that is not on PATH raises an error that names it" do
+    assert_raise ErlangError, ~r/definitely-not-a-command-polianka/, fn ->
+      PortCmd.cmd("definitely-not-a-command-polianka", [], timeout: 1_000)
+    end
+  end
 end

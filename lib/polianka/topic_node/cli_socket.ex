@@ -254,6 +254,25 @@ defmodule Polianka.TopicNode.CliSocket do
   defp hot_load(req, ctx) do
     apply? = req["apply"] == true
 
+    case Polianka.TopicNode.HalfLoad.check(ctx.id, apply?) do
+      :ok ->
+        eval_hot_load(req, ctx, apply?)
+
+      {:error, msg} ->
+        Logger.warning("topic node #{ctx.id}: hot load refused: #{msg}")
+        %{"ok" => false, "error" => msg}
+    end
+  rescue
+    e ->
+      Logger.error("topic node #{ctx.id}: hot load raised: " <> Exception.format(:error, e, __STACKTRACE__))
+      %{"ok" => false, "error" => Exception.message(e)}
+  end
+
+  # The script loads its decision modules before it decides, so once it runs with `apply`, a raise or any answer
+  # but {:ok, _} (a "needs a restart") can leave this VM half-loaded: mark the node, which then refuses applied loads.
+  defp eval_hot_load(req, ctx, apply?) do
+    src = File.read!(req["script"])
+
     binding = [
       new_ebin: String.to_charlist(req["new_ebin"]),
       mods: req["mods"],
@@ -262,14 +281,21 @@ defmodule Polianka.TopicNode.CliSocket do
       watch_s: 0
     ]
 
-    {out, _} = Code.eval_string(File.read!(req["script"]), binding)
+    {out, _} =
+      try do
+        Code.eval_string(src, binding)
+      rescue
+        e ->
+          if apply?, do: Polianka.TopicNode.HalfLoad.mark(ctx.id, Exception.message(e))
+          reraise e, __STACKTRACE__
+      end
+
+    if apply? and not match?({:ok, _}, out),
+      do: Polianka.TopicNode.HalfLoad.mark(ctx.id, "the load answered #{inspect(out, limit: 5)}")
+
     pinned = apply? and match?({:ok, _}, out) and is_binary(req["release"]) and pin(ctx, req["release"])
     Logger.info("topic node #{ctx.id}: hot load: #{inspect(out, limit: 50)}, pinned: #{inspect(pinned)}")
     %{"ok" => true, "result" => inspect(out, limit: 100_000, width: 200), "pinned" => pinned}
-  rescue
-    e ->
-      Logger.error("topic node #{ctx.id}: hot load raised: " <> Exception.format(:error, e, __STACKTRACE__))
-      %{"ok" => false, "error" => Exception.message(e)}
   end
 
   # module and key names of our own new release (from scripts/node-hot-load.sh): a new key has no atom here yet

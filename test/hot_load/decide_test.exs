@@ -56,6 +56,13 @@ defmodule Polianka.HotLoad.DecideTest do
     assert Decide.struct_keys(%S{}) == [:a, :b]
   end
 
+  test "structs_in reads the proper head of an improper list instead of crashing" do
+    assert Decide.structs_in([%S{}, 1 | :tail]) == MapSet.new([S])
+    assert Decide.structs_in([1, 2 | :tail]) == MapSet.new()
+    long = Enum.reduce(1..80, :tail, fn _, acc -> [%S{} | acc] end)
+    assert S in Decide.structs_in(long)
+  end
+
   describe "watch verdict" do
     test "stale closures and old state shapes restart at once" do
       assert {:restart, [r]} =

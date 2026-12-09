@@ -18,18 +18,14 @@ defmodule Polianka.PortCmd do
   @doc "Run `cmd` with `args` and MuonTrap `opts` (`:into`, `:timeout`, ...) and return `{collected, status}`."
   def cmd(cmd, args, opts) do
     opts = Keyword.put_new(opts, :stdio_window, @stdio_window)
-    options = MuonTrap.Options.validate(:cmd, cmd, args, opts)
+    options = validate!(cmd, args, opts)
     {initial, fun} = Collectable.into(options.into)
     timer_msg = {:timeout, make_ref()}
     timer = Process.send_after(self(), timer_msg, Keyword.fetch!(opts, :timeout))
     window = Keyword.fetch!(opts, :stdio_window)
 
     try do
-      port =
-        Port.open(
-          {:spawn_executable, to_charlist(MuonTrap.Port.muontrap_path())},
-          MuonTrap.Port.port_options(options, ["--capture-output"])
-        )
+      port = open_port(options)
 
       collect(port, initial, fun, 0, timer_msg, window)
     catch
@@ -47,6 +43,19 @@ defmodule Polianka.PortCmd do
         end
       end
     end
+  end
+
+  # MuonTrap raises a bare :enoent for a command that is not on PATH, and its message is "Erlang error: :enoent":
+  # callers that keep only the message cannot tell which command or binary is missing. Name it instead.
+  defp validate!(cmd, args, opts) do
+    if System.find_executable(cmd) == nil, do: raise(ErlangError, original: {:enoent, cmd})
+    MuonTrap.Options.validate(:cmd, cmd, args, opts)
+  end
+
+  defp open_port(options) do
+    exe = to_charlist(MuonTrap.Port.muontrap_path())
+    if not File.exists?(exe), do: raise(ErlangError, original: {:enoent, exe})
+    Port.open({:spawn_executable, exe}, MuonTrap.Port.port_options(options, ["--capture-output"]))
   end
 
   defp collect(port, acc, fun, unacked, timer_msg, window) do
