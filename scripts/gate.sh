@@ -70,7 +70,9 @@ else
   picked=$(python3 scripts/affected_tests.py main 2> "$ROOT/tmp/gate-affected.reason"); pick_rc=$?
   case "$pick_rc" in
     0) if [ -z "$picked" ]; then
-         echo "gate: no test file affected ($(cat "$ROOT/tmp/gate-affected.reason" 2>/dev/null))"; test_rc=0
+         # nothing selected is never a pass: run the full suite
+         echo "gate: no test file selected ($(cat "$ROOT/tmp/gate-affected.reason" 2>/dev/null)): running the full suite"
+         mix test > "$ROOT/tmp/gate-test.log" 2>&1; test_rc=$?
        else
          # shellcheck disable=SC2086
          mix test $picked > "$ROOT/tmp/gate-test.log" 2>&1; test_rc=$?
