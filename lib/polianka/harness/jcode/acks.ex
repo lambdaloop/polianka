@@ -42,7 +42,8 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   def steer_id(_d, _msg), do: fresh_steer_id()
 
-  defp fresh_steer_id, do: "steer-#{System.unique_integer([:positive])}"
+  # random, not System.unique_integer: that counter restarts with the BEAM and the event ids are global
+  defp fresh_steer_id, do: "steer-" <> Base.encode16(:crypto.strong_rand_bytes(9), case: :lower)
 
   @doc "Mark a message about to be sent again after its steer went uninjected: it gets a fresh wire id on v2."
   # (the daemon's `accepted` mark goes: the resend is a new message to it)

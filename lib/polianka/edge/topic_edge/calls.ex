@@ -159,7 +159,7 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   # credo:disable-for-next-line
   defp do_call_3({:custom_deliver, sid, f}, _f, st) do
     s = row(st, sid)
-    id = to_string(f["msg_id"] || "m_#{System.unique_integer([:positive])}")
+    id = to_string(f["msg_id"] || "m_" <> Base.encode16(:crypto.strong_rand_bytes(9), case: :lower))
     seen = (s && s["custom_seen"]) || []
 
     cond do
