@@ -156,10 +156,20 @@ impl Tool for ContextFoldingTool {
                 let single = args.ranges.is_empty();
                 let ranges = args.into_ranges().map_err(anyhow::Error::msg)?;
                 let mut manager = manager.write().await;
-                let (mut ids, mut errors) = (Vec::new(), Vec::new());
+                let (mut ids, mut stored, mut errors) = (Vec::new(), Vec::new(), Vec::new());
                 for range in ranges {
+                    // Confirm what was stored: the summary's length and its first 60 chars.
+                    let chars = range.summary.chars().count();
+                    let starts: String = range.summary.chars().take(60).collect();
                     match manager.compress_context(&range.start, &range.end, range.summary) {
-                        Ok(id) => ids.push(id),
+                        Ok(id) => {
+                            ids.push(id);
+                            stored.push(json!({
+                                "fold_id": id,
+                                "summary_chars": chars,
+                                "summary_starts": starts,
+                            }));
+                        }
                         Err(error) => {
                             errors.push(format!("{}-{}: {error}", range.start, range.end))
                         }
@@ -171,11 +181,13 @@ impl Tool for ContextFoldingTool {
                 }
                 crate::compaction::live_session::mark_dirty(&ctx.session_id);
                 if single {
-                    json!({"fold_id": ids[0]})
-                } else if errors.is_empty() {
-                    json!({"fold_id": ids[0], "fold_ids": ids})
+                    stored.remove(0)
                 } else {
-                    json!({"fold_id": ids[0], "fold_ids": ids, "errors": errors})
+                    let mut out = json!({"fold_id": ids[0], "fold_ids": ids, "folds": stored});
+                    if !errors.is_empty() {
+                        out["errors"] = json!(errors);
+                    }
+                    out
                 }
             }
             FoldAction::Decompress => {
@@ -378,6 +390,49 @@ mod tests {
                 .execute(json!({"intent":"fold", "start":"m00001"}), ctx)
                 .await
                 .is_err()
+        );
+    }
+
+    /// The result confirms what was stored: the summary's length and its first
+    /// 60 chars, so the model can check its text without a stub in its view.
+    #[tokio::test]
+    async fn compress_result_confirms_the_stored_summary() {
+        let registry = session_registry().await;
+        let manager = registry.compaction();
+        let session = "fold-tool-confirm-test";
+        {
+            let mut guard = manager.write().await;
+            guard.set_mode(CompactionMode::ModelDriven);
+            let messages: Vec<_> = (0..8)
+                .map(|i| {
+                    crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(400)))
+                })
+                .collect();
+            guard.prepare_context_folds(&messages);
+        }
+        crate::compaction::live_session::publish(session, &manager);
+        let mut ctx = context();
+        ctx.session_id = session.to_string();
+        let compress = ContextFoldingTool::new(registry.clone().downgrade(), FoldAction::Compress);
+        let summary = "Confirmed summary: paths with line numbers, decisions and open TODOs kept.";
+        let result = compress
+            .execute(
+                json!({"intent":"fold", "start":"m00001", "end":"m00002", "summary":summary}),
+                ctx,
+            )
+            .await
+            .unwrap();
+        let value: Value = serde_json::from_str(&result.output).unwrap();
+        assert!(value["fold_id"].is_u64(), "{value}");
+        assert_eq!(
+            value["summary_chars"],
+            json!(summary.chars().count()),
+            "{value}"
+        );
+        assert_eq!(
+            value["summary_starts"],
+            json!(summary.chars().take(60).collect::<String>()),
+            "{value}"
         );
     }
 

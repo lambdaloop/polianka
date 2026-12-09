@@ -326,85 +326,6 @@ fn clean_label(name: &str) -> String {
         .collect()
 }
 
-/// Stands in for a consumed `compress` call's summary in the prompt view. It
-/// names the fold and the summary's size, so the model can see its summary was
-/// stored, and it keeps the `context-fold block` pointer, so copying the stub
-/// back as a summary is refused by `summary_problem`.
-fn consumed_summary_stub(summary_chars: usize, fold_id: Option<u64>) -> String {
-    match fold_id {
-        Some(id) => format!(
-            "(summary of {summary_chars} chars stored as fold {id}; its context-fold block holds the text while folded)"
-        ),
-        None => format!(
-            "(summary of {summary_chars} chars stored; its context-fold block holds the text while folded)"
-        ),
-    }
-}
-
-/// A finished `compress` call carries its whole summary a second time, which
-/// would pile up one to three thousand tokens per fold. Keep the call and its
-/// result (so tool pairs stay intact) but stub the summary text.
-fn hide_consumed_compress_calls(message: &mut Message, messages: &[Message], index: usize) {
-    for block in message.content.iter_mut() {
-        let ContentBlock::ToolUse {
-            id, name, input, ..
-        } = block
-        else {
-            continue;
-        };
-        if name != "compress" {
-            continue;
-        }
-        let result = messages
-            .iter()
-            .skip(index + 1)
-            .take(2)
-            .flat_map(|m| m.content.iter())
-            .find_map(|b| match b {
-                ContentBlock::ToolResult {
-                    tool_use_id,
-                    is_error,
-                    content,
-                } if tool_use_id == id
-                    && !is_error.unwrap_or(false)
-                    && content.contains("fold_id") =>
-                {
-                    Some(content.as_str())
-                }
-                _ => None,
-            });
-        let Some(result) = result else {
-            continue;
-        };
-        let parsed: Option<serde_json::Value> = serde_json::from_str(result).ok();
-        let fold_id = parsed
-            .as_ref()
-            .and_then(|v| v.get("fold_id"))
-            .and_then(|v| v.as_u64());
-        let fold_ids: Vec<u64> = parsed
-            .as_ref()
-            .and_then(|v| v.get("fold_ids"))
-            .and_then(|v| v.as_array())
-            .map(|ids| ids.iter().filter_map(|v| v.as_u64()).collect())
-            .unwrap_or_default();
-        if let Some(summary) = input.get_mut("summary") {
-            let chars = summary.as_str().map_or(0, |s| s.chars().count());
-            *summary = serde_json::Value::String(consumed_summary_stub(chars, fold_id));
-        }
-        if let Some(ranges) = input.get_mut("ranges").and_then(|r| r.as_array_mut()) {
-            // fold_ids lines up with ranges only when no range failed.
-            let ranges_len = ranges.len();
-            for (i, range) in ranges.iter_mut().enumerate() {
-                if let Some(summary) = range.get_mut("summary") {
-                    let chars = summary.as_str().map_or(0, |s| s.chars().count());
-                    let range_fold = (fold_ids.len() == ranges_len).then(|| fold_ids[i]);
-                    *summary = serde_json::Value::String(consumed_summary_stub(chars, range_fold));
-                }
-            }
-        }
-    }
-}
-
 fn block_is_tool(block: &ContentBlock) -> bool {
     matches!(
         block,
@@ -611,7 +532,6 @@ impl FoldRenderer {
             }
         }
         let mut tagged = original.clone();
-        hide_consumed_compress_calls(&mut tagged, messages, index);
         let reference = ref_tag(messages, index);
         if let Some(ContentBlock::ToolResult { content, .. }) = tagged
             .content
