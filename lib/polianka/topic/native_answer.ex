@@ -34,8 +34,13 @@ defmodule Polianka.Topic.NativeAnswer do
 
     case Write.do_append(st, [ev]) do
       {:ok, _, st} ->
-        # records build lane D2: also writes the ask_answer request
-        _ = Polianka.Records.D2.record_answer(st.store_name, st.topic, aid, ans, cmd)
+        # records build lane D2 also writes the ask_answer request (a failure is an event; the answer goes on)
+        st =
+          case Polianka.Records.D2.record_answer(st.store_name, st.topic, aid, ans, cmd) do
+            {:ok, _} -> st
+            _ -> if spec_gate_ask?(ask), do: undelivered(st, cmd, "record_failed"), else: st
+          end
+
         gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
 
       {:error, e, st} ->
@@ -124,7 +129,7 @@ defmodule Polianka.Topic.NativeAnswer do
 
     cond do
       ask["status"] != "open" ->
-        {:refused, {:already_answered, ask["status"]}, st}
+        redrive_or_refuse(st, ask, option)
 
       option != nil and ids != [] and to_string(option) not in ids ->
         {:refused, {:invalid_option, ids}, st}
@@ -453,7 +458,7 @@ defmodule Polianka.Topic.NativeAnswer do
   # and its `deliver` text rides on the command (args "extra") to the session with the answer.
   defp gate_answer(st, ask, ans, cmd) do
     mod = get_in(ask, ["gate", "module"])
-    folder = Effects.topic_folder(st)
+    folder = Effects.topic_folder(st) || owner_folder(st)
 
     if Polianka.Root.Audit.audit(ask) != nil and is_binary(folder) do
       # git runs in a task after the command is recorded (start_audit); never inline here
@@ -498,7 +503,104 @@ defmodule Polianka.Topic.NativeAnswer do
       cmd = if deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver)
       {:ok, st, cmd}
     else
-      {:ok, st, cmd}
+      if mod in ["spec", "fix"], do: gate_failed(st, ask, cmd, mod), else: {:ok, st, cmd}
+    end
+  end
+
+  # the topic row's folder, else the folder the topic's owner row names (TopicLink.Catalog, "cwd")
+  defp owner_folder(st) do
+    case Polianka.TopicLink.Catalog.get(st.store_name, st.topic) do
+      %{"cwd" => f} when is_binary(f) and f != "" -> f
+      _ -> nil
+    end
+  rescue
+    e ->
+      Logger.warning("topic #{st.topic}: owner folder lookup failed: #{inspect(e)}")
+      nil
+  end
+
+  # a spec/fix gate that cannot run (no folder anywhere) still answers the session: the deliver text says why and the
+  # event names the reason
+  defp gate_failed(st, ask, cmd, mod) do
+    ev =
+      Write.build(
+        st,
+        %{
+          type: "build.gate_failed",
+          node: ask["node"] || cmd["node"],
+          payload: %{"ask" => ask["id"], "module" => mod, "reason" => "no_folder"}
+        },
+        "hub"
+      )
+
+    st =
+      case Write.do_append(st, [ev]) do
+        {:ok, _, st} ->
+          st
+
+        {:error, e, st} ->
+          Logger.warning("topic #{st.topic}: gate failure not recorded: #{inspect(e)}")
+          st
+      end
+
+    deliver =
+      "#{String.capitalize(mod)} approval could not be applied: the topic has no folder. Ask the manager to set the folder."
+
+    {:ok, st, put_in(cmd, ["args", "extra"], deliver)}
+  end
+
+  @doc "A spec or fix gate card: its `gate.module` is spec or fix (`ask` is the card or its `ask_record`)."
+  def spec_gate_ask?(ask), do: is_map(ask) and get_in(ask, ["gate", "module"]) in ["spec", "fix"]
+
+  @doc "An answer command for a spec or fix card: its approval must reach the filing session."
+  def spec_answer?(%{"op" => "answer_ask", "args" => %{"ask_record" => rec}}), do: spec_gate_ask?(rec)
+  def spec_answer?(_), do: false
+
+  @doc """
+  A spec answer the queue gave up on (`dead`, `expired`) or whose record write failed: a `spec.answer_undelivered`
+  event, so the card does not close silently.
+  """
+  def undelivered(st, cmd, reason) do
+    ev =
+      Write.build(
+        st,
+        %{
+          type: "spec.answer_undelivered",
+          node: cmd["node"],
+          payload: %{
+            "ask" => get_in(cmd, ["args", "ask"]),
+            "cmd" => cmd["id"],
+            "reason" => reason,
+            "error" => cmd["error"]
+          }
+        },
+        "hub"
+      )
+
+    case Write.do_append(st, [ev]) do
+      {:ok, _, st} ->
+        st
+
+      {:error, e, st} ->
+        Logger.warning("topic #{st.topic}: spec answer undelivered event not recorded: #{inspect(e)}")
+        st
+    end
+  end
+
+  # a second approve of a spec card whose answer is not receipted yet: the same answer command goes out again (the edge
+  # dedupes by its id), so its notice is not lost. Any other repeat is refused as already answered.
+  defp redrive_or_refuse(st, ask, option) do
+    in_flight =
+      Enum.find(Map.values(st.commands), fn c ->
+        c["op"] == "answer_ask" and get_in(c, ["args", "ask"]) == ask["id"] and c["status"] in ["queued", "sent"] and
+          spec_answer?(c) and to_string(get_in(c, ["args", "option"])) == to_string(option)
+      end)
+
+    if in_flight do
+      CommandLog.send_native(st, in_flight)
+      {:refused, {:notice_resent, in_flight["id"]}, st}
+    else
+      {:refused, {:already_answered, ask["status"]}, st}
     end
   end
 

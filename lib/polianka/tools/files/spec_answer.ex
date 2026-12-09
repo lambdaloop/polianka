@@ -40,7 +40,7 @@ defmodule Polianka.Tools.Files.SpecAnswer do
         }
 
       g["spec"] && g["spec"]["ask"] == ask["id"] && not get_in(ask, ["gate", "fast"]) ->
-        %{"outcome" => "ignored", "deliver" => ""}
+        %{"outcome" => "ignored", "deliver" => "Already answered: the notice was sent to the session again."}
 
       true ->
         nil

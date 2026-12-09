@@ -7,7 +7,7 @@ defmodule Polianka.Topic.CommandLog do
   require Logger
 
   alias Polianka.Backoff
-  alias Polianka.Commands.{Native, Queue, Shadow, Tick}
+  alias Polianka.Commands.{Native, Queue, Retry, Shadow, Tick}
   alias Polianka.Topic.{NativeAnswer, Restore, Transcript, Write}
 
   @doc "`{:command, attrs}` call: record a command and hand it to the edge; replies with the stored command."
@@ -247,7 +247,10 @@ defmodule Polianka.Topic.CommandLog do
     send = fn -> sender.(edge, key, frame) end
     me = self()
 
-    case Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do
+    case Queue.submit(
+           st.topic,
+           Map.merge(%{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}, queue_opts(c))
+         ) do
       :ok ->
         :ok
 
@@ -257,6 +260,13 @@ defmodule Polianka.Topic.CommandLog do
           {:cmd_result, nil, %{"id" => c["id"], "ok" => false, "error" => "no command queue: #{inspect(other)}"}}
         )
     end
+  end
+
+  # a delegated spec/fix answer is held through noproc (the session node down or relaunching) until the 24 h message
+  # deadline, not dropped after five attempts: the approval must reach the filing session
+  @doc false
+  def queue_opts(c) do
+    if NativeAnswer.spec_answer?(c), do: %{patient: true, deadline_ms: Retry.deadline_ms("message")}, else: %{}
   end
 
   # after a restart (and on every parity tick) the open native commands are handed to the queue again. A queueable
@@ -340,7 +350,12 @@ defmodule Polianka.Topic.CommandLog do
         "done_at" => Write.now_iso()
       })
 
-    finish_persist(st, done)
+    st = finish_persist(st, done)
+
+    # a spec answer the queue gave up on: the session never got its approval, and the log says so
+    if status in ["dead", "expired"] and NativeAnswer.spec_answer?(done),
+      do: NativeAnswer.undelivered(st, done, status),
+      else: st
   end
 
   defp cmd_result(done),
