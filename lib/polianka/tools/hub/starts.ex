@@ -7,6 +7,7 @@ defmodule Polianka.Tools.Hub.Starts do
   * `routine(acc, mode, role, root, opts)`: the mode template plus the task's own narrow paths
     (G22: topic setting `auto_approve_starts`, default on; `routine_roots` from `.pi/hub.json`).
   """
+  alias Polianka.Projection.Inbox
   alias Polianka.Root.Access
 
   @dev_ok [~r{^dev/specs/}, ~r{^dev/worktrees/}, ~r{^dev/sessions/[^/]+/}]
@@ -294,5 +295,24 @@ defmodule Polianka.Tools.Hub.Starts do
         "network: #{acc["network"]} is wider than the #{mode} template (#{tpl["network"]}) and the task doesn't say it needs it"
       ],
       else: []
+  end
+
+  @doc """
+  The manager's `hub_approve` on a start card: never Start (only Lili starts a session, from its card);
+  Cancel / Deny / Reject withdraws a start nobody needs. `nil` for any other card (the usual checks apply).
+  """
+  @spec manager_answer(map, term) :: {:ok, map, map} | {:error, String.t()} | nil
+  def manager_answer(ask, opt) do
+    cond do
+      not Inbox.start_card?(ask) ->
+        nil
+
+      opt in ~w(cancel deny reject) ->
+        chk = %{kind: "start_cancel", bounds: "a start nobody needs", class: "access", session: ask["session"]}
+        {:ok, chk, %{"id" => "start cancel"}}
+
+      true ->
+        {:error, "hub_approve: only Lili starts a session, from its start card (cancel is yours if it is not needed)"}
+    end
   end
 end
