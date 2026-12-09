@@ -253,27 +253,12 @@ defmodule PoliankaWeb.TableLive do
     end
   end
 
-  # the top bar (Table | Sessions), the find box and the dock
+  # the bars and the dock
   attr :notes, :list, required: true
 
   defp chrome(assigns) do
     ~H"""
-    <div class="ttop">
-      <b>polianka</b>
-      <nav class="tseg">
-        <span class="on">Table</span>
-        <.link navigate="/">Sessions</.link>
-      </nav>
-    </div>
-    <div id="tbl-find" class="tfind" phx-update="ignore">
-      <input id="tbl-fq" placeholder="find on the table" autocomplete="off" />
-      <span id="tbl-fn"></span>
-    </div>
-    <div id="tbl-time" class="ttime" phx-update="ignore">
-      <button type="button" id="tbl-play" aria-label="Play the last 7 days">▶</button>
-      <input id="tbl-tr" type="range" min="-168" max="0" step="1" value="0" aria-label="Hours ago" />
-      <span id="tbl-tn">now</span>
-    </div>
+    <.bars />
     <div id="tbl-dock" class="tdock">
       <button type="button" class="tb" data-act="find" aria-label="Find">
         <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg>
@@ -295,6 +280,28 @@ defmodule PoliankaWeb.TableLive do
           height="40"
         />
       </div>
+    </div>
+    """
+  end
+
+  # the top bar (Table | Sessions), the find box and the time slider
+  defp bars(assigns) do
+    ~H"""
+    <div class="ttop">
+      <b>polianka</b>
+      <nav class="tseg">
+        <span class="on">Table</span>
+        <.link navigate="/">Sessions</.link>
+      </nav>
+    </div>
+    <div id="tbl-find" class="tfind" phx-update="ignore">
+      <input id="tbl-fq" placeholder="find on the table" autocomplete="off" />
+      <span id="tbl-fn"></span>
+    </div>
+    <div id="tbl-time" class="ttime" phx-update="ignore">
+      <button type="button" id="tbl-play" aria-label="Play the last 7 days">▶</button>
+      <input id="tbl-tr" type="range" min="-168" max="0" step="1" value="0" aria-label="Hours ago" />
+      <span id="tbl-tn">now</span>
     </div>
     """
   end
