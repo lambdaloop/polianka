@@ -30,6 +30,7 @@ lib/polianka/boundary/parse.ex
 lib/polianka/boundary/report.ex
 lib/polianka/boundary/task_file.ex
 lib/polianka/boundary/tool_call.ex
+lib/polianka/broker/auto_run.ex
 lib/polianka/broker/broker.ex
 lib/polianka/broker/check.ex
 lib/polianka/broker/confine.ex
