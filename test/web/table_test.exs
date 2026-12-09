@@ -213,16 +213,46 @@ defmodule PoliankaWeb.TableTest do
       assert View.own_pics(nil) == %{}
     end
 
-    test "a card shows its session's own picture when set, else its topic's picture", %{ids: ids} do
+    test "a card shows its session's picture when it has one and no picture otherwise", %{ids: ids} do
       prefs = PoliankaWeb.SidebarPrefs.empty()
-      topic_pic = PoliankaWeb.SidebarPrefs.topic_view(prefs, ids.topic).pic
       own = %{ids.child => "/blob/#{String.duplicate("b", 64)}/d/thumb480"}
       m = View.build(side(), prefs, %{}, own: own)
       by = Map.new(m.cards, &{&1.id, &1})
 
       assert %{pic: "/blob/" <> _, own: true} = by[ids.child]
-      assert %{pic: ^topic_pic, own: false} = by["s_tbl_ask"]
-      assert is_binary(topic_pic) and topic_pic != ""
+      assert %{pic: nil, own: false} = by["s_tbl_ask"]
+    end
+
+    test "figure_pics takes the first image of each session's newest live claim" do
+      a = String.duplicate("a", 64)
+      b = String.duplicate("b", 64)
+      p = String.duplicate("d", 64)
+
+      results = [
+        %{"node" => "s1", "post" => "p1", "created_at" => "2026-12-01T00:00:00Z"},
+        %{"node" => "s1", "post" => "p2", "created_at" => "2026-12-02T00:00:00Z"},
+        %{"node" => "s1", "post" => "p3", "created_at" => "2026-12-03T00:00:00Z", "superseded_by" => "r9"},
+        %{"node" => "s1", "post" => "p4", "created_at" => "2026-12-04T00:00:00Z"},
+        %{"node" => "s2", "post" => "p5", "created_at" => "2026-12-01T00:00:00Z", "status" => "retracted"},
+        %{"node" => "s3", "post" => "p6", "created_at" => "2026-12-01T00:00:00Z"}
+      ]
+
+      attachments = [
+        %{"post" => "p1", "idx" => 0, "kind" => "image", "blob" => "sha256:" <> a},
+        %{"post" => "p2", "idx" => 1, "kind" => "image", "blob" => "sha256:" <> a},
+        %{"post" => "p2", "idx" => 0, "kind" => "image", "blob" => "sha256:" <> b},
+        %{"post" => "p3", "idx" => 0, "kind" => "image", "blob" => "sha256:" <> a},
+        %{"post" => "p4", "idx" => 0, "kind" => "file", "blob" => "sha256:" <> a},
+        %{"post" => "p5", "idx" => 0, "kind" => "image", "blob" => "sha256:" <> a},
+        %{"post" => "p6", "idx" => 0, "kind" => "video", "blob" => "sha256:" <> a, "preview_blob" => "sha256:" <> p}
+      ]
+
+      assert View.figure_pics(results, attachments) == %{
+               "s1" => "/blob/#{b}/d/thumb480",
+               "s3" => "/blob/#{p}/d/thumb480"
+             }
+
+      assert View.figure_pics(nil, []) == %{}
     end
 
     test "the page reads session_cards and renders the own picture on that card", %{ids: ids} do
@@ -234,7 +264,20 @@ defmodule PoliankaWeb.TableTest do
         %{"sid" => ids.child, "topic" => ids.topic, "picture" => %{"blob" => "sha256:" <> h}}
       ])
 
+      f = String.duplicate("e", 64)
+
+      :persistent_term.put({__MODULE__, :results}, [
+        %{"node" => "s_tbl_ask", "post" => "pf", "created_at" => "2026-12-01"}
+      ])
+
+      :persistent_term.put({__MODULE__, :attachments}, [
+        %{"post" => "pf", "idx" => 0, "kind" => "image", "blob" => "sha256:" <> f}
+      ])
+
       on_exit(fn ->
+        :persistent_term.erase({__MODULE__, :results})
+        :persistent_term.erase({__MODULE__, :attachments})
+
         if prev,
           do: Application.put_env(:polianka, :test_web_read, prev),
           else: Application.delete_env(:polianka, :test_web_read)
@@ -246,13 +289,17 @@ defmodule PoliankaWeb.TableTest do
       [card] = Regex.run(~r/<div[^>]*id="s:#{ids.child}"[^>]*>.*?<\/div>/s, html)
       assert card =~ ~s(data-own="1")
       assert html =~ "/blob/#{h}/d/thumb480"
-      refute Regex.run(~r/<div[^>]*id="s:s_tbl_ask"[^>]*>/s, html) |> hd() =~ "data-own"
+      assert Regex.run(~r/<div[^>]*id="s:s_tbl_ask"[^>]*>/s, html) |> hd() =~ "data-own"
+      assert html =~ "/blob/#{f}/d/thumb480"
+      refute html =~ ~r/class="tpic" style="[^"]*\/pics\//
     end
   end
 
   defmodule CardsRead do
     @moduledoc false
     def table(_tid, "session_cards"), do: {:ok, :persistent_term.get({PoliankaWeb.TableTest, :rows}, [])}
+    def table(_tid, "results"), do: {:ok, :persistent_term.get({PoliankaWeb.TableTest, :results}, [])}
+    def table(_tid, "attachments"), do: {:ok, :persistent_term.get({PoliankaWeb.TableTest, :attachments}, [])}
     def table(_tid, _), do: {:ok, []}
   end
 end

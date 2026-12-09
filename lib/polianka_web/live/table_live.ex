@@ -72,9 +72,20 @@ defmodule PoliankaWeb.TableLive do
     end
   end
 
+  # Each session's picture: the figure of its newest claim, else the one it set with hub_picture.
   defp read_pics(tids) do
-    for tid <- tids, {:ok, rows} <- [Pages.read(:table, [tid, "session_cards"])], reduce: %{} do
-      acc -> Map.merge(acc, View.own_pics(rows))
+    for tid <- tids, reduce: %{} do
+      acc ->
+        own = View.own_pics(rows(tid, "session_cards"))
+        figs = View.figure_pics(rows(tid, "results"), rows(tid, "attachments"))
+        acc |> Map.merge(own) |> Map.merge(figs)
+    end
+  end
+
+  defp rows(tid, tb) do
+    case Pages.read(:table, [tid, tb]) do
+      {:ok, rows} when is_list(rows) -> rows
+      _ -> []
     end
   end
 
@@ -145,7 +156,7 @@ defmodule PoliankaWeb.TableLive do
       style={"left:#{@c.x}px;top:#{@c.y}px;--c:#{@c.color}"}
       phx-mounted={JS.ignore_attributes(["style", "class"])}
     >
-      <div class="tpic" style={"background-image:url('#{@c.pic}')"}></div>
+      <div class="tpic" style={@c.pic && "background-image:url('#{@c.pic}')"}></div>
       <div class="trow">
         <span class={["ldot", "lk-#{@c.kind}", @c.hollow && "hollow"]}></span>
         <span class="tn">{@c.name}</span>

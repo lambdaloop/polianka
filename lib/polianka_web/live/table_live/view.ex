@@ -8,6 +8,7 @@ defmodule PoliankaWeb.TableLive.View do
   """
 
   alias PoliankaWeb.Components.Data
+  alias PoliankaWeb.TableLive.Card
   alias PoliankaWeb.Sidebar.Model
 
   @col_w 540
@@ -25,7 +26,9 @@ defmodule PoliankaWeb.TableLive.View do
       prefs: prefs,
       starred: MapSet.new(Map.get(prefs, :starred, [])),
       layout: layout,
-      own: Keyword.get(opts, :own, %{})
+      own: Keyword.get(opts, :own, %{}),
+      cards: Keyword.get(opts, :cards, %{}),
+      names: names(side)
     }
 
     {topics, _heights} =
@@ -80,7 +83,8 @@ defmodule PoliankaWeb.TableLive.View do
   end
 
   defp card(s, note, ctx, pic, {x, y}) do
-    own = Map.get(ctx.own, to_string(s.id))
+    d = Card.data(Map.get(ctx.cards, to_string(s.id)), ctx.names)
+    own = Map.get(ctx.own, to_string(s.id)) || Card.pic(d)
 
     %{
       key: s.key,
@@ -95,8 +99,11 @@ defmodule PoliankaWeb.TableLive.View do
       now: blank(s.now),
       word: s |> Model.state_word() |> elem(1),
       cost: Model.money(s.cost),
-      pic: own || pic,
+      pic: own,
       own: own != nil,
+      topic_pic: pic,
+      d: d,
+      born: Card.ms(s[:created]),
       color: note.color,
       x: x,
       y: y
@@ -123,11 +130,66 @@ defmodule PoliankaWeb.TableLive.View do
     end
   end
 
+  @doc """
+  `%{session id => picture url}` from a topic's `results` and `attachments`: the first image (or video
+  poster) of each session's newest claim that has one. Superseded and retracted claims are skipped.
+  """
+  def figure_pics(results, attachments) when is_list(results) and is_list(attachments) do
+    imgs =
+      attachments
+      |> Enum.filter(&is_map/1)
+      |> Enum.sort_by(&(Data.g(&1, :idx) || 0))
+      |> Enum.reduce(%{}, fn a, acc ->
+        case fig_url(a) do
+          nil -> acc
+          url -> Map.put_new(acc, Data.g(a, :post), url)
+        end
+      end)
+
+    results
+    |> Enum.filter(&(is_map(&1) and Data.g(&1, :node) != nil and live_claim?(&1)))
+    |> Enum.sort_by(&to_string(Data.g(&1, :created_at) || ""), :desc)
+    |> Enum.reduce(%{}, fn r, acc ->
+      case Map.get(imgs, Data.g(r, :post)) do
+        nil -> acc
+        url -> Map.put_new(acc, to_string(Data.g(r, :node)), url)
+      end
+    end)
+  end
+
+  def figure_pics(_, _), do: %{}
+
+  defp live_claim?(r), do: Data.g(r, :superseded_by) in [nil, ""] and Data.g(r, :status) != "retracted"
+
+  defp fig_url(a) do
+    blob =
+      case Data.g(a, :kind) do
+        "image" -> Data.g(a, :blob)
+        _ -> Data.g(a, :preview_blob)
+      end
+
+    case blob do
+      "sha256:" <> h -> hex_url(h)
+      h when is_binary(h) -> hex_url(h)
+      _ -> nil
+    end
+  end
+
+  defp hex_url(h), do: if(h =~ ~r/\A[0-9a-f]{64}\z/, do: "/blob/" <> h <> "/d/thumb480")
+
+  # session id => name, for related-session chips
+  defp names(side) do
+    for t <- side, t[:kind] == "topic", s <- Model.flatten(t.kids), into: %{}, do: {to_string(s.id), to_string(s.name)}
+  end
+
   @doc "A topic's colour, stable for its id (the table's strings and stripes): `hsl(h 55% 62%)`."
   def color(tid), do: "hsl(#{:erlang.phash2(to_string(tid), 360)} 55% 62%)"
 
   @doc "Search text of an item (lowercase), matched by the table's find box."
-  def q(%{name: n} = item), do: String.downcase(n <> " " <> (Map.get(item, :now) || ""))
+  def q(%{name: n} = item) do
+    d = Map.get(item, :d) || %{}
+    String.downcase(Enum.join([n, Map.get(item, :now), d[:trying], d[:brief]] |> Enum.filter(&is_binary/1), " "))
+  end
 
   defp blank(nil), do: nil
   defp blank(s), do: if(String.trim(to_string(s)) == "", do: nil, else: to_string(s))

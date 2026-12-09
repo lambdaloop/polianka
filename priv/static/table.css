@@ -34,9 +34,7 @@
  border:1px solid #695960;border-radius:8px;color:#f3eef0;cursor:grab;
  box-shadow:0 1px 1px rgba(0,0,0,.25),0 6px 14px rgba(0,0,0,.28);transition:box-shadow .15s,transform .15s,opacity .35s}
 .tcard:before{content:"";position:absolute;left:0;right:0;top:0;height:5px;border-radius:7px 7px 0 0;background:var(--c)}
-.tcard .tpic{height:110px;margin:3px 0 6px;border-radius:5px;background:#2c2024 center/64px no-repeat;
- image-rendering:pixelated;opacity:.8}
-.tcard[data-own] .tpic{background-size:cover;image-rendering:auto;opacity:1}
+.tcard .tpic{height:110px;margin:3px 0 6px;border-radius:5px;background:#2c2024 center/cover no-repeat}
 .tcard .trow{display:flex;align-items:center;gap:7px;min-height:22px}
 .tcard .tn{flex:1;min-width:0;font-size:13.5px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tcard .tstar{flex:none;width:14px;height:14px;fill:#ea9955}
@@ -50,8 +48,7 @@
 .tcard[data-new]{box-shadow:0 0 0 1px rgba(255,214,107,.7),0 0 12px 2px rgba(255,214,107,.28)}
 .tcard.open{width:310px;height:auto;padding:12px 12px 12px;z-index:9999!important;cursor:default;
  box-shadow:0 2px 3px rgba(0,0,0,.2),0 24px 48px rgba(0,0,0,.5)}
-.tcard.open .tpic{height:150px;background-size:96px}
-.tcard.open[data-own] .tpic{height:200px;background-size:cover}
+.tcard.open .tpic{height:200px}
 .tcard.open .tn{font-size:17px;font-weight:600;white-space:normal}
 .tcard.open .tap{display:none}
 .tcard.open .tmore{display:block}
@@ -66,8 +63,7 @@
 
 /* zoom levels: far = notes and big names, near = one line of what it is trying */
 .tbl.zfar .tcard:not(.open){height:120px;display:flex;align-items:center;gap:10px}
-.tbl.zfar .tcard:not(.open) .tpic{flex:none;width:92px;height:92px;margin:4px 0 0;background-size:72px}
-.tbl.zfar .tcard:not(.open)[data-own] .tpic{background-size:cover}
+.tbl.zfar .tcard:not(.open) .tpic{flex:none;width:92px;height:92px;margin:4px 0 0}
 .tbl.zfar .tcard:not(.open) .tstar{display:none}
 .tbl.zfar .tcard:not(.open) .trow{flex:1;min-width:0;gap:10px}
 .tbl.zfar .tcard:not(.open) .ldot{transform:scale(2);margin:0 2px 0 4px}
