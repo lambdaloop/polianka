@@ -8,8 +8,8 @@ defmodule PoliankaWeb.TableLive.View do
   """
 
   alias PoliankaWeb.Components.Data
-  alias PoliankaWeb.TableLive.Card
   alias PoliankaWeb.Sidebar.Model
+  alias PoliankaWeb.TableLive.Card
 
   @col_w 540
   @note_h 290
