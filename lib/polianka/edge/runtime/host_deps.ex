@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   events fall back to `Polianka.Broker.Glue.publish/5` and deliveries are dropped.
   """
   alias Polianka.Actions.Defaults
+  alias Polianka.Edge.Runtime
   alias Polianka.Topic.Store, as: TopicStore
 
   @call_ms 2_000
@@ -48,6 +49,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
         # c11 wait_session reads the other session here; the records store lets the watch switch (lane J) apply
         # (no switch record keeps every watch old)
         session_status: &__MODULE__.session_status/2,
+        owner_state: &__MODULE__.owner_state/1,
         records_store: records_store(topic)
       },
       Map.new(extra || %{})
@@ -202,7 +204,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   """
   def session_status(sid, _owner) when is_binary(sid) do
     with pid when is_pid(pid) <- rt(sid),
-         %{} = row <- Polianka.Edge.Runtime.session_row(pid, sid) do
+         %{} = row <- Runtime.session_row(pid, sid) do
       {:ok, %{"state" => status_state(row), "report" => to_string(row["outcome"] || row["status_reason"] || "")}}
     else
       _ -> {:error, "the hub holds no runtime for session #{sid}"}
@@ -210,6 +212,25 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   end
 
   def session_status(_sid, _owner), do: {:error, "no session named"}
+
+  @doc """
+  The state of owner session `sid` for the watch sweep: `:completed` or `:ended` from its row's status, `:live` for any
+  other status (a session paused on a watch included), `:gone` when no runtime on this edge holds it.
+  """
+  def owner_state(sid) when is_binary(sid) do
+    with pid when is_pid(pid) <- rt(sid),
+         %{} = row <- Runtime.session_row(pid, sid) do
+      case row["status"] do
+        "completed" -> :completed
+        s when s in @ended -> :ended
+        _ -> :live
+      end
+    else
+      _ -> :gone
+    end
+  end
+
+  def owner_state(_sid), do: :live
 
   @doc false
   def status_state(%{"status" => "completed"}), do: "done"

@@ -17,7 +17,7 @@ defmodule Polianka.Watches.Hub do
   """
   use GenServer
   alias Polianka.Commands.Queue
-  alias Polianka.Watches.Hub.{Armed, Guards, RecordsLink, Snapshot, Wakes}
+  alias Polianka.Watches.Hub.{Armed, Guards, OwnerSweep, RecordsLink, Snapshot, Wakes}
   alias Polianka.Watches.Restore
 
   @vsn 4
@@ -222,6 +222,7 @@ defmodule Polianka.Watches.Hub do
   def do_info(:sweep, st), do: {:noreply, Armed.sweep_overdue(st, st.cfg.now.())}
   def do_info(:checkpoint, st), do: {:noreply, Armed.checkpoint(st, st.cfg.now.())}
   def do_info({:flush, owner}, st), do: {:noreply, Wakes.flush(st, owner)}
+  def do_info({:owner_states, states}, st), do: {:noreply, OwnerSweep.result(st, states)}
   def do_info({:DOWN, _, :process, pid, reason}, st), do: {:noreply, Armed.down(st, pid, reason)}
   def do_info(_, st), do: {:noreply, st}
 end

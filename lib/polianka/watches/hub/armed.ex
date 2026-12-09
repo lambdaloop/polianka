@@ -5,7 +5,7 @@ defmodule Polianka.Watches.Hub.Armed do
   # (plus a reply where the hub call needs one).
   require Logger
   alias Polianka.Watches.{Core, Restore, Watch}
-  alias Polianka.Watches.Hub.{Guards, Wakes}
+  alias Polianka.Watches.Hub.{Guards, OwnerSweep, Wakes}
   import Polianka.Watches.Hub.Util, only: [emit: 5, now: 1]
 
   @tick_lag_ms 20_000
@@ -138,7 +138,13 @@ defmodule Polianka.Watches.Hub.Armed do
         else: st
 
     Process.send_after(self(), :tick, st.cfg.tick_ms)
-    %{st | last_tick: t} |> Guards.expire_guards() |> sweep_overdue(t) |> checkpoint(t) |> Wakes.resubmit()
+
+    %{st | last_tick: t}
+    |> Guards.expire_guards()
+    |> sweep_overdue(t)
+    |> OwnerSweep.maybe_start()
+    |> checkpoint(t)
+    |> Wakes.resubmit()
   end
 
   @doc false
