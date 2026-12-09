@@ -130,6 +130,8 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     folder: folder,
     conn: conn
   } do
+    # the kid is a session Lili starts (agent spawns wait for a start card): its access is what is under test
+    ToolHost.lili_starts()
     assert call(1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     kid = sid(1)
