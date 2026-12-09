@@ -65,7 +65,7 @@ defmodule Polianka.Watches.HubWakeRestartTest do
     two_held(:hwr_merge)
     assert length(WakeRows.load(cfg)) == 2
     resume(:hwr_merge, mode)
-    assert_receive {:wake, "s1", _text, %{"watches" => ws}, _}, 5000
+    assert_receive {:wake, "s1", _text, %{"watches" => ws}, :steer}, 5000
     assert length(ws) == 2
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "delivered"}, _}, 3000
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "delivered"}, _}, 3000
@@ -82,7 +82,7 @@ defmodule Polianka.Watches.HubWakeRestartTest do
     assert Process.whereis(:hwr_hub) not in [nil, old]
     assert length(WakeRows.load(cfg)) == 2
     resume(:hwr_hub, mode)
-    assert_receive {:wake, "s1", _, %{"watches" => ws}, _}, 5000
+    assert_receive {:wake, "s1", _, %{"watches" => ws}, :steer}, 5000
     assert length(ws) == 2
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "delivered"}, _}, 3000
     refute_receive {:wake, _, _, _, _}, 300
@@ -100,7 +100,7 @@ defmodule Polianka.Watches.HubWakeRestartTest do
     Process.sleep(100)
     assert length(WakeRows.load(cfg)) == 2
     resume(:hwr_both, mode)
-    assert_receive {:wake, "s1", _, %{"watches" => ws}, _}, 5000
+    assert_receive {:wake, "s1", _, %{"watches" => ws}, :steer}, 5000
     assert length(ws) == 2
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "delivered"}, _}, 3000
     refute_receive {:wake, _, _, _, _}, 300

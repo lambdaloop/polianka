@@ -276,7 +276,7 @@ defmodule Polianka.WatchesTest do
     hub = start(%{run: script([r("RUNNING"), r("all DONE")])})
     {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
     assert_receive {:emit, "watch.event", "s1", %{"kind" => "done"}, "watch job: done — regex matched" <> _}, 3000
-    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, :followUp}, 1000
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, :steer}, 1000
     assert text =~ "DONE after"
     assert text =~ ~s(Your wake note: "check results")
     Process.sleep(50)

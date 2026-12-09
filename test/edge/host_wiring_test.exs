@@ -179,7 +179,8 @@ defmodule Polianka.Edge.HostWiringTest do
     assert_receive {:pub, ^w, _, %{"type" => "watch.registered"}}
     assert {:ok, %{"text" => list}} = Tools.call(ctx(c, "call-l"), "hub_watches", %{})
     assert list =~ "job"
-    assert_receive {:fake, {:send_message, ^w, wake}}, 5_000
+    # the session is working (the fake reports it so): a done wake steers it instead of queueing behind the turn
+    assert_receive {:fake, {:request, ^w, %{req: "soft_interrupt", content: wake}}}, 5_000
     assert wake =~ "check results"
     assert count_sends(w, ~r/check results/) == 0
   end

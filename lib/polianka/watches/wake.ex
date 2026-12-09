@@ -108,7 +108,8 @@ defmodule Polianka.Watches.Wake do
       "cmd_ids" => Enum.map(members, & &1.id)
     }
 
-    cmd = command(first.cmd["target"], Enum.map_join(args, "\n\n", & &1["text"]), details, false, id)
+    steer = Enum.any?(items, &(&1.cmd["class"] == "steer"))
+    cmd = command(first.cmd["target"], Enum.map_join(args, "\n\n", & &1["text"]), details, steer, id)
     Map.put(item(cmd, wake, first.reply_to, attempt_ms), :members, members)
   end
 end

@@ -69,7 +69,7 @@ defmodule Polianka.Commands.HeldTest do
     refute_receive {:wake, _, _, _}, 300
   end
 
-  test "steer wakes are not merged and other owners are not released", %{topic: t, live: live} do
+  test "steer wakes merge into one steer and other owners are not released", %{topic: t, live: live} do
     Queue.submit(t, wake_item("wake:s1", "s1", "S1", live, true))
     Queue.submit(t, wake_item("wake:s2", "s1", "S2", live, true))
     Queue.submit(t, wake_item("wake:o", "s2", "O", live))
@@ -77,8 +77,8 @@ defmodule Polianka.Commands.HeldTest do
     flush()
     Agent.update(live, fn _ -> true end)
     Queue.release(t, "s1")
-    assert_receive {:wake, "s1", "S1", _}, 2_000
-    assert_receive {:wake, "s1", "S2", _}, 2_000
+    assert_receive {:wake, "s1", "S1\n\nS2", %{"watches" => ids}}, 2_000
+    assert ids == ["wake:s1", "wake:s2"]
     refute_receive {:wake, "s2", _, _}, 300
   end
 

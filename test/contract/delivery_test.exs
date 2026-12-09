@@ -337,7 +337,7 @@ defmodule Polianka.Contract.DeliveryHubTest do
     start_supervised!({Watches, name: name, cfg: cfg})
     spec = %{name: "job", check: "squeue", done_when: %{regex: "DONE"}, wake: "check results", every: 1}
     assert {:ok, _, _} = Watches.register(name, spec, %{owner: "s1", node: "s1"})
-    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, :followUp}, 4_000
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, :steer}, 4_000
     assert text =~ "DONE after"
     refute_receive {:wake, _, _, _, _}, 1_500
     assert Watches.list(name) == []

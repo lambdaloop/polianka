@@ -3,9 +3,9 @@ defmodule Polianka.Commands.Held do
   Held commands of `Polianka.Commands.Queue` (step 09c): a command whose target is away (its `send` answers
   `{:error, :held}`) is parked, not retried. It does not count as an attempt, does not block other commands for
   the node and still expires by its deadline. `release/2` (the owner resumed) makes the parked commands
-  ready again. Items that carry a `merge` fun (watch wakes) and are `follow_up` are merged into one
-  command first, so a resumed owner gets one message. The merged item keeps `members`, each answered
-  under its own id.
+  ready again. Items that carry a `merge` fun (watch wakes) and are `follow_up` or `steer` are merged into one
+  command first (a steer if any of them is a steer), so a resumed owner gets one message. The merged item keeps
+  `members`, each answered under its own id.
 
   Also the queue's bounded memory of recent answers (`remember/3`): a command handed over again after its
   caller restarted gets the stored answer instead of a second send.
@@ -38,7 +38,8 @@ defmodule Polianka.Commands.Held do
   end
 
   defp merge(items) do
-    {many, rest} = Enum.split_with(items, &(is_function(Map.get(&1, :merge), 1) and &1.cmd["class"] == "follow_up"))
+    {many, rest} =
+      Enum.split_with(items, &(is_function(Map.get(&1, :merge), 1) and &1.cmd["class"] in ["follow_up", "steer"]))
 
     case many do
       [_, _ | _] ->
