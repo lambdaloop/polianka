@@ -387,7 +387,8 @@ defmodule Polianka.Records.SettingsEdgeTest do
 
       assert %{"paused" => false, "recorded" => true} = Runtime.handle(rt, topic_watches("t1", false))
       assert_receive {^hub, {:topic_pause, false, "topic_archived"}}, 5_000
-      refute_receive {^hub, _}, 300
+      # owner_resumed from attaching s1 is expected here, only a second pause would be wrong
+      refute_receive {^hub, {:topic_pause, _, _}}, 300
     end
   end
 
