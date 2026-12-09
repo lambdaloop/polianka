@@ -90,7 +90,7 @@ defmodule PoliankaWeb.SessionLive.Load do
 
     {snap, resync?} =
       if connected?(socket) do
-        case take_snap(nid) do
+        case take_snap(nid) || await_warm(nid) do
           nil -> {fetch(nid, snap_on?()), if(snap_on?(), do: :late, else: false)}
           snap -> {snap, true}
         end
@@ -141,7 +141,7 @@ defmodule PoliankaWeb.SessionLive.Load do
 
   @doc "Reads a session's first page ahead of a visit (sidebar hover), unless a fresh snapshot exists."
   def warm(nid) when is_binary(nid) do
-    if snap_on?() and take_snap(nid) == nil, do: put_snap(nid, fetch(nid))
+    if snap_on?() and take_snap(nid) == nil, do: warm_fetch(nid)
     :ok
   end
 
@@ -281,5 +281,28 @@ defmodule PoliankaWeb.SessionLive.Load do
         send(me, {:late, nid, %{topic: nil, watches: watches, report: report, jb: jb}})
       end
     end)
+  end
+
+  # one prefetch fetch per session at a time: a click while it runs waits for it (up to @warm_wait_ms) instead of
+  # repeating the same reads in the LiveView process
+  @warm_wait_ms 400
+
+  defp warm_fetch(nid) do
+    if PoliankaWeb.PageCache.warm_claim(nid) do
+      try do
+        put_snap(nid, fetch(nid))
+      after
+        PoliankaWeb.PageCache.warm_release(nid)
+      end
+    end
+  end
+
+  defp await_warm(nid, left \\ @warm_wait_ms) do
+    if snap_on?() and left > 0 and PoliankaWeb.PageCache.warming?(nid) do
+      receive do
+      after
+        25 -> take_snap(nid) || await_warm(nid, left - 25)
+      end
+    end
   end
 end

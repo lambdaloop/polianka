@@ -455,7 +455,7 @@ defmodule PoliankaWeb.Sidebar do
   def side(assigns) do
     side = assigns.side || []
     prefs = (side != [] && hd(side)[:prefs]) || PoliankaWeb.SidebarPrefs.empty()
-    now_us = System.os_time(:microsecond)
+    now_us = div(System.os_time(:microsecond), 60_000_000) * 60_000_000
     view = Model.side_view(side, prefs, now_us)
 
     assigns =

@@ -261,8 +261,8 @@ defmodule PoliankaWeb.PageCache do
 
   @doc """
   After a batch that left the projection as it was: drops the entries that also hold transcript reads of
-  the topic (first-paint snapshots, reports: last chat lines and test runs) and keeps the others (session
-  cards, topic header, job badge: projection tables and session.* / post / result events only).
+  the topic (reports: last chat lines and test runs) and keeps the others (first-paint snapshots, which
+  the connected mount resyncs; session cards, topic header, job badge: projection tables and session.* events).
   """
   def invalidate_transcript(tid) when is_binary(tid) do
     :ets.insert(@cache, {{:memo_inv, tid}, :erlang.monotonic_time(:microsecond)})
@@ -271,7 +271,7 @@ defmodule PoliankaWeb.PageCache do
       :ets.select(@cache, [{{{:memo, :_, :"$1"}, :_, :_, tid}, [], [:"$1"]}]) |> Enum.reject(&keep_on_transcript?/1)
 
     Enum.each(keys, fn k -> :ets.select_delete(@cache, [{{{:memo, :_, k}, :_, :_, tid}, [], [true]}]) end)
-    :ets.select_delete(@cache, [{{{:sess, :_, :_}, :_, :_, tid}, [], [true]}])
+    # first-paint snapshots stay: the connected mount's :resync reads the rows stored since (ord > top)
     keys
   rescue
     ArgumentError ->
@@ -466,4 +466,17 @@ defmodule PoliankaWeb.PageCache do
 
   @doc false
   def keep_release(key), do: release_busy(:keep, key)
+
+  @doc "One prefetch fetch of a session's first page at a time (`Load.warm/1`); `warming?/1` lets a click wait for it."
+  def warm_claim(nid), do: claim_busy(:warm, nid, System.monotonic_time(:millisecond))
+
+  @doc false
+  def warm_release(nid), do: release_busy(:warm, nid)
+
+  @doc false
+  def warming?(nid) do
+    :ets.member(@cache, {:memo_busy, :warm, nid})
+  rescue
+    ArgumentError -> false
+  end
 end
