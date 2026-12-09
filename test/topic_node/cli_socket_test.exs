@@ -192,6 +192,29 @@ defmodule Polianka.TopicNode.CliSocketTest do
       assert %{"ok" => true, "result" => "{:ok, []}", "pinned" => false} = call(sock, req)
     end
 
+    test "probes many silent Polianka processes at once, so the call still answers inside the client's recv window", %{
+      sock: sock
+    } do
+      # plain processes named like Polianka's never answer :sys calls; probed one by one they cost 500 ms each
+      parent = self()
+
+      pids =
+        for _ <- 1..12 do
+          spawn(fn ->
+            Process.put(:"$initial_call", {Polianka.Probe, :loop, 0})
+            send(parent, :ready)
+            Process.sleep(:infinity)
+          end)
+        end
+
+      on_exit(fn -> Enum.each(pids, &Process.exit(&1, :kill)) end)
+      for _ <- pids, do: assert_receive(:ready)
+      ebin = :code.lib_dir(:polianka) |> Path.join("ebin")
+      script = Path.expand("scripts/hot_load.exs")
+      req = %{"verb" => "hot_load", "script" => script, "new_ebin" => ebin, "mods" => [], "apply" => false}
+      assert %{"ok" => true, "result" => "{:ok, []}"} = call(sock, req)
+    end
+
     test "passes mods and struct keys to the script, and a load that went through pins the release", ctx do
       %{sock: sock, base: base, srv: srv, cfg: cfg, rt: rt} = ctx
       rel = Path.join(base, "rel2")

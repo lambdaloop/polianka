@@ -41,15 +41,38 @@ end
 new_structs = Keyword.get(binding(), :new_structs)
 
 # processes of this application: their callback module and state (bounded :sys.get_state)
-procs =
+# Plain processes (tasks) never answer system messages, so each probe waits its full 500 ms. The probes
+# run concurrently: the wait is paid once, not once per silent process, and each keeps the same bound.
+candidates =
   for pid <- Process.list(),
       {:dictionary, d} <- [Process.info(pid, :dictionary) || {:dictionary, []}],
       {m, _, _} <- [Keyword.get(d, :"$initial_call")],
       is_atom(m),
       String.starts_with?(Atom.to_string(m), ["Elixir.Polianka", "Elixir.PoliankaWeb"]),
-      state <- [(try do :sys.get_state(pid, 500) catch _, _ -> :__no_state end)],
-      state != :__no_state,
-      do: {pid, m, state}
+      do: {pid, m}
+
+probe = fn pid ->
+  try do
+    :sys.get_state(pid, 500)
+  catch
+    _, _ -> :__no_state
+  end
+end
+
+procs =
+  candidates
+  |> Task.async_stream(
+    fn {pid, m} -> {pid, m, probe.(pid)} end,
+    max_concurrency: max(length(candidates), 1),
+    ordered: true,
+    timeout: 2_000,
+    on_timeout: :kill_task
+  )
+  |> Enum.flat_map(fn
+    {:ok, {_pid, _m, :__no_state}} -> []
+    {:ok, row} -> [row]
+    _ -> []
+  end)
 
 require Logger
 
