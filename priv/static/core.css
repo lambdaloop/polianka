@@ -796,7 +796,7 @@ pre.hl .err{color:var(--red-fg)}
 .done-ck{color:var(--green);font-weight:var(--fw-strong);font-size:.95em;line-height:1}
 .sb-node.sb-done > .sb-row .lbl .name{opacity:.62}
 .sb-node.sb-done > .sb-row .lbl .st .done-ck{opacity:.85}
-.sb-topic:not(.show-done) .sb-node.sb-done-hide:not(.sel-path){display:none}
+.sb-topic:not(.show-done) .sb-node.sb-done:not(.is-star):not(.sel-path){display:none}
 .sb-donetog{padding:1px 0 2px calc(var(--sb-indent,14px) * 2 + 18px)}
 .sb-donebtn{background:none;border:0;color:var(--fg-3,var(--muted));font-size:var(--fs-sm);padding:2px 4px;cursor:pointer;border-radius:4px}
 .sb-donebtn:hover,.sb-donebtn:focus-visible{color:var(--fg);background:var(--surface-2,rgba(255,255,255,.05))}
