@@ -48,12 +48,16 @@ defmodule Polianka.TopicLink.Replica do
          :ok <- same_topic(events, topic),
          :ok <- same_history(store, topic, events, pos) do
       fresh = events |> Enum.filter(&(is_integer(&1["seq"]) and &1["seq"] > pos)) |> Enum.sort_by(& &1["seq"])
+      store_fresh(store, topic, fresh, pos)
+    end
+  end
 
-      case {fresh, run(fresh, pos + 1)} do
-        {[], _} -> {:ok, pos, 0}
-        {_, []} -> {:gap, pos}
-        {_, run} -> write(store, topic, run)
-      end
+  defp store_fresh(_store, _topic, [], pos), do: {:ok, pos, 0}
+
+  defp store_fresh(store, topic, fresh, pos) do
+    case run(fresh, pos + 1) do
+      [] -> {:gap, pos}
+      run -> with :ok <- free_ids(store, topic, run), do: write(store, topic, run)
     end
   end
 
@@ -212,6 +216,19 @@ defmodule Polianka.TopicLink.Replica do
       nil -> error
       seq -> {:error, {:diverged, seq}}
     end
+  end
+
+  # the store's event ids are global: an id held by another topic or seq would be deduplicated to that row, so the
+  # node's seq would be acked without being stored. Refuse the run before anything is written, so no hole is left.
+  defp free_ids(store, topic, run) do
+    Enum.find_value(run, :ok, fn %{"id" => id, "seq" => seq} ->
+      case Reader.id_holder(store, id) do
+        nil -> nil
+        {^topic, ^seq} -> nil
+        {:error, _} = err -> err
+        {holder, held} -> {:error, {:id_taken, seq, id, holder, held}}
+      end
+    end)
   end
 
   defp write(store, topic, run) do

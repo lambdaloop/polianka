@@ -77,6 +77,15 @@ defmodule Polianka.EventStore.Reader do
     end
   end
 
+  @doc "The `{topic, seq}` of the stored event with this id (ids are global across topics), or nil."
+  def id_holder(store, id) do
+    case q(store, "SELECT topic, seq FROM events WHERE id = ?1", [id], @timeout) do
+      {:ok, [[topic, seq]]} -> {topic, seq}
+      {:ok, []} -> nil
+      e -> e
+    end
+  end
+
   def last_seq(topic), do: last_seq(@store, topic)
 
   def last_seq(store, topic) do
