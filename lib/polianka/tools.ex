@@ -257,6 +257,10 @@ defmodule Polianka.Tools do
   defp route(ctx, "hub_git", args, _req), do: via(ctx, :worktree, Map.put(args, "git", true), "hub_git")
   defp route(ctx, "hub_spawn", args, req), do: route_spawn(ctx, args, req)
   defp route(%{watches: hub} = ctx, "hub_watch", args, req) when hub != nil, do: route_watch_hub(hub, ctx, args, req)
+
+  defp route(%{watches: hub} = ctx, "hub_unwatch", args, req) when hub != nil,
+    do: route_unwatch_hub(hub, ctx, args, req)
+
   defp route(ctx, "hub_watch", args, req), do: route_watch(ctx, args, req)
   defp route(%{watches: hub}, "hub_watches", args, _req) when hub != nil, do: route_watches(hub, args)
   defp route(%{actions: srv} = ctx, "hub_action", args, req) when srv != nil, do: route_action(srv, ctx, args, req)
@@ -287,6 +291,55 @@ defmodule Polianka.Tools do
       end,
       "hub_watch"
     )
+  end
+
+  # a watch armed on this edge is stopped here: the core only records the removal, it never stops the process
+  defp route_unwatch_hub(hub, ctx, args, req) do
+    case live_watch(hub, args["id"]) do
+      %{"id" => id, "owner" => owner} ->
+        if unwatch_allowed?(ctx, owner),
+          do: host(fn -> stop_watch(hub, id, args["reason"], ctx.session_id) end, "hub_unwatch"),
+          else: {:error, "hub_unwatch: not your watch"}
+
+      _ ->
+        route_default(ctx, "hub_unwatch", req)
+    end
+  end
+
+  defp live_watch(hub, id) when is_binary(id), do: Polianka.Watches.get(hub, id)
+  defp live_watch(_hub, _id), do: nil
+
+  defp stop_watch(hub, id, reason, by) do
+    case Polianka.Watches.unregister(hub, id, reason || "removed by its owner", by) do
+      {:ok, w} -> {:ok, "Watch #{w["name"]} removed.", %{"ok" => true, "watch" => w["id"]}}
+      :ok -> {:ok, "Watch removed.", %{"ok" => true, "watch" => id}}
+      {:error, msg} -> {:error, msg}
+    end
+  end
+
+  # the core builder's rule (hub_unwatch in watch_intent.ex): owner, topic root or descendant
+  defp unwatch_allowed?(ctx, owner) do
+    owner == ctx.session_id or Enum.any?(topic_table(ctx, "topics"), &(&1["root_session"] == ctx.session_id)) or
+      descends?(ctx, owner, topic_table(ctx, "sessions"), 0)
+  end
+
+  defp descends?(_ctx, nil, _rows, _n), do: false
+  defp descends?(_ctx, _sid, _rows, 20), do: false
+
+  defp descends?(ctx, sid, rows, n) do
+    parent = Enum.find_value(rows, fn r -> if r["id"] == sid, do: r["parent"] end)
+    parent == ctx.session_id or descends?(ctx, parent, rows, n + 1)
+  end
+
+  defp topic_table(ctx, table) do
+    case Polianka.Locality.topic_rows(ctx.topic, table) do
+      {:ok, rows} -> rows
+      _ -> []
+    end
+  catch
+    kind, why ->
+      Logger.warning("hub_unwatch: reading #{table} failed: #{inspect({kind, why})}")
+      []
   end
 
   defp route_watch(ctx, args, req) do
