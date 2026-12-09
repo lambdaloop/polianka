@@ -32,6 +32,7 @@ defmodule PoliankaWeb.SessionLive.Header do
           <.live_component :if={@mode || @s["role"]} module={PoliankaWeb.Controls.SettingsChips} id={"settings-#{@nid}"} node={Map.put(@s, "id", @nid)} root={@root}
             online={@online} access_pending={@access_pending} harness={@harness} />
           <.archived_chips s={@s} root={@root} topic={assigns[:topic_row]} />
+          <span :if={!@root && renamed(@s)} class="small muted srenamed" id={"renamed-#{@nid}"}>renamed {renamed(@s)["from"]} to {renamed(@s)["to"]}</span>
       </:main>
       <:side>
           <PoliankaWeb.Components.Decisions.chip open={@dec} names={@names} nid={@nid} tid={@tid} />
@@ -48,6 +49,13 @@ defmodule PoliankaWeb.SessionLive.Header do
       </:side>
     </PoliankaWeb.Components.PageHead.head>
     """
+  end
+
+  defp renamed(s) do
+    case g(s, :renamed) do
+      %{} = r -> %{"from" => g(r, :from), "to" => g(r, :to)}
+      _ -> nil
+    end
   end
 
   @doc false

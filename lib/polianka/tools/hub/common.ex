@@ -183,10 +183,19 @@ defmodule Polianka.Tools.Hub.Common do
 
   def find_session(ctx, to) when is_binary(to) do
     Lookup.get(ctx, "sessions", to) ||
-      Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == to))
+      Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == to)) ||
+      old_name(ctx, to)
   end
 
   def find_session(_, _), do: nil
+
+  # a renamed session keeps answering to its old names (they stay reserved in the topic)
+  defp old_name(ctx, to) do
+    case Db.first(ctx.proj, "session_names", &(&1["topic"] == ctx.topic and to in (&1["old_names"] || []))) do
+      %{"sid" => sid} -> Lookup.get(ctx, "sessions", sid)
+      _ -> nil
+    end
+  end
 
   @doc false
   def root?(ctx), do: Db.get(ctx.proj, "topics", ctx.topic)["root_session"] == ctx.session

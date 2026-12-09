@@ -73,6 +73,14 @@ defmodule Polianka.Projection.Core do
     end
   end
 
+  @doc "A renamed session keeps its new name over the spawn name a later snapshot or spawn event carries."
+  def held_session_name(st, sid, f) do
+    case Db.get(st, "session_names", sid) do
+      %{"name" => n} when is_binary(n) and n != "" -> Map.put(f, "name", n)
+      _ -> f
+    end
+  end
+
   @doc "The newest topic.root_moved seen so far wins over a (stale) root folder."
   def held_folder(st, tid, folder), do: Db.aux(st, {:folder, tid}) || folder
 
@@ -81,7 +89,11 @@ defmodule Polianka.Projection.Core do
     sid = s["id"]
     old = Db.get(st, "sessions", sid)
     is_root = if is_root == nil, do: g(Db.get(st, "topics", topic), "root_session") == sid, else: is_root
-    f = if is_root or (old != nil and truthy?(old["is_root"])), do: root_fields(st, f, topic), else: f
+
+    f =
+      if is_root or (old != nil and truthy?(old["is_root"])),
+        do: root_fields(st, f, topic),
+        else: held_session_name(st, sid, f)
 
     if old == nil do
       f = Map.put_new(f, "name", por(s["name"], sid))

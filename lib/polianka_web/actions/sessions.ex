@@ -403,6 +403,58 @@ defmodule PoliankaWeb.Actions.Sessions do
 
   def edit_brief(_, _, _), do: {:error, {:bad_arg, "brief is text"}}
 
+  @doc """
+  Lili renames a session (session menu, sidebar row menu). One `session.renamed` event; the id, folders and
+  branches stay and the old name keeps reaching it. Errors are readable text (`Polianka.SessionNames.error_text/1`).
+  Returns `{:ok, %{"node", "name", "from"}}`.
+  """
+  @spec rename_session(String.t(), String.t(), keyword) :: {:ok, map} | {:error, String.t()}
+  def rename_session(nid, name, opts \\ []), do: rename(nid, {:rename, name}, opts)
+
+  @doc "Undo the newest rename of a session that is not undone yet (it goes back to the name before)."
+  @spec undo_session_rename(String.t(), keyword) :: {:ok, map} | {:error, String.t()}
+  def undo_session_rename(nid, opts \\ []), do: rename(nid, :undo, opts)
+
+  defp rename(nid, what, opts) do
+    t = Read.timeout(opts)
+
+    res =
+      with {:ok, tid} <- Read.topic_of(nid, t),
+           {:ok, sessions} <- Read.table(tid, "sessions", opts),
+           {:ok, names} <- Read.table(tid, "session_names", opts),
+           %{} = s <- Enum.find(sessions, &(&1["id"] == nid)) || {:error, :not_found},
+           :ok <- if(s["is_root"] in [1, true], do: {:error, :root}, else: :ok),
+           {:ok, to, undo_of} <- rename_target(what, sessions, names, nid) do
+        p = %{
+          "from" => s["name"],
+          "to" => to,
+          "by" => "lili",
+          "rid" => "rn_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+        }
+
+        p = if undo_of, do: Map.put(p, "undo_of", undo_of), else: p
+
+        with {:ok, _} <- card_event(tid, nid, "session.renamed", p, t, "control"),
+             do: {:ok, %{"node" => nid, "name" => to, "from" => s["name"]}}
+      end
+
+    case res do
+      {:error, r} -> {:error, Polianka.SessionNames.error_text(r)}
+      other -> other
+    end
+  end
+
+  defp rename_target({:rename, name}, sessions, names, nid) do
+    with {:ok, n} <- Polianka.SessionNames.check(sessions, names, nid, name), do: {:ok, n, nil}
+  end
+
+  defp rename_target(:undo, sessions, names, nid) do
+    case Polianka.SessionNames.last(Enum.find(names, &(&1["sid"] == nid))) do
+      nil -> {:error, :nothing_to_undo}
+      h -> with {:ok, n} <- Polianka.SessionNames.check(sessions, names, nid, h["from"]), do: {:ok, n, h["id"]}
+    end
+  end
+
   defp card_choice(tid, nid, cid, opts) do
     with {:ok, rows} <- Read.table(tid, "session_cards", opts) do
       row = Enum.find(rows, &(&1["sid"] == nid)) || %{}
@@ -417,8 +469,8 @@ defmodule PoliankaWeb.Actions.Sessions do
   defp picked(tid, nid, c, o, t),
     do: card_event(tid, nid, "card.choice_picked", %{"cid" => c["cid"], "option" => o, "by" => "lili"}, t)
 
-  defp card_event(tid, nid, type, payload, t) do
-    ev = %{"type" => type, "node" => nid, "class" => "behavior", "payload" => Map.put(payload, "sid", nid)}
+  defp card_event(tid, nid, type, payload, t, class \\ "behavior") do
+    ev = %{"type" => type, "node" => nid, "class" => class, "payload" => Map.put(payload, "sid", nid)}
 
     case Cmd.safe(fn -> Topic.append(tid, [ev], t) end) do
       {:ok, _} = ok -> ok

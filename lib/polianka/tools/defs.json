@@ -1283,17 +1283,21 @@
   {
    "name": "hub_session",
    "label": "Session lifecycle",
-   "description": "Only when Lili's latest message asks for it: op complete (mark ✔ done; outcome: one line; children: complete|keep) | reopen (a ✔ session; text: optional message) | archive | unarchive (complete or stopped sessions). Never on your own initiative.",
+   "description": "Only when Lili's latest message asks for it: op complete (mark ✔ done; outcome: one line; children: complete|keep) | reopen (a ✔ session; text: optional message) | archive | unarchive (complete or stopped sessions). Never on your own initiative. Except op rename (new_name: a slug, unique in the topic; the old name keeps reaching it) | undo_rename (reverts its newest rename), which you may do yourself; the manager's own row is the topic name.",
    "parameters": {
     "type": "object",
     "properties": {
      "op": {
       "type": "string",
-      "description": "complete | reopen | archive | unarchive"
+      "description": "complete | reopen | archive | unarchive | rename | undo_rename"
      },
      "name": {
       "type": "string",
       "description": "session name or id"
+     },
+     "new_name": {
+      "type": "string",
+      "description": "rename: the new name"
      },
      "outcome": {
       "type": "string"

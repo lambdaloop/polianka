@@ -3828,6 +3828,39 @@
         "related"
       ],
       "additionalProperties": true
+    },
+    "SessionRenamedPayload": {
+      "type": "object",
+      "description": "hub-origin: a session got a new display name (Lili's menu or the manager's hub_session rename). The id, folders and branches stay; the old name keeps resolving. `undo_of` is set when this reverts an earlier rename.",
+      "properties": {
+        "sid": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "undo_of": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sid",
+        "from",
+        "to"
+      ],
+      "additionalProperties": true
     }
   },
   "x-event-catalog": {
@@ -4340,6 +4373,11 @@
       "class": "behavior",
       "takeaway_required": false,
       "payload": "CardRelatedSetPayload"
+    },
+    "session.renamed": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionRenamedPayload"
     }
   }
 }

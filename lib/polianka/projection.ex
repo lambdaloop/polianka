@@ -95,6 +95,7 @@ defmodule Polianka.Projection do
     "topic.archived" => [{Core2, :topic_archived}],
     "topic.unarchived" => [{Core2, :topic_archived}],
     "topic.renamed" => [{Core2, :topic_renamed}],
+    "session.renamed" => [{Core2, :session_renamed}],
     "topic.merged" => [{Core2, :topic_merged}],
     "topic.unmerged" => [{Core2, :topic_merged}],
     "topic.root_moved" => [{Core2, :topic_root_moved}],

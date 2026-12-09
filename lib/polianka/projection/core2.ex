@@ -658,4 +658,50 @@ defmodule Polianka.Projection.Core2 do
         else: st
     end
   end
+
+  @doc """
+  `session.renamed`: the session's display name changes (the id, folders and branches stay). The `session_names`
+  row keeps the name (so a later snapshot with the spawn name does not revert it), the old names (they stay
+  reserved and keep resolving) and the history (undo). The session row carries the newest rename for its page.
+  """
+  def session_renamed(st, ev) do
+    p = ev["payload"] || %{}
+    sid = p["sid"]
+    s = sid && Db.get(st, "sessions", sid)
+
+    if s == nil or not truthy?(p["to"]) or truthy?(s["is_root"]) do
+      st
+    else
+      at = por(ev["received_at"], ev["ts"])
+      h = %{"id" => por(p["rid"], ev["id"]), "from" => p["from"], "to" => p["to"], "by" => p["by"], "at" => at}
+      h = if truthy?(p["undo_of"]), do: Map.put(h, "undo_of", p["undo_of"]), else: h
+
+      row =
+        Db.get(st, "session_names", sid) || %{"sid" => sid, "topic" => s["topic"], "old_names" => [], "history" => []}
+
+      olds = [s["name"] | row["old_names"] || []] |> Enum.reject(&(&1 in [nil, "", p["to"]])) |> Enum.uniq()
+
+      row =
+        Map.merge(row, %{
+          "name" => p["to"],
+          "old_names" => Enum.take(olds, 20),
+          "history" => Enum.take([h | row["history"] || []], 20),
+          "updated_at" => at
+        })
+
+      st
+      |> Db.replace("session_names", row)
+      |> Db.update("sessions", sid, %{"name" => p["to"], "renamed" => shown_rename(h)})
+      |> Core.audit(ev, %{
+        "node" => sid,
+        "kind" => "rename",
+        "actor" => p["by"],
+        "takeaway" => "renamed #{s["name"]} to #{p["to"]}"
+      })
+    end
+  end
+
+  # an undo clears the page's "renamed" line (and its Undo button)
+  defp shown_rename(%{"undo_of" => _}), do: nil
+  defp shown_rename(h), do: Map.take(h, ["from", "to", "by", "at"])
 end

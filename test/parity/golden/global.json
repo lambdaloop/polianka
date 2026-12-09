@@ -517,6 +517,7 @@
     }
   ],
   "session_cards": [],
+  "session_names": [],
   "sessions": [
     {
       "access": null,

@@ -14,12 +14,13 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     * `:actions` (optional) Actions module, default `PoliankaWeb.Actions`
     * `:notify`  (optional) pid; gets `{:control_done, op, nid}` op in :abort | :resume | :kill | :reopen | :complete
       | :archive | :unarchive | :delete_session | :send_now | :relaunch_root | :archive_topic | :rename_topic | :where_to
+      | :rename_session | :undo_session_rename
       (id = topic for the topic ops)
     * `:on_close` (optional) JS for Close (default hides the dialog)
 
   Topic menu (7): Rename topic, Topic settings, Model, Where to (one sentence, up to 140 characters, saved with
   `PoliankaWeb.SidebarPrefs.set_note/2`), Restart manager, Merge, move or undo… (`TopicOps`), Archive topic….
-  Session menu (at most 8, by state): Mark complete…, Stop, Send now, Resume, Reopen, Archive / Unarchive,
+  Session menu (at most 8, by state, plus Rename session / Undo rename): Mark complete…, Stop, Send now, Resume, Reopen, Archive / Unarchive,
   Delete…, Kill.
   """
   use Phoenix.LiveComponent
@@ -64,6 +65,22 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     a = socket.assigns
     tid = get(a.node, :topic)
     done(assign(socket, renaming: false), :rename_topic, tid, safe(fn -> actions_mod(a).rename_topic(tid, name) end))
+  end
+
+  def handle_event("srename_save", %{"name" => name}, socket) do
+    a = socket.assigns
+    nid = get(a.node, :id)
+
+    case safe(fn -> actions_mod(a).rename_session(nid, name) end) do
+      {:ok, _} = ok -> done(assign(socket, renaming: false), :rename_session, nid, ok)
+      {:error, r} -> {:noreply, assign(socket, error: err_text(r), renaming: true)}
+    end
+  end
+
+  def handle_event("srename_undo", _p, socket) do
+    a = socket.assigns
+    nid = get(a.node, :id)
+    done(socket, :undo_session_rename, nid, safe(fn -> actions_mod(a).undo_session_rename(nid) end))
   end
 
   def handle_event("where", _p, socket), do: {:noreply, assign(socket, where: true, renaming: false, error: nil)}
@@ -127,6 +144,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
       nid: get(n, :id),
       name: if(topic?, do: get(n, :topic_name), else: nil) || get(n, :name) || get(n, :id),
       topic?: topic?,
+      root: root,
       where_note: if(topic?, do: where_note(get(n, :topic))),
       close: assigns.on_close || JS.push("close", target: assigns.myself),
       actions_override: Map.get(assigns, :actions)
@@ -211,6 +229,9 @@ defmodule PoliankaWeb.Controls.SessionMenu do
   defp items(assigns) do
     ~H"""
       <div class="smenu-list">
+        <button :if={not @renaming and not @root} data-mi="srename" id={"#{@id}-srename"} phx-click="rename" phx-target={@myself}>✎ Rename session<span class="hint">{@name}; the old name keeps reaching it</span></button>
+        <form :if={@renaming and not @root} data-mi="srename" id={"#{@id}-srename-f"} phx-submit="srename_save" phx-target={@myself} class="rename-f"><input name="name" value={get(@node, :name) || ""} maxlength="64" autocomplete="off" aria-label="New session name" autofocus/><button class="btn">Rename</button></form>
+        <button :if={get(@node, :renamed) && not @root} data-mi="srename_undo" id={"#{@id}-srename-undo"} phx-click="srename_undo" phx-target={@myself}>↶ Undo rename<span class="hint">back to {get(get(@node, :renamed), :from)}</span></button>
         <button id={"#{@id}-complete"} :if={@can_complete} data-mi="complete" phx-click="complete" phx-target={@myself}>✔ Mark complete…<span class="hint">done with it: stops it, keeps the chat</span></button>
         <button :if={@can_stop} data-mi="stop" class="danger" phx-click="op" phx-value-op="abort" phx-target={@myself}>■ Stop<span class="hint">stop the current turn</span></button>
         <button :if={@can_send_now} data-mi="send_now" phx-click="op" phx-value-op="send_now" phx-target={@myself}>⏭ Send now<span class="hint">end this step and run the queued messages</span></button>

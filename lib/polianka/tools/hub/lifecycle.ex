@@ -4,6 +4,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
   """
 
   alias Polianka.Projection.Db
+  alias Polianka.SessionNames
   alias Polianka.Tools.Hub.{Lookup, ReportTool}
   alias PoliankaWeb.SidebarPrefs
   require Logger
@@ -110,6 +111,17 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
   # hub_session (root.ts:4434): manager only; an agent acts only when Lili's latest words ask (D53)
   @doc false
+  def hub_session(%{"op" => op} = a, ctx) when op in ["rename", "undo_rename"] do
+    rec = local_session(ctx, find_session(ctx, a["name"] || a["id"]))
+
+    cond do
+      not root?(ctx) -> {:error, "hub_session: manager only"}
+      rec == nil -> {:error, "hub_session: unknown_target #{a["name"] || ""}"}
+      truthy?(rec["is_root"]) -> {:error, "hub_session: #{op}: " <> SessionNames.error_text(:root)}
+      true -> rename_op(op, rec, a, ctx)
+    end
+  end
+
   def hub_session(a, ctx) do
     op = to_string(a["op"] || "")
     rec = local_session(ctx, find_session(ctx, a["name"] || a["id"]))
@@ -119,7 +131,7 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
     cond do
       op not in ~w(complete reopen archive unarchive) ->
-        {:error, "hub_session: op: complete|reopen|archive|unarchive"}
+        {:error, "hub_session: op: complete|reopen|archive|unarchive|rename|undo_rename"}
 
       not root?(ctx) ->
         {:error, "hub_session: manager only"}
@@ -146,6 +158,40 @@ defmodule Polianka.Tools.Hub.Lifecycle do
 
       true ->
         session_op(op, rec, a, ctx, if(human, do: {"human", "tui"}, else: {"agent", "socket"}))
+    end
+  end
+
+  # a rename is harmless and undoable: no Lili's-words gate (only the manager, never the manager's own row)
+  defp rename_op(op, rec, a, ctx) do
+    sid = rec["id"]
+    sessions = Db.where(ctx.proj, "sessions", &(&1["topic"] == rec["topic"]))
+    names = Db.where(ctx.proj, "session_names", &(&1["topic"] == rec["topic"]))
+    row = Enum.find(names, &(&1["sid"] == sid))
+
+    target =
+      if op == "rename" do
+        with {:ok, n} <- SessionNames.check(sessions, names, sid, a["new_name"]), do: {:ok, n, nil}
+      else
+        case SessionNames.last(row) do
+          nil -> {:error, :nothing_to_undo}
+          h -> with {:ok, n} <- SessionNames.check(sessions, names, sid, h["from"]), do: {:ok, n, h["id"]}
+        end
+      end
+
+    case target do
+      {:error, r} ->
+        {:error, "hub_session: #{op}: " <> SessionNames.error_text(r)}
+
+      {:ok, to, undo_of} ->
+        p = %{"sid" => sid, "from" => rec["name"], "to" => to, "by" => "manager", "rid" => oid(ctx, "rn")}
+        p = put_if(p, "undo_of", undo_of)
+        word = if undo_of, do: "rename undone", else: "renamed"
+
+        ok(
+          [ev(ctx, 0, "session.renamed", p, "#{word}: #{rec["name"]} to #{to}")],
+          "#{word} #{rec["name"]} to #{to} (the old name keeps reaching it; undo: hub_session{op:\"undo_rename\", name:\"#{to}\"})",
+          %{"sid" => sid, "from" => rec["name"], "to" => to}
+        )
     end
   end
 

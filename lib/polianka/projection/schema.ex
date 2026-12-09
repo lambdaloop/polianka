@@ -659,6 +659,11 @@ defmodule Polianka.Projection.Schema do
         "choices" => [],
         "related" => []
       }
+    },
+    "session_names" => %{
+      pk: ["sid"],
+      cols: ["sid", "topic", "name", "old_names", "history", "updated_at"],
+      defaults: %{"old_names" => [], "history" => []}
     }
   }
 

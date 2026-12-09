@@ -3594,6 +3594,29 @@
       "required": ["proposal","name","parent","version","sha","body"],
       "type": "object"
     },
+    "SessionRenamedPayload": {
+      "additionalProperties": true,
+      "description": "hub-origin: a session got a new display name (Lili's menu or the manager's hub_session rename). The id, folders and branches stay; the old name keeps resolving. `undo_of` is set when this reverts an earlier rename.",
+      "properties": {
+        "by": {
+          "type": ["string","null"]
+        },
+        "from": {
+          "type": "string"
+        },
+        "sid": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "undo_of": {
+          "type": ["string","null"]
+        }
+      },
+      "required": ["sid","from","to"],
+      "type": "object"
+    },
     "SessionReopenedPayload": {
       "additionalProperties": true,
       "description": "D53: a completed session was reopened (Reopen button, or a message sent to it); its host resumes from the same session file.",
@@ -5424,6 +5447,11 @@
       "class": "behavior",
       "payload": "SessionProposedPayload",
       "takeaway_required": true
+    },
+    "session.renamed": {
+      "class": "control",
+      "payload": "SessionRenamedPayload",
+      "takeaway_required": false
     },
     "session.reopened": {
       "class": "control",
