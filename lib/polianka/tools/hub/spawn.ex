@@ -259,23 +259,6 @@ defmodule Polianka.Tools.Hub.Spawn do
 
   defp start_ask(ctx, n, pid, name, body, reasons, opts \\ @start_options, failed \\ nil) do
     id = oid(ctx, if(failed, do: "af", else: "a"))
-    acc = body["access"] || %{}
-
-    access = %{
-      "op" => "start",
-      "proposal" => pid,
-      "session_name" => name,
-      "mode" => body["mode"],
-      "role" => body["role"],
-      "model" => body["model"],
-      "thinking" => body["thinking"],
-      "task" => body["title"],
-      "brief" => body["brief"],
-      "proposed" => acc,
-      "lines" => [Polianka.Root.Access.access_line(acc)],
-      "why" => reasons,
-      "failed" => failed
-    }
 
     ask = %{
       "id" => id,
@@ -291,7 +274,7 @@ defmodule Polianka.Tools.Hub.Spawn do
       "allow_free_text" => not is_binary(failed),
       "irreversible_class" => "access",
       "auto_assume" => false,
-      "access" => access
+      "access" => start_access(pid, name, body, reasons, failed)
     }
 
     # the manager decides a start card (past its bounds, only a cancel); a failed start waits for its Retry or Stop
@@ -301,6 +284,26 @@ defmodule Polianka.Tools.Hub.Spawn do
         else: Polianka.Tools.Hub.AccessRequests.route_to_manager(ask, ctx)
 
     {id, ev(ctx, n, "ask.created", ask, ask["takeaway"])}
+  end
+
+  defp start_access(pid, name, body, reasons, failed) do
+    acc = body["access"] || %{}
+
+    %{
+      "op" => "start",
+      "proposal" => pid,
+      "session_name" => name,
+      "mode" => body["mode"],
+      "role" => body["role"],
+      "model" => body["model"],
+      "thinking" => body["thinking"],
+      "task" => body["title"],
+      "brief" => body["brief"],
+      "proposed" => acc,
+      "lines" => [Polianka.Root.Access.access_line(acc)],
+      "why" => reasons,
+      "failed" => failed
+    }
   end
 
   # the three settings of a proposal (a legacy proposal without them: its mode's preset)
