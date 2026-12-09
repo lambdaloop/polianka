@@ -34,7 +34,7 @@
  border:1px solid #695960;border-radius:8px;color:#f3eef0;cursor:grab;
  box-shadow:0 1px 1px rgba(0,0,0,.25),0 6px 14px rgba(0,0,0,.28);transition:box-shadow .15s,transform .15s,opacity .35s}
 .tcard:before{content:"";position:absolute;left:0;right:0;top:0;height:5px;border-radius:7px 7px 0 0;background:var(--c)}
-.tcard .tpic{height:110px;margin:3px 0 6px;border-radius:5px;background:#2c2024 center/cover no-repeat}
+.tcard .tpic{display:block;width:auto;height:110px;margin:3px 0 6px;border-radius:5px;background:#2c2024 center/cover no-repeat}
 .tcard .trow{display:flex;align-items:center;gap:7px;min-height:22px}
 .tcard .tn{flex:1;min-width:0;font-size:13.5px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tcard .tstar{flex:none;width:14px;height:14px;fill:#ea9955}
