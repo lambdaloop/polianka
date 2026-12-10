@@ -19,7 +19,11 @@ defmodule Polianka.Core.CoreWatchTest do
 
     {:ok, _sup} = Supervisor.start_link([{Core, name: @core, store: store}], strategy: :one_for_one)
     me = self()
-    note = fn kind, ms, meta -> send(me, {:note, kind, ms, meta}) && :ok end
+
+    note = fn kind, ms, meta ->
+      send(me, {:note, kind, ms, meta})
+      :ok
+    end
 
     start_supervised!(
       {CoreWatch, name: :core_watch_test_watch, core: @core, note: note},
