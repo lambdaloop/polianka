@@ -262,11 +262,11 @@ defmodule Polianka.Topic.CommandLog do
     end
   end
 
-  # a delegated spec/fix answer is held through noproc (the session node down or relaunching) until the 24 h message
-  # deadline, not dropped after five attempts: the approval must reach the filing session
+  # an answer to an ask card is held through noproc (the session node down or relaunching) until the 24 h message
+  # deadline, not dropped after five attempts: the asking session must hear it, whatever kind of card
   @doc false
   def queue_opts(c) do
-    if NativeAnswer.spec_answer?(c), do: %{patient: true, deadline_ms: Retry.deadline_ms("message")}, else: %{}
+    if NativeAnswer.answer?(c), do: %{patient: true, deadline_ms: Retry.deadline_ms("message")}, else: %{}
   end
 
   # after a restart (and on every parity tick) the open native commands are handed to the queue again. A queueable
@@ -352,8 +352,8 @@ defmodule Polianka.Topic.CommandLog do
 
     st = finish_persist(st, done)
 
-    # a spec answer the queue gave up on: the session never got its approval, and the log says so
-    if status in ["dead", "expired"] and NativeAnswer.spec_answer?(done),
+    # an answer the queue gave up on: the session never got its text, and the log says so
+    if status in ["dead", "expired"] and NativeAnswer.answer?(done),
       do: NativeAnswer.undelivered(st, done, status),
       else: st
   end

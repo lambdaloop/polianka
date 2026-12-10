@@ -1,0 +1,122 @@
+defmodule Polianka.Topic.AskAnswerDeliveryTest do
+  # An answer to any ask card must reach the asking session. A plain answer the edge refuses for good leaves a visible
+  # ask.answer_undelivered event; a noproc reply (the session node not up yet) is held and retried, not dropped.
+  use ExUnit.Case, async: false
+
+  alias Polianka.Topic
+
+  setup_all do
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    dir = Path.join(System.tmp_dir!(), "pe_ask_delivery_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    store = :ask_delivery_store
+
+    start_supervised!(
+      {Polianka.EventStore,
+       path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
+    Application.put_env(:polianka, Polianka.Topic,
+      store: Polianka.EventStore,
+      store_name: store,
+      projection: Polianka.Projection,
+      blobs: Polianka.Blobs
+    )
+
+    :ok
+  end
+
+  setup do
+    me = self()
+
+    Application.put_env(:polianka, :test_native_command_sender, fn edge, id, frame ->
+      send(me, {:native, self(), edge, id, frame})
+
+      receive do
+        {:reply, r} -> r
+      after
+        5_000 -> {:error, "no reply"}
+      end
+    end)
+
+    on_exit(fn -> Application.delete_env(:polianka, :test_native_command_sender) end)
+    :ok
+  end
+
+  defp create(name) do
+    {:ok, r} = Topic.create(name, host: "edge-a", command: fn _e, _k, _c -> {:ok, "pending"} end)
+    r
+  end
+
+  defp hello(t, m) do
+    dir = Path.join(System.tmp_dir!(), "pe_ask_dir_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    %{
+      "type" => "topic.hello",
+      "node" => m,
+      "payload" => %{
+        "host" => "edge-a",
+        "native" => true,
+        "topic" => %{"id" => t, "name" => t, "root_session" => m, "folder" => dir}
+      }
+    }
+  end
+
+  # a plain (non-spec) answer to an ask card; the ask id is not on the topic, so the answer goes straight to the queue
+  defp plain_answer(t, m, ask_id) do
+    Topic.command(t, %{
+      "op" => "answer_ask",
+      "node" => m,
+      "args" => %{"ask" => ask_id, "option" => "yes"},
+      "actor" => "human",
+      "via" => "web"
+    })
+  end
+
+  # the event types the topic broadcast within `ms` (subscribe first)
+  defp event_types(ms, acc \\ []) do
+    receive do
+      {:events, evs} -> event_types(ms, acc ++ Enum.map(evs, & &1["type"]))
+    after
+      ms -> acc
+    end
+  end
+
+  test "a plain answer the edge refuses for good is recorded as undelivered, not silently closed" do
+    %{topic: t, manager: m} = create("plain #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, _c} = plain_answer(t, m, "a_plain_refused")
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    send(task, {:reply, {:error, "bad request"}})
+
+    types = event_types(1000)
+    assert "ask.answer_undelivered" in types
+    refute "spec.answer_undelivered" in types
+  end
+
+  test "a plain answer that meets noproc past five attempts is held until the node is back, then delivered" do
+    %{topic: t, manager: m} = create("held #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, c} = plain_answer(t, m, "a_plain_held")
+
+    for _ <- 1..6 do
+      assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+      send(task, {:reply, {:error, {:down, :noproc}}})
+    end
+
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 15_000
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 15_000)
+
+    refute "ask.answer_undelivered" in event_types(300)
+  end
+end

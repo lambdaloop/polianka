@@ -38,7 +38,7 @@ defmodule Polianka.Topic.NativeAnswer do
         st =
           case Polianka.Records.D2.record_answer(st.store_name, st.topic, aid, ans, cmd) do
             {:ok, _} -> st
-            _ -> if spec_gate_ask?(ask), do: undelivered(st, cmd, "record_failed"), else: st
+            _ -> undelivered(st, cmd, "record_failed")
           end
 
         gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
@@ -552,20 +552,26 @@ defmodule Polianka.Topic.NativeAnswer do
   @doc "A spec or fix gate card: its `gate.module` is spec or fix (`ask` is the card or its `ask_record`)."
   def spec_gate_ask?(ask), do: is_map(ask) and get_in(ask, ["gate", "module"]) in ["spec", "fix"]
 
+  @doc "An answer to an ask card of any kind: its text must reach the asking session, so the queue holds it."
+  def answer?(%{"op" => "answer_ask"}), do: true
+  def answer?(_), do: false
+
   @doc "An answer command for a spec or fix card: its approval must reach the filing session."
   def spec_answer?(%{"op" => "answer_ask", "args" => %{"ask_record" => rec}}), do: spec_gate_ask?(rec)
   def spec_answer?(_), do: false
 
   @doc """
-  A spec answer the queue gave up on (`dead`, `expired`) or whose record write failed: a `spec.answer_undelivered`
-  event, so the card does not close silently.
+  An answer the queue gave up on (`dead`, `expired`) or whose record write failed: `spec.answer_undelivered` for a spec
+  or fix card, `ask.answer_undelivered` for any other card, so the card does not close silently.
   """
   def undelivered(st, cmd, reason) do
+    type = if spec_answer?(cmd), do: "spec.answer_undelivered", else: "ask.answer_undelivered"
+
     ev =
       Write.build(
         st,
         %{
-          type: "spec.answer_undelivered",
+          type: type,
           node: cmd["node"],
           payload: %{
             "ask" => get_in(cmd, ["args", "ask"]),

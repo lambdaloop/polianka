@@ -1,6 +1,6 @@
 defmodule Polianka.Topic.CommandLogPatientSpecTest do
-  # A delegated spec or fix answer is held through noproc (its session node down or relaunching) instead of dying after
-  # five attempts; a control answer keeps the old five-attempt limit.
+  # An answer to an ask is held through noproc (its session node down or relaunching) instead of dying after five
+  # attempts; a non-answer command keeps the old five-attempt limit.
   use ExUnit.Case, async: false
 
   alias Polianka.Commands.Queue
@@ -50,11 +50,13 @@ defmodule Polianka.Topic.CommandLogPatientSpecTest do
     end
   end
 
-  test "a spec answer carries a patient 24 h queue option; other answers do not" do
+  test "an answer to an ask carries a patient 24 h queue option; other commands do not" do
     assert %{patient: true, deadline_ms: 86_400_000} = CommandLog.queue_opts(spec_cmd("x"))
 
-    assert CommandLog.queue_opts(%{"id" => "y", "op" => "answer_ask", "args" => %{"ask" => "a2", "option" => "yes"}}) ==
-             %{}
+    assert %{patient: true, deadline_ms: 86_400_000} =
+             CommandLog.queue_opts(%{"id" => "y", "op" => "answer_ask", "args" => %{"ask" => "a2", "option" => "yes"}})
+
+    assert CommandLog.queue_opts(%{"id" => "z", "op" => "presence_ping", "args" => %{}}) == %{}
   end
 
   test "a spec answer that meets noproc past five attempts is retried until the edge is back, then delivered", %{
@@ -72,8 +74,8 @@ defmodule Polianka.Topic.CommandLogPatientSpecTest do
     assert result("ps1")["ok"]
   end
 
-  test "the same noproc on a control answer is dead after five attempts (unchanged)", %{topic: t} do
-    cmd = %{"id" => "cs1", "op" => "answer_ask", "node" => "s1", "args" => %{"ask" => "a1", "option" => "yes"}}
+  test "the same noproc on a non-answer command is dead after five attempts (unchanged)", %{topic: t} do
+    cmd = %{"id" => "cs1", "op" => "presence_ping", "node" => "s1", "args" => %{}}
     Queue.submit(t, item(cmd))
 
     for _ <- 1..5 do
