@@ -1,5 +1,5 @@
 // snappy-navigation: instant click feedback for sidebar page links, before any server round trip:
-// the clicked row is selected, a progress bar runs and a skeleton (title, lines, composer) covers <main>.
+// the clicked row is selected and a skeleton (title, lines, composer) covers <main>. No progress bar: pages load too fast for it.
 // The live navigation (patch/navigate) or page load that follows replaces it: cleared on
 // phx:page-loading-stop, pageshow (back/forward) and after 8 s if nothing happened.
 // Also: hovering/pressing a session link asks the server to read its first page ahead (event "prefetch").
@@ -25,7 +25,6 @@
     if (timer) { clearTimeout(timer); timer = null; }
     document.documentElement.classList.remove('navigating');
     var sk = document.getElementById('nav-skel'); if (sk) sk.remove();
-    var bar = document.getElementById('nav-bar'); if (bar) bar.remove();
   }
   function start(a){
     var u;
@@ -62,7 +61,6 @@
       if (bot) sk.style.bottom = bot + 'px';
       document.body.appendChild(sk);
     }
-    var bar = document.createElement('div'); bar.id = 'nav-bar'; document.body.appendChild(bar);
     document.documentElement.classList.add('navigating');
     timer = setTimeout(clear, 8000);
     if (window.performance && performance.mark) performance.mark('plk-nav-click');

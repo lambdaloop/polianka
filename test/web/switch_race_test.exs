@@ -81,4 +81,16 @@ defmodule PoliankaWeb.SwitchRaceTest do
     nav = File.read!(Path.join(Assets.static_dir(), "nav.js"))
     assert nav =~ "sk.style.setProperty('--top-h', '0px');"
   end
+
+  # Pages load fast enough that the thin progress line at the top of the screen only made a switch feel slower; the
+  # instant overlay stays, the line (nav.js bar and the cached-page ::after line in core.css) is gone.
+  test "a sidebar switch shows no loading line at the top" do
+    nav = File.read!(Path.join(Assets.static_dir(), "nav.js"))
+    css = File.read!(Path.join(Assets.static_dir(), "core.css"))
+    refute nav =~ "nav-bar"
+    refute css =~ "#nav-bar"
+    refute css =~ "@keyframes navbar"
+    refute css =~ "plk-cached"
+    assert nav =~ "sk.id = 'nav-skel'"
+  end
 end
