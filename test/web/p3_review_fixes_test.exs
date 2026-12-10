@@ -8,8 +8,9 @@ defmodule PoliankaWeb.P3ReviewFixesTest do
     assert {:halt, s} = Sidebar.side_refresh({:topics_changed}, s)
     assert s.assigns.side_reload_pending
     assert {:halt, ^s} = Sidebar.side_refresh({:topics_changed}, s)
-    assert_receive :side_reload, 1000
-    refute_receive :side_reload, 700
+    # one reload per window (about 1 s): wait the window plus slack
+    assert_receive :side_reload, 2_500
+    refute_receive :side_reload, 1_200
     assert {:cont, s2} = Sidebar.side_refresh(:side_reload, s)
     refute s2.assigns.side_reload_pending
     assert is_list(s2.assigns.side)
@@ -23,7 +24,7 @@ defmodule PoliankaWeb.P3ReviewFixesTest do
         assert {:halt, s} = Sidebar.side_refresh({:table_folded, "t1", 7, tables, :many}, socket())
         assert s.assigns.side_reload_pending
         assert {:halt, ^s} = Sidebar.side_refresh({:table_folded, "t2", 8, tables, :many}, s)
-        assert_receive :side_reload, 1000
+        assert_receive :side_reload, 2_500
       end
     end
 

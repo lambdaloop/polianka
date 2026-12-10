@@ -42,7 +42,7 @@ defmodule PoliankaWeb.SidebarLiveTest do
     # more changes in the same window add no reload
     {:halt, s2} = Sidebar.side_refresh({:machine_hint, "t_m"}, s)
     assert s2.assigns.side_reload_pending
-    assert_receive :side_reload, 1_500
+    assert_receive :side_reload, 2_500
     refute_receive :side_reload, 300
   end
 

@@ -125,14 +125,30 @@ defmodule PoliankaWeb.ReadTest do
 
   test "a fold announces its tables on table_folds and no longer rebroadcasts the topic list", c do
     {:ok, _} = Read.topic(c.topic)
-    Phoenix.PubSub.subscribe(Polianka.PubSub, "topics")
-    Phoenix.PubSub.subscribe(Polianka.PubSub, "table_folds")
     tid = c.topic
+    # "topics" is global (any topic coming up broadcasts on it), so watch only this topic's processes, once the
+    # trailing broadcast of its own start has gone out
+    pids = Enum.reject([Polianka.Topic.whereis(tid), Polianka.Topic.Writer.whereis(tid)], &is_nil/1)
+    Polianka.TestWait.until(fn -> not Enum.any?(pids, &start_pending?/1) end)
+    Enum.each(pids, &:erlang.trace(&1, true, [:send]))
+    on_exit(fn -> Enum.each(pids, &trace_off/1) end)
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "table_folds")
     {:ok, _} = Polianka.Topic.append(tid, [Fixtures.ev(c.child, "session.status", %{"status" => "idle"})])
     assert_receive {:table_folded, ^tid, seq, tables, keys}, 1_000
     assert is_integer(seq) and is_list(tables) and tables != []
     assert keys == :many or is_list(keys)
-    refute_receive {:topics_changed}, 1_200
+    refute_receive {:trace, _, :send, {:topics_changed}, _}, 1_200
+  end
+
+  defp start_pending?(pid) do
+    case Process.info(pid, :dictionary) do
+      {:dictionary, d} -> Keyword.get(d, :topics_changed_pending, false)
+      nil -> false
+    end
+  end
+
+  defp trace_off(pid) do
+    if Process.alive?(pid), do: :erlang.trace(pid, false, [:send])
   end
 
   test "topic list survives a stuck store: last good ids, stale summaries, never empty", c do
