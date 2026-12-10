@@ -26,14 +26,16 @@ defmodule PoliankaWeb.Attention.Loose do
 
     rows = for n <- open_nodes(side, opts[:topic]), do: row(n, last, time)
     {never, seen} = Enum.split_with(rows, &(&1.last == nil))
-    typed = opts[:typed] || Typed.many(Enum.map(seen, & &1.id))
-    seen = Enum.map(seen, &%{&1 | typed: typed[&1.id] != nil, typed_msg: typed[&1.id]})
-
     %{
-      loose: rank(seen, now),
+      loose: seen |> with_typed(opts[:typed]) |> rank(now),
       never: Enum.sort_by(never, & &1.name),
       topics: for(t <- side, do: %{id: t.id, name: t.name})
     }
+  end
+
+  defp with_typed(seen, typed) do
+    typed = typed || Typed.many(Enum.map(seen, & &1.id))
+    Enum.map(seen, &%{&1 | typed: typed[&1.id] != nil, typed_msg: typed[&1.id]})
   end
 
   @doc "Order: stale (a day or more) first, then by time put in with typed above looked."
