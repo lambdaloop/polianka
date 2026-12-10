@@ -1,7 +1,7 @@
 defmodule PoliankaWeb.TopicTouchTest do
   # one ETS table + the event store's meta: serial
   use ExUnit.Case, async: false
-  alias PoliankaWeb.{Sidebar, TopicTouch}
+  alias PoliankaWeb.TopicTouch
 
   setup_all do
     PoliankaWeb.Fixtures.start_core()
@@ -31,15 +31,15 @@ defmodule PoliankaWeb.TopicTouchTest do
 
   test "a page keeps the order it opened with; a topic new to the page goes on top; the next load sorts again" do
     side = [t("a", "3"), t("b", "2"), t("c", "1")]
-    order = Enum.map(Sidebar.order_side(side, nil), & &1.id)
+    order = Enum.map(TopicTouch.order(side, nil), & &1.id)
     assert order == ~w(a b c)
 
     TopicTouch.touch("c", 500)
     # a refresh of the open page does not jump c to the top under Lili's pointer
-    assert Enum.map(Sidebar.order_side(side, order), & &1.id) == ~w(a b c)
-    assert Enum.map(Sidebar.order_side([t("n", "9") | side], order), & &1.id) == ~w(n a b c)
+    assert Enum.map(TopicTouch.order(side, order), & &1.id) == ~w(a b c)
+    assert Enum.map(TopicTouch.order([t("n", "9") | side], order), & &1.id) == ~w(n a b c)
     # the next page load does
-    assert Enum.map(Sidebar.order_side(side, nil), & &1.id) == ~w(c a b)
+    assert Enum.map(TopicTouch.order(side, nil), & &1.id) == ~w(c a b)
   end
 
   test "touches are saved in the store and read back after a restart; junk reads as nothing" do

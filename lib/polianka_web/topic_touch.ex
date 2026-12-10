@@ -60,6 +60,19 @@ defmodule PoliankaWeb.TopicTouch do
     Enum.sort_by(topics, fn t -> {Map.get(at, t[:id], 0), t[:newest] || ""} end, :desc)
   end
 
+  @doc """
+  Topics in the order Lili last acted in them (`PoliankaWeb.TopicTouch`), newest first. A page keeps the
+  order it opened with (`order`: the ids it shows) so a refresh never moves a row under her pointer; a topic
+  new to the page goes on top. The next page load sorts again.
+  """
+  def order(side, order) when is_list(order) do
+    rank = order |> Enum.with_index() |> Map.new()
+    {known, new} = Enum.split_with(side, &Map.has_key?(rank, &1[:id]))
+    sort(new) ++ Enum.sort_by(known, &rank[&1[:id]])
+  end
+
+  def order(side, _), do: sort(side)
+
   @doc false
   def reset do
     if :ets.whereis(@tab) != :undefined, do: :ets.delete_all_objects(@tab)
