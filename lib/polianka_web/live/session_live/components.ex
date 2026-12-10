@@ -461,9 +461,9 @@ defmodule PoliankaWeb.SessionLive.Components do
         <% :item -> %>
           <.item_row id={@id} row={@row} from={@from} />
         <% :update -> %>
-          <div class={["mnr cline update", @row.upd.bad && "upd-bad", !@row.upd.bad && "muted"]}><span class="mnr-ic" aria-hidden="true">⟳</span><span class="mnr-s">{@row.upd.text}<span :if={@row.upd.n > 1}> ×{@row.upd.n}</span></span></div>
+          <div class={["mnr cline update", @row.upd.bad && "upd-bad", !@row.upd.bad && "muted"]} phx-click="pop" phx-value-id={@row.id} role="button" tabindex="0"><span class="mnr-ic" aria-hidden="true">⟳</span><span class="mnr-s">{@row.upd.text}<span :if={@row.upd.n > 1}> ×{@row.upd.n}</span></span></div>
         <% :note -> %>
-          <div class="mnr cline note muted" title={@row[:text]}><span class="mnr-ic" aria-hidden="true">✎</span><span class="mnr-s"><span :if={@from} class="fd-who">{@from}</span> {@row.takeaway}</span></div>
+          <div class="mnr cline note muted" title={@row[:text]} phx-click="pop" phx-value-id={@row.id} role="button" tabindex="0"><span class="mnr-ic" aria-hidden="true">✎</span><span class="mnr-s"><span :if={@from} class="fd-who">{@from}</span> {@row.takeaway}</span></div>
         <% :done -> %>
           <.done_row row={@row} from={@from} />
         <% _ -> %>

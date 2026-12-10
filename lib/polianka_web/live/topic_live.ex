@@ -2,6 +2,8 @@ defmodule PoliankaWeb.TopicLive do
   @moduledoc "/t/:tid/overview (and /t/:tid without a manager) : topic head, sessions tree, feed of posts and results (streamed, paged)."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
+  # a claim row or feed card opens in the full-card popup, read by its id (PoliankaWeb.ClaimLookup)
+  on_mount PoliankaWeb.CardPop
   import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
   import PoliankaWeb.Components.Data, only: [g: 2]
   alias Polianka.Projection.Inbox
@@ -150,14 +152,6 @@ defmodule PoliankaWeb.TopicLive do
   end
 
   @impl true
-  # A claim row opens its session's report.
-  def handle_event("pop", %{"id" => id}, socket) do
-    case Enum.find((socket.assigns.ov || %{})[:claims] || [], &(&1.id == id)) do
-      %{node: n} when is_binary(n) -> {:noreply, push_navigate(socket, to: "/n/#{n}/report")}
-      _ -> {:noreply, socket}
-    end
-  end
-
   # A claim card ("c:<id>") or a thread's "+N more claims" fold ("m:<thread>") toggles; bodies render only while open.
   def handle_event("fold", %{"k" => k}, socket) do
     f = socket.assigns.folds
@@ -495,6 +489,7 @@ defmodule PoliankaWeb.TopicLive do
       </div>
       <.feed_fold feed={@streams.feed} cursor={@cursor} />
       <.pages_nav tid={@tid} topic={@topic} />
+      <PoliankaWeb.CardPop.popup cards={[]} pop={@card_pop} extra={@card_extra} />
     </div>
     </PoliankaWeb.Layouts.app>
     """

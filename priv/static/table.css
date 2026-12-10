@@ -118,3 +118,7 @@
 .ttime button{flex:none;width:36px;height:36px;border-radius:50%;border:0;background:#4a383e;color:#f3eef0;font-size:15px;cursor:pointer}
 .ttime span{flex:none;min-width:84px;text-align:right;font-size:14px;white-space:nowrap}
 .tcard.tstart{height:auto;min-height:84px}.tstart{border:2px dashed #f0a35a;background:#3b2e26}.tstart .tn{color:#f6c58f}.tstart .tstart-b{display:block;margin-top:8px;font:inherit;font-size:14px;cursor:pointer;background:#f0a35a;color:#2a1d14;border:0;border-radius:6px;padding:6px 10px;width:100%}
+
+.tcard .tpic-b{border:0;padding:0;cursor:pointer;width:100%}
+.tcard button.tgo{width:100%;border:0;font:inherit;cursor:pointer}
+.tcard .tclaim{background:#2b2622;color:#fbf8f1}

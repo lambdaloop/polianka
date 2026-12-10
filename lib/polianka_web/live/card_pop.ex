@@ -5,12 +5,16 @@ defmodule PoliankaWeb.CardPop do
 
   Glue in a LiveView: `on_mount PoliankaWeb.CardPop` and `<PoliankaWeb.CardPop.popup cards={@cards} pop={@card_pop} extra={@card_extra} />`.
   The sequence is the page's inline cards (`Timeline.cards`: `:item` and `:report`) in time order.
+  Any other claim or post id (outside the loaded window, a muted "claim narrowed" or update line, a
+  page with no inline cards) is read by `PoliankaWeb.ClaimLookup` in the page's topic (`@tid`, or
+  `phx-value-t`) and joins the sequence.
   A report that is a transcript entry (manager chat `polianka.report`) is found by its session and
   time (`phx-value-s`, `phx-value-at`) and shown on its own.
   """
   use Phoenix.Component
   import Phoenix.LiveView
   alias Phoenix.LiveView.JS
+  alias PoliankaWeb.ClaimLookup
   alias PoliankaWeb.ReportLive.Components, as: C
 
   def on_mount(:default, _params, _session, socket) do
@@ -34,9 +38,17 @@ defmodule PoliankaWeb.CardPop do
     a = s.assigns
 
     cond do
-      Enum.any?(seq(a[:cards], a[:card_extra]), &(&1.id == id)) -> {:halt, assign(s, card_pop: id)}
-      x = find_report(p) -> {:halt, assign(s, card_pop: id, card_extra: x)}
-      true -> {:halt, s}
+      Enum.any?(seq(a[:cards], a[:card_extra]), &(&1.id == id)) ->
+        {:halt, assign(s, card_pop: id)}
+
+      x = find_report(p) ->
+        {:halt, assign(s, card_pop: id, card_extra: x)}
+
+      x = ClaimLookup.item(id, p["t"] || a[:tid]) ->
+        {:halt, assign(s, card_pop: x.id, card_extra: extra(x, a[:card_extra]))}
+
+      true ->
+        {:halt, s}
     end
   end
 
@@ -54,6 +66,9 @@ defmodule PoliankaWeb.CardPop do
   end
 
   def event(_, _, s), do: {:cont, s}
+
+  # a claim found outside the page's list joins the popup's sequence (newest 20 kept)
+  defp extra(x, old), do: Enum.take([x | Enum.reject(List.wrap(old), &(&1.id == x.id))], 20)
 
   # a report shown as a transcript entry: re-read the session's reports and match id
   # The transcript copy of a report can differ from the stored event in its time format or title, so
@@ -113,7 +128,7 @@ defmodule PoliankaWeb.CardPop do
 
   attr :cards, :list, default: []
   attr :pop, :string, default: nil
-  attr :extra, :map, default: nil
+  attr :extra, :any, default: nil
 
   def popup(assigns) do
     seq = if assigns.pop, do: seq(assigns.cards, assigns.extra), else: []

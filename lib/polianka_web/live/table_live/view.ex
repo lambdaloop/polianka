@@ -29,6 +29,7 @@ defmodule PoliankaWeb.TableLive.View do
       own: Keyword.get(opts, :own, %{}),
       cards: Keyword.get(opts, :cards, %{}),
       starts: Keyword.get(opts, :starts, %{}),
+      claims: Keyword.get(opts, :claims, %{}),
       names: names(side)
     }
 
@@ -115,6 +116,7 @@ defmodule PoliankaWeb.TableLive.View do
       pic: own,
       own: own != nil,
       topic_pic: pic,
+      claim: Map.get(ctx.claims, to_string(s.id)),
       d: d,
       born: Card.ms(s[:created]),
       color: note.color,
@@ -197,7 +199,34 @@ defmodule PoliankaWeb.TableLive.View do
   `%{session id => picture url}` from a topic's `results` and `attachments`: the first image (or video
   poster) of each session's newest claim that has one. Superseded and retracted claims are skipped.
   """
-  def figure_pics(results, attachments) when is_list(results) and is_list(attachments) do
+  def figure_pics(results, attachments) when is_list(results) and is_list(attachments),
+    do: Map.new(figures(results, attachments), fn {n, {url, _id}} -> {n, url} end)
+
+  def figure_pics(_, _), do: %{}
+
+  @doc """
+  `%{session id => claim id}`: the claim each card's picture comes from (as `figure_pics/2`), else the
+  session's newest live claim. The open card's picture and its "Newest claim" button open it.
+  """
+  def card_claims(results, attachments) when is_list(results) and is_list(attachments) do
+    newest =
+      for r <- live(results), Data.g(r, :id) not in [nil, ""], reduce: %{} do
+        acc -> Map.put_new(acc, to_string(Data.g(r, :node)), to_string(Data.g(r, :id)))
+      end
+
+    figs = for {n, {_url, id}} <- figures(results, attachments), id != "", into: %{}, do: {n, id}
+    Map.merge(newest, figs)
+  end
+
+  def card_claims(_, _), do: %{}
+
+  defp live(results) do
+    results
+    |> Enum.filter(&(is_map(&1) and Data.g(&1, :node) != nil and live_claim?(&1)))
+    |> Enum.sort_by(&to_string(Data.g(&1, :created_at) || ""), :desc)
+  end
+
+  defp figures(results, attachments) do
     imgs =
       attachments
       |> Enum.filter(&is_map/1)
@@ -209,18 +238,13 @@ defmodule PoliankaWeb.TableLive.View do
         end
       end)
 
-    results
-    |> Enum.filter(&(is_map(&1) and Data.g(&1, :node) != nil and live_claim?(&1)))
-    |> Enum.sort_by(&to_string(Data.g(&1, :created_at) || ""), :desc)
-    |> Enum.reduce(%{}, fn r, acc ->
+    Enum.reduce(live(results), %{}, fn r, acc ->
       case Map.get(imgs, Data.g(r, :post)) do
         nil -> acc
-        url -> Map.put_new(acc, to_string(Data.g(r, :node)), url)
+        url -> Map.put_new(acc, to_string(Data.g(r, :node)), {url, to_string(Data.g(r, :id))})
       end
     end)
   end
-
-  def figure_pics(_, _), do: %{}
 
   defp live_claim?(r), do: Data.g(r, :superseded_by) in [nil, ""] and Data.g(r, :status) != "retracted"
 

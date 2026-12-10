@@ -90,7 +90,7 @@
 .attn .cl{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line-2,#3c2a30)}
 .attn .cl .fig{flex:none;width:140px;max-width:38%}
 .attn .cl .fig img{display:block;width:100%;border-radius:5px}
-.attn .cl .ct{flex:1 1 auto;min-width:0}
+.attn .cl .ct{flex:1 1 auto;min-width:0;cursor:pointer}
 .attn .cd{font-size:12px;color:var(--muted,#a79ca1)}
 .attn .ctt{font-weight:600;color:var(--fg)}
 .attn .ctt.struck{text-decoration:line-through;color:var(--muted,#a79ca1)}

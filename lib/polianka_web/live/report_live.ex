@@ -5,6 +5,7 @@ defmodule PoliankaWeb.ReportLive do
   import PoliankaWeb.Components.Data, only: [g: 2]
   import PoliankaWeb.ReportLive.Components
   alias Phoenix.LiveView.JS
+  alias PoliankaWeb.ClaimLookup
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.ReportLive.{Model, Seen}
   alias PoliankaWeb.SessionLive.Md
@@ -166,8 +167,14 @@ defmodule PoliankaWeb.ReportLive do
   defp ui("popnav", %{"d" => d}, s), do: step(s, if(d in ["-1", -1], do: -1, else: 1))
   defp ui("popkey", %{"key" => k}, s), do: popkey(s, k)
   # the full-card popup viewer (feed.js PlkPop): open on a card, page through the visible set, close
-  defp ui("pop", %{"id" => id}, s),
-    do: if(Enum.any?(pseq(Map.put(s.assigns, :pop, nil)), &(&1.id == id)), do: assign(s, pop: id), else: s)
+  # a claim the page's lists miss (an older version, a findings line) is read by ClaimLookup
+  defp ui("pop", %{"id" => id}, s) do
+    cond do
+      Enum.any?(pseq(Map.put(s.assigns, :pop, nil)), &(&1.id == id)) -> assign(s, pop: id)
+      x = ClaimLookup.item(id, s.assigns.tid) -> assign(s, pop: x.id, pop_extra: [x | List.wrap(s.assigns[:pop_extra])])
+      true -> s
+    end
+  end
 
   defp ui(_, _, s), do: s
 
@@ -299,7 +306,7 @@ defmodule PoliankaWeb.ReportLive do
 
     if a[:pop] && Enum.any?(cl, &(&1.id == a[:pop])),
       do: cl,
-      else: Enum.uniq_by(cl ++ m.pinned ++ Enum.filter(m.feed, &pass(&1, f)), & &1.id)
+      else: Enum.uniq_by(cl ++ m.pinned ++ Enum.filter(m.feed, &pass(&1, f)) ++ List.wrap(a[:pop_extra]), & &1.id)
   end
 
   defp step(s, k) do

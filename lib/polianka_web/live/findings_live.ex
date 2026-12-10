@@ -7,6 +7,8 @@ defmodule PoliankaWeb.FindingsLive do
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
+  # a claim row opens in the full-card popup (PoliankaWeb.ClaimLookup reads it in @tid)
+  on_mount PoliankaWeb.CardPop
   alias PoliankaWeb.Attention.{Findings, Groups, Needs}
   alias PoliankaWeb.Read.Marks
 
@@ -94,6 +96,7 @@ defmodule PoliankaWeb.FindingsLive do
         <p :if={@error} class="attn-msg" id="load-error">{@error}</p>
         <.session_page :if={@row} row={@row} topic={@topic} />
         <.topic_page :if={@topic && @row == nil && @error == nil} rows={@rows} tid={@tid} />
+        <PoliankaWeb.CardPop.popup cards={[]} pop={@card_pop} extra={@card_extra} />
       </div>
     </PoliankaWeb.Layouts.app>
     """
@@ -137,7 +140,7 @@ defmodule PoliankaWeb.FindingsLive do
     <p :if={@row.headline} class="big">{@row.headline}</p>
     <div :for={c <- @row.claims} class={["cl", c.ruled && "ruled"]} id={"c-#{c.id}"}>
       <a :if={c.thumb} class="fig" href={c.thumb.full}><img src={c.thumb.src} alt="" loading="lazy" /></a>
-      <div class="ct">
+      <div class="ct" phx-click="pop" phx-value-id={c.id} role="button" tabindex="0">
         <div class="cd">{Findings.day(c.at)}</div>
         <div class={["ctt", c.ruled && "struck"]}>{c.title}</div>
         <p :if={c.summary not in [nil, "", c.title]} class="mut">{c.summary}</p>

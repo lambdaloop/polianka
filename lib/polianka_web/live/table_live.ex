@@ -11,6 +11,8 @@ defmodule PoliankaWeb.TableLive do
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
+  # the open card's picture and "Newest claim" open the claim in the full-card popup
+  on_mount PoliankaWeb.CardPop
   alias Phoenix.LiveView.JS
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.{SidebarPrefs, TableLayout}
@@ -32,6 +34,7 @@ defmodule PoliankaWeb.TableLive do
        places: TableLayout.get(user),
        own: %{},
        cards: %{},
+       claims: %{},
        starts: %{},
        pics_at: nil
      )}
@@ -81,7 +84,9 @@ defmodule PoliankaWeb.TableLive do
 
   @impl true
   def handle_async(:pics, {:ok, %{own: own, cards: cards} = r}, socket),
-    do: {:noreply, assign(socket, own: own, cards: cards, starts: Map.get(r, :starts, %{}))}
+    do:
+      {:noreply,
+       assign(socket, own: own, cards: cards, starts: Map.get(r, :starts, %{}), claims: Map.get(r, :claims, %{}))}
 
   def handle_async(:pics, _, socket), do: {:noreply, socket}
 
@@ -101,14 +106,21 @@ defmodule PoliankaWeb.TableLive do
   # Each session's picture (the figure of its newest claim, else the one it set with hub_picture) and its
   # session_cards row (approach, brief, choices, related, switches).
   defp read_pics(tids) do
-    for tid <- tids, reduce: %{own: %{}, cards: %{}, starts: %{}} do
+    for tid <- tids, reduce: %{own: %{}, cards: %{}, starts: %{}, claims: %{}} do
       acc ->
         acc = put_starts(acc, tid, View.starts(rows(tid, "asks")))
         cards = rows(tid, "session_cards")
         own = View.own_pics(cards)
-        figs = View.figure_pics(rows(tid, "results"), rows(tid, "attachments"))
+        {res, atts} = {rows(tid, "results"), rows(tid, "attachments")}
+        figs = View.figure_pics(res, atts)
         by_sid = for r <- cards, is_map(r), is_binary(r["sid"]), into: %{}, do: {r["sid"], r}
-        %{acc | own: acc.own |> Map.merge(own) |> Map.merge(figs), cards: Map.merge(acc.cards, by_sid)}
+
+        %{
+          acc
+          | own: acc.own |> Map.merge(own) |> Map.merge(figs),
+            cards: Map.merge(acc.cards, by_sid),
+            claims: Map.merge(acc.claims, View.card_claims(res, atts))
+        }
     end
   end
 
@@ -123,7 +135,13 @@ defmodule PoliankaWeb.TableLive do
   end
 
   defp model(%{assigns: a}),
-    do: View.build(a.side || [], prefs(a.side), a.places, own: a.own, cards: a.cards, starts: a.starts)
+    do:
+      View.build(a.side || [], prefs(a.side), a.places,
+        own: a.own,
+        cards: a.cards,
+        starts: a.starts,
+        claims: a[:claims] || %{}
+      )
 
   defp prefs([t | _]), do: t[:prefs] || SidebarPrefs.empty()
   defp prefs(_), do: SidebarPrefs.empty()
@@ -144,6 +162,7 @@ defmodule PoliankaWeb.TableLive do
         <% end %>
       </div>
       <.chrome notes={@m.notes} />
+      <PoliankaWeb.CardPop.popup cards={[]} pop={@card_pop} extra={@card_extra} />
     </div>
     """
   end
@@ -216,7 +235,8 @@ defmodule PoliankaWeb.TableLive do
       style={"left:#{@c.x}px;top:#{@c.y}px;--c:#{@c.color}"}
       phx-mounted={JS.ignore_attributes(["style", "class"])}
     >
-      <div :if={@c.pic} class="tpic" style={"background-image:url('#{@c.pic}')"}></div>
+      <div :if={@c.pic && !@c.claim} class="tpic" style={"background-image:url('#{@c.pic}')"}></div>
+      <button :if={@c.pic && @c.claim} type="button" class="tpic tpic-b" style={"background-image:url('#{@c.pic}')"} phx-click="pop" phx-value-id={@c.claim} phx-value-t={@c.tid} aria-label="Open its claim"></button>
       <div class="trow">
         <span class={["ldot", "lk-#{@c.kind}", @c.hollow && "hollow"]}></span>
         <span class="tn">{@c.name}</span>
@@ -231,6 +251,7 @@ defmodule PoliankaWeb.TableLive do
         <div :if={@c.now} class="tk">Now</div>
         <p :if={@c.now}>{@c.now}</p>
         <.more c={@c} d={@c.d} />
+        <button :if={@c.claim} type="button" class="tgo tclaim" phx-click="pop" phx-value-id={@c.claim} phx-value-t={@c.tid}>Newest claim ›</button>
         <.link navigate={@c.href} class="tgo">Open session →</.link>
       </div>
     </div>
