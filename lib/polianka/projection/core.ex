@@ -435,19 +435,9 @@ defmodule Polianka.Projection.Core do
         if Map.has_key?(f, k) and f[k] == nil, do: Map.put(f, k, ""), else: f
       end)
 
-    f =
-      if Enum.any?(@activity, &(Map.has_key?(f, &1) and not num_eq(f[&1], cur[&1]))),
-        do: Map.put(f, "last_activity_at", at),
-        else: f
-
-    # declared done (hub_status done: true): the whole task is finished and only Lili's complete is left.
-    # A new turn (the session's own turn-start status) clears it; so does false. A complete session never carries it.
-    cond do
-      cur["status"] == "complete" -> f
-      p["declared_done"] == true -> Map.put(f, "declared_done_at", at)
-      p["declared_done"] == false or p["turn_start"] == true -> Map.put(f, "declared_done_at", nil)
-      true -> f
-    end
+    if Enum.any?(@activity, &(Map.has_key?(f, &1) and not num_eq(f[&1], cur[&1]))),
+      do: Map.put(f, "last_activity_at", at),
+      else: f
   end
 
   defp status_changed(st, node, new, at) do
@@ -531,7 +521,6 @@ defmodule Polianka.Projection.Core do
           "status_detail" => por(outcome, "complete"),
           "completed_at" => por(p["completed_at"], ev["ts"]),
           "completed_by" => por(p["completed_by"], "human"),
-          "declared_done_at" => nil,
           "outcome" => outcome,
           "updated_at" => at
         })
@@ -722,12 +711,6 @@ defmodule Polianka.Projection.Core do
     node = por(ev["payload"]["node"], ev["node"])
 
     if truthy?(node) and ev["payload"]["actor"] == "human" do
-      # Lili wrote to it: a declared-done flag no longer holds
-      st =
-        if g(Db.get(st, "sessions", node), "declared_done_at"),
-          do: Db.update(st, "sessions", node, %{"declared_done_at" => nil}),
-          else: st
-
       close_reports(st, node, "answered", ev["received_at"])
     else
       st

@@ -65,7 +65,6 @@ defmodule Polianka.Tools.Hub.Ledger do
       %{"status" => "working"}
       |> put_if("status_detail", a.status_detail && trunc(a.status_detail, 200))
       |> put_if("next_step", a.next_step && trunc(a.next_step, 200))
-      |> then(fn p -> if is_boolean(a.done), do: Map.put(p, "declared_done", a.done), else: p end)
       |> then(fn p -> if a.waiting_on != :unset, do: Map.put(p, "waiting_on", List.wrap(a.waiting_on)), else: p end)
 
     cur = Db.get(ctx.proj, "reports", ctx.session)

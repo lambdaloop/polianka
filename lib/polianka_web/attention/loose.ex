@@ -3,8 +3,8 @@ defmodule PoliankaWeb.Attention.Loose do
   The Loose ends page model: open sessions Lili put time into and has not been back to.
 
   Input is the sidebar topic list (`PoliankaWeb.Sidebar.load/0`), her visit history (`PoliankaWeb.Visits`) and
-  what she last typed (`Attention.Typed`). A session is a loose end when it is not complete, not marked "finished"
-  by itself (those wait for her to complete them) and has been opened at least once. Order: not visited for a day
+  what she last typed (`Attention.Typed`). A session is a loose end when it is not complete and has been opened at
+  least once. Order: not visited for a day
   or more first, then the time put in (a session she typed in counts 30 minutes extra), longest first.
   """
   alias PoliankaWeb.Attention.Typed
@@ -15,7 +15,7 @@ defmodule PoliankaWeb.Attention.Loose do
   @typed_bonus 1_800
 
   @doc """
-  `%{loose: [row], finished: [row], never: [row], topics: [%{id, name}]}`. `opts`: `:topic` (id or nil for all),
+  `%{loose: [row], never: [row], topics: [%{id, name}]}`. `opts`: `:topic` (id or nil for all),
   `:now`, `:visits` (default the stored history), `:typed` (map nid => typed message, default read from the transcripts).
   """
   def build(side, opts \\ []) do
@@ -25,14 +25,12 @@ defmodule PoliankaWeb.Attention.Loose do
     time = Visits.totals(visits)
 
     rows = for n <- open_nodes(side, opts[:topic]), do: row(n, last, time)
-    {finished, rest} = Enum.split_with(rows, & &1.declared_done)
-    {never, seen} = Enum.split_with(rest, &(&1.last == nil))
+    {never, seen} = Enum.split_with(rows, &(&1.last == nil))
     typed = opts[:typed] || Typed.many(Enum.map(seen, & &1.id))
     seen = Enum.map(seen, &%{&1 | typed: typed[&1.id] != nil, typed_msg: typed[&1.id]})
 
     %{
       loose: rank(seen, now),
-      finished: Enum.sort_by(finished, &(-(&1.last || 0))),
       never: Enum.sort_by(never, & &1.name),
       topics: for(t <- side, do: %{id: t.id, name: t.name})
     }
@@ -68,7 +66,6 @@ defmodule PoliankaWeb.Attention.Loose do
       time: Map.get(time, n.id, 0),
       typed: false,
       typed_msg: nil,
-      declared_done: n.declared_done,
       status: n.status,
       line: line(n)
     }

@@ -17,7 +17,6 @@ defmodule PoliankaWeb.AttentionPagesTest do
         href: "/n/#{id}",
         status: "idle",
         done: false,
-        declared_done: false,
         opened: 0,
         now: nil,
         kids: []
@@ -30,7 +29,7 @@ defmodule PoliankaWeb.AttentionPagesTest do
     do: [%{id: "t1", name: "alpha", kids: nodes, manager: "m1"}, %{id: "t2", name: "beta", kids: [], manager: nil}]
 
   describe "Loose.build/2" do
-    test "leaves out completed and never-opened sessions, lists finished ones apart" do
+    test "leaves out completed and never-opened sessions, and no session is set apart as finished by itself" do
       nodes = [
         sess("a"),
         sess("done", %{done: true, status: "complete"}),
@@ -40,8 +39,8 @@ defmodule PoliankaWeb.AttentionPagesTest do
 
       visits = [[@now - 5 * @day, 600, "a"], [@now - 2 * @day, 60, "fin"]]
       m = Loose.build(side(nodes), now: @now, visits: visits, typed: %{})
-      assert Enum.map(m.loose, & &1.id) == ["a"]
-      assert Enum.map(m.finished, & &1.id) == ["fin"]
+      assert Enum.map(m.loose, & &1.id) == ["a", "fin"]
+      refute Map.has_key?(m, :finished)
       assert Enum.map(m.never, & &1.id) == ["never"]
     end
 

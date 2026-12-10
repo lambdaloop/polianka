@@ -229,7 +229,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
   test "session_report at settle builds the same report events", %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid"})
     {:ok, evs} = Hub.session_report(proj(h), @topic, kid, "done", "finished the sweep", "2024-11-20T01:00:00Z", "turn1")
-    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot", "session.status"]
+    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot"]
     assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
     {:ok, [e]} = Hub.session_report(proj(h), @topic, kid, "errored", "boom", "2024-11-20T01:00:00Z", "turn2")
     assert e["payload"]["reason"] == "errored" and e["payload"]["report_path"] == nil
@@ -247,7 +247,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     }
 
     evs = Polianka.EdgeLink.Native.enrich_reports([bare], @topic, fn -> proj(h) end)
-    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot", "session.status"]
+    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot"]
     assert hd(evs)["payload"]["stopped_by"] == "x"
     assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
     assert Polianka.EdgeLink.Native.enrich_reports([bare], @topic, fn -> nil end) == [bare]
@@ -593,11 +593,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     now = Enum.find(rep["report"]["blocks"], &(&1["id"] == "now"))
     assert {now["doing"], now["next"], rep["rev"]} == {"plotting", "write up", 4}
 
-    # hub_status done: true declares the whole task finished; done: false takes it back
-    refute Db.get(proj(h), "sessions", kid)["declared_done_at"]
+    # sessions no longer declare themselves done: an old done: true is ignored, only Lili completes
     assert call(h, 9, "hub_status", %{"status_detail" => "all done", "done" => true}, kid)["ok"]
-    assert Db.get(proj(h), "sessions", kid)["declared_done_at"]
-    assert call(h, 10, "hub_status", %{"done" => false}, kid)["ok"]
     refute Db.get(proj(h), "sessions", kid)["declared_done_at"]
   end
 

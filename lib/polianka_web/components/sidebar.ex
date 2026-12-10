@@ -683,18 +683,14 @@ defmodule PoliankaWeb.Sidebar do
 
   attr :n, :map, required: true
 
-  @doc "The right-hand mark of a session row, shapes only, and only for what the user should look at: amber dot (waiting on you), blue 6px dot (report changed), green dot (the session declared its whole task done, only your complete is left), faint small dot (turn ended, not opened yet). Nothing for a working, idle or failed session."
+  @doc "The right-hand mark of a session row, shapes only, and only for what the user should look at: amber dot (waiting on you), blue 6px dot (report changed), faint small dot (turn ended, not opened yet). Nothing for a working, idle or failed session."
   def mark(assigns) do
     c = elem(Model.state_word(assigns.n), 0)
-
-    # the green dot is the only right-side mark of a declared-done session: it outranks the blue report and faint ended dots, never an ask (waiting on you)
-    c = if c != "ask" and Map.get(assigns.n, :declared_done) == true, do: "declared", else: c
     assigns = assign(assigns, :c, c)
 
     ~H"""
     <span :if={@c == "ask"} class="rk ask" role="img" aria-label="Waiting on you"></span>
     <span :if={@c == "report"} class="rk rep" role="img" aria-label="Report changed"></span>
-    <span :if={@c == "declared"} class="rk dn" role="img" aria-label="Done, waiting for you to complete"></span>
     <span :if={@c == "ended"} class="rk ud" role="img" aria-label="Turn ended, not opened yet"></span>
     """
   end

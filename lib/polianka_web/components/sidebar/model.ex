@@ -433,7 +433,6 @@ defmodule PoliankaWeb.Sidebar.Model do
         Data.g(s, :_report) == true and
           Data.g(s, :is_root) not in [true, 1],
       unread: unread_kind(s),
-      declared_done: st != "complete" and Data.g(s, :declared_done_at) not in [nil, ""],
       rep_new: (Data.g(s, :_unread) || %{})[:n] || 0,
       rep_rev: Data.g(s, :_rev),
       turn_at: Data.g(s, :last_turn_at),

@@ -5,8 +5,7 @@ defmodule PoliankaWeb.LooseLive do
   complete in one tap, with an undo toast. Expanded: the next step and what it left undone (each with
   "pick up", a draft for a new session she sends herself), and her last typed words there.
 
-  Below the list, folded: sessions that say they are finished and only wait to be marked complete, and the
-  sessions she never opened (not loose ends). Nothing is completed automatically.
+  Below the list, folded: the sessions she never opened (not loose ends). Nothing is completed automatically.
   """
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
@@ -28,7 +27,6 @@ defmodule PoliankaWeb.LooseLive do
         draft: nil,
         toast: nil,
         msg: nil,
-        show_fin: false,
         show_never: false
       )
 
@@ -43,7 +41,7 @@ defmodule PoliankaWeb.LooseLive do
     assign(socket,
       m: m,
       count: Needs.count(),
-      lines: headlines(m.loose ++ m.finished)
+      lines: headlines(m.loose)
     )
   end
 
@@ -64,9 +62,6 @@ defmodule PoliankaWeb.LooseLive do
   def handle_event("expand", %{"id" => id}, socket), do: {:noreply, toggle(socket, id)}
   def handle_event("done", %{"id" => id}, socket), do: {:noreply, complete(socket, [id])}
 
-  def handle_event("done_all", _, socket),
-    do: {:noreply, complete(socket, Enum.map(socket.assigns.m.finished, & &1.id))}
-
   def handle_event("undo", _, %{assigns: %{toast: %{ids: ids}}} = socket), do: {:noreply, undo(socket, ids)}
   def handle_event("undo", _, socket), do: {:noreply, socket}
   def handle_event("pick", %{"id" => id, "text" => text}, socket), do: {:noreply, pick(socket, id, text)}
@@ -76,9 +71,6 @@ defmodule PoliankaWeb.LooseLive do
     do: {:noreply, start(socket, tid, text)}
 
   def handle_event("start", _, socket), do: {:noreply, socket}
-
-  def handle_event("fold", %{"w" => "fin"}, socket),
-    do: {:noreply, assign(socket, show_fin: not socket.assigns.show_fin)}
 
   def handle_event("fold", %{"w" => "never"}, socket),
     do: {:noreply, assign(socket, show_never: not socket.assigns.show_never)}
@@ -125,7 +117,7 @@ defmodule PoliankaWeb.LooseLive do
 
   # completes each session in turn; the ones that worked leave the list at once and can be undone together
   defp complete(socket, ids) do
-    rows = socket.assigns.m.loose ++ socket.assigns.m.finished
+    rows = socket.assigns.m.loose
     {ok, bad} = Enum.split_with(ids, &match?({:ok, _}, Pages.action(:complete, [&1, [children: "keep"]])))
     names = for id <- ok, r <- rows, r.id == id, do: r.name
     ref = make_ref()
@@ -153,7 +145,6 @@ defmodule PoliankaWeb.LooseLive do
     assigns =
       assign(assigns,
         loose: visible(assigns.m.loose, assigns.hidden),
-        finished: visible(assigns.m.finished, assigns.hidden),
         groups: Groups.split(assigns.m.topics)
       )
 
@@ -172,7 +163,6 @@ defmodule PoliankaWeb.LooseLive do
         <p :if={@msg} class="attn-msg" id="flash-msg">{@msg}</p>
         <p :if={@loose == []} class="attn-empty" id="empty">No loose ends.</p>
         <.row :for={r <- @loose} r={r} open={MapSet.member?(@open, r.id)} detail={@detail[r.id]} draft={@draft} line={r.line || @lines[r.id] || "no status yet"} />
-        <.finished_fold :if={@finished != []} rows={@finished} show={@show_fin} />
         <.never_fold :if={@m.never != []} rows={@m.never} show={@show_never} />
         <div :if={@toast} class="attn-toast" id="toast">
           {@toast.text} <button type="button" phx-click="undo" id="undo">undo</button>
@@ -215,28 +205,6 @@ defmodule PoliankaWeb.LooseLive do
         <textarea name="text" rows="3">{@draft.text}</textarea>
         <div><button type="submit" class="pill">start</button> <button type="button" class="pill" phx-click="cancel">cancel</button></div>
       </form>
-    </div>
-    </div>
-    """
-  end
-
-  attr :rows, :list, required: true
-  attr :show, :boolean, required: true
-
-  defp finished_fold(assigns) do
-    ~H"""
-    <div class="attn-fold" id="finished">
-    <button type="button" class="fold" phx-click="fold" phx-value-w="fin">
-      {if @show, do: "▾", else: "▸"} {length(@rows)} say they are finished and only wait for you to mark them complete
-    </button>
-    <div :if={@show}>
-      <div :for={r <- @rows} class="le fin" id={"fin-#{r.id}"}>
-        <div class="lh">
-          <a class="lt" href={r.href}><b class="nm">{r.name}</b> <span class="tp">· {r.topic_name}</span></a>
-          <button type="button" class="ck" phx-click="done" phx-value-id={r.id} aria-label={"Mark #{r.name} complete"}>✓ complete</button>
-        </div>
-      </div>
-      <button type="button" class="pill" phx-click="done_all" id="complete-all">complete all {length(@rows)}</button>
     </div>
     </div>
     """

@@ -25,7 +25,7 @@ defmodule Polianka.Boundary.ToolCall do
   defmodule HubStatus do
     @moduledoc "`hub_status` args."
     @enforce_keys [:extra]
-    defstruct [:status_detail, :next_step, :done, :surprise, :quiet, waiting_on: :unset, extra: %{}]
+    defstruct [:status_detail, :next_step, :surprise, :quiet, waiting_on: :unset, extra: %{}]
     @type t :: %__MODULE__{}
   end
 
@@ -61,7 +61,7 @@ defmodule Polianka.Boundary.ToolCall do
   @tools %{
     "hub_send" => {HubSend, ~w(to text as lili_asked model thinking)},
     "contact_parent" => {ContactParent, ~w(text message reason next turn_kind)},
-    "hub_status" => {HubStatus, ~w(status_detail next_step done surprise quiet waiting_on)},
+    "hub_status" => {HubStatus, ~w(status_detail next_step surprise quiet waiting_on)},
     "report_update" => {ReportUpdate, ~w(title subtitle result body next ops pin answer commit note)}
   }
 
