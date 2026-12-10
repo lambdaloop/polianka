@@ -57,6 +57,10 @@ defmodule Polianka.Topic.CommandLogPatientSpecTest do
              CommandLog.queue_opts(%{"id" => "y", "op" => "answer_ask", "args" => %{"ask" => "a2", "option" => "yes"}})
 
     assert CommandLog.queue_opts(%{"id" => "z", "op" => "presence_ping", "args" => %{}}) == %{}
+
+    notice = %{"id" => "n", "op" => "rpc", "idem_key" => "answer-undelivered:a1", "args" => %{}}
+    assert %{patient: true, deadline_ms: 86_400_000} = CommandLog.queue_opts(notice)
+    assert CommandLog.queue_opts(%{"id" => "w", "op" => "rpc", "args" => %{}}) == %{}
   end
 
   test "a spec answer that meets noproc past five attempts is retried until the edge is back, then delivered", %{

@@ -262,11 +262,13 @@ defmodule Polianka.Topic.CommandLog do
     end
   end
 
-  # an answer to an ask card is held through noproc (the session node down or relaunching) until the 24 h message
-  # deadline, not dropped after five attempts: the asking session must hear it, whatever kind of card
+  # an answer to an ask card, and the notice that it did not arrive, is held through noproc (the session node down or
+  # relaunching) until the 24 h message deadline, not dropped after five attempts: the asking session must hear it
   @doc false
   def queue_opts(c) do
-    if NativeAnswer.answer?(c), do: %{patient: true, deadline_ms: Retry.deadline_ms("message")}, else: %{}
+    if NativeAnswer.answer?(c) or NativeAnswer.notice?(c),
+      do: %{patient: true, deadline_ms: Retry.deadline_ms("message")},
+      else: %{}
   end
 
   # after a restart (and on every parity tick) the open native commands are handed to the queue again. A queueable
@@ -352,10 +354,23 @@ defmodule Polianka.Topic.CommandLog do
 
     st = finish_persist(st, done)
 
-    # an answer the queue gave up on: the session never got its text, and the log says so
-    if status in ["dead", "expired"] and NativeAnswer.answer?(done),
-      do: NativeAnswer.undelivered(st, done, status),
-      else: st
+    # an answer the queue gave up on: the session never got its text, so the log says so and the session is told
+    if status in ["dead", "expired"] and NativeAnswer.answer?(done) do
+      st |> NativeAnswer.undelivered(done, status) |> notify_asker(done, status)
+    else
+      st
+    end
+  end
+
+  # the asking session hears that its answer did not reach the topic: a follow-up held through noproc (queue_opts)
+  defp notify_asker(st, c, status) do
+    ask = get_in(c, ["args", "ask"])
+    option = get_in(c, ["args", "option"])
+    args = %{"rpc" => %{"type" => "follow_up", "message" => NativeAnswer.notice_text(ask, option, status)}}
+    {q, durable} = command_flags("rpc", args)
+    a = %{"op" => "rpc", "node" => c["node"], "actor" => "hub", "idem_key" => NativeAnswer.notice_key(ask)}
+    {:reply, _, st} = create(st, new_cmd(st, a, "rpc", args, q, durable))
+    st
   end
 
   defp cmd_result(done),

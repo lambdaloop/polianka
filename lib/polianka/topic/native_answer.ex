@@ -556,6 +556,18 @@ defmodule Polianka.Topic.NativeAnswer do
   def answer?(%{"op" => "answer_ask"}), do: true
   def answer?(_), do: false
 
+  # the notice to the asking session that its answer did not reach the topic: an rpc follow-up keyed by the ask,
+  # held through noproc like the answer (CommandLog.queue_opts). It is not an answer, so a dead notice gets no notice.
+  def notice?(%{"op" => "rpc", "idem_key" => "answer-undelivered:" <> _}), do: true
+  def notice?(_), do: false
+
+  def notice_key(ask), do: "answer-undelivered:" <> to_string(ask)
+
+  def notice_text(ask, option, status) do
+    "The answer to ask #{ask} (option #{option}) did not reach you (#{status}). The card is closed. " <>
+      "Ask the manager if you still need that answer."
+  end
+
   @doc "An answer command for a spec or fix card: its approval must reach the filing session."
   def spec_answer?(%{"op" => "answer_ask", "args" => %{"ask_record" => rec}}), do: spec_gate_ask?(rec)
   def spec_answer?(_), do: false

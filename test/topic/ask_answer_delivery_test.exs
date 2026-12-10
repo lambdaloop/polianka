@@ -119,4 +119,41 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
 
     refute "ask.answer_undelivered" in event_types(300)
   end
+
+  test "a refused plain answer also tells the asking session, naming the ask and the option" do
+    %{topic: t, manager: m} = create("notice #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, _c} = plain_answer(t, m, "a_notice_refused")
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    send(task, {:reply, {:error, "bad request"}})
+
+    assert_receive {:native, ntask, "edge-a", _, %{"op" => "rpc"} = frame}, 5_000
+    assert frame["node"] == m
+    message = get_in(frame, ["args", "rpc", "message"])
+    assert message =~ "a_notice_refused"
+    assert message =~ "option yes"
+    send(ntask, {:reply, {:ok, %{"accepted" => true}}})
+  end
+
+  test "the notice is held through noproc like the answer, and it makes no notice of its own" do
+    %{topic: t, manager: m} = create("noticeheld #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, _c} = plain_answer(t, m, "a_notice_held")
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    send(task, {:reply, {:error, "bad request"}})
+
+    for _ <- 1..6 do
+      assert_receive {:native, ntask, "edge-a", _, %{"op" => "rpc"}}, 5_000
+      send(ntask, {:reply, {:error, {:down, :noproc}}})
+    end
+
+    assert_receive {:native, ntask, "edge-a", _, %{"op" => "rpc"}}, 15_000
+    send(ntask, {:reply, {:ok, %{"accepted" => true}}})
+    refute_receive {:native, _, _, _, %{"op" => "rpc"}}, 300
+    refute_receive {:native, _, _, _, %{"op" => "answer_ask"}}, 50
+  end
 end
