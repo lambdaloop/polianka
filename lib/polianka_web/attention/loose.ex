@@ -26,6 +26,7 @@ defmodule PoliankaWeb.Attention.Loose do
 
     rows = for n <- open_nodes(side, opts[:topic]), do: row(n, last, time)
     {never, seen} = Enum.split_with(rows, &(&1.last == nil))
+
     %{
       loose: seen |> with_typed(opts[:typed]) |> rank(now),
       never: Enum.sort_by(never, & &1.name),
