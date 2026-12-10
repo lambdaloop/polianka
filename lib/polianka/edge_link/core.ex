@@ -225,12 +225,7 @@ defmodule Polianka.EdgeLink.Core do
   @doc false
   def blob_reply(edge, f, core \\ __MODULE__), do: GenServer.cast(core, {:blob_reply, edge, f})
 
-  defp call(core, msg) do
-    GenServer.call(core, msg, @timeout)
-  catch
-    :exit, {:timeout, _} -> {:error, :timeout}
-    :exit, {r, _} -> {:error, {:down, r}}
-  end
+  defp call(core, msg), do: Polianka.EdgeLink.CoreCall.call(core, msg, @timeout)
 
   # ---------------------------------------------------------------- server
 
