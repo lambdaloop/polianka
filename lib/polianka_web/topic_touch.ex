@@ -10,6 +10,8 @@ defmodule PoliankaWeb.TopicTouch do
   clicks writes once; a restart loses at most that much.
   """
 
+  require Logger
+
   @tab :polianka_topic_touch
   @key "topic:touched"
   @save_s 30
@@ -37,9 +39,9 @@ defmodule PoliankaWeb.TopicTouch do
       _ -> :ok
     end
   rescue
-    _ -> :ok
+    e -> warn("topic of #{nid}", e)
   catch
-    :exit, _ -> :ok
+    :exit, e -> warn("topic of #{nid}", e)
   end
 
   def touch_node(_), do: :ok
@@ -112,17 +114,22 @@ defmodule PoliankaWeb.TopicTouch do
   defp meta_get do
     Polianka.Topic.store().meta_get(Polianka.Topic.store_name(), @key)
   rescue
-    _ -> :error
+    e -> warn("read", e) && :error
   catch
-    :exit, _ -> :error
+    :exit, e -> warn("read", e) && :error
   end
 
   defp meta_put(doc) do
     Polianka.Topic.store().meta_put(Polianka.Topic.store_name(), @key, doc)
   rescue
-    _ -> :ok
+    e -> warn("save", e)
   catch
-    :exit, _ -> :ok
+    :exit, e -> warn("save", e)
+  end
+
+  defp warn(what, e) do
+    Logger.warning("topic touch: #{what} failed: #{inspect(e)}")
+    :ok
   end
 
   # owned by a supervised Agent under Polianka.Aux (as PoliankaWeb.Unread): it outlives the caller
