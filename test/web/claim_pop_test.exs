@@ -4,6 +4,7 @@ defmodule PoliankaWeb.ClaimPopTest do
   use ExUnit.Case, async: false
   import Phoenix.LiveViewTest, only: [render_component: 2]
   alias PoliankaWeb.{CardPop, ClaimLookup}
+  alias PoliankaWeb.ReportLive.Components
   alias PoliankaWeb.TableLive.View
 
   @posts [
@@ -126,9 +127,9 @@ defmodule PoliankaWeb.ClaimPopTest do
       label: "observed"
     }
 
-    html = render_component(&PoliankaWeb.ReportLive.Components.claim/1, c: c)
+    html = render_component(&Components.claim/1, c: c)
     assert html =~ ~s(class="rp-ctext" phx-click="pop" phx-value-id="r2")
-    html = render_component(&PoliankaWeb.ReportLive.Components.claim/1, c: %{c | result: nil})
+    html = render_component(&Components.claim/1, c: %{c | result: nil})
     assert html =~ ~s(phx-click="ev" phx-value-id="c1")
 
     src = File.read!("lib/polianka_web/live/session_live/components.ex")

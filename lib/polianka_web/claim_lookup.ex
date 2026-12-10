@@ -24,20 +24,22 @@ defmodule PoliankaWeb.ClaimLookup do
   defp base(id), do: String.replace_suffix(id, "-change", "")
 
   defp find(id, tid, read) do
-    with node when is_binary(node) <- node_of(read, tid, id) do
-      posts = rows(read, tid, "posts", where: [{"node", node}])
-      results = rows(read, tid, "results", where: [{"node", node}])
+    case node_of(read, tid, id) do
+      node when is_binary(node) ->
+        posts = rows(read, tid, "posts", where: [{"node", node}])
+        results = rows(read, tid, "results", where: [{"node", node}])
 
-      ids =
-        Enum.uniq(
-          for(p <- posts, is_binary(p["id"]), do: p["id"]) ++ for(r <- results, is_binary(r["post"]), do: r["post"])
-        )
+        ids =
+          Enum.uniq(
+            for(p <- posts, is_binary(p["id"]), do: p["id"]) ++ for(r <- results, is_binary(r["post"]), do: r["post"])
+          )
 
-      atts = if ids == [], do: [], else: rows(read, tid, "attachments", where: [{"post", ids}])
-      items = Feed.chat_items(posts, results, atts, only: node)
-      Enum.find(items, &(&1.id == id)) || older(items, id)
-    else
-      _ -> nil
+        atts = if ids == [], do: [], else: rows(read, tid, "attachments", where: [{"post", ids}])
+        items = Feed.chat_items(posts, results, atts, only: node)
+        Enum.find(items, &(&1.id == id)) || older(items, id)
+
+      _ ->
+        nil
     end
   end
 
