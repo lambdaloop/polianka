@@ -56,6 +56,8 @@ defmodule Polianka.Core.Supervisor do
       Polianka.Topic.Tables.Heir,
       Polianka.Topic.Tables,
       Polianka.EdgeLink.Core,
+      # writes each exit of the core with its reason (slow log), so the next absence is explained
+      {Polianka.Core.CoreWatch, core: Polianka.EdgeLink.Core},
       if(Polianka.Config.get(:topic_link_enabled), do: Polianka.TopicLink.Hub)
     ]
   end
