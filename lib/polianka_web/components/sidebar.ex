@@ -5,14 +5,18 @@ defmodule PoliankaWeb.Sidebar do
 
   `on_mount` assigns `:side` (the model) and keeps it fresh: it reloads when a fold changed one of the tables the
   model reads (`{:table_folded, tid, seq, tables, keys}` on "table_folds", see `reload_on?/1`) and when the topic list
-  changes (`{:topics_changed}` on "topics"). Pages render it through `PoliankaWeb.Layouts.app side={@side}`.
+  changes (`{:topics_changed}` on "topics"), when a topic served on a machine moves (`{:machine_hint, tid}`), when
+  another page's fill wrote a new copy (`{:side_filled, pid}`) and every 30 s for the ages, all coalesced into one
+  reload per second. Topics are re-sorted on every update unless the browser holds the order (`Sidebar.Events`).
+  Pages render it through `PoliankaWeb.Layouts.app side={@side}`.
   """
   use Phoenix.Component
   import Phoenix.LiveView, only: [connected?: 1, attach_hook: 4]
+  alias Polianka.Machine.Pages, as: MachinePages
   alias PoliankaWeb.Components.{Data, Jobs}
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.PubSubWatch
-  alias PoliankaWeb.Sidebar.Model
+  alias PoliankaWeb.Sidebar.{Events, Fill, Model}
 
   # ------------------------------------------------------------------ lifecycle
 
@@ -26,37 +30,46 @@ defmodule PoliankaWeb.Sidebar do
     socket =
       socket
       |> mount_side()
-      |> attach_hook(:side_prefetch, :handle_event, &prefetch/3)
-      |> attach_hook(:side_done, :handle_event, &side_done/3)
-      |> attach_hook(:side_prefs, :handle_event, &side_prefs_event/3)
+      |> attach_hook(:side_prefetch, :handle_event, &Events.prefetch/3)
+      |> attach_hook(:side_done, :handle_event, &Events.side_done/3)
+      |> attach_hook(:side_prefs, :handle_event, &Events.side_prefs_event/3)
+      |> attach_hook(:side_hold, :handle_event, &Events.side_hold/3)
       |> assign(:side_hooked, true)
       |> assign(:cur_topic, params_topic(params))
       |> attach_hook(:side_refresh, :handle_info, &side_refresh/2)
 
-    socket = if connected?(socket), do: PubSubWatch.watch(socket), else: socket
+    socket = if connected?(socket), do: socket |> PubSubWatch.watch() |> arm_tick(), else: socket
     {:cont, socket}
   end
 
-  # "topics" broadcasts are throttled per topic; each LiveView also coalesces them into one
-  # reload per @reload_ms, so a busy topic costs one Sidebar.load/0 per page per window.
-  @reload_ms 500
+  # "topics" broadcasts are throttled per topic; each LiveView also coalesces every change in a window into one
+  # reload (@reload_ms, about 1 s: Lili's latency budget), so a busy topic costs one Sidebar.load/0 per page per window.
+  @reload_ms 1_000
   # a sidebar copy younger than this is shared by all pages reloading on the same broadcast
   @shared_ms 400
+  # ages ("stale", minutes ago) move with the clock: with nothing else changing, reload this often
+  @tick_ms 30_000
   # the tables the model reads: topics (rows), sessions (slim), watches, subagents and the output tables of `reported/1`
   @tables ~w(topics sessions watches subagents reports results posts asks intents)
 
-  @doc "Subscribe the calling LiveView to what moves the sidebar model (the topic list and table folds)."
+  @doc """
+  Subscribe the calling LiveView to what moves the sidebar model: the topic list, table folds, shared prefs,
+  finished sidebar fills (`PoliankaWeb.Sidebar.Fill`) and the topics a machine serves (they fold in their node).
+  """
   def subscribe do
     Pages.subscribe("topics")
     Pages.subscribe("table_folds")
     Pages.subscribe(PoliankaWeb.SidebarPrefs.topic())
+    Pages.subscribe(Fill.topic())
+    Pages.subscribe(MachinePages.any_hint_topic())
   end
 
   @doc "True when a fold announcement (`tables`: a list of table names or `:all`) changed a table the model reads."
   def reload_on?(tables), do: PoliankaWeb.Folded.touches?(tables, @tables)
 
   @doc false
-  def side_refresh({:topics_changed}, s), do: {:halt, schedule_reload(s)}
+  def side_refresh(msg, s) when msg in [{:topics_changed}, :side_tick], do: {:halt, s |> tick(msg) |> schedule_reload()}
+  def side_refresh({:machine_hint, _tid}, s), do: {:halt, schedule_reload(s)}
 
   # stars, pictures or sentences changed (here or on another device): redraw from the shared prefs
   def side_refresh({:side_prefs, _}, s), do: {:halt, put_side(s, s.assigns[:side])}
@@ -65,12 +78,24 @@ defmodule PoliankaWeb.Sidebar do
     if reload_on?(tables), do: {:halt, schedule_reload(s)}, else: {:halt, s}
   end
 
+  # another page's fill wrote a fresh copy: read it now, as a reload (that page got its own :side_reload)
+  def side_refresh({:side_filled, pid}, s) when pid == self(), do: {:halt, s}
+  def side_refresh({:side_filled, _}, s), do: {:halt, reload_soon(s)}
+
   def side_refresh(:side_reload, s) do
     s = s |> assign(:side_reload_pending, false) |> refresh_side(@shared_ms)
     if Code.ensure_loaded?(s.view) and function_exported?(s.view, :handle_info, 2), do: {:cont, s}, else: {:halt, s}
   end
 
   def side_refresh(_, s), do: {:cont, s}
+
+  defp tick(s, :side_tick), do: arm_tick(s)
+  defp tick(s, _), do: s
+
+  defp arm_tick(s) do
+    Process.send_after(self(), :side_tick, @tick_ms)
+    s
+  end
 
   defp schedule_reload(s) do
     if s.assigns[:side_reload_pending] do
@@ -81,71 +106,20 @@ defmodule PoliankaWeb.Sidebar do
     end
   end
 
-  # hover on a session link: read its first page now so the click renders from the snapshot
-  @doc false
-  def prefetch("prefetch", %{"href" => "/n/" <> nid}, s) do
-    nid = nid |> String.split(["/", "?", "#"], parts: 2) |> hd()
-    if nid != "" and connected?(s), do: Task.start(fn -> PoliankaWeb.SessionLive.warm(nid) end)
-    {:halt, s}
-  end
-
-  def prefetch(_, _, s), do: {:cont, s}
-
-  # Completed sessions are most of the sidebar (211 of 237 here, 80% of its HTML) and hidden until "show completed"
-  # is pressed, so they are only rendered for the topics the browser asked for (its SideTree hook sends the
-  # list it keeps in localStorage on mount and on every toggle). Everything else ships without them.
-  @doc false
-  def side_done("side_done", %{"keys" => keys}, s) when is_list(keys) do
-    open = keys |> Enum.filter(&is_binary/1) |> Enum.take(200) |> MapSet.new()
-    {:halt, s |> assign(:side_done_open, open) |> put_side(s.assigns[:side])}
-  end
-
-  def side_done(_, _, s), do: {:cont, s}
-
-  # Stars, topic pictures and sentences (PoliankaWeb.SidebarPrefs, the same on every device)
-  # change one row of the page, not the model: they are clicked here, saved, and redrawn from the shared copy.
-  @doc false
-  def side_prefs_event("side_star", %{"id" => id}, s) when is_binary(id) do
-    alias PoliankaWeb.SidebarPrefs, as: P
-
-    r =
-      if byte_size(id) in 1..80 do
-        P.toggle_star(id)
-      else
-        {:error, :bad_id}
-      end
-
-    {:halt, s |> prefs_result(r) |> put_side(s.assigns[:side])}
-  end
-
-  def side_prefs_event("side_pic", %{"tid" => tid, "pic" => pic}, s) when is_binary(tid) and is_binary(pic) do
-    {:halt, s |> prefs_result(PoliankaWeb.SidebarPrefs.set_pic(tid, pic)) |> put_side(s.assigns[:side])}
-  end
-
-  def side_prefs_event("side_note", %{"tid" => tid, "text" => text}, s) when is_binary(tid) and is_binary(text) do
-    {:halt, s |> prefs_result(PoliankaWeb.SidebarPrefs.set_note(tid, text)) |> put_side(s.assigns[:side])}
-  end
-
-  def side_prefs_event(_, _, s), do: {:cont, s}
-
-  defp prefs_result(s, {:error, _}),
-    do:
-      Phoenix.LiveView.push_event(s, "toast", %{kind: "err", text: "Could not save that change. Try again in a moment."})
-
-  defp prefs_result(s, _), do: s
-
   # the model with each topic flagged for whether its completed sessions get rendered (see side_done/3),
   # and carrying the shared prefs (stars, pictures, sentences)
-  defp put_side(s, side) when is_list(side) do
+  # sorted by Lili's last touch on every update, except while the browser holds the order (Events.side_hold/3)
+  @doc false
+  def put_side(s, side) when is_list(side) do
     open = s.assigns[:side_done_open] || MapSet.new()
     prefs = PoliankaWeb.SidebarPrefs.get()
-    side = PoliankaWeb.TopicTouch.order(side, s.assigns[:side_order])
+    side = PoliankaWeb.TopicTouch.order(side, if(s.assigns[:side_hold], do: s.assigns[:side_order]))
 
     side = Enum.map(side, fn t -> t |> Map.put(:done_open, MapSet.member?(open, t[:key])) |> Map.put(:prefs, prefs) end)
     s |> assign(:side_order, Enum.map(side, & &1[:id])) |> assign(:side, side)
   end
 
-  defp put_side(s, side), do: assign(s, :side, side)
+  def put_side(s, side), do: assign(s, :side, side)
 
   # live-navigation attributes for a sidebar link (what `<.link navigate|patch>` renders)
   defp nav(href) do
@@ -791,6 +765,6 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   defp refresh_side(s, max_age) do
-    PoliankaWeb.Sidebar.Fill.refresh(s, @cache, max_age, &fill/0, &load_into(&1, max_age))
+    Fill.refresh(s, @cache, max_age, &fill/0, &load_into(&1, max_age))
   end
 end

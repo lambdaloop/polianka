@@ -2,10 +2,14 @@ defmodule PoliankaWeb.Sidebar.Fill do
   @moduledoc """
   Refills the shared sidebar copy in a task. A fill took about 2 s on a busy topic; run in the LiveView
   process it blocked every click and patch on the page. A stale copy on a connected page starts a fill
-  and the page keeps its copy until the fill ends, then the task sends `:side_reload` to the page.
+  and the page keeps its copy until the fill ends, then the task sends `:side_reload` to the page and
+  `{:side_filled, page_pid}` on `topic/0`, so pages whose own refresh met the lock read the new copy too.
   """
 
   @lock_ms 10_000
+
+  @doc "The PubSub topic a finished fill is announced on."
+  def topic, do: "side_filled"
 
   @doc """
   Reads the copy now when it is fresh, the page is not connected, or the cache table is missing.
@@ -49,6 +53,7 @@ defmodule PoliankaWeb.Sidebar.Fill do
         end
 
         send(pid, :side_reload)
+        if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, topic(), {:side_filled, pid})
       end)
     end
 

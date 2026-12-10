@@ -98,6 +98,11 @@ defmodule PoliankaWeb.MachinePagesTest do
   defp authed, do: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})
   defp page, do: MachineGate.route("/n/#{@nid}", %{"nid" => @nid})
 
+  test "an open sidebar hears every homed topic move, with no session page open" do
+    Phoenix.PubSub.subscribe(Polianka.PubSub, Pages.any_hint_topic())
+    assert_receive {:machine_hint, @tid}, 2_000
+  end
+
   test "a homed topic is served here, the rest goes to the hub", %{dir: dir} do
     assert Pages.topics() == [@tid]
     assert Pages.serves?(@tid)

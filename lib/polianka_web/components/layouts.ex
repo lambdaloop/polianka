@@ -118,7 +118,7 @@ defmodule PoliankaWeb.Layouts do
     if(db){db.setAttribute('aria-pressed',st.d?'true':'false');db.textContent=db.textContent.replace(/^(show|hide)/,st.d?'hide':'show')}
     t.querySelectorAll('.ht-node[data-x]').forEach(function(n){var o=st.o[n.dataset.key];var open=o==null?n.dataset.auto==='1':o===1;
       n.classList.toggle('open',open);var l=n.querySelector(':scope > .ht-row > .ht-lbl');if(l)l.setAttribute('aria-expanded',open?'true':'false')})}
-  var mine={SideTree:{mounted:function(){var s=this;applySide();window.__sideHook=this;var dn=J(KD,[]);if(dn.length)this.pushEvent('side_done',{keys:dn});this._pf=function(e){s.pushEvent('prefetch',{href:e.detail.href})};window.addEventListener('plk:prefetch',this._pf)},updated:applySide,destroyed:function(){if(window.__sideHook===this)window.__sideHook=null;window.removeEventListener('plk:prefetch',this._pf)}},HomeTree:{mounted:function(){applyHome();window.__homeHook=this;if(J(KH,{o:{},d:0}).d)this.pushEvent('home_done',{on:true})},updated:applyHome,destroyed:function(){if(window.__homeHook===this)window.__homeHook=null}}},hk=Object.assign({},mine);
+  var mine={SideTree:{mounted:function(){var s=this;applySide();window.__sideHook=this;var dn=J(KD,[]);if(dn.length)this.pushEvent('side_done',{keys:dn});this._pf=function(e){s.pushEvent('prefetch',{href:e.detail.href})};window.addEventListener('plk:prefetch',this._pf)},beforeUpdate:function(){window.PlkSideSnap&&window.PlkSideSnap()},updated:function(){applySide();window.PlkSideMoved&&window.PlkSideMoved()},destroyed:function(){if(window.__sideHook===this)window.__sideHook=null;window.removeEventListener('plk:prefetch',this._pf)}},HomeTree:{mounted:function(){applyHome();window.__homeHook=this;if(J(KH,{o:{},d:0}).d)this.pushEvent('home_done',{on:true})},updated:applyHome,destroyed:function(){if(window.__homeHook===this)window.__homeHook=null}}},hk=Object.assign({},mine);
   // app.js (deferred, runs after this) assigns window.PoliankaHooks = its Hooks object and boots with it: merge ours in on assignment
   Object.defineProperty(window,'PoliankaHooks',{configurable:true,get:function(){return hk},set:function(v){hk=Object.assign(v||{},mine)}});
   document.addEventListener('DOMContentLoaded',function(){applySide();applyHome();var s=document.querySelector('#side .sel');if(s&&s.scrollIntoView)s.scrollIntoView({block:'nearest'})});
@@ -185,6 +185,7 @@ defmodule PoliankaWeb.Layouts do
     ~H"""
     <script defer src={PoliankaWeb.Assets.url("nav.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("sideresize.js")}></script>
+    <script defer src={PoliankaWeb.Assets.url("side_hold.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("stepfold.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("app.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("jobs.js")}></script>

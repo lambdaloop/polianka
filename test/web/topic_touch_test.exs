@@ -29,16 +29,16 @@ defmodule PoliankaWeb.TopicTouchTest do
     assert TopicTouch.all()["b"] == 200
   end
 
-  test "a page keeps the order it opened with; a topic new to the page goes on top; the next load sorts again" do
+  test "a held order keeps its rows; a topic new to the page goes last; released, it sorts again" do
     side = [t("a", "3"), t("b", "2"), t("c", "1")]
     order = Enum.map(TopicTouch.order(side, nil), & &1.id)
     assert order == ~w(a b c)
 
     TopicTouch.touch("c", 500)
-    # a refresh of the open page does not jump c to the top under Lili's pointer
+    # while held (pointer in the sidebar) a refresh does not jump c to the top under Lili's pointer
     assert Enum.map(TopicTouch.order(side, order), & &1.id) == ~w(a b c)
-    assert Enum.map(TopicTouch.order([t("n", "9") | side], order), & &1.id) == ~w(n a b c)
-    # the next page load does
+    assert Enum.map(TopicTouch.order([t("n", "9") | side], order), & &1.id) == ~w(a b c n)
+    # released, it does
     assert Enum.map(TopicTouch.order(side, nil), & &1.id) == ~w(c a b)
   end
 

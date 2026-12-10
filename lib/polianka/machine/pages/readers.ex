@@ -9,7 +9,8 @@ defmodule Polianka.Machine.Pages.Readers do
 
   Every `hint_ms` (100 ms) it asks the node of each homed topic an open page watches (a subscriber on
   `Pages.hint_topic/1`) for its view seq and last event seq (`Pages.call/3`, `:mark`) and broadcasts
-  `{:page_tick, :hint, topic}` when they moved. A failed ask other than a node that is down is logged. Page reads
+  `{:page_tick, :hint, topic}` when they moved (and `{:machine_hint, topic}` on `Pages.any_hint_topic/0`: while
+  that has a subscriber, every homed topic is polled). A failed ask other than a node that is down is logged. Page reads
   never call this process.
   """
   use GenServer
@@ -109,8 +110,10 @@ defmodule Polianka.Machine.Pages.Readers do
   # the view seq of each watched topic; a move since the last poll is broadcast (a page pulls on it). Topics no
   # longer watched drop out, so a page opened later gets a first-poll hint again.
   defp hint(st) do
+    any = watched?(:any)
+
     seqs =
-      for t <- Pages.topics(), watched?(t), into: %{} do
+      for t <- Pages.topics(), any or watched?(t), into: %{} do
         n =
           case Pages.call(t, :mark) do
             {:ok, {_, _} = n} ->
@@ -123,8 +126,7 @@ defmodule Polianka.Machine.Pages.Readers do
 
         # also the first poll of a newly watched topic: a record stored between a page's cursor start and this
         # poll would otherwise wait for the page's slow tick
-        if n != st.seqs[t],
-          do: Phoenix.PubSub.broadcast(Polianka.PubSub, Pages.hint_topic(t), {:page_tick, :hint, t})
+        if n != st.seqs[t], do: announce(t, any)
 
         {t, n}
       end
@@ -136,8 +138,16 @@ defmodule Polianka.Machine.Pages.Readers do
       st
   end
 
+  defp announce(t, any) do
+    Phoenix.PubSub.broadcast(Polianka.PubSub, Pages.hint_topic(t), {:page_tick, :hint, t})
+    if any, do: Phoenix.PubSub.broadcast(Polianka.PubSub, Pages.any_hint_topic(), {:machine_hint, t})
+  end
+
   defp watched?(t),
-    do: Process.whereis(Polianka.PubSub) != nil and Registry.lookup(Polianka.PubSub, Pages.hint_topic(t)) != []
+    do: Process.whereis(Polianka.PubSub) != nil and Registry.lookup(Polianka.PubSub, key(t)) != []
+
+  defp key(:any), do: Pages.any_hint_topic()
+  defp key(t), do: Pages.hint_topic(t)
 
   # one timer at a time: a `rescan/1` call scans without arming another
   defp tick(st) do

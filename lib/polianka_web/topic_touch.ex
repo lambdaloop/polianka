@@ -63,14 +63,14 @@ defmodule PoliankaWeb.TopicTouch do
   end
 
   @doc """
-  Topics in the order Lili last acted in them (`PoliankaWeb.TopicTouch`), newest first. A page keeps the
-  order it opened with (`order`: the ids it shows) so a refresh never moves a row under her pointer; a topic
-  new to the page goes on top. The next page load sorts again.
+  Topics in the order Lili last acted in them (`PoliankaWeb.TopicTouch`), newest first. While the browser holds
+  the order (`order`: the ids the page shows) known topics keep their rows and a topic new to the page goes at
+  the end, so nothing moves under her pointer; with `nil` it sorts.
   """
   def order(side, order) when is_list(order) do
     rank = order |> Enum.with_index() |> Map.new()
     {known, new} = Enum.split_with(side, &Map.has_key?(rank, &1[:id]))
-    sort(new) ++ Enum.sort_by(known, &rank[&1[:id]])
+    Enum.sort_by(known, &rank[&1[:id]]) ++ sort(new)
   end
 
   def order(side, _), do: sort(side)
@@ -114,9 +114,9 @@ defmodule PoliankaWeb.TopicTouch do
   defp meta_get do
     Polianka.Topic.store().meta_get(Polianka.Topic.store_name(), @key)
   rescue
-    e -> warn("read", e) && :error
+    e -> warn("read", e, :error)
   catch
-    :exit, e -> warn("read", e) && :error
+    :exit, e -> warn("read", e, :error)
   end
 
   defp meta_put(doc) do
@@ -127,9 +127,9 @@ defmodule PoliankaWeb.TopicTouch do
     :exit, e -> warn("save", e)
   end
 
-  defp warn(what, e) do
+  defp warn(what, e, ret \\ :ok) do
     Logger.warning("topic touch: #{what} failed: #{inspect(e)}")
-    :ok
+    ret
   end
 
   # owned by a supervised Agent under Polianka.Aux (as PoliankaWeb.Unread): it outlives the caller

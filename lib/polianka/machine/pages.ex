@@ -218,6 +218,12 @@ defmodule Polianka.Machine.Pages do
   @doc "The PubSub topic a homed topic's change hints go out on (`Polianka.Machine.Pages.Readers`)."
   def hint_topic(tid), do: "machine_pages:" <> tid
 
+  @doc """
+  The PubSub topic every homed topic's hints also go out on, as `{:machine_hint, topic}` (the sidebar: it shows
+  all topics). While it has a subscriber the readers poll every homed topic.
+  """
+  def any_hint_topic, do: "machine_pages:any"
+
   defp moved?(st, tid, host) do
     case Store.get(st, "topic_home", tid, "wanted") do
       %{data: %{"home" => h}} when is_binary(h) and h != "" -> h != host
