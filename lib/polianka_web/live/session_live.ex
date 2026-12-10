@@ -111,7 +111,12 @@ defmodule PoliankaWeb.SessionLive do
     PoliankaWeb.Unread.mark(socket.assigns.nid)
     nid = socket.assigns.nid
     # off the LiveView process: a busy topic can hold its call for seconds (handle_async :mark_seen)
-    {:noreply, start_async(socket, :mark_seen, fn -> {nid, Data.read(:mark_seen, [nid])} end)}
+    {:noreply,
+     start_async(socket, :mark_seen, fn ->
+       # Lili opened this session: its topic moves up in her sidebar
+       PoliankaWeb.TopicTouch.touch_node(nid)
+       {nid, Data.read(:mark_seen, [nid])}
+     end)}
   end
 
   def handle_info(:load_cmds, socket), do: {:noreply, Pending.load_cmds_async(socket)}

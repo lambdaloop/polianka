@@ -139,15 +139,30 @@ defmodule PoliankaWeb.Sidebar do
   defp put_side(s, side) when is_list(side) do
     open = s.assigns[:side_done_open] || MapSet.new()
     prefs = PoliankaWeb.SidebarPrefs.get()
+    side = order_side(side, s.assigns[:side_order])
 
-    assign(
-      s,
+    s
+    |> assign(:side_order, Enum.map(side, & &1[:id]))
+    |> assign(
       :side,
       Enum.map(side, fn t -> t |> Map.put(:done_open, MapSet.member?(open, t[:key])) |> Map.put(:prefs, prefs) end)
     )
   end
 
   defp put_side(s, side), do: assign(s, :side, side)
+
+  @doc """
+  Topics in the order Lili last acted in them (`PoliankaWeb.TopicTouch`), newest first. A page keeps the
+  order it opened with (`order`: the ids it shows) so a refresh never moves a row under her pointer; a topic
+  new to the page goes on top. The next page load sorts again.
+  """
+  def order_side(side, order) when is_list(order) do
+    rank = order |> Enum.with_index() |> Map.new()
+    {known, new} = Enum.split_with(side, &Map.has_key?(rank, &1[:id]))
+    PoliankaWeb.TopicTouch.sort(new) ++ Enum.sort_by(known, &rank[&1[:id]])
+  end
+
+  def order_side(side, _), do: PoliankaWeb.TopicTouch.sort(side)
 
   # live-navigation attributes for a sidebar link (what `<.link navigate|patch>` renders)
   defp nav(href) do

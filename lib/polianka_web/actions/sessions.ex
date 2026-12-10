@@ -16,6 +16,8 @@ defmodule PoliankaWeb.Actions.Sessions do
   @spec send(String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def send(nid, text, opts \\ []) when is_binary(text) do
     with {:ok, s} <- Read.node(nid, opts) do
+      if String.trim(text) != "", do: PoliankaWeb.TopicTouch.touch(s["topic"])
+
       cond do
         String.trim(text) == "" ->
           {:error, {:bad_arg, "empty message"}}
@@ -45,6 +47,8 @@ defmodule PoliankaWeb.Actions.Sessions do
   @doc "Answer an ask. `answer`: option string, `%{\"text\" => ..}`, `%{\"option\" => ..}` or `%{\"answers\" => ..}`. Needs `topic:` or `node:` opt."
   @spec answer_ask(String.t(), term, keyword) :: PoliankaWeb.Actions.cmd_result()
   def answer_ask(aid, answer, opts \\ []) do
+    touch(opts)
+
     case machine_topic(opts) do
       nil -> answer_here(aid, answer, opts)
       tid -> unwrap(MachinePages.call(tid, {:answer, aid, answer, Keyword.drop(opts, [:topic, :node])}))
@@ -59,6 +63,13 @@ defmodule PoliankaWeb.Actions.Sessions do
       {_, nid} when is_binary(nid) -> Select.machine(nid)
       _ -> nil
     end
+  end
+
+  # Lili answered a card in this topic: it moves up in her sidebar (PoliankaWeb.TopicTouch)
+  defp touch(opts) do
+    if is_binary(opts[:topic]),
+      do: PoliankaWeb.TopicTouch.touch(opts[:topic]),
+      else: PoliankaWeb.TopicTouch.touch_node(opts[:node])
   end
 
   defp unwrap({:ok, res}), do: res

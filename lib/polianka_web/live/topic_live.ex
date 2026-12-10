@@ -38,6 +38,7 @@ defmodule PoliankaWeb.TopicLive do
     home = machine_home?(tid)
 
     if connected?(socket) do
+      PoliankaWeb.TopicTouch.touch(tid)
       Pages.subscribe("topic:" <> tid)
       # on a machine serving the topic no hub event reaches the page: its readers hint a change in the node
       if home, do: Phoenix.PubSub.subscribe(Polianka.PubSub, Polianka.Machine.Pages.hint_topic(tid))
