@@ -35,10 +35,14 @@ defmodule Polianka.Tools.AdvertisedSnapshotTest do
              "operator" => 31,
              "builder" => 32,
              "worker" => 24,
-             "studio" => 28,
+             "studio" => 31,
              "reviewer" => 11,
              "treevee_init" => 21
            }
+  end
+
+  test "studio sessions are offered the watch tools, so a job they start can be watched" do
+    for n <- ~w(hub_watch hub_unwatch hub_watches), do: assert(n in Defs.names_for("studio"))
   end
 
   test "children never see hub_spawn, nobody sees an alias or a pruned tool" do

@@ -263,7 +263,10 @@
    "hub_brief",
    "hub_approach",
    "hub_picture",
-   "hub_choice"
+   "hub_choice",
+   "hub_watch",
+   "hub_unwatch",
+   "hub_watches"
   ],
   "reviewer": [
    "hub_post",
