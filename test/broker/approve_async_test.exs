@@ -55,7 +55,7 @@ defmodule Polianka.Broker.ApproveAsyncTest do
     assert {:ok, _} = Task.await(approver, 5_000)
   end
 
-  test "a failed grant write answers the approval with an error and keeps the ask open", ctx do
+  test "a failed grant write settles the ask as failed, so no card-less row stays open", ctx do
     b = start(ctx, create_grant: fn _s, _gr -> raise "disk full" end)
     w = work(ctx)
     {:ask, %{"id" => id}} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "publish"})
@@ -64,7 +64,10 @@ defmodule Polianka.Broker.ApproveAsyncTest do
       assert {:error, {:approve_failed, _}} = Broker.approve(b, id, "lili", "topic24")
     end)
 
-    assert %{"state" => "asked"} = Broker.get(b, id)
+    assert %{"state" => "failed", "result" => %{"output_tail" => "approval failed, not run" <> _}} =
+             Broker.get(b, id)
+
+    assert {:ok, %{state: "failed"}} = Broker.approve(b, id, "lili", "topic24")
     assert {:ask, _} = Broker.request(b, "s3", %{argv: ["sh"], cwd: w, class: "publish"})
   end
 end

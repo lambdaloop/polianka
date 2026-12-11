@@ -121,6 +121,7 @@ defmodule Polianka.Broker.RunRow do
   defp outcome("started", _rec, false), do: {"running", "running"}
   defp outcome("denied", _rec, _detached), do: {"done", "denied"}
   defp outcome("unknown", _rec, _detached), do: {"done", "failed, lost on restart"}
+  defp outcome("failed", _rec, _detached), do: {"done", "failed, not run"}
 
   defp outcome("done", rec, detached) do
     case exit_of(rec) do

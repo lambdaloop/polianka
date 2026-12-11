@@ -81,7 +81,7 @@ defmodule Polianka.Broker do
   @timeout_ms 600_000
   @request_ms 60_000
   @unknown "state unknown, not re-run"
-  @settled_states ["done", "denied", "unknown"]
+  @settled_states ["done", "denied", "unknown", "failed"]
   @settled_keep_days 7
 
   # ------------------------------------------------------------------ API
@@ -602,7 +602,7 @@ defmodule Polianka.Broker do
       {id, %{from: from}} when reason != :normal ->
         Logger.error("broker approval of #{id} failed: #{inspect(reason)}")
         GenServer.reply(from, {:error, {:approve_failed, reason}})
-        {:noreply, %{st | approving: Map.delete(st.approving, id)}}
+        {:noreply, Polianka.Broker.ApprovalFailure.settle(st, id, reason)}
 
       _ ->
         run_down(st, ref, reason)
@@ -747,7 +747,7 @@ defmodule Polianka.Broker do
     end
   end
 
-  # A finished request (done, denied, unknown) is kept `@settled_keep_days` for a retried id, then its row
+  # A finished request (done, denied, unknown, failed) is kept `@settled_keep_days` for a retried id, then its row
   # is deleted (rows used to pile up for good). A finished row from before `settled_at` existed is stamped now.
   @doc false
   def prune_settled(file, %{"state" => s} = rec) when s in @settled_states do
@@ -772,7 +772,7 @@ defmodule Polianka.Broker do
 
   # ------------------------------------------------------------------ persistence
 
-  defp put(st, rec) do
+  def put(st, rec) do
     rec = if rec["state"] in @settled_states, do: Map.put_new(rec, "settled_at", now()), else: rec
 
     # a lost row is logged, never a crash: the request keeps running and its answer is delivered from memory
@@ -785,7 +785,7 @@ defmodule Polianka.Broker do
     %{st | recs: Map.put(st.recs, rec["id"], rec)}
   end
 
-  defp result(rec) do
+  def result(rec) do
     r = rec["result"] || %{}
     base = %{id: rec["id"], exit: r["exit"], output_tail: r["output_tail"], ms: r["ms"]}
     if is_binary(r["text"]), do: Map.put(base, :text, r["text"]), else: base

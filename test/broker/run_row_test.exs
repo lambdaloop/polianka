@@ -86,6 +86,9 @@ defmodule Polianka.Broker.RunRowTest do
       assert %{status: "done", last_line: "failed, lost on restart"} =
                RunRow.payload(rec(%{"state" => "unknown"}), iso(@now))
 
+      assert %{status: "done", last_line: "failed, not run"} =
+               RunRow.payload(rec(%{"state" => "failed"}), iso(@now))
+
       assert %{status: "done", last_line: "failed"} =
                RunRow.payload(rec(%{"state" => "done", "result" => %{"exit" => nil}}), iso(@now))
     end
