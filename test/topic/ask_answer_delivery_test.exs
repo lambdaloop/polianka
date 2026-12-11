@@ -213,4 +213,28 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     assert Enum.count(types, &(&1 == "ask.answer_delivered")) == 1
     refute "ask.answer_undelivered" in types
   end
+
+  test "an answer given while the topic has no native edge waits as queued, then goes out once one is back" do
+    %{topic: t, manager: m} = create("offline #{System.unique_integer([:positive])}")
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    no_native = put_in(hello(t, m), ["payload", "native"], false)
+    {:ok, _} = Topic.append(t, [no_native])
+
+    {:ok, c} = plain_answer(t, m, "a_offline_first")
+    assert c["status"] == "queued"
+    refute_receive {:native, _, _, _, %{"op" => "answer_ask"}}, 200
+
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    send(Topic.whereis(t), :resume_open)
+
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, done} = Topic.await_command(t, c["id"], 15_000)
+    assert done["status"] == "ok"
+
+    types = event_types(500)
+    assert Enum.count(types, &(&1 == "ask.answer_delivered")) == 1
+    refute "ask.answer_undelivered" in types
+  end
 end
