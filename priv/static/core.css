@@ -927,27 +927,36 @@ div.entry.cnote>.cn-body{display:inline}div.entry.cnote>.cn-body>p:only-child{di
 @media (max-width:640px){.card.ask{padding:6px 8px 8px}.card.ask .btn.big .cons{flex-basis:100%}}
 .card.ask .card-foot .grow{flex:1 1 0;flex-basis:0;height:auto}
 
-/* D63 question sets: one card, several questions; option rows are radio/checkbox labels; one submit */
-.card.ask .ask-set{display:block}
-.card.ask fieldset.aq{border:0;margin:6px 0 0;padding:0;min-width:0}
-.card.ask fieldset.aq+fieldset.aq{border-top:1px solid var(--line);padding-top:6px}
-.card.ask .aq-q{display:block;padding:0;margin:0 0 2px;font-size:var(--fs-ui);font-weight:var(--fw-strong);line-height:1.35;float:none;width:100%}
-.card.ask .aq-n{display:inline-grid;place-items:center;min-width:18px;height:18px;margin-right:6px;vertical-align:1px;border-radius:9px;background:var(--surface-2,var(--line));color:var(--muted);font-size:var(--fs-xs);font-weight:var(--fw-strong)}
-.card.ask .aq-hint{font-weight:var(--fw-regular);font-size:var(--fs-sm);color:var(--muted);margin-left:6px}
-.card.ask .aq-opt{display:flex;flex-wrap:wrap;align-items:baseline;align-content:center;column-gap:8px;min-height:40px;margin:3px 0;padding:.3rem .7rem;font-size:var(--fs-ui);line-height:1.3;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);cursor:pointer}
-.card.ask .aq-opt input{flex:none;align-self:center;margin:0 2px 0 0;width:16px;height:16px;accent-color:var(--accent)}
-.card.ask .aq-opt .olbl{font-weight:var(--fw-strong)}
-.card.ask .aq-opt .cons{flex:1 1 12em;min-width:0;font-size:var(--fs-sm);color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.card.ask .aq-opt .rec-mark{margin:0;padding:0 6px;font-size:var(--fs-xs);line-height:16px;align-self:center}
-.card.ask .aq-opt.rec{border-left:3px solid var(--accent)}
-.card.ask .aq-opt:has(input:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
-.card.ask .aq-opt:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:1px}
-.card.ask .aq-text{display:block;width:100%;margin:3px 0 0}
-.card.ask .aq-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 2px;padding-top:6px;border-top:1px solid var(--line)}
-.card.ask .aq-count{flex:1 1 auto;font-size:var(--fs-sm);color:var(--muted)}
-.card.ask .aq-bar .btn{min-height:40px}
-.card.ask .aq-bar .btn[disabled]{opacity:.5;cursor:not-allowed}
-.card.ask .aq-done{list-style:none;margin:2px 0 0;padding:0}.card.ask .aq-done li{margin:1px 0;font-size:var(--fs-ui)}
+/* question card (one or several questions): big rows, the recommended pick first, labelled and pre-chosen; one Answer */
+.qc-set,.qc-one{display:block;margin:6px 0 0}
+.qc-q{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line-2,var(--line))}
+.qc-q:first-of-type{border-top:0;padding-top:0;margin-top:4px}
+.qc-qh{display:flex;gap:8px;align-items:baseline;font-size:16px;font-weight:600;color:var(--fg);line-height:1.35}
+.qc-n{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:11px;background:var(--surface-3,var(--line));color:var(--fg-2,var(--fg));font-size:12px}
+.qc-q:has(input:checked) .qc-n{background:var(--accent);color:var(--accent-fg,#000)}
+.qc-opt-l{margin-left:auto;font-size:12px;color:var(--muted);font-weight:400}
+.qc-qwhy{margin:2px 0 0 30px;font-size:13.5px;color:var(--muted)}
+.qc-why{margin:3px 0 6px 30px;font-size:13.5px;color:var(--amber-fg)}.qc-one .qc-why{margin-left:0}
+.qc-why b{font-weight:600}
+.qc-rows{display:flex;flex-direction:column;gap:6px;margin:6px 0 0}
+.qc-row{position:relative;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;text-align:left;width:100%;min-height:48px;margin:0;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);font:inherit;font-size:15px;line-height:1.3;cursor:pointer;box-sizing:border-box}
+.qc-row input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.qc-row b{font-weight:600}.qc-row .cons{order:3;flex-basis:100%;font-size:13.5px;color:var(--muted)}
+.qc-row:hover{border-color:var(--accent)}
+.qc-row:has(input:focus-visible),.qc-row:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.qc-row:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.qc-row:has(input:checked)::after{content:"✓";margin-left:auto;color:var(--accent);font-weight:700;order:2}
+.qc-row .rec{display:inline-block;font-size:11.5px;font-weight:600;color:var(--amber-fg);border:1px solid var(--amber);border-radius:10px;padding:0 7px;line-height:18px}
+.qc-row.recr{border-left:4px solid var(--amber)}
+.qc-row.ghost{min-height:40px;background:none;border-style:dashed;color:var(--muted);font-size:14px}
+.qc-row.ghost:has(input:checked){border-style:solid;color:var(--fg)}.qc-row.ghost::after{content:none!important}
+.qc-ownd>summary{list-style:none;margin-top:6px}.qc-ownd>summary::-webkit-details-marker{display:none}
+.qc-ownd[open]>summary{display:none}
+.qc-txt{display:none;width:100%;margin:2px 0 0;min-height:44px;padding:10px 12px;font:inherit;font-size:15px;border-radius:8px;border:1px solid var(--accent);background:var(--surface);color:var(--fg);box-sizing:border-box}
+.qc-txt.show,.qc-rows:has(.qc-own input:checked) .qc-txt,.qc-txt:not(:placeholder-shown){display:block}
+.qc-bar{display:flex;align-items:center;gap:10px;margin:14px 0 2px;padding-top:10px;border-top:1px solid var(--line)}
+.qc-cnt{flex:1;font-size:13.5px;color:var(--muted)}
+.card.ask .qc-go{min-height:46px;padding:0 22px;font-size:16px;font-weight:700}
 
 /* D66 result cards: one small Reject + a ⋯ menu; nothing else on the face */
 .ract{gap:4px;align-items:center}.ract .btn.sm{min-height:26px;padding:.1rem .5rem;font-size:var(--fs-sm)}
@@ -1227,7 +1236,7 @@ html.rail-off .qrail .rail-tog,.qrail .rail-needs[data-n="0"] .rail-tog{backgrou
 .qrail .inbox-item .take{font-size:var(--fs-md)}
 .qrail .inbox-item .card-foot{font-size:var(--fs-sm);padding-top:4px;border:0}
 .qrail .inbox-item .btn.big{font-size:var(--fs-ui);padding:.3rem .7rem;min-height:0;width:auto;display:inline-flex}
-.qrail .inbox-item .card.ask form:not(.ask-set){display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.qrail .inbox-item .card.ask form:not(.ask-set):not(.qc-set){display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .qrail .inbox-item .card.ask form .ask-free{flex-basis:100%}
 .qrail .inbox-item .btn.big .cons{display:none}
 .qrail .inbox-item .rec-mark{font-size:var(--fs-xs);padding:0 .4em}
@@ -2756,9 +2765,7 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 .sx-as-q{flex:1 1 16rem;min-width:0;text-align:left;background:none;border:0;padding:0;font:inherit;color:var(--muted);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sx-as-q:hover{color:var(--fg-2);text-decoration:underline}
 .sx-pop-opts{display:flex;flex-direction:column;gap:6px;margin:10px 0}
-.btn.sx-opt{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;text-align:left;justify-content:flex-start;height:auto;padding:8px 12px}
-.btn.sx-opt.assumed{border-color:var(--accent);background:var(--accent-soft)}
-.sx-tag{border:1px solid var(--accent);border-radius:8px;padding:0 6px}
+.qc-row.sx-opt.assumed{background:var(--accent-soft);border-color:var(--accent);border-left-color:var(--amber)}
 .sx-cons{flex-basis:100%}
 
 /* session task card, top of the chat: collapsed to a few lines, tap for the full task */

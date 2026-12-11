@@ -33,13 +33,15 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
       </div>
       <div class="pc-body">
         <div class="take ask-take">{@take}</div>
-        <p :if={@q && @q != @take} class="ask-q">{@q}</p>
+        <p :if={@q not in [nil, ""] and @q != @take and @qset == []} class="ask-q">{@q}</p>
         <.ask_qset :if={@status == "open" and @qset != []} dom={@dom} id={@id} node={@node} atid={@atid} qset={@qset} partial={@partial} />
-        <div :if={@status == "open" and @qset == []} class="opts row">
+        <div :if={@status == "open" and @qset == [] and @access} class="opts row">
           <button :for={o <- @opts} type="button" class="btn" phx-click="answer" phx-value-ask={@id}
             phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button>
           <.live_component :if={@edit} module={PoliankaWeb.Controls.AccessEditor} id={"#{@dom}-acc-#{@id}"} ask={@a} />
         </div>
+        <.ask_rows :if={@status == "open" and @qset == [] and not @access and @opts != []} id={@id} node={@node} atid={@atid}
+          opts={@opts} recs={@recs} free={@free} />
         <div :if={@status == "open" and @gopts != []} class="ask-always" data-ask-always>
           <span class="aa-k">Always allow</span>
           <span class="aa-btns"><button :for={o <- @gopts} type="button" class="btn sm ghost" phx-click="answer" phx-value-ask={@id}
@@ -47,8 +49,37 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
           <span :if={@allows} class="aa-allows small muted" title="what this allows">{@allows}</span>
         </div>
         <div :if={@status == "open" and @grant_ref} class="small muted">grant {@grant_ref} did not cover this.</div>
-        <.ask_free :if={@status == "open" and @qset == []} id={@id} node={@node} atid={@atid} />
+        <.ask_free :if={@status == "open" and @qset == [] and (@access or @opts == [])} id={@id} node={@node} atid={@atid} />
       </div>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :node, :any, default: nil
+  attr :atid, :any, default: nil
+  attr :opts, :list, required: true
+  attr :recs, :list, default: []
+  attr :free, :boolean, default: true
+
+  # one question: big rows, the recommended one first with its label and reason; a tap answers
+  defp ask_rows(assigns) do
+    assigns = assign(assigns, opts: rec_first(assigns.opts, assigns.recs), why: rec_line(assigns.opts, assigns.recs))
+
+    ~H"""
+    <div class="qc-one">
+      <div :if={@why} class="qc-why">★ <b>Recommended:</b> {@why}</div>
+      <div class="qc-rows">
+        <button :for={o <- @opts} type="button" class={["qc-row", opt_id(o) in @recs && "recr"]} phx-click="answer"
+          phx-value-ask={@id} phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid}>
+          <b>{opt_label(o)}</b><span :if={opt_id(o) in @recs} class="rec">Recommended</span>
+          <span :if={g(o, :consequence) not in [nil, ""]} class="cons">{g(o, :consequence)}</span>
+        </button>
+      </div>
+      <details :if={@free} class="qc-ownd">
+        <summary class="qc-row ghost">✎ In my own words…</summary>
+        <.ask_free id={@id} node={@node} atid={@atid} />
+      </details>
     </div>
     """
   end
@@ -60,25 +91,97 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
   attr :qset, :list, required: true
   attr :partial, :boolean, default: false
 
+  # several questions, one form: big rows (hidden radios/checkboxes), recommended picks already chosen,
+  # optional questions easy to skip, own words only when asked for, one Answer
   defp ask_qset(assigns) do
     ~H"""
-    <form phx-submit="answer" class="ask-qset" id={"#{@dom}-qs-#{@id}"}>
+    <form phx-submit="answer" class="ask-qset qc-set" id={"#{@dom}-qs-#{@id}"}>
       <input type="hidden" name="ask" value={@id} />
       <input :if={@node} type="hidden" name="node" value={@node} />
       <input :if={@atid} type="hidden" name="topic" value={@atid} />
-      <fieldset :for={{qq, i} <- Enum.with_index(@qset, 1)} class="ask-qs-q">
-        <legend class="ask-q">{g(qq, :question) || g(qq, :q) || g(qq, :id)}<span :if={@partial and g(qq, :skip) not in [false, 0]} class="tiny muted"> (optional)</span></legend>
-        <label :for={o <- qopts(qq)} class="ask-qs-opt" title={g(o, :consequence)}>
-          <input :if={g(qq, :multi) in [true, 1]} type="checkbox" name={"answers[#{AnswerCheck.question_id(qq, i)}][options][]"} value={opt_id(o)} />
-          <input :if={g(qq, :multi) not in [true, 1]} type="radio" name={"answers[#{AnswerCheck.question_id(qq, i)}][option]"} value={opt_id(o)} />
-          {opt_label(o)}
-        </label>
-        <input :if={g(qq, :allow_free_text) not in [false, 0]} type="text" name={"answers[#{AnswerCheck.question_id(qq, i)}][text]"} placeholder={if qopts(qq) == [], do: "Your answer…", else: "Or in your own words…"} autocomplete="off" />
-      </fieldset>
-      <button class="btn primary">Answer</button>
+      <.qc_body :for={{qq, i} <- Enum.with_index(@qset, 1)} {question_assigns(qq, i, @partial)} />
+      <div class="qc-bar"><span class="qc-cnt">{bar_text(@qset, @partial)}</span><button class="btn primary qc-go">Answer</button></div>
     </form>
     """
   end
+
+  defp qc_body(assigns) do
+    ~H"""
+    <div class="qc-q" data-q={@qid}>
+    <div class="qc-qh"><span class="qc-n">{@i}</span><span class="qc-qt">{@text}</span><span :if={@optional} class="qc-opt-l">optional</span></div>
+    <div :if={@qwhy} class="qc-qwhy">{@qwhy}</div>
+    <div :if={@why} class="qc-why">★ <b>Recommended:</b> {@why}</div>
+    <div class="qc-rows">
+      <label :for={o <- @opts} class={["qc-row", opt_id(o) in @recs && "recr"]}>
+        <input type={@type} name={@name} value={opt_id(o)} checked={opt_id(o) in @recs} />
+        <b>{opt_label(o)}</b><span :if={opt_id(o) in @recs} class="rec">Recommended</span>
+        <span :if={g(o, :consequence) not in [nil, ""]} class="cons">{g(o, :consequence)}</span>
+      </label>
+      <label :if={@optional and @opts != [] and @type == "radio"} class="qc-row ghost">
+        <input type="radio" name={@name} value="" checked={@recs == []} />Skip this one
+      </label>
+      <label :if={@free and @opts != []} class="qc-row ghost qc-own">
+        <input :if={@type == "radio"} type="radio" name={@name} value="" /><input :if={@type != "radio"} type="checkbox" />✎ In my own words…
+      </label>
+      <input :if={@free} type="text" class={["qc-txt", @opts == [] && "show"]} name={"answers[#{@qid}][text]"}
+        placeholder={if @opts == [], do: "Your answer…", else: "In your own words…"} autocomplete="off" aria-label="Your own answer" />
+    </div>
+    </div>
+    """
+  end
+
+  defp question_assigns(q, i, partial) do
+    qid = AnswerCheck.question_id(q, i)
+    opts = qopts(q)
+    recs = rec_ids(g(q, :recommended))
+    multi = g(q, :multi) in [true, 1]
+
+    %{
+      i: i,
+      qid: qid,
+      text: g(q, :question) || g(q, :q) || qid,
+      qwhy: present(g(q, :why)),
+      opts: rec_first(opts, recs),
+      recs: recs,
+      why: rec_line(opts, recs),
+      optional: partial and g(q, :skip) not in [false, 0],
+      free: g(q, :allow_free_text) not in [false, 0],
+      type: if(multi, do: "checkbox", else: "radio"),
+      name: if(multi, do: "answers[#{qid}][options][]", else: "answers[#{qid}][option]")
+    }
+  end
+
+  # the bar under a question set: what one tap on Answer sends
+  defp bar_text(qs, partial) do
+    recs = Enum.count(qs, &(rec_ids(g(&1, :recommended)) != []))
+    opt = if partial, do: Enum.count(qs, &(g(&1, :skip) not in [false, 0])), else: 0
+
+    [recs > 0 && "Recommended picks are chosen", opt > 0 && "#{opt} optional"]
+    |> Enum.filter(& &1)
+    |> case do
+      [] -> "#{length(qs)} questions"
+      l -> Enum.join(l, " · ")
+    end
+  end
+
+  defp rec_ids(nil), do: []
+  defp rec_ids(l) when is_list(l), do: l |> Enum.map(&to_string/1) |> Enum.reject(&(&1 == ""))
+  defp rec_ids(v) when is_binary(v), do: if(String.trim(v) == "", do: [], else: [v])
+  defp rec_ids(_), do: []
+
+  defp rec_first(opts, []), do: opts
+  defp rec_first(opts, recs), do: Enum.sort_by(opts, &if(opt_id(&1) in recs, do: 0, else: 1))
+
+  # "Label · its consequence" of the (first) recommended option, nil without one
+  defp rec_line(opts, recs) do
+    case Enum.find(opts, &(opt_id(&1) in recs)) do
+      nil -> nil
+      o -> Enum.join(Enum.filter([opt_label(o), present(g(o, :consequence))], & &1), " · ")
+    end
+  end
+
+  defp present(v) when is_binary(v), do: if(String.trim(v) == "", do: nil, else: v)
+  defp present(_), do: nil
 
   attr :id, :string, required: true
   attr :node, :any, default: nil
@@ -128,6 +231,9 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
       node: node && to_string(node),
       atid: tid && to_string(tid),
       edit: edit?,
+      access: access?,
+      recs: rec_ids(g(a, :recommended) || qs |> List.first() |> then(&g(&1 || %{}, :recommended))),
+      free: g(a, :allow_free_text) not in [false, 0],
       # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
       pop: pop_url(a, access?, node, tid)
     )

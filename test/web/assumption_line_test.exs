@@ -53,7 +53,7 @@ defmodule PoliankaWeb.AssumptionLineTest do
     # the assumed option keeps it, another option overrides it
     assert dlg =~ ~r/phx-click="keep"[^>]*phx-value-option="opus"/
     assert dlg =~ ~r/phx-click="override"[^>]*phx-value-option="sonnet"/
-    assert dlg =~ "assumed</span>"
+    assert dlg =~ "Assumed</span>"
     assert dlg =~ ~s(name="text")
     # no free text unless the ask allowed it; older entries keep their question from the text
     old = %{@a | "fields" => Map.drop(@a["fields"], ["question", "allow_free_text"])}

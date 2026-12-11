@@ -241,11 +241,11 @@ defmodule PoliankaWeb.Controls.SessionCards do
         <h2 id="sx-pop-h">{question(@p)}</h2>
         <div :if={g(fields(@p), :body) not in [nil, ""]} class="small md">{PoliankaWeb.SessionLive.Md.html(to_string(g(fields(@p), :body)))}</div>
         <p :if={g(fields(@p), :meanwhile) not in [nil, ""]} class="small muted">Meanwhile: {g(fields(@p), :meanwhile)}</p>
-        <div class="sx-pop-opts">
-          <button :for={o <- options(@p)} type="button" class={["btn sx-opt", chosen?(@p, o) && "assumed"]}
+        <div class="sx-pop-opts qc-rows">
+          <button :for={o <- options(@p)} type="button" class={["qc-row sx-opt", chosen?(@p, o) && "assumed recr"]}
             phx-click={if chosen?(@p, o), do: "keep", else: "override"} phx-value-id={g(@p, :id)} phx-value-option={g(o, :id)} phx-target={@myself}>
-            <b>{g(o, :label) || g(o, :id)}</b><span :if={chosen?(@p, o)} class="sx-tag tiny">assumed</span>
-            <span :if={g(o, :consequence) not in [nil, ""]} class="small muted sx-cons">{g(o, :consequence)}</span>
+            <b>{g(o, :label) || g(o, :id)}</b><span :if={chosen?(@p, o)} class="rec">Assumed</span>
+            <span :if={g(o, :consequence) not in [nil, ""]} class="cons sx-cons">{g(o, :consequence)}</span>
           </button>
         </div>
         <form :if={free_text?(@p)} class="row" phx-submit="override" phx-target={@myself}>
