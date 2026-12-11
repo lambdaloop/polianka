@@ -962,6 +962,21 @@ pub(super) async fn handle_subscribe(
         session_id: client_session_id.to_string(),
     });
     let _ = client_event_tx.send(ServerEvent::Done { id });
+    // Notices held while no client could drive this session start one turn now
+    // that this client is attached, instead of waiting for the next user message.
+    super::live_turn::redeliver_held_wakes(
+        client_session_id,
+        sessions,
+        soft_interrupt_queues,
+        super::live_turn::LiveTurnSwarmContext::new(
+            swarm_members,
+            swarms_by_id,
+            event_history,
+            event_counter,
+            swarm_event_tx,
+        ),
+    )
+    .await;
     prewarm_idle_agent(agent);
 }
 
@@ -1546,6 +1561,19 @@ pub(super) async fn handle_resume_session(
                 ("elapsed_ms", resume_start.elapsed().as_millis().to_string()),
             ],
         );
+        super::live_turn::redeliver_held_wakes(
+            &session_id,
+            sessions,
+            soft_interrupt_queues,
+            super::live_turn::LiveTurnSwarmContext::new(
+                swarm_members,
+                swarms_by_id,
+                event_history,
+                event_counter,
+                swarm_event_tx,
+            ),
+        )
+        .await;
         return Ok(Arc::clone(live_target_agent));
     }
 
@@ -2055,6 +2083,19 @@ pub(super) async fn handle_resume_session(
         }
     }
 
+    super::live_turn::redeliver_held_wakes(
+        &session_id,
+        sessions,
+        soft_interrupt_queues,
+        super::live_turn::LiveTurnSwarmContext::new(
+            swarm_members,
+            swarms_by_id,
+            event_history,
+            event_counter,
+            swarm_event_tx,
+        ),
+    )
+    .await;
     Ok(Arc::clone(agent))
 }
 

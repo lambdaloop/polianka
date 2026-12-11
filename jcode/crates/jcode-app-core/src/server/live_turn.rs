@@ -28,7 +28,8 @@ use std::sync::atomic::AtomicU64;
 use tokio::sync::Mutex;
 use tokio::sync::{OwnedMutexGuard, RwLock, broadcast};
 
-use super::SessionAgents;
+use super::{SessionAgents, SessionInterruptQueues};
+use jcode_agent_runtime::{SoftInterruptMessage, SoftInterruptSource};
 
 /// Swarm bookkeeping handles needed to keep member status accurate around a
 /// server-initiated turn.
@@ -333,6 +334,79 @@ pub(super) async fn run_live_system_turn_if_idle(
     .await
 }
 
+/// Start one turn that carries the wakes held for `session_id` while no client
+/// could drive it. Called when a client attaches, so a notice that arrived while
+/// the session was not drivable is delivered by a turn rather than waiting for
+/// the session's next user message. Returns `true` when that turn started.
+///
+/// The held items leave the queue and become the turn's message, so one attach
+/// starts at most one turn: a second attach finds the queue empty or the agent
+/// busy. A running turn drains its own queue at turn boundaries, so a session
+/// with an active turn is left alone.
+pub(super) async fn redeliver_held_wakes(
+    session_id: &str,
+    sessions: &SessionAgents,
+    soft_interrupt_queues: &SessionInterruptQueues,
+    swarm: LiveTurnSwarmContext,
+) -> bool {
+    if crate::turn_cancel_registry::has_active_turn(session_id) {
+        return false;
+    }
+    let Some(queue) = soft_interrupt_queues.read().await.get(session_id).cloned() else {
+        return false;
+    };
+    if queue.lock().unwrap().is_empty() {
+        return false;
+    }
+    let Some(agent) = idle_live_agent(session_id, sessions, &swarm.members).await else {
+        return false;
+    };
+    let held: Vec<SoftInterruptMessage> = std::mem::take(&mut *queue.lock().unwrap());
+    if held.is_empty() {
+        return false;
+    }
+    let message = held
+        .iter()
+        .map(|item| item.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let images = held
+        .iter()
+        .flat_map(|item| item.images.iter().cloned())
+        .collect::<Vec<_>>();
+    let display_role = if held
+        .iter()
+        .all(|item| item.source != SoftInterruptSource::User)
+    {
+        Some(crate::session::StoredDisplayRole::System)
+    } else {
+        None
+    };
+    let detail = Some(truncate_detail(&message, 120)).filter(|detail| !detail.is_empty());
+    let started = spawn_tracked_live_turn_with_images(
+        session_id,
+        agent,
+        LiveTurnInput {
+            message,
+            images,
+            system_reminder: None,
+            display_role,
+            status_detail: detail,
+        },
+        swarm,
+    )
+    .await;
+    if !started {
+        // Put the items back in front of anything queued meanwhile, so the next
+        // attach or turn boundary still delivers them in order.
+        let mut pending = queue.lock().unwrap();
+        let mut restored = held;
+        restored.append(&mut *pending);
+        *pending = restored;
+    }
+    started
+}
+
 /// Catch only unwind panics. A killed process cannot emit a trustworthy event.
 async fn catch_live_turn_panic<F>(turn: F) -> (anyhow::Result<()>, crate::protocol::TurnStopReason)
 where
@@ -385,6 +459,10 @@ mod stop_reason_tests {
 #[cfg(test)]
 #[path = "live_context_tests.rs"]
 mod context_tests;
+
+#[cfg(test)]
+#[path = "live_wake_tests.rs"]
+mod wake_tests;
 
 #[cfg(test)]
 mod durable_error_tests {
