@@ -60,6 +60,8 @@ defmodule Polianka.Records.D2.ReconcilersTest do
 
   defp eventually(fun), do: :ok = Polianka.TestWait.until(fun)
 
+  defp stored_attempts(store), do: Store.get(store, "wake", "card:a1", "request").data["attempts"] || 0
+
   describe "card wake" do
     test "new mode: sent until the session took it, then done", %{store: store, log: log} do
       {:ok, _} = card(store)
@@ -87,11 +89,10 @@ defmodule Polianka.Records.D2.ReconcilersTest do
     test "issue #7: a runner restart resumes the same wake (attempts kept, nothing lost)", %{store: store, log: log} do
       {:ok, _} = card(store)
       %{runner: pid} = runner(store, log, WakeReconciler, ["wake"], %{window_ms: 200})
-      eventually(fn -> calls(log, :attempt) != [] end)
+      eventually(fn -> stored_attempts(store) >= 1 end)
       :ok = stop_supervised(WakeReconciler)
       refute Process.alive?(pid)
-      n = Store.get(store, "wake", "card:a1", "request").data["attempts"]
-      assert n >= 1
+      assert stored_attempts(store) >= 1
 
       runner(store, log, WakeReconciler, ["wake"], %{window_ms: 10})
       assert r = await_request_state(store, "wake", "card:a1", "failed", 5_000)
