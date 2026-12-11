@@ -489,7 +489,7 @@ defmodule PoliankaWeb.TopicLive do
       </div>
       <.feed_fold feed={@streams.feed} cursor={@cursor} />
       <.pages_nav tid={@tid} topic={@topic} />
-      <PoliankaWeb.CardPop.popup cards={[]} pop={@card_pop} extra={@card_extra} />
+      <PoliankaWeb.CardPop.popup cards={[]} pop={assigns[:card_pop]} extra={assigns[:card_extra]} />
     </div>
     </PoliankaWeb.Layouts.app>
     """

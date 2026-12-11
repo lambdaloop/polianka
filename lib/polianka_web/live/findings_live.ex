@@ -96,7 +96,7 @@ defmodule PoliankaWeb.FindingsLive do
         <p :if={@error} class="attn-msg" id="load-error">{@error}</p>
         <.session_page :if={@row} row={@row} topic={@topic} />
         <.topic_page :if={@topic && @row == nil && @error == nil} rows={@rows} tid={@tid} />
-        <PoliankaWeb.CardPop.popup cards={[]} pop={@card_pop} extra={@card_extra} />
+        <PoliankaWeb.CardPop.popup cards={[]} pop={assigns[:card_pop]} extra={assigns[:card_extra]} />
       </div>
     </PoliankaWeb.Layouts.app>
     """

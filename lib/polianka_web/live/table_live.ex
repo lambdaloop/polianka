@@ -162,7 +162,7 @@ defmodule PoliankaWeb.TableLive do
         <% end %>
       </div>
       <.chrome notes={@m.notes} />
-      <PoliankaWeb.CardPop.popup cards={[]} pop={@card_pop} extra={@card_extra} />
+      <PoliankaWeb.CardPop.popup cards={[]} pop={assigns[:card_pop]} extra={assigns[:card_extra]} />
     </div>
     """
   end
