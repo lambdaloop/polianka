@@ -215,7 +215,9 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
     node = g(a, :node) || g(a, :session)
     tid = assigns.tid || g(a, :topic)
 
-    assign(assigns,
+    assigns
+    |> assign(answer_assigns(a, qs))
+    |> assign(
       id: to_string(g(a, :id)),
       take: g(a, :takeaway),
       q: q,
@@ -232,11 +234,15 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
       atid: tid && to_string(tid),
       edit: edit?,
       access: access?,
-      recs: rec_ids(g(a, :recommended) || qs |> List.first() |> then(&g(&1 || %{}, :recommended))),
-      free: g(a, :allow_free_text) not in [false, 0],
       # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
       pop: pop_url(a, access?, node, tid)
     )
+  end
+
+  # the recommended pick(s) of a one-question card and whether own words are allowed
+  defp answer_assigns(a, qs) do
+    first = List.first(qs) || %{}
+    [recs: rec_ids(g(a, :recommended) || g(first, :recommended)), free: g(a, :allow_free_text) not in [false, 0]]
   end
 
   # a list that may arrive as a JSON string (anything undecodable is empty)
