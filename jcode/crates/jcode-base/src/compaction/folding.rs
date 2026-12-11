@@ -150,6 +150,15 @@ impl CompactionManager {
         Ok(id)
     }
 
+    /// Messages a stored fold replaces, after the core widened the range.
+    pub fn fold_message_count(&self, fold_id: u64) -> Option<usize> {
+        self.folding
+            .folds
+            .iter()
+            .find(|f| f.id == fold_id)
+            .map(|f| f.end - f.start + 1)
+    }
+
     pub fn decompress_context(&mut self, fold_id: u64) -> Result<(), String> {
         if self.mode != crate::config::CompactionMode::ModelDriven {
             return Err("Enable model_driven compaction first".into());

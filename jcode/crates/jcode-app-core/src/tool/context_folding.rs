@@ -102,7 +102,7 @@ impl Tool for ContextFoldingTool {
     fn description(&self) -> &str {
         match self.action {
             FoldAction::Compress => {
-                "Replace consumed conversation ranges with a self-contained summary you write. Fold a range as soon as you have extracted what you need from it: finished tool outputs, dead-end exploration, repeated reads, resolved threads, completed phases. Fold by need, not by percentage, and prefer folding consumed outputs over avoiding tools. Do not fold work the current step is using. Use start/end context-ref labels (never write them in replies). Several finished ranges can go in one call via ranges. Summary must keep paths with line numbers, signatures, exact errors, decisions with reasons, open TODOs. Originals stay restorable with decompress."
+                "Replace consumed conversation ranges with a self-contained summary you write. Fold a range as soon as you have extracted what you need from it: finished tool outputs, dead-end exploration, repeated reads, resolved threads, completed phases. Fold by need, not by percentage, and prefer folding consumed outputs over avoiding tools. Do not fold work the current step is using. Use start/end context-ref labels (never write them in replies). Several finished ranges can go in one call via ranges. Summary must keep paths with line numbers, signatures, exact errors, decisions with reasons, open TODOs. Once folded, the summary is the only text kept for those messages, so write their contents, never a stub or a pointer to them. Originals stay restorable with decompress."
             }
             FoldAction::Decompress => "Restore the original context covered by a fold ID.",
             FoldAction::Status => "Inspect live context usage and recoverable context folds.",
@@ -128,12 +128,12 @@ impl Tool for ContextFoldingTool {
             FoldAction::Compress => {
                 schema["properties"]["start"] = json!({"type": "string", "description": "Inclusive start message anchor (one range)."});
                 schema["properties"]["end"] = json!({"type": "string", "description": "Inclusive end message anchor (one range)."});
-                schema["properties"]["summary"] = json!({"type": "string", "description": "Replacement summary retaining essential context (one range)."});
+                schema["properties"]["summary"] = json!({"type": "string", "description": "Replacement summary (one range). Once folded it is the only record: write contents, not a stub."});
                 schema["properties"]["ranges"] = json!({"type": "array", "description": "Several ranges folded in one call, instead of start/end/summary.",
                     "items": {"type": "object", "properties": {
                         "start": {"type": "string", "description": "Inclusive start message anchor."},
                         "end": {"type": "string", "description": "Inclusive end message anchor."},
-                        "summary": {"type": "string", "description": "Replacement summary retaining essential context."}},
+                        "summary": {"type": "string", "description": "Replacement summary. Once folded it is the only record: write the contents, never a stub."}},
                         "required": ["start", "end", "summary"]}});
                 schema["required"] = json!(["intent"]);
             }
@@ -158,16 +158,22 @@ impl Tool for ContextFoldingTool {
                 let mut manager = manager.write().await;
                 let (mut ids, mut stored, mut errors) = (Vec::new(), Vec::new(), Vec::new());
                 for range in ranges {
-                    // Confirm what was stored: the summary's length and its first 60 chars.
-                    let chars = range.summary.chars().count();
-                    let starts: String = range.summary.chars().take(60).collect();
+                    // Confirm what was stored: its length, the messages it replaces, and
+                    // the summary's first and last 80 chars.
+                    let chars: Vec<char> = range.summary.chars().collect();
+                    let starts: String = chars.iter().take(80).collect();
+                    let ends: String = chars[chars.len().saturating_sub(80)..].iter().collect();
                     match manager.compress_context(&range.start, &range.end, range.summary) {
                         Ok(id) => {
+                            let replaces = manager.fold_message_count(id).unwrap_or(0);
                             ids.push(id);
                             stored.push(json!({
                                 "fold_id": id,
-                                "summary_chars": chars,
+                                "stored": format!("stored verbatim, {} chars, replaces {replaces} messages", chars.len()),
+                                "summary_chars": chars.len(),
+                                "replaces_messages": replaces,
                                 "summary_starts": starts,
+                                "summary_ends": ends,
                             }));
                         }
                         Err(error) => {
@@ -393,8 +399,9 @@ mod tests {
         );
     }
 
-    /// The result confirms what was stored: the summary's length and its first
-    /// 60 chars, so the model can check its text without a stub in its view.
+    /// The result confirms what was stored: the stored line, how many messages it
+    /// replaces, and the summary's first and last 80 chars, so the model can check
+    /// its text without a stub in its view.
     #[tokio::test]
     async fn compress_result_confirms_the_stored_summary() {
         let registry = session_registry().await;
@@ -414,7 +421,10 @@ mod tests {
         let mut ctx = context();
         ctx.session_id = session.to_string();
         let compress = ContextFoldingTool::new(registry.clone().downgrade(), FoldAction::Compress);
-        let summary = "Confirmed summary: paths with line numbers, decisions and open TODOs kept.";
+        let summary = format!(
+            "Confirmed summary: paths with line numbers, decisions and open TODOs kept. {}END-MARKER",
+            "Filler detail for the middle of the summary. ".repeat(4)
+        );
         let result = compress
             .execute(
                 json!({"intent":"fold", "start":"m00001", "end":"m00002", "summary":summary}),
@@ -429,9 +439,24 @@ mod tests {
             json!(summary.chars().count()),
             "{value}"
         );
+        let chars: Vec<char> = summary.chars().collect();
         assert_eq!(
             value["summary_starts"],
-            json!(summary.chars().take(60).collect::<String>()),
+            json!(chars[..80].iter().collect::<String>()),
+            "{value}"
+        );
+        assert_eq!(
+            value["summary_ends"],
+            json!(chars[chars.len() - 80..].iter().collect::<String>()),
+            "{value}"
+        );
+        assert_eq!(value["replaces_messages"], json!(2), "{value}");
+        assert_eq!(
+            value["stored"],
+            json!(format!(
+                "stored verbatim, {} chars, replaces 2 messages",
+                chars.len()
+            )),
             "{value}"
         );
     }
