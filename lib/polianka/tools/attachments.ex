@@ -4,12 +4,12 @@ defmodule Polianka.Tools.Attachments do
 
   Each attachment (a path string or a map with `path`/`url`) is resolved against the
   session cwd, must be a regular file, must not sit inside the polianka config dir (it
-  holds the hub token), and files up to 50 MiB are uploaded to the edge blob store
+  holds the hub token), and files up to 10 MiB are uploaded to the edge blob store
   (`ctx[:put_blob]` or `Polianka.EdgeLink.Client.put_blob/2`). URL-only entries become links.
   """
   require Logger
 
-  @max_blob 50 * 1024 * 1024
+  @max_blob 10 * 1024 * 1024
 
   @kinds %{
     ".png" => {"image", "image/png"},
@@ -96,7 +96,7 @@ defmodule Polianka.Tools.Attachments do
         other -> {:error, "attachment_upload_failed:#{p}: #{inspect(other)}"}
       end
     else
-      {:ok, base}
+      {:error, too_large(p, base["kind"], size)}
     end
   end
 
@@ -218,4 +218,30 @@ defmodule Polianka.Tools.Attachments do
   end
 
   defp follow(p, _), do: p
+
+  @doc "The one ffmpeg command that shrinks a clip to fit the hub's 10 MB cap (also in the prompt and the docs)."
+  def video_recipe do
+    ~s|ffmpeg -i in.mp4 -vf "scale=w='if(gt(iw/ih,16/9),min(1280,iw),-2)'| <>
+      ~s|:h='if(gt(iw/ih,16/9),-2,min(720,ih))',fps=30"| <>
+      ~s| -c:v libx264 -profile:v high -pix_fmt yuv420p| <>
+      ~s| -crf 28 -preset medium -maxrate 2500k -bufsize 5000k -force_key_frames "expr:gte(t,n_forced*2)"| <>
+      ~s| -sc_threshold 0 -movflags +faststart -c:a aac -ac 1 -b:a 64k out.mp4|
+  end
+
+  @doc false
+  def max_blob, do: @max_blob
+
+  # a file over the cap is refused with what to do about it; a video gets the exact shrink command
+  defp too_large(name, kind, size) do
+    mb = Float.round(size / 1_048_576, 1)
+    head = "attachment_too_large:#{name}: #{mb} MB, the hub keeps files up to 10 MB."
+
+    if kind == "video" do
+      head <>
+        " Shrink it with: #{video_recipe()} (use -an instead of the audio options when the clip has no sound;" <>
+        " about 30 s fits in 10 MB, for a longer clip lower -maxrate and -crf or cut it), or send a link."
+    else
+      head <> ~s( Shrink it, split it, or send a link {"url": ...} instead.)
+    end
+  end
 end

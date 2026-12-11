@@ -27,7 +27,7 @@ defmodule Polianka.Config.Schema.Limits do
      "how many events in the counters window raise the alarm"},
     {:dirty_scan_max, :int, 6, :limits, [:global, :user],
      "how many `git ls-files` dirty scans run at once across all trees (the rest wait)"},
-    {:max_upload_bytes, :int, 200 * 1024 * 1024, :limits, [:global, :user], "largest accepted upload in bytes"},
+    {:max_upload_bytes, :int, 10 * 1024 * 1024, :limits, [:global, :user], "largest accepted upload in bytes"},
     {:roles, :list, [], :policy, [:global, :user], "roles this node runs (hub, edge); nil runs all"},
     {:subcall, :list, [], :policy, [:global, :user],
      "subcall options (triage model and the private jcode home settings)"},

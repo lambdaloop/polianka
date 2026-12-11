@@ -42,7 +42,7 @@ defmodule Polianka.ConfigTest do
       git_kill_grace_ms: 5_000,
       git_stale_lock_s: 60,
       jcode_bin_check_ms: 5_000,
-      max_upload_bytes: 200 * 1024 * 1024,
+      max_upload_bytes: 10 * 1024 * 1024,
       outbox_deadline_ms: 600_000,
       pend_confirm_ms: 8_000,
       ping_every_s: 60,

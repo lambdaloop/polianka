@@ -359,4 +359,8 @@ defmodule PoliankaWeb.Uploads do
   defp part_path(d, sha), do: Path.join(d, sha <> ".part")
   defp meta_path(d, sha), do: Path.join(d, sha <> ".json")
   defp name_path(d, sha), do: Path.join(d, sha <> ".name")
+
+  @doc "What the composer shows for an upload over the cap: the limit and what to do."
+  def too_large_text,
+    do: "over 10 MB: shrink it (a video: see the ffmpeg recipe in docs/architecture.md), split it, or send a link"
 end

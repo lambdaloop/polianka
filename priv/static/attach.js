@@ -12,7 +12,7 @@
     var buf = await f.arrayBuffer(), sha = await sha256hex(buf), hdr = csrf();
     var r = await fetch('/api/uploads', {method:'POST', headers:Object.assign({'Content-Type':'application/json'}, hdr), body: JSON.stringify({sha256: sha, bytes: buf.byteLength, mime: f.type || 'application/octet-stream', name: f.name})});
     var st = await r.json().catch(function(){ return {}; });
-    if (!r.ok) throw (st.error || r.status);
+    if (!r.ok) throw (st.detail || st.error || r.status);
     var off = st.offset, tries = 0;
     while (off < buf.byteLength) { var end = Math.min(off + 4*1024*1024 - 1024, buf.byteLength);
       var pr = await fetch('/api/uploads/' + sha, {method:'PATCH', headers:Object.assign({'Upload-Offset': String(off), 'Content-Type':'application/octet-stream'}, hdr), body: buf.slice(off, end)});

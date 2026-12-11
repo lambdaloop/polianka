@@ -180,6 +180,16 @@ Per topic, `Root.Server` holds the manager's wake queue, obligations, sweeps and
 `Hosts` holds `Actions.Server` (`.pi/hub.json` actions), the watches hub and a `JobsFeed` per session.
 New topics come from `polianka topic open` / `bin/pjcode` (jcode `/topic`).
 
+**Media limits.** The hub keeps files up to 10 MB (`Tools.Attachments`, `:max_upload_bytes` for the web composer);
+a larger file is refused with the size and what to do. A video is shrunk by the sender with one fixed command
+(`Tools.Attachments.video_recipe/0`, also in the session prompt `priv/prompts/base.md`): H.264 High, 720p max,
+keyframe every 2 s, faststart, 30 fps max, AAC mono 64k (`-an` when silent). About 30 s fits in 10 MB; for a longer
+clip lower `-maxrate` and `-crf` or cut it, or send a link.
+
+```
+ffmpeg -i in.mp4 -vf "scale=w='if(gt(iw/ih,16/9),min(1280,iw),-2)':h='if(gt(iw/ih,16/9),-2,min(720,ih))',fps=30" -c:v libx264 -profile:v high -pix_fmt yuv420p -crf 28 -preset medium -maxrate 2500k -bufsize 5000k -force_key_frames "expr:gte(t,n_forced*2)" -sc_threshold 0 -movflags +faststart -c:a aac -ac 1 -b:a 64k out.mp4
+```
+
 ## 8. Access and sandbox
 
 `docs/access.md` (access v2: seven rules, bounds once per topic, one record, grants never expire),

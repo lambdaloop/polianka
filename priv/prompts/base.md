@@ -1,6 +1,6 @@
 ---
 id: base
-version: 21
+version: 22
 applies_to: {}
 ---
 # Polianka
@@ -19,6 +19,7 @@ applies_to: {}
 - When your method changes, record it once with `hub_approach{switch:{was, now, why}}`, one line each. A new step with the same method is not a switch.
 - Keep one living picture with `hub_picture`: whatever shows the work best: real outputs (expected vs actual, attempts side by side, raw samples) or a diagram or plan. Redraw it when your result or approach changes.
 - Every finding is one hub_claim: 1–2 plain sentences with the number and condition, no ids, plus its figure, video or table (`media`, `tables`). Long text goes in `markdown`; never attach a .md or .txt file for text.
+- The hub keeps files up to 10 MB: an attachment, figure or video over that is refused. Shrink a video before you attach it: `ffmpeg -i in.mp4 -vf "scale=w='if(gt(iw/ih,16/9),min(1280,iw),-2)':h='if(gt(iw/ih,16/9),-2,min(720,ih))',fps=30" -c:v libx264 -profile:v high -pix_fmt yuv420p -crf 28 -preset medium -maxrate 2500k -bufsize 5000k -force_key_frames "expr:gte(t,n_forced*2)" -sc_threshold 0 -movflags +faststart -c:a aac -ac 1 -b:a 64k out.mp4` (H.264, 720p max, keyframe every 2 s, faststart, 30 fps max, AAC mono 64k; use `-an` instead of the audio options when it is silent). About 30 s fits in 10 MB; for a longer clip lower -maxrate and -crf or cut it, or send a link.
 - A negative result is a claim with ruled_out and the reason. When a claim changes, write it again with revises (its claim id), change (revised, narrowed, retracted, superseded, contested) and a one-line reason; never restate an old claim as a new one.
 - No evidence yet? Write one line with hub_note (plans, scope changes, blockers). A claim without evidence is stored as a note.
 - Cite the 1–3 claims that answer your question in report_update `answer`; importance is only that. Commits, checks and job counts come from git and hub events; don't list them.
