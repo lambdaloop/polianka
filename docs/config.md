@@ -18,6 +18,7 @@ Read values with `Polianka.Config.get/2`.
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
 | `ack_clear_ms` | ms | `5000` | global, user | how long a web action's acknowledgement stays on screen before it clears |
+| `answer_stall_ms` | ms | `600000` | global, user | how long an answer to an ask may wait for its session without a receipt before its card shows it as stalled |
 | `auth_refresh_ms` | ms | `2000` | global, user | how long a session switch waits for the auth token refresh |
 | `backup_seg_stale_ms` | ms | `600000` | global, user | how old the last segment export may be before the backup status shows it stale |
 | `broker_git_ms` | ms | `3000` | global, user | timeout of the git calls the broker makes while applying approved changes |

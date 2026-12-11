@@ -613,6 +613,37 @@ defmodule Polianka.Topic.NativeAnswer do
     end
   end
 
+  @doc """
+  The receipt of an answer the edge took: `ask.answer_delivered`. Its event id is the command's, so a second result for the
+  same command (a resend after a restart) writes no second receipt.
+  """
+  def delivered(st, cmd), do: receipt(st, cmd, "ask.answer_delivered", "e_deliv_" <> cmd["id"], %{})
+
+  @doc "An answer still waiting past the stall mark with no receipt: `ask.answer_stalled`, once per command."
+  def stalled(st, cmd, waited_ms) do
+    receipt(st, cmd, "ask.answer_stalled", "e_stall_" <> cmd["id"], %{
+      "status" => cmd["status"],
+      "waited_ms" => waited_ms
+    })
+  end
+
+  defp receipt(st, cmd, type, id, extra) do
+    payload =
+      Map.merge(
+        %{"ask" => get_in(cmd, ["args", "ask"]), "cmd" => cmd["id"], "option" => get_in(cmd, ["args", "option"])},
+        extra
+      )
+
+    case Write.do_append(st, [Write.build(st, %{id: id, type: type, node: cmd["node"], payload: payload}, "hub")]) do
+      {:ok, _, st} ->
+        st
+
+      {:error, e, st} ->
+        Logger.warning("topic #{st.topic}: #{type} not recorded for #{cmd["id"]}: #{inspect(e)}")
+        st
+    end
+  end
+
   # a second approve of a spec card whose answer is not receipted yet: the same answer command goes out again (the edge
   # dedupes by its id), so its notice is not lost. Any other repeat is refused as already answered.
   # a second approve of a delegated spec answer re-sends the notice instead of refusing it. An answer still in flight

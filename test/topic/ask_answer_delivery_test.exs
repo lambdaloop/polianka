@@ -156,4 +156,61 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     refute_receive {:native, _, _, _, %{"op" => "rpc"}}, 300
     refute_receive {:native, _, _, _, %{"op" => "answer_ask"}}, 50
   end
+
+  test "an answer the edge took leaves exactly one receipt" do
+    %{topic: t, manager: m} = create("receipt #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, c} = plain_answer(t, m, "a_receipt_ok")
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 15_000)
+
+    types = event_types(500)
+    assert Enum.count(types, &(&1 == "ask.answer_delivered")) == 1
+    refute "ask.answer_undelivered" in types
+  end
+
+  test "an answer waiting past the stall mark is flagged once, and its receipt still comes" do
+    Application.put_env(:polianka, :answer_stall_ms, 0)
+    on_exit(fn -> Application.delete_env(:polianka, :answer_stall_ms) end)
+    %{topic: t, manager: m} = create("stall #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, c} = plain_answer(t, m, "a_stall")
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+
+    send(Topic.whereis(t), :resume_open)
+    assert Enum.count(event_types(500), &(&1 == "ask.answer_stalled")) == 1
+
+    send(Topic.whereis(t), :resume_open)
+    refute Enum.any?(event_types(300), &(&1 == "ask.answer_stalled"))
+
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 15_000)
+    assert Enum.count(event_types(500), &(&1 == "ask.answer_delivered")) == 1
+  end
+
+  test "a restart while the answer is in flight sends it once and writes one receipt" do
+    %{topic: t, manager: m} = create("restart #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, c} = plain_answer(t, m, "a_restart")
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+
+    # the topic resumes its open commands while the first send is still in flight: no second send goes out
+    send(Topic.whereis(t), :resume_open)
+    refute_receive {:native, _, _, _, %{"op" => "answer_ask"}}, 300
+
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 15_000)
+    refute_receive {:native, _, _, _, %{"op" => "answer_ask"}}, 300
+
+    types = event_types(500)
+    assert Enum.count(types, &(&1 == "ask.answer_delivered")) == 1
+    refute "ask.answer_undelivered" in types
+  end
 end

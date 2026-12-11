@@ -8,7 +8,7 @@ defmodule Polianka.Topic.CommandLog do
 
   alias Polianka.Backoff
   alias Polianka.Commands.{Native, Queue, Retry, Shadow, Tick}
-  alias Polianka.Topic.{NativeAnswer, Restore, Transcript, Write}
+  alias Polianka.Topic.{AnswerSweep, NativeAnswer, Restore, Transcript, Write}
 
   @doc "`{:command, attrs}` call: record a command and hand it to the edge; replies with the stored command."
   def command(st, attrs) do
@@ -274,8 +274,17 @@ defmodule Polianka.Topic.CommandLog do
   # after a restart (and on every parity tick) the open native commands are handed to the queue again. A queueable
   # command made while the topic had no edge waits as "queued": it goes out once an edge is there.
   def resume_open(st) do
-    st = expire_queued(st)
+    st = st |> expire_queued() |> stall_sweep()
     if st.native, do: send_open(st), else: st
+  end
+
+  # an answer still waiting past the stall mark with no receipt is flagged once (AnswerSweep), so it shows as waiting
+  defp stall_sweep(st) do
+    now = System.system_time(:millisecond)
+
+    Enum.reduce(AnswerSweep.stalled(st.commands, now), st, fn {c, waited}, st ->
+      st |> NativeAnswer.stalled(c, waited) |> put_cmd(Map.put(c, "stalled", true))
+    end)
   end
 
   # a command that waited past its `expires_at` for an edge ends "expired" (a command.result, which the projection
@@ -354,11 +363,17 @@ defmodule Polianka.Topic.CommandLog do
 
     st = finish_persist(st, done)
 
-    # an answer the queue gave up on: the session never got its text, so the log says so and the session is told
-    if status in ["dead", "expired"] and NativeAnswer.answer?(done) do
-      st |> NativeAnswer.undelivered(done, status) |> notify_asker(done, status)
-    else
-      st
+    cond do
+      # an answer the queue gave up on: the session never got its text, so the log says so and the session is told
+      status in ["dead", "expired"] and NativeAnswer.answer?(done) ->
+        st |> NativeAnswer.undelivered(done, status) |> notify_asker(done, status)
+
+      # an answer the edge took: its receipt, so the card and the log show it arrived
+      status == "ok" and NativeAnswer.answer?(done) ->
+        NativeAnswer.delivered(st, done)
+
+      true ->
+        st
     end
   end
 
