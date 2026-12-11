@@ -38,7 +38,21 @@ defmodule Polianka.Broker.RemoteCommand do
   @doc "A program word as a grant sees it: the bare name or a system-dir path's name; any other path stays whole."
   def prog_name(c) do
     c = to_string(c)
-    if Path.dirname(c) in @system_dirs or not String.contains?(c, "/"), do: Path.basename(c), else: c
+    if trusted_dir?(Path.dirname(c)) or not String.contains?(c, "/"), do: Path.basename(c), else: c
+  end
+
+  defp trusted_dir?(dir), do: dir in @system_dirs or lsf_bin?(dir)
+
+  # the cluster's LSF install (/misc/lsf/<version>/<arch>/bin) is trusted like a system dir; a dot segment
+  # could walk out of it (/misc/lsf/../../home/x/bin), so the dir must be spelt without one
+  defp lsf_bin?(dir) do
+    case Path.split(dir) do
+      ["/", "misc", "lsf" | rest] ->
+        rest != [] and List.last(rest) == "bin" and not Enum.any?(rest, &(&1 in [".", ".."]))
+
+      _ ->
+        false
+    end
   end
 
   defp split([f, v | rest], acc) when f in @ssh_arg_flags, do: split(rest, [v, f | acc])
