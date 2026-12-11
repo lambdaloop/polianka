@@ -286,6 +286,53 @@ defmodule Polianka.Commands.Queue do
   end
 
   defp age(_), do: 0
+
+  # an item behind a busy node is marked with the first command it waited for (kept after that command ends)
+  defp mark_blocked(st, []), do: st
+
+  defp mark_blocked(st, busy) do
+    items =
+      Enum.map(st.items, fn i ->
+        n = node_of(i)
+
+        if n in busy and is_nil(i[:blocked_by]) do
+          {_, r} = st.running[n]
+          Map.put(i, :blocked_by, %{"op" => r.cmd["op"], "id" => r.id})
+        else
+          i
+        end
+      end)
+
+    %{st | items: items}
+  end
+
+  # how long the item waited before its first send, what it waited behind, and how many attempts it took
+  defp timing(i) do
+    %{
+      "queued_ms" => (i[:launched] || now()) - i.born,
+      "settled_ms" => now() - i.born,
+      "attempts" => i.attempts,
+      "last_error" => if(i.last_error, do: inspect(i.last_error, limit: 5)),
+      "blocked_by" => i[:blocked_by]
+    }
+  end
+
+  @slow_queue_ms 5_000
+
+  defp note_slow(i, %{"queued_ms" => queued} = timing) when queued >= @slow_queue_ms do
+    blocked = timing["blocked_by"] || %{}
+
+    Polianka.SlowLog.note(:queue_wait, queued, %{
+      "node" => node_of(i),
+      "op" => i.cmd["op"],
+      "attempts" => i.attempts,
+      "blocked_op" => blocked["op"],
+      "blocked_id" => blocked["id"],
+      "last_error" => timing["last_error"]
+    })
+  end
+
+  defp note_slow(_, _), do: :ok
   defp now, do: System.monotonic_time(:millisecond)
   defp node_of(i), do: i.cmd["node"] || :none
 
@@ -293,6 +340,7 @@ defmodule Polianka.Commands.Queue do
   defp pump(st) do
     t = now()
     busy = Map.keys(st.running)
+    st = mark_blocked(st, busy)
 
     heads =
       st.items
@@ -320,7 +368,8 @@ defmodule Polianka.Commands.Queue do
           Map.put(
             st.running,
             node_of(i),
-            {task.ref, Map.merge(i, %{attempts: i.attempts + 1, started: now(), task: task.pid})}
+            {task.ref,
+             Map.merge(i, %{attempts: i.attempts + 1, started: now(), task: task.pid, launched: i[:launched] || now()})}
           )
     }
   end
@@ -386,7 +435,9 @@ defmodule Polianka.Commands.Queue do
 
   # a merged item answers each of its members under the member's own id; `keep` items are remembered for a resubmit
   defp report(st, i, outcome) do
-    result = Dispatch.to_result(i.frame, outcome)
+    timing = timing(i)
+    note_slow(i, timing)
+    result = Map.put(Dispatch.to_result(i.frame, outcome), "timing", timing)
     for m <- Held.members(i), do: answer(st, m, result)
     if Map.get(i, :keep), do: Held.remember(st, Held.ids(i), result), else: st
   end

@@ -124,6 +124,35 @@ defmodule Polianka.Commands.QueueTest do
     send(p2, {:ans, {:ok, %{}}})
   end
 
+  test "a result says how long its command waited and which command it waited behind", %{topic: t} do
+    Queue.submit(t, item("blocker", "n1"))
+    assert_receive {:try, "blocker", pb}
+    Queue.submit(t, item("waiter", "n1"))
+    Process.sleep(150)
+    send(pb, {:ans, {:ok, %{}}})
+    assert_receive {:try, "waiter", pw}
+    send(pw, {:ans, {:ok, %{}}})
+
+    waited = result("waiter")["timing"]
+    assert waited["blocked_by"] == %{"op" => "rpc", "id" => "blocker"}
+    assert waited["queued_ms"] >= 100
+    assert waited["attempts"] == 1
+    assert result("blocker")["timing"]["blocked_by"] == nil
+  end
+
+  test "a retried send reports its attempts and the last error", %{topic: t} do
+    Queue.submit(t, item("retry", "n2"))
+    assert_receive {:try, "retry", p1}
+    send(p1, {:ans, {:error, {:down, :noproc}}})
+    assert_receive {:try, "retry", p2}, 2_000
+    send(p2, {:ans, {:ok, %{}}})
+
+    timing = result("retry")["timing"]
+    assert timing["attempts"] == 2
+    assert timing["last_error"] =~ "noproc"
+    assert timing["blocked_by"] == nil
+  end
+
   test "different nodes do not wait for each other", %{topic: t} do
     Queue.submit(t, item("a", "s1"))
     Queue.submit(t, item("b", "s2"))
