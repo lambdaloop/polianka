@@ -7,6 +7,7 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
   use Phoenix.Component
   import PoliankaWeb.Components.Data, only: [g: 2]
   alias Polianka.Asks.AnswerCheck
+  alias PoliankaWeb.Read.Timeline
 
   attr :a, :map, required: true
 
@@ -205,31 +206,25 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
 
     # a question set of several questions answers through one form (answers[qid][option|options[]|text])
     qset = if length(qs) > 1, do: qs, else: []
-    q = g(a, :question) || qs |> List.first() |> then(&(g(&1, :question) || g(&1, :q)))
-    opts = json_list(g(a, :options) || qs |> List.first() |> then(&(g(&1, :options) || [])))
     access? = to_string(g(a, :irreversible_class)) == "access"
-    {edit?, gopts, opts} = split_opts(opts, access?)
+    {edit?, gopts, opts} = split_opts(first_options(a, qs), access?)
 
-    status = to_string(g(a, :status) || "open")
-    kind = PoliankaWeb.Read.Timeline.kind(a)
     node = g(a, :node) || g(a, :session)
     tid = assigns.tid || g(a, :topic)
 
     assigns
     |> assign(answer_assigns(a, qs))
+    |> assign(status_assigns(a))
     |> assign(
       id: to_string(g(a, :id)),
       take: g(a, :takeaway),
-      q: q,
+      q: first_question(a, qs),
       qset: qset,
       partial: g(a, :allow_partial) in [true, 1],
       opts: opts,
       gopts: gopts,
       allows: g(g(a, :gate) || %{}, :allows),
       grant_ref: g(a, :grant_ref),
-      status: status,
-      kind: kind,
-      kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"),
       node: node && to_string(node),
       atid: tid && to_string(tid),
       edit: edit?,
@@ -237,6 +232,18 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
       # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
       pop: pop_url(a, access?, node, tid)
     )
+  end
+
+  defp first_question(a, qs),
+    do: g(a, :question) || qs |> List.first() |> then(&(g(&1, :question) || g(&1, :q)))
+
+  defp first_options(a, qs),
+    do: json_list(g(a, :options) || qs |> List.first() |> then(&(g(&1, :options) || [])))
+
+  defp status_assigns(a) do
+    status = to_string(g(a, :status) || "open")
+    kind = Timeline.kind(a)
+    [status: status, kind: kind, kicker: Timeline.kicker(kind, status == "open")]
   end
 
   # the recommended pick(s) of a one-question card and whether own words are allowed
@@ -295,7 +302,7 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
 
   @doc "A decided ask (answered / allowed / denied / started / cancelled) as one muted line."
   def ask_outcome(assigns) do
-    {kicker, take, verdict} = PoliankaWeb.Read.Timeline.outcome(assigns.a)
+    {kicker, take, verdict} = Timeline.outcome(assigns.a)
 
     assigns =
       assign(assigns,
@@ -303,9 +310,9 @@ defmodule PoliankaWeb.SessionLive.AskComponents do
         kicker: kicker,
         take: take,
         verdict: verdict,
-        st: PoliankaWeb.Read.Timeline.status(assigns.a),
-        at: PoliankaWeb.Read.Timeline.decided_time(assigns.a),
-        lines: PoliankaWeb.Read.Timeline.answer_lines(assigns.a),
+        st: Timeline.status(assigns.a),
+        at: Timeline.decided_time(assigns.a),
+        lines: Timeline.answer_lines(assigns.a),
         # a decided build spec still opens its full spec on click
         pop:
           PoliankaWeb.Components.SpecCard.spec?(stringify(assigns.a)) &&
