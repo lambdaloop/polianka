@@ -462,12 +462,19 @@ defmodule Polianka.Access do
       [if(w != [], do: "writes #{Enum.join(w, ", ")}", else: "read-only")] ++
         if(t = tmp_host(r), do: ["/tmp private (#{t})"], else: []) ++
         if(r["commit"], do: ["commits"], else: []) ++
-        [network_text(r["network"]), if(r["jobs"], do: "jobs on", else: "jobs off")] ++
+        [network_text(r["network"]), jobs_text(r)] ++
         if((r["masked"] || []) != [], do: ["secrets masked (#{length(r["masked"])})"], else: []) ++
         ["commands outside the sandbox: hub_run_approved", "full record: hub_access"],
       " · "
     )
   end
+
+  # jobs on with no host listed grants no job route: each job asks, so the line must say so
+  defp jobs_text(%{"jobs" => true} = r) do
+    if List.wrap(r["job_hosts"]) == [], do: "jobs on, no hosts: each job asks", else: "jobs on"
+  end
+
+  defp jobs_text(_), do: "jobs off"
 
   # the sandbox only narrows the network when the egress proxy is on, which it is not in production:
   # a session with "off" or "hub-only" can still reach the model API and the host network, so say so
