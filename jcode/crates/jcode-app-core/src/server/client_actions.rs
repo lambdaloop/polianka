@@ -2,8 +2,8 @@
 
 use super::client_lifecycle::process_reserved_message_streaming_mpsc;
 use super::{
-    ClientConnectionInfo, SessionInterruptQueues, SwarmEvent, SwarmMember, SwarmState,
-    VersionedPlan, broadcast_swarm_status, fanout_session_event, persist_swarm_state_for,
+    SessionInterruptQueues, SwarmEvent, SwarmMember, SwarmState, VersionedPlan,
+    broadcast_swarm_status, fanout_session_event, persist_swarm_state_for,
     queue_soft_interrupt_for_session, remove_session_channel_subscriptions,
     remove_session_from_swarm, swarm_id_for_session, truncate_detail, update_member_status,
 };
@@ -39,7 +39,6 @@ use input_shell_output::{build_input_shell_command, combine_input_shell_output};
 pub(super) struct NotifySessionContext<'a> {
     pub sessions: &'a SessionAgents,
     pub soft_interrupt_queues: &'a SessionInterruptQueues,
-    pub client_connections: &'a Arc<RwLock<HashMap<String, ClientConnectionInfo>>>,
     pub swarm_members: &'a Arc<RwLock<HashMap<String, SwarmMember>>>,
     pub swarms_by_id: &'a Arc<RwLock<HashMap<String, HashSet<String>>>>,
     pub event_history: &'a Arc<RwLock<std::collections::VecDeque<SwarmEvent>>>,
@@ -48,44 +47,46 @@ pub(super) struct NotifySessionContext<'a> {
     pub client_event_tx: &'a mpsc::UnboundedSender<ServerEvent>,
 }
 
+/// True when the session's agent is locked, which means a turn is running in it.
+async fn session_agent_is_busy(sessions: &super::SessionAgents, session_id: &str) -> bool {
+    let guard = sessions.read().await;
+    guard
+        .get(session_id)
+        .is_some_and(|agent| agent.try_lock().is_err())
+}
+
 pub(super) async fn handle_notify_session(
     id: u64,
     session_id: String,
     message: String,
     ctx: NotifySessionContext<'_>,
 ) {
-    let target_has_client = {
-        let connections = ctx.client_connections.read().await;
-        connections
-            .values()
-            .any(|connection| connection.session_id == session_id)
-    };
+    // A wake is delivered only once a turn is running. An idle drivable agent
+    // starts one now. A running turn drains soft interrupts at its next
+    // boundary, so a wake may join it. Anything else must not report Done: an
+    // idle agent never drains a soft-interrupt queue, so the wake would be lost
+    // silently. Error makes the runner fall back to a headless resume.
+    let ran_immediately = super::live_turn::run_live_system_turn_if_idle(
+        &session_id,
+        &message,
+        ctx.sessions,
+        super::live_turn::LiveTurnSwarmContext::new(
+            ctx.swarm_members,
+            ctx.swarms_by_id,
+            ctx.event_history,
+            ctx.event_counter,
+            ctx.swarm_event_tx,
+        ),
+    )
+    .await;
 
-    let ran_immediately = if target_has_client {
-        super::live_turn::run_live_system_turn_if_idle(
-            &session_id,
-            &message,
-            ctx.sessions,
-            super::live_turn::LiveTurnSwarmContext::new(
-                ctx.swarm_members,
-                ctx.swarms_by_id,
-                ctx.event_history,
-                ctx.event_counter,
-                ctx.swarm_event_tx,
-            ),
-        )
-        .await
-    } else {
-        false
-    };
-
-    let notified = if ran_immediately {
-        false
-    } else {
+    if !ran_immediately {
+        // Display only: lets an attached client show the scheduled notice. It
+        // starts no turn, so it does not count as delivery.
         let members = ctx.swarm_members.read().await;
         if members.contains_key(&session_id) {
             drop(members);
-            fanout_session_event(
+            let _ = fanout_session_event(
                 ctx.swarm_members,
                 &session_id,
                 ServerEvent::Notification {
@@ -99,17 +100,16 @@ pub(super) async fn handle_notify_session(
                     message: message.clone(),
                 },
             )
-            .await
-                > 0
-        } else {
-            false
+            .await;
         }
-    };
+    }
 
-    let queued_interrupt = if ran_immediately {
-        false
-    } else {
-        queue_soft_interrupt_for_session(
+    // Join a turn that is already running: its agent is busy or registered as
+    // active, and its boundaries drain the queue. An idle agent is not joined.
+    let joined_running_turn = !ran_immediately
+        && (crate::turn_cancel_registry::has_active_turn(&session_id)
+            || session_agent_is_busy(ctx.sessions, &session_id).await)
+        && queue_soft_interrupt_for_session(
             &session_id,
             message.clone(),
             false,
@@ -117,10 +117,9 @@ pub(super) async fn handle_notify_session(
             ctx.soft_interrupt_queues,
             ctx.sessions,
         )
-        .await
-    };
+        .await;
 
-    if ran_immediately || notified || queued_interrupt {
+    if ran_immediately || joined_running_turn {
         let _ = ctx.client_event_tx.send(ServerEvent::Done { id });
     } else {
         let _ = ctx.client_event_tx.send(ServerEvent::Error {

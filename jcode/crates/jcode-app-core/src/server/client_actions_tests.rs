@@ -9,7 +9,7 @@ use crate::agent::Agent;
 use crate::message::{ContentBlock, Message, Role, StreamEvent, ToolDefinition};
 use crate::protocol::{FeatureToggle, ServerEvent};
 use crate::provider::{EventStream, Provider};
-use crate::server::{ClientConnectionInfo, SwarmMember};
+use crate::server::SwarmMember;
 use crate::tool::Registry;
 use anyhow::Result;
 use async_stream::stream;
@@ -648,21 +648,6 @@ async fn notify_session_runs_scheduled_task_immediately_for_idle_live_session() 
         HashMap::<String, Arc<Mutex<Agent>>>::from([(session_id.clone(), agent.clone())]),
     ));
     let soft_interrupt_queues = Arc::new(RwLock::new(HashMap::new()));
-    let client_connections = Arc::new(RwLock::new(HashMap::from([(
-        "client-1".to_string(),
-        ClientConnectionInfo {
-            client_id: "client-1".to_string(),
-            session_id: session_id.clone(),
-            client_instance_id: None,
-            debug_client_id: Some("debug-1".to_string()),
-            connected_at: Instant::now(),
-            last_seen: Instant::now(),
-            is_processing: false,
-            current_tool_name: None,
-            terminal_env: Vec::new(),
-            disconnect_tx: mpsc::unbounded_channel().0,
-        },
-    )])));
     let (member_event_tx, mut member_event_rx) = mpsc::unbounded_channel();
     let swarm_members = Arc::new(RwLock::new(HashMap::from([(
         session_id.clone(),
@@ -699,7 +684,6 @@ async fn notify_session_runs_scheduled_task_immediately_for_idle_live_session() 
         NotifySessionContext {
             sessions: &sessions,
             soft_interrupt_queues: &soft_interrupt_queues,
-            client_connections: &client_connections,
             swarm_members: &swarm_members,
             swarms_by_id: &swarms_by_id,
             event_history: &event_history,
@@ -767,21 +751,6 @@ async fn notify_session_queues_soft_interrupt_when_live_session_is_busy() {
         session_id.clone(),
         queue.clone(),
     )])));
-    let client_connections = Arc::new(RwLock::new(HashMap::from([(
-        "client-1".to_string(),
-        ClientConnectionInfo {
-            client_id: "client-1".to_string(),
-            session_id: session_id.clone(),
-            client_instance_id: None,
-            debug_client_id: Some("debug-1".to_string()),
-            connected_at: Instant::now(),
-            last_seen: Instant::now(),
-            is_processing: false,
-            current_tool_name: None,
-            terminal_env: Vec::new(),
-            disconnect_tx: mpsc::unbounded_channel().0,
-        },
-    )])));
     let (member_event_tx, mut member_event_rx) = mpsc::unbounded_channel();
     let swarm_members = Arc::new(RwLock::new(HashMap::from([(
         session_id.clone(),
@@ -820,7 +789,6 @@ async fn notify_session_queues_soft_interrupt_when_live_session_is_busy() {
         NotifySessionContext {
             sessions: &sessions,
             soft_interrupt_queues: &soft_interrupt_queues,
-            client_connections: &client_connections,
             swarm_members: &swarm_members,
             swarms_by_id: &swarms_by_id,
             event_history: &event_history,
@@ -866,6 +834,161 @@ async fn notify_session_queues_soft_interrupt_when_live_session_is_busy() {
             .iter()
             .any(|event| matches!(event, ServerEvent::Done { id } if *id == 88))
     );
+}
+
+fn notify_test_member(
+    session_id: &str,
+    event_tx: mpsc::UnboundedSender<ServerEvent>,
+    is_headless: bool,
+) -> SwarmMember {
+    SwarmMember {
+        session_id: session_id.to_string(),
+        event_tx,
+        event_txs: HashMap::new(),
+        working_dir: None,
+        swarm_id: None,
+        swarm_enabled: false,
+        status: "ready".to_string(),
+        detail: None,
+        task_label: None,
+        friendly_name: Some("otter".to_string()),
+        report_back_to_session_id: None,
+        latest_completion_report: None,
+        role: "agent".to_string(),
+        joined_at: Instant::now(),
+        last_status_change: Instant::now(),
+        is_headless,
+        output_tail: None,
+        todo_progress: None,
+        todo_items: Vec::new(),
+        runtime: crate::protocol::SwarmMemberRuntime::default(),
+    }
+}
+
+#[tokio::test]
+async fn notify_session_wakes_headless_member_without_client_by_starting_turn() {
+    // Regression: a headless worker with no client attachment was never driven.
+    // The wake fell back to a soft-interrupt queue that an idle agent never
+    // drains, yet Done was sent and the scheduled task counted as delivered.
+    let provider = Arc::new(StreamingMockProvider::default());
+    provider.queue_response(vec![
+        StreamEvent::TextDelta("Headless wake ran.".to_string()),
+        StreamEvent::MessageEnd { stop_reason: None },
+    ]);
+    let provider_dyn: Arc<dyn Provider> = provider.clone();
+    let registry = Registry::new(provider_dyn.clone()).await;
+    let agent = Arc::new(Mutex::new(Agent::new(provider_dyn, registry)));
+    let session_id = agent.lock().await.session_id().to_string();
+    let sessions = Arc::new(crate::server::session_manager::SessionManager::from_agents(
+        HashMap::<String, Arc<Mutex<Agent>>>::from([(session_id.clone(), agent.clone())]),
+    ));
+    let soft_interrupt_queues = Arc::new(RwLock::new(HashMap::new()));
+    let (closed_tx, closed_rx) = mpsc::unbounded_channel();
+    drop(closed_rx);
+    let swarm_members = Arc::new(RwLock::new(HashMap::from([(
+        session_id.clone(),
+        notify_test_member(&session_id, closed_tx, true),
+    )])));
+    let (client_event_tx, mut client_event_rx) = mpsc::unbounded_channel();
+    let (swarms_by_id, event_history, event_counter, swarm_event_tx) = empty_swarm_status_state();
+
+    handle_notify_session(
+        41,
+        session_id.clone(),
+        "[Scheduled task]\nTask: Headless wake".to_string(),
+        NotifySessionContext {
+            sessions: &sessions,
+            soft_interrupt_queues: &soft_interrupt_queues,
+            swarm_members: &swarm_members,
+            swarms_by_id: &swarms_by_id,
+            event_history: &event_history,
+            event_counter: &event_counter,
+            swarm_event_tx: &swarm_event_tx,
+            client_event_tx: &client_event_tx,
+        },
+    )
+    .await;
+
+    let client_events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok())
+        .map(unwrap_test_turn_event)
+        .collect();
+    assert!(
+        client_events
+            .iter()
+            .any(|event| matches!(event, ServerEvent::Done { id } if *id == 41)),
+        "wake should be Done only because a turn started: {client_events:?}"
+    );
+    assert!(
+        soft_interrupt_queues.read().await.is_empty(),
+        "an idle agent must start a turn, not queue a soft interrupt"
+    );
+
+    // The started turn holds the agent lock until it finishes.
+    let guard = timeout(Duration::from_secs(5), agent.lock())
+        .await
+        .expect("the started turn should release the agent");
+    assert!(guard.messages().iter().any(|message| {
+        message.role == Role::Assistant && message.content_preview().contains("Headless wake ran.")
+    }));
+}
+
+#[tokio::test]
+async fn notify_session_reports_error_for_idle_session_with_no_drivable_member() {
+    // Regression: an idle non-headless member with no client was reported as
+    // Done after a soft interrupt that no turn would ever drain. Error lets the
+    // runner fall back to a headless resume that runs a real turn.
+    let provider: Arc<dyn Provider> = Arc::new(StreamingMockProvider::default());
+    let registry = Registry::new(provider.clone()).await;
+    let agent = Arc::new(Mutex::new(Agent::new(provider, registry)));
+    let session_id = agent.lock().await.session_id().to_string();
+    let sessions = Arc::new(crate::server::session_manager::SessionManager::from_agents(
+        HashMap::<String, Arc<Mutex<Agent>>>::from([(session_id.clone(), agent.clone())]),
+    ));
+    let soft_interrupt_queues = Arc::new(RwLock::new(HashMap::new()));
+    let (closed_tx, closed_rx) = mpsc::unbounded_channel();
+    drop(closed_rx);
+    let swarm_members = Arc::new(RwLock::new(HashMap::from([(
+        session_id.clone(),
+        notify_test_member(&session_id, closed_tx, false),
+    )])));
+    let (client_event_tx, mut client_event_rx) = mpsc::unbounded_channel();
+    let (swarms_by_id, event_history, event_counter, swarm_event_tx) = empty_swarm_status_state();
+
+    handle_notify_session(
+        42,
+        session_id.clone(),
+        "[Scheduled task]\nTask: Nobody home".to_string(),
+        NotifySessionContext {
+            sessions: &sessions,
+            soft_interrupt_queues: &soft_interrupt_queues,
+            swarm_members: &swarm_members,
+            swarms_by_id: &swarms_by_id,
+            event_history: &event_history,
+            event_counter: &event_counter,
+            swarm_event_tx: &swarm_event_tx,
+            client_event_tx: &client_event_tx,
+        },
+    )
+    .await;
+
+    let client_events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok())
+        .map(unwrap_test_turn_event)
+        .collect();
+    assert!(
+        client_events.iter().any(|event| matches!(
+            event,
+            ServerEvent::Error { id, message, .. }
+                if *id == 42 && message.contains("is not currently live")
+        )),
+        "no turn can start, so the wake must not be reported as delivered: {client_events:?}"
+    );
+    assert!(
+        !client_events
+            .iter()
+            .any(|event| matches!(event, ServerEvent::Done { .. })),
+        "Done must not be sent for a wake that only queued"
+    );
+    assert!(soft_interrupt_queues.read().await.is_empty());
 }
 
 /// Build a live SwarmMember with a real client attachment so the resume-all
