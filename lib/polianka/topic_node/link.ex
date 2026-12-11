@@ -52,7 +52,7 @@ defmodule Polianka.TopicNode.Link do
   @call_ms 5_000
   @unpark_ms 30_000
   @live_max 65_536
-  # the hub's /ws/topic takes frames up to 16 MiB: base64 of this fits
+  # the hub's /ws/topic takes frames up to 256 MiB: base64 of this fits in one
   @blob_max 11 * 1_048_576
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))

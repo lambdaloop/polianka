@@ -14,7 +14,8 @@ defmodule PoliankaWeb.HomeEndpoint do
     max_age: 30 * 24 * 3600
   ]
 
-  socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options], compress: true]
+  socket "/live", Phoenix.LiveView.Socket,
+    websocket: [connect_info: [session: @session_options], compress: true, max_frame_size: 256 * 1_048_576]
 
   plug PoliankaWeb.StaticZip
   plug Plug.Static, at: "/assets/phoenix", from: {:phoenix, "priv/static"}, only: ~w(phoenix.js phoenix.min.js)

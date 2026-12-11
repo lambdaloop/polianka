@@ -36,7 +36,7 @@ defmodule Polianka.Jcode.Conn do
   @versions Enum.filter([@current, @current - 1], &(&1 >= 1))
   @min_version Enum.min(@versions)
   @max_version Enum.max(@versions)
-  @max_line 16 * 1024 * 1024
+  @max_line Application.compile_env(:polianka, :jcode_max_line, 256 * 1024 * 1024)
   @send_timeout_ms 5_000
   @client "polianka-elixir/0.2.0"
 

@@ -82,7 +82,7 @@ defmodule Polianka.Machine.Pages do
   def call_ms, do: Polianka.Config.get(:machine_pages_call_ms)
 
   defp request(path, op, timeout) do
-    line = JSON.encode!(%{"verb" => "page", "call" => Base.encode64(:erlang.term_to_binary(op))})
+    line = line(op)
     until = System.monotonic_time(:millisecond) + timeout
 
     case :gen_tcp.connect({:local, path}, 0, [:binary, active: false, packet: :raw], min(timeout, 500)) do
@@ -297,4 +297,8 @@ defmodule Polianka.Machine.Pages do
 
     Polianka.Config.put_module_opts(PoliankaWeb.HomeEndpoint, cfg)
   end
+
+  @doc false
+  # the request line for one operation: JSON around the base64 of the term, whatever bytes the op carries
+  def line(op), do: JSON.encode!(%{"verb" => "page", "call" => Base.encode64(:erlang.term_to_binary(op))})
 end

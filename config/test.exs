@@ -49,3 +49,6 @@ config :polianka, config_user_file: nil, config_project_file: nil
 
 # session events use the link path (Sink.Remote) unless a test opts into the direct writer (step 21)
 config :polianka, :test_event_sink, :remote
+
+# jcode frames over this are dropped: the live cap is 256 MiB, tests build frames over it and need a small one
+config :polianka, jcode_max_line: 16 * 1024 * 1024

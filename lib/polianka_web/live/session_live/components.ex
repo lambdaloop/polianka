@@ -60,7 +60,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   @doc "A pending composer bubble (not a transcript row): DOM id e-pend-<idem>, the same id as the browser's ghost."
   def pend_entry(assigns) do
     row = PoliankaWeb.SessionLive.Model.pend_row(assigns.p)
-    assigns = assign(assigns, row: row, id: row._dom, text: row.text)
+    assigns = assign(assigns, row: row, id: row._dom, text: cap_text(row.text))
 
     ~H"""
     <.pend_bubble e={@row} id={@id} text={@text} />
@@ -97,7 +97,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     e = assigns.e
     body = g(e, :body) || %{}
     kind = to_string(g(e, :kind))
-    text = to_string(g(body, :text) || g(e, :text) || "")
+    text = cap_text(to_string(g(body, :text) || g(e, :text) || ""))
     tool = g(body, :tool) || g(e, :tool) || %{}
     ct = g(body, :custom_type) || g(e, :custom_type)
 
@@ -753,4 +753,17 @@ defmodule PoliankaWeb.SessionLive.Components do
   defp access_text(_), do: nil
 
   defp present?(v), do: v not in [nil, "", false, 0]
+
+  # a very long message is stored and sent whole; the page shows its first 100 KB so it stays responsive
+  defp cap_text(t) when is_binary(t) and byte_size(t) > 100_000 do
+    head = valid_head(binary_part(t, 0, 100_000))
+    more = byte_size(t) - byte_size(head)
+    head <> "\n\n… #{more} more bytes are not shown on this page, the message itself is complete"
+  end
+
+  defp cap_text(t), do: t
+
+  defp valid_head(b) do
+    if String.valid?(b) or b == "", do: b, else: valid_head(binary_part(b, 0, byte_size(b) - 1))
+  end
 end

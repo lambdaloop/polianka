@@ -9,7 +9,8 @@ defmodule PoliankaWeb.Endpoint do
     max_age: 30 * 24 * 3600
   ]
 
-  socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options], compress: true]
+  socket "/live", Phoenix.LiveView.Socket,
+    websocket: [connect_info: [session: @session_options], compress: true, max_frame_size: 256 * 1_048_576]
 
   # no node build: phoenix / LiveView JS straight from the deps, our CSS + hooks from priv/static
   # compressed (zstd/gzip, once per file version) before Plug.Static, which would send the raw file

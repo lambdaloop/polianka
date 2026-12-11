@@ -39,7 +39,7 @@ defmodule Polianka.TopicNode.CliSocket do
   alias Polianka.TopicNode.Holders
   alias Polianka.TopicNode.VmInfo
 
-  @max_line 1_000_000
+  @max_request 256 * 1_048_576
   @live ~w(live starting)
   @call_timeout 15_000
 
@@ -495,7 +495,7 @@ defmodule Polianka.TopicNode.CliSocket do
 
   defp serve(sock, owner) do
     reply =
-      case :gen_tcp.recv(sock, 0, 5_000) do
+      case read_line(sock) do
         {:ok, line} -> answer(line, owner)
         {:error, reason} -> %{"ok" => false, "error" => "read: #{inspect(reason)}"}
       end
@@ -518,8 +518,8 @@ defmodule Polianka.TopicNode.CliSocket do
       :binary,
       ifaddr: {:local, path},
       active: false,
-      packet: :line,
-      packet_size: @max_line,
+      packet: :raw,
+      buffer: 262_144,
       backlog: 16
     ])
   end
@@ -563,4 +563,32 @@ defmodule Polianka.TopicNode.CliSocket do
         {:error, reason}
     end
   end
+
+  # one request line of any length: raw chunks up to the newline. The line-mode driver
+  # buffer cut long lines at 9216 bytes, which answered big sends with "bad json".
+  defp read_line(sock), do: read_line(sock, [], 0, System.monotonic_time(:millisecond) + 120_000)
+
+  defp read_line(sock, acc, size, deadline) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, chunk} -> take_line(sock, chunk, acc, size, deadline)
+      {:error, :closed} when acc != [] -> {:ok, joined(acc)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp take_line(sock, chunk, acc, size, deadline) do
+    case :binary.match(chunk, "\n") do
+      {at, _} ->
+        {:ok, joined([binary_part(chunk, 0, at) | acc])}
+
+      :nomatch ->
+        cond do
+          size + byte_size(chunk) > @max_request -> {:error, :too_large}
+          System.monotonic_time(:millisecond) > deadline -> {:error, :timeout}
+          true -> read_line(sock, [chunk | acc], size + byte_size(chunk), deadline)
+        end
+    end
+  end
+
+  defp joined(acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
 end

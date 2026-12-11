@@ -33,7 +33,7 @@ defmodule PoliankaWeb.EdgeSocket do
     conn
     |> WebSockAdapter.upgrade(PoliankaWeb.EdgeSocket.Conn, Map.new(opts),
       timeout: :infinity,
-      max_frame_size: 16 * 1_048_576,
+      max_frame_size: 256 * 1_048_576,
       compress: false
     )
     |> Plug.Conn.halt()

@@ -275,4 +275,25 @@ defmodule Polianka.TopicNode.CliSocketTest do
       assert %{"ok" => true, "result" => "{:ok, []}"} = call(sock, %{applied | "apply" => false})
     end
   end
+
+  describe "request lines of any length" do
+    test "a long line is answered, however many reads it takes", %{sock: sock} do
+      for size <- [10_000, 100_000, 1_000_000, 10_000_000] do
+        assert %{"ok" => true, "pong" => true} = call(sock, %{"verb" => "ping", "pad" => String.duplicate("x", size)})
+      end
+    end
+
+    test "a line sent in pieces with the newline last is one request", %{sock: sock} do
+      {:ok, s} = :gen_tcp.connect({:local, sock}, 0, [:binary, active: false, packet: :line], 2_000)
+      pad = String.duplicate("\u00e9\"\\\n", 50_000)
+      line = JSON.encode!(%{"verb" => "ping", "pad" => pad}) <> "\n"
+      for part <- pieces(line, 40_000), do: :ok = :gen_tcp.send(s, part)
+      {:ok, reply} = :gen_tcp.recv(s, 0, 5_000)
+      :gen_tcp.close(s)
+      assert %{"ok" => true, "pong" => true} = JSON.decode!(reply)
+    end
+
+    defp pieces(bin, n) when byte_size(bin) <= n, do: [bin]
+    defp pieces(bin, n), do: [binary_part(bin, 0, n) | pieces(binary_part(bin, n, byte_size(bin) - n), n)]
+  end
 end

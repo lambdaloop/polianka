@@ -28,4 +28,24 @@ defmodule PoliankaWeb.ClickReplySizeTest do
     assert Components.tool_full(nil, %{"entry_id" => "e1"}) == nil
     assert Components.tool_full("n1", %{}) == nil
   end
+
+  defp user_row(text) do
+    e = %{"kind" => "user", "id" => "u1", "body" => %{"text" => text}, "ts" => "2026-12-11T03:00:00Z"}
+    render_component(&Components.entry/1, e: e, id: "e-u1", nid: "n1")
+  end
+
+  test "a 10 MB message shows its first 100 KB on the page and says how much is left" do
+    html = user_row("start " <> String.duplicate("é", 5_000_000) <> " end")
+    assert byte_size(html) < 400_000
+    assert html =~ "start é"
+    assert html =~ "more bytes are not shown on this page, the message itself is complete"
+    assert String.valid?(html)
+  end
+
+  test "a message under the cap is shown whole" do
+    text = String.duplicate("ab ", 30_000)
+    html = user_row(text)
+    refute html =~ "not shown on this page"
+    assert html =~ String.slice(text, 0, 3_000)
+  end
 end
