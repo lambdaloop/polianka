@@ -458,7 +458,7 @@ defmodule Polianka.Topic.NativeAnswer do
   # and its `deliver` text rides on the command (args "extra") to the session with the answer.
   defp gate_answer(st, ask, ans, cmd) do
     mod = get_in(ask, ["gate", "module"])
-    folder = Effects.topic_folder(st) || owner_folder(st)
+    folder = gate_folder(st, ask)
 
     if Polianka.Root.Audit.audit(ask) != nil and is_binary(folder) do
       # git runs in a task after the command is recorded (start_audit); never inline here
@@ -504,6 +504,14 @@ defmodule Polianka.Topic.NativeAnswer do
       {:ok, st, cmd}
     else
       if mod in ["spec", "fix"], do: gate_failed(st, ask, cmd, mod), else: {:ok, st, cmd}
+    end
+  end
+
+  # the folder the gate was filed from (spec_ops records it on the gate), else the topic row's folder, else its owner's
+  defp gate_folder(st, ask) do
+    case get_in(ask, ["gate", "repo"]) do
+      f when is_binary(f) and f != "" -> f
+      _ -> Effects.topic_folder(st) || owner_folder(st)
     end
   end
 

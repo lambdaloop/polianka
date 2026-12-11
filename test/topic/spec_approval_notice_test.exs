@@ -92,7 +92,7 @@ defmodule Polianka.Topic.SpecApprovalNoticeTest do
   end
 
   # the spec is filed by a session in `dir` and its ask is put on the topic
-  defp submit_spec(t, m, dir, rel) do
+  defp submit_spec(t, m, dir, rel, opts \\ []) do
     ctx = %{
       session_id: m,
       topic: t,
@@ -103,6 +103,8 @@ defmodule Polianka.Topic.SpecApprovalNoticeTest do
 
     {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
     ask = receive_ask()
+    # an ask filed before the gate recorded its folder carries no gate repo
+    ask = if opts[:old_card], do: update_in(ask, ["gate"], &Map.delete(&1, "repo")), else: ask
     {:ok, _} = Topic.append(t, [%{"type" => "ask.created", "node" => m, "payload" => ask}])
     {ctx, ask}
   end
@@ -130,7 +132,7 @@ defmodule Polianka.Topic.SpecApprovalNoticeTest do
     %{topic: t, manager: m} = create("nofolder #{System.unique_integer([:positive])}")
     rel = "dev/specs/widget.md"
     dir = new_dir(rel)
-    {ctx, ask} = submit_spec(t, m, dir, rel)
+    {ctx, ask} = submit_spec(t, m, dir, rel, old_card: true)
     :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
 
     {:ok, c} = approve(t, m, ask)
@@ -193,6 +195,22 @@ defmodule Polianka.Topic.SpecApprovalNoticeTest do
     assert_receive {:native, task2, "edge-a", _, %{"op" => "answer_ask", "args" => %{"option" => "approve"}}}, 5_000
     send(task2, {:reply, {:ok, %{"accepted" => true}}})
     {:ok, _} = Topic.await_command(t, second["id"], 2000)
+    assert Files.get(ctx, rel)["state"] == "approved"
+  end
+
+  test "a spec approval applies in the folder it was filed from when the topic folder lacks the build gate" do
+    %{topic: t, manager: m} = create("gaterepo #{System.unique_integer([:positive])}")
+    rel = "dev/specs/widget.md"
+    filed = new_dir(rel)
+    elsewhere = new_dir("dev/specs/other.md")
+    {:ok, _} = Topic.append(t, [hello(t, m, elsewhere)])
+    {ctx, ask} = submit_spec(t, m, filed, rel)
+    assert get_in(ask, ["gate", "repo"]) == filed
+
+    {:ok, c} = approve(t, m, ask)
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 2000)
     assert Files.get(ctx, rel)["state"] == "approved"
   end
 end

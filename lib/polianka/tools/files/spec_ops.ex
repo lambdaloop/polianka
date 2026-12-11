@@ -216,7 +216,8 @@ defmodule Polianka.Tools.Files.SpecOps do
   end
 
   defp draft_gate(ctx, a, rel, title, existing) do
-    grepo = Store.toplevel(ctx[:cwd])
+    # a folder that is not a git repo is its own repo: build.json is written under Store.repo(ctx)
+    grepo = Store.toplevel(ctx[:cwd]) || Store.repo(ctx)
 
     if existing && existing["state"] != "done" do
       %{existing | "owner" => existing["owner"] || a.owner} |> Map.put("repo", existing["repo"] || grepo)
@@ -347,7 +348,7 @@ defmodule Polianka.Tools.Files.SpecOps do
       "build spec submitted: #{title}"
     )
 
-    ask = review_ask(%{rel: rel, sha: sha, title: title, p: p, revise: revise, owner: a.owner, delta: delta})
+    ask = review_ask(%{rel: rel, sha: sha, title: title, p: p, revise: revise, owner: a.owner, delta: delta, g: g})
     %{ask: ask, sha: sha, gate_files: p.gate_files, title: title}
   end
 
@@ -376,7 +377,7 @@ defmodule Polianka.Tools.Files.SpecOps do
     })
   end
 
-  defp review_ask(%{rel: rel, sha: sha, title: title, p: p, revise: revise, owner: owner, delta: delta}) do
+  defp review_ask(%{rel: rel, sha: sha, title: title, p: p, revise: revise, owner: owner, delta: delta, g: g}) do
     %{
       "kind" => "review",
       "takeaway" =>
@@ -410,7 +411,7 @@ defmodule Polianka.Tools.Files.SpecOps do
       "blocking" => true,
       "auto_assume" => false,
       "irreversible_class" => "build_spec",
-      "gate" => %{"module" => "spec", "spec_path" => rel, "spec_sha" => sha, "revise" => revise},
+      "gate" => %{"module" => "spec", "spec_path" => rel, "spec_sha" => sha, "revise" => revise, "repo" => g["repo"]},
       "meanwhile" => "the builder waits; nothing in the checkout changes"
     }
   end
@@ -578,7 +579,13 @@ defmodule Polianka.Tools.Files.SpecOps do
       "blocking" => false,
       "auto_assume" => false,
       "irreversible_class" => nil,
-      "gate" => %{"module" => "spec", "spec_path" => g["spec_path"], "spec_sha" => s.sha, "fast" => true},
+      "gate" => %{
+        "module" => "spec",
+        "spec_path" => g["spec_path"],
+        "spec_sha" => s.sha,
+        "fast" => true,
+        "repo" => g["repo"]
+      },
       "meanwhile" => "the builder continues; it is already approved"
     }
   end
