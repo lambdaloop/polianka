@@ -49,6 +49,7 @@ defmodule Polianka.Test.HarnessFake do
   def model_spec(provider, id), do: "#{provider}:#{id}"
   def provider_of_model(id), do: id |> String.split(["-", ":"]) |> hd()
   def provider_key(name), do: name
+  def split_model(m), do: {provider_of_model(m), m}
   def effort(level), do: to_string(level)
 
   # everything else records the call and answers its stub

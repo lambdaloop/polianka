@@ -186,9 +186,9 @@ defmodule Polianka.Tools.Hub.Spawn do
             _ -> nil
           end
 
-        case Polianka.Tools.Models.resolve(m, models, prefer) do
+        case Polianka.Tools.Models.resolve_ref(m, models, prefer) do
           {:ok, r, th} -> {:ok, "#{r["provider"]}/#{r["id"]}", th}
-          {:error, _} -> {:error, Polianka.Tools.Models.unknown_model(m, models)}
+          {:error, why} -> {:error, why}
         end
     end
   end

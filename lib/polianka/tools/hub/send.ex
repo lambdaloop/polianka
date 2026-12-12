@@ -270,12 +270,12 @@ defmodule Polianka.Tools.Hub.Send do
         _ -> nil
       end
 
-    case Polianka.Tools.Models.resolve(m, models, prefer) do
+    case Polianka.Tools.Models.resolve_ref(m, models, prefer) do
       {:ok, r, mth} ->
         {:ok, put_if(%{"type" => "set_model", "provider" => r["provider"], "modelId" => r["id"]}, "level", th || mth)}
 
-      {:error, _} ->
-        {:error, Polianka.Tools.Models.unknown_model(m, models)}
+      {:error, why} ->
+        {:error, why}
     end
   end
 

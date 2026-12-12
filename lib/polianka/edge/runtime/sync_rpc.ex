@@ -193,12 +193,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   def model_of(%{"modelId" => id} = r) when is_binary(id) and id != "",
     do: {H.provider_key(r["provider"] || H.provider_of_model(id)), id}
 
-  def model_of(%{"model" => m}) when is_binary(m) and m != "" do
-    case Regex.run(~r{^([^/:]+)[/:](.+)$}, m) do
-      [_, p, id] -> {H.provider_key(p), id}
-      _ -> {H.provider_of_model(m), m}
-    end
-  end
+  def model_of(%{"model" => m}) when is_binary(m) and m != "", do: H.split_model(m)
 
   def model_of(_), do: {nil, nil}
 
@@ -215,9 +210,9 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
         rows -> rows
       end
 
-    case ToolModels.resolve(id, rows) do
+    case ToolModels.resolve_ref(id, rows) do
       {:ok, %{"provider" => p, "id" => i}, _} -> {:ok, {H.provider_key(p), i}}
-      {:error, _} -> {:error, ToolModels.unknown_model(id, rows)}
+      {:error, why} -> {:error, why}
     end
   end
 

@@ -133,11 +133,16 @@ defmodule Polianka.Session.Server.ToolSetup do
 
   @doc false
   def model_spec(provider, m) when is_binary(provider) and provider != "" and is_binary(m) do
-    if String.contains?(m, "/") do
-      m
-    else
-      p = String.downcase(provider)
-      "#{Map.get(@provider_keys, p, p)}/#{m}"
+    cond do
+      String.downcase(provider) == "openrouter" and not String.starts_with?(m, "openrouter/") ->
+        "openrouter/" <> m
+
+      String.contains?(m, "/") ->
+        m
+
+      true ->
+        p = String.downcase(provider)
+        "#{Map.get(@provider_keys, p, p)}/#{m}"
     end
   end
 

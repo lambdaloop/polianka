@@ -104,4 +104,58 @@ defmodule Polianka.Jcode.CatalogTest do
 
     assert [%{"id" => "a"}] = Catalog.live(same, refresh: true, wait_ms: 50, poll_ms: 10)
   end
+
+  describe "OpenRouter models (as the jcode TUI accepts them)" do
+    test "OpenRouter routes form an openrouter group, whatever upstream host they list" do
+      routes = [
+        %{"provider" => "auto", "api_method" => "openrouter", "model" => "qwen/qwen4-max", "available" => true},
+        %{
+          "provider" => "Fireworks",
+          "api_method" => "openrouter",
+          "model" => "moonshotai/kimi-k2",
+          "available" => true
+        },
+        %{"provider" => "Claude", "model" => "claude-a", "available" => true}
+      ]
+
+      rows = Catalog.catalog(["qwen/qwen4-max", "moonshotai/kimi-k2", "claude-a"], routes)
+
+      assert %{"provider" => "openrouter", "id" => "qwen/qwen4-max"} in Enum.map(
+               rows,
+               &Map.take(&1, ["provider", "id"])
+             )
+
+      assert %{"provider" => "openrouter", "id" => "moonshotai/kimi-k2"} in Enum.map(
+               rows,
+               &Map.take(&1, ["provider", "id"])
+             )
+
+      refute Enum.any?(rows, &(&1["provider"] in ["auto", "fireworks"]))
+
+      # every listed model is accepted by spawn and switch, and launches as jcode spells it
+      for r <- rows do
+        assert {:ok, got, _} = Polianka.Tools.Models.resolve_ref("#{r["provider"]}/#{r["id"]}", rows)
+        assert got["id"] == r["id"]
+        {p, id} = Catalog.split_model("#{got["provider"]}/#{got["id"]}")
+        assert {p, id} == {r["provider"], r["id"]}
+      end
+    end
+
+    test "qwen/qwen4-max resolves with or without the openrouter prefix, even when no OpenRouter row is listed" do
+      rows = [%{"provider" => "anthropic", "id" => "claude-opus-5-5", "name" => "claude-opus-5-5"}]
+
+      for m <- ["qwen/qwen4-max", "openrouter/qwen/qwen4-max", "openrouter:qwen/qwen4-max"] do
+        assert {:ok, %{"provider" => "openrouter", "id" => "qwen/qwen4-max"}, _} =
+                 Polianka.Tools.Models.resolve_ref(m, rows)
+      end
+
+      for m <- ["qwen/qwen4-max", "openrouter/qwen/qwen4-max", "openrouter:qwen/qwen4-max", "auto/qwen/qwen4-max"] do
+        {p, id} = Catalog.split_model(m)
+        assert Catalog.model_spec(p, id) == "openrouter:qwen/qwen4-max"
+      end
+
+      assert {:error, _} = Polianka.Tools.Models.resolve_ref("anthropic/claude-opsu-5", rows)
+      assert {:error, _} = Polianka.Tools.Models.resolve_ref("claude-opsu-5", rows)
+    end
+  end
 end

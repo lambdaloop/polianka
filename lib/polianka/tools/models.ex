@@ -33,6 +33,50 @@ defmodule Polianka.Tools.Models do
     end
   end
 
+  # providers whose models are never OpenRouter ids (a typo under them is an error, not a pass-through)
+  @direct ~w(anthropic claude openai google gemini copilot cursor bedrock antigravity jcode)
+
+  @doc """
+  `resolve/3`, and when the catalog does not list the model: an OpenRouter id (`openrouter/vendor/model`,
+  `openrouter:vendor/model` or `vendor/model`) is `{:ok, %{"provider" => "openrouter", "id" => id}, thinking}`, so
+  jcode resolves it the way its own `/model` does and refuses it loudly if it cannot run it; anything else is
+  `{:error, unknown_model/2}`.
+  """
+  def resolve_ref(text, models, prefer \\ nil) do
+    case resolve(text, models, prefer) do
+      {:ok, _, _} = ok ->
+        ok
+
+      {:error, _} ->
+        {base, thinking} = split_thinking(String.trim(to_string(text || "")))
+
+        case openrouter_id(base, models) do
+          nil -> {:error, unknown_model(text, models)}
+          id -> {:ok, %{"provider" => "openrouter", "id" => id}, thinking}
+        end
+    end
+  end
+
+  defp openrouter_id(base, models) do
+    listed = models |> List.wrap() |> Enum.filter(&is_map/1) |> Enum.map(&String.downcase(to_string(&1["provider"])))
+
+    case Regex.run(~r{^([A-Za-z0-9][\w.-]*)([/:])([\w.:/-]+)$}, base) do
+      [_, p, sep, id] ->
+        p = String.downcase(p)
+
+        cond do
+          # "openrouter/vendor/model" or "openrouter:vendor/model"; "openrouter/owl-alpha" is itself an id
+          p == "openrouter" and String.contains?(id, "/") -> id
+          p == "openrouter" and sep == "/" -> base
+          sep == ":" or p in @direct or p in listed -> nil
+          true -> base
+        end
+
+      _ ->
+        nil
+    end
+  end
+
   defp fuzzy(models, q, base, thinking, pick) do
     {pool, frag} =
       case String.split(q, "/", parts: 2) do

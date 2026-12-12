@@ -102,6 +102,7 @@ defmodule Polianka.Harness.Models do
   @callback provider_key(name :: String.t()) :: term
   @callback provider_of_model(id :: String.t()) :: String.t()
   @callback model_spec(provider :: String.t(), id :: String.t()) :: String.t()
+  @callback split_model(model :: String.t()) :: {String.t() | nil, String.t() | nil}
   @callback effort(level :: term) :: String.t()
   @callback apply_thinking(req :: term, level :: term) :: term
   @callback refusal(error :: term) :: term
@@ -183,6 +184,7 @@ defmodule Polianka.Harness.H do
   def provider_key(n), do: impl().provider_key(n)
   def provider_of_model(i), do: impl().provider_of_model(i)
   def model_spec(p, i), do: impl().model_spec(p, i)
+  def split_model(m), do: impl().split_model(m)
   def effort(l), do: impl().effort(l)
   def apply_thinking(r, l), do: impl().apply_thinking(r, l)
   def refusal(e), do: impl().refusal(e)

@@ -117,6 +117,8 @@ defmodule Polianka.Harness.Jcode do
   @impl Polianka.Harness.Models
   def model_spec(provider, id), do: Catalog.model_spec(provider, id)
   @impl Polianka.Harness.Models
+  def split_model(model), do: Catalog.split_model(model)
+  @impl Polianka.Harness.Models
   def effort(level), do: Catalog.effort(level)
   @impl Polianka.Harness.Models
   def apply_thinking(req, level), do: Catalog.apply_thinking(req, level)

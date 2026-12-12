@@ -17,10 +17,43 @@ defmodule Polianka.Jcode.Catalog do
     end
   end
 
-  @doc "The provider of a bare model id when jcode's routes say nothing."
+  @doc "The provider of a bare model id when jcode's routes say nothing (`vendor/model` ids are OpenRouter's)."
   def provider_of_model("claude-" <> _), do: "anthropic"
   def provider_of_model("gpt-" <> _), do: "openai"
+
+  def provider_of_model(id) when is_binary(id),
+    do: if(String.contains?(id, "/"), do: "openrouter", else: "jcode")
+
   def provider_of_model(_), do: "jcode"
+
+  # the provider prefixes jcode's model selection accepts (jcode selection.rs), plus the hub's own keys
+  @prefixes ~w(anthropic claude claude-api claude-oauth anthropic-api openai openai-api openai-oauth copilot
+               antigravity gemini google cursor bedrock openrouter jcode)
+
+  @doc """
+  `{provider, id}` of a stored or typed model: `provider/id` or `provider:id` with a provider jcode knows, else
+  an OpenRouter `vendor/model` id (an old `auto/vendor/model` or `Fireworks/vendor/model` row keeps its id), else
+  a bare id.
+  """
+  def split_model(m) when is_binary(m) and m != "" do
+    case Regex.run(~r{^([^/:]+)[/:](.+)$}, m) do
+      [_, p, id] ->
+        cond do
+          String.downcase(p) in @prefixes -> {provider_key(p), id}
+          String.contains?(id, "/") -> {"openrouter", id}
+          true -> {"openrouter", m}
+        end
+
+      _ ->
+        {provider_of_model(m), m}
+    end
+  end
+
+  def split_model(_), do: {nil, nil}
+
+  @doc "The picker key of a jcode route: OpenRouter routes are `openrouter` (their label is the upstream host)."
+  def route_key(%{"api_method" => "openrouter"}), do: "openrouter"
+  def route_key(r), do: provider_key(r["provider"])
 
   @doc "The model spec jcode's set_model takes: provider-qualified (`claude:<id>`), so jcode never guesses."
   def model_spec(provider, id) do
@@ -56,11 +89,11 @@ defmodule Polianka.Jcode.Catalog do
   defp providers(rs, id) when rs in [nil, []], do: [provider_of_model(id)]
 
   defp providers(rs, _id),
-    do: rs |> Enum.filter(& &1["available"]) |> Enum.map(&provider_key(&1["provider"])) |> Enum.uniq()
+    do: rs |> Enum.filter(& &1["available"]) |> Enum.map(&route_key/1) |> Enum.uniq()
 
   @doc "One line saying why jcode cannot run provider/id (missing login), or nil."
   def unavailable(routes, provider, id) do
-    rs = Enum.filter(routes || [], &(is_map(&1) and &1["model"] == id and provider_key(&1["provider"]) == provider))
+    rs = Enum.filter(routes || [], &(is_map(&1) and &1["model"] == id and route_key(&1) == provider))
 
     if rs == [] or Enum.any?(rs, & &1["available"]) do
       nil
