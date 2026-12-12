@@ -260,6 +260,29 @@ pub fn app_config_dir() -> Result<PathBuf> {
     Ok(config_dir.join("jcode"))
 }
 
+/// The user's own app config dir (`~/.config/jcode`), ignoring `JCODE_HOME`.
+///
+/// Where a user keeps the env files of their API keys. A sandboxed session home
+/// holds state, not those keys, so a lookup that misses there falls back here.
+pub fn shared_app_config_dir() -> Result<PathBuf> {
+    let config_dir =
+        dirs::config_dir().ok_or_else(|| anyhow::anyhow!("No config directory found"))?;
+    Ok(config_dir.join("jcode"))
+}
+
+/// Whether a credential lookup may fall back to [`shared_app_config_dir`].
+///
+/// Only a live sandboxed process does, such as a hub session daemon whose
+/// `JCODE_HOME` points at its session home. A `cargo test` run stays hermetic and
+/// never reads the user's keys. Saves never go to the shared dir.
+pub fn app_config_fallback_enabled() -> bool {
+    app_config_fallback(running_with_sandboxed_home(), running_in_test_harness())
+}
+
+fn app_config_fallback(sandboxed_home: bool, test_harness: bool) -> bool {
+    sandboxed_home && !test_harness
+}
+
 /// Resolve a path under the user's home directory, but sandbox it under
 /// `$JCODE_HOME/external/` when `JCODE_HOME` is set.
 ///
@@ -899,5 +922,18 @@ mod durable_state_dir_tests {
             durable_state_dir(),
             PathBuf::from("/tmp/jcode-test-run-2/durable-state")
         );
+    }
+}
+
+#[cfg(test)]
+mod app_config_fallback_tests {
+    use super::app_config_fallback;
+
+    #[test]
+    fn fallback_only_for_sandboxed_live_processes() {
+        assert!(app_config_fallback(true, false));
+        assert!(!app_config_fallback(true, true));
+        assert!(!app_config_fallback(false, false));
+        assert!(!app_config_fallback(false, true));
     }
 }

@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, RwLock};
 
 use jcode_provider_metadata::{is_safe_env_file_name, is_safe_env_key_name};
@@ -104,34 +105,15 @@ pub fn load_api_key_from_env_or_config(env_key: &str, file_name: &str) -> Option
         return Some(key);
     }
 
-    let config_path = jcode_storage::app_config_dir().ok()?.join(file_name);
-    jcode_storage::harden_secret_file_permissions(&config_path);
-    let content = std::fs::read_to_string(config_path).ok()?;
-    let prefix = format!("{}=", env_key);
-
-    for line in content.lines() {
-        if let Some(key) = line.strip_prefix(&prefix)
-            && let Some(key) = clean_loaded_value(key, env_key)
-        {
-            return Some(key);
-        }
-    }
-
-    if env_key == "ZHIPU_API_KEY" {
-        if let Ok(key) = std::env::var("ZAI_API_KEY")
-            && let Some(key) = clean_loaded_value(&key, "ZAI_API_KEY")
-        {
-            return Some(key);
-        }
-
-        let legacy_prefix = "ZAI_API_KEY=";
-        for line in content.lines() {
-            if let Some(key) = line.strip_prefix(legacy_prefix)
-                && let Some(key) = clean_loaded_value(key, "ZAI_API_KEY")
-            {
-                return Some(key);
-            }
-        }
+    let session_dir = jcode_storage::app_config_dir().ok();
+    let shared_dir = shared_config_dir_for_lookup();
+    if let Some(key) = key_from_config_dirs(
+        env_key,
+        file_name,
+        session_dir.as_deref(),
+        shared_dir.as_deref(),
+    ) {
+        return Some(key);
     }
 
     if let Some(key) = resolve_api_key_fallback(env_key) {
@@ -190,19 +172,91 @@ pub fn load_env_value_from_config_file(env_key: &str, file_name: &str) -> Option
         return None;
     }
 
-    let config_path = jcode_storage::app_config_dir().ok()?.join(file_name);
-    jcode_storage::harden_secret_file_permissions(&config_path);
-    let content = std::fs::read_to_string(config_path).ok()?;
-    let prefix = format!("{}=", env_key);
+    let session_dir = jcode_storage::app_config_dir().ok();
+    let shared_dir = shared_config_dir_for_lookup();
+    config_value(
+        env_key,
+        file_name,
+        session_dir.as_deref(),
+        shared_dir.as_deref(),
+    )
+}
 
-    for line in content.lines() {
-        if let Some(value) = line.strip_prefix(&prefix)
-            && let Some(value) = clean_loaded_value(value, env_key)
-        {
-            return Some(value);
+/// The user's shared config dir, when a sandboxed live process may fall back to it.
+fn shared_config_dir_for_lookup() -> Option<PathBuf> {
+    if !jcode_storage::app_config_fallback_enabled() {
+        return None;
+    }
+    jcode_storage::shared_app_config_dir().ok()
+}
+
+/// Contents of `file_name` in the session config dir, then in the shared user
+/// config dir. The session file is hardened in place; the shared file is only read.
+fn credential_file_contents(
+    file_name: &str,
+    session_dir: Option<&Path>,
+    shared_dir: Option<&Path>,
+) -> Vec<String> {
+    let mut contents = Vec::new();
+    if let Some(dir) = session_dir {
+        let path = dir.join(file_name);
+        jcode_storage::harden_secret_file_permissions(&path);
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            contents.push(content);
         }
     }
+    if let Some(dir) = shared_dir
+        && Some(dir) != session_dir
+        && let Ok(content) = std::fs::read_to_string(dir.join(file_name))
+    {
+        contents.push(content);
+    }
+    contents
+}
 
+fn value_in_contents(contents: &[String], env_key: &str) -> Option<String> {
+    let prefix = format!("{}=", env_key);
+    contents
+        .iter()
+        .flat_map(|content| content.lines())
+        .find_map(|line| {
+            line.strip_prefix(&prefix)
+                .and_then(|value| clean_loaded_value(value, env_key))
+        })
+}
+
+/// The value of `env_key` from the config files, session dir first.
+fn config_value(
+    env_key: &str,
+    file_name: &str,
+    session_dir: Option<&Path>,
+    shared_dir: Option<&Path>,
+) -> Option<String> {
+    value_in_contents(
+        &credential_file_contents(file_name, session_dir, shared_dir),
+        env_key,
+    )
+}
+
+/// Key lookup in the config files, after the process environment: the key's own
+/// name first; for ZHIPU, the ZAI name from the environment, then the files.
+fn key_from_config_dirs(
+    env_key: &str,
+    file_name: &str,
+    session_dir: Option<&Path>,
+    shared_dir: Option<&Path>,
+) -> Option<String> {
+    if let Some(key) = config_value(env_key, file_name, session_dir, shared_dir) {
+        return Some(key);
+    }
+    if env_key == "ZHIPU_API_KEY" {
+        if let Ok(key) = std::env::var("ZAI_API_KEY")
+            && let Some(key) = clean_loaded_value(&key, "ZAI_API_KEY")
+        {
+            return Some(key);
+        }
+        return config_value("ZAI_API_KEY", file_name, session_dir, shared_dir);
+    }
     None
 }
 
@@ -469,6 +523,86 @@ mod tests {
             load_api_key_from_env_or_config("JCODE_PROVIDER_BAR_API_KEY", "provider-bar.env")
                 .as_deref(),
             Some("sk-env-key")
+        );
+    }
+}
+
+#[cfg(test)]
+mod shared_config_fallback_tests {
+    use super::*;
+
+    fn write_env(dir: &Path, file_name: &str, body: &str) {
+        std::fs::create_dir_all(dir).expect("create config dir");
+        std::fs::write(dir.join(file_name), body).expect("write env file");
+    }
+
+    #[test]
+    fn user_config_key_is_used_when_session_config_has_none() {
+        let session = tempfile::tempdir().expect("session dir");
+        let shared = tempfile::tempdir().expect("shared dir");
+        write_env(
+            shared.path(),
+            "fallback-a.env",
+            "FALLBACK_TEST_KEY_A=sk-user\n",
+        );
+
+        assert_eq!(
+            config_value(
+                "FALLBACK_TEST_KEY_A",
+                "fallback-a.env",
+                Some(session.path()),
+                Some(shared.path()),
+            )
+            .as_deref(),
+            Some("sk-user")
+        );
+    }
+
+    #[test]
+    fn session_key_wins_over_user_config_key() {
+        let session = tempfile::tempdir().expect("session dir");
+        let shared = tempfile::tempdir().expect("shared dir");
+        write_env(
+            session.path(),
+            "fallback-b.env",
+            "FALLBACK_TEST_KEY_B=sk-session\n",
+        );
+        write_env(
+            shared.path(),
+            "fallback-b.env",
+            "FALLBACK_TEST_KEY_B=sk-user\n",
+        );
+
+        assert_eq!(
+            config_value(
+                "FALLBACK_TEST_KEY_B",
+                "fallback-b.env",
+                Some(session.path()),
+                Some(shared.path()),
+            )
+            .as_deref(),
+            Some("sk-session")
+        );
+    }
+
+    #[test]
+    fn no_shared_dir_means_no_fallback() {
+        let session = tempfile::tempdir().expect("session dir");
+        let shared = tempfile::tempdir().expect("shared dir");
+        write_env(
+            shared.path(),
+            "fallback-c.env",
+            "FALLBACK_TEST_KEY_C=sk-user\n",
+        );
+
+        assert_eq!(
+            config_value(
+                "FALLBACK_TEST_KEY_C",
+                "fallback-c.env",
+                Some(session.path()),
+                None
+            ),
+            None
         );
     }
 }
