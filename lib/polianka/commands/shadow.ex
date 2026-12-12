@@ -4,7 +4,7 @@ defmodule Polianka.Commands.Shadow do
   command. `created` carries the whole command under "cmd", `result` its outcome under "result".
   """
 
-  @result_keys ~w(status error detail data done_at)
+  @result_keys ~w(status error detail data done_at timing)
 
   def created(c),
     do: %{

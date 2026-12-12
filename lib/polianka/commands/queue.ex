@@ -275,7 +275,9 @@ defmodule Polianka.Commands.Queue do
         next_at: now(),
         born: now(),
         last_error: nil,
-        age_ms: age(item.cmd["retried_at"] || item.cmd["created_at"])
+        age_ms: age(item.cmd["retried_at"] || item.cmd["created_at"]),
+        submitted_ms: item[:submitted_ms] || wall(),
+        received_ms: wall()
       })
 
   defp age(iso) when is_binary(iso) do
@@ -313,7 +315,10 @@ defmodule Polianka.Commands.Queue do
       "settled_ms" => now() - i.born,
       "attempts" => i.attempts,
       "last_error" => if(i.last_error, do: inspect(i.last_error, limit: 5)),
-      "blocked_by" => i[:blocked_by]
+      "blocked_by" => i[:blocked_by],
+      "submitted_ms" => i[:submitted_ms],
+      "received_ms" => i[:received_ms],
+      "launched_ms" => i[:launched_ms]
     }
   end
 
@@ -334,6 +339,7 @@ defmodule Polianka.Commands.Queue do
 
   defp note_slow(_, _), do: :ok
   defp now, do: System.monotonic_time(:millisecond)
+  defp wall, do: System.os_time(:millisecond)
   defp node_of(i), do: i.cmd["node"] || :none
 
   # start the head command of every idle node whose time has come
@@ -369,7 +375,13 @@ defmodule Polianka.Commands.Queue do
             st.running,
             node_of(i),
             {task.ref,
-             Map.merge(i, %{attempts: i.attempts + 1, started: now(), task: task.pid, launched: i[:launched] || now()})}
+             Map.merge(i, %{
+               attempts: i.attempts + 1,
+               started: now(),
+               task: task.pid,
+               launched: i[:launched] || now(),
+               launched_ms: i[:launched_ms] || wall()
+             })}
           )
     }
   end

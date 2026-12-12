@@ -175,17 +175,21 @@ defmodule Polianka.Topic.CommandLog do
 
         case put_pull_result(st, c, f) do
           :ok ->
-            {:noreply, finish(st, c, status, err, f["detail"], f["data"])}
+            {:noreply, finish(st, with_timing(c, f), status, err, f["detail"], f["data"])}
 
           e ->
             Logger.error("topic #{st.topic}: transcript pull not stored: #{inspect(e)}")
-            {:noreply, finish(st, c, "failed", "store_unavailable", nil, nil)}
+            {:noreply, finish(st, with_timing(c, f), "failed", "store_unavailable", nil, nil)}
         end
 
       _ ->
         {:noreply, st}
     end
   end
+
+  # the queue's timing for the send (its stamps, attempts and the command it waited behind) is kept on the result
+  defp with_timing(c, %{"timing" => t}) when is_map(t), do: Map.put(c, "timing", t)
+  defp with_timing(c, _), do: c
 
   # "dead" and "expired" are the queue giving up (no more attempts, deadline passed), "failed" is the host refusing
   defp outcome(%{"ok" => true}), do: {"ok", nil}
@@ -246,11 +250,10 @@ defmodule Polianka.Topic.CommandLog do
     key = if Shadow.attempt(c) > 1, do: "#{c["id"]}~#{Shadow.attempt(c)}", else: c["id"]
     send = fn -> sender.(edge, key, frame) end
     me = self()
+    # wall-clock stamp of the topic's submit, so the queue's timing lines up with the store's timestamps
+    item = %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me, submitted_ms: System.os_time(:millisecond)}
 
-    case Queue.submit(
-           st.topic,
-           Map.merge(%{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}, queue_opts(c))
-         ) do
+    case Queue.submit(st.topic, Map.merge(item, queue_opts(c))) do
       :ok ->
         :ok
 

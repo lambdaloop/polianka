@@ -153,6 +153,18 @@ defmodule Polianka.Commands.QueueTest do
     assert timing["blocked_by"] == nil
   end
 
+  test "a result stamps when its command was submitted, received by the queue and launched", %{topic: t} do
+    submitted = System.os_time(:millisecond)
+    Queue.submit(t, Map.put(item("stamped", "n3"), :submitted_ms, submitted))
+    assert_receive {:try, "stamped", p}
+    send(p, {:ans, {:ok, %{}}})
+
+    timing = result("stamped")["timing"]
+    assert timing["submitted_ms"] == submitted
+    assert timing["received_ms"] >= submitted
+    assert timing["launched_ms"] >= timing["received_ms"]
+  end
+
   test "different nodes do not wait for each other", %{topic: t} do
     Queue.submit(t, item("a", "s1"))
     Queue.submit(t, item("b", "s2"))
