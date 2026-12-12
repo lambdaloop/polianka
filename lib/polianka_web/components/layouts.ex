@@ -197,6 +197,7 @@ defmodule PoliankaWeb.Layouts do
     <script defer src={PoliankaWeb.Assets.url("pop.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("table.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("modal.js")}></script>
+    <script defer src={PoliankaWeb.Assets.url("model_filter.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("assets_reload.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("keys.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("pwa.js")}></script>

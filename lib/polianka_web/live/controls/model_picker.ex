@@ -468,13 +468,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
              outer `<form id={@form}>` (see form_shell/1) through the `form` attribute --%>
         <.mp_wrap :if={@loaded} form={@form} myself={@myself} id={"mpf-#{@id}"}>
           <.mp_now nid={@dom} model={@now_model} thinking={@now_thinking} myself={@myself} />
+          <.mp_list dom={@dom} models={@models} cur={@cur} dflt={@dflt} sel={@sel_model} form={@form} />
           <div class="mp-row">
-            <select name="model" form={@form} data-mp-model aria-label="model">
-              <optgroup :for={{prov, ms} <- groups(@models)} label={prov_label(prov)}>
-                <option :for={m <- ms} value={ref(m)} selected={ref(m) == @sel_model} data-reasoning={if get(m, :reasoning) == false, do: "0"}>{label(m)}{tier(m)}{if ref(m) == @cur, do: " · current"}{if ref(m) == @dflt, do: " · default"}</option>
-              </optgroup>
-              <option :if={@cur && !@cur_listed} value={@cur} selected={@sel_model == @cur}>{model_short(@cur)} · current (not in the available list)</option>
-            </select>
             <select name="thinking" form={@form} data-mp-think aria-label="thinking level">
               <option :for={l <- @thinks} value={l} selected={l == @sel_think}>{if l == "", do: "unchanged", else: l}{if l == @dflt_thinking, do: " · default"}</option>
             </select>
@@ -485,6 +480,75 @@ defmodule PoliankaWeb.Controls.ModelPicker do
       </div>
     </details>
     """
+  end
+
+  attr :dom, :string, required: true
+  attr :models, :list, required: true
+  attr :cur, :any, default: nil
+  attr :dflt, :any, default: nil
+  attr :sel, :any, default: nil
+  attr :form, :string, default: nil
+
+  # type to filter (model_filter.js): the rows are rendered once per list (the list's id carries its version, so a new
+  # list replaces it); filtering, the highlight and the picked mark are the browser's until then. The pick travels in
+  # the hidden `model` field, so Apply and the composer shell form post `model` as before. The search box belongs to
+  # no form: typing never posts and Enter never applies.
+  defp mp_list(assigns) do
+    refs = Enum.map(assigns.models, &ref/1)
+
+    assigns =
+      assign(assigns,
+        groups: groups(assigns.models),
+        cur_m: Enum.find(assigns.models, &(ref(&1) == assigns.cur)),
+        ver: :erlang.phash2({refs, assigns.cur, assigns.dflt})
+      )
+
+    ~H"""
+    <div class="mp-pick" id={"mpk-#{@dom}"} phx-hook="ModelFilter">
+      <input type="hidden" name="model" form={@form} value={@sel} data-mp-model />
+      <div id={"mpq-#{@dom}"} class="mp-q" phx-update="ignore">
+        <input type="search" class="mp-search" form={"mp-noform-#{@dom}"} placeholder={"Search #{length(@models)} models"} aria-label="search models" autocomplete="off" spellcheck="false" enterkeyhint="done" />
+      </div>
+      <div id={"mpl-#{@dom}-#{@ver}"} class="mp-list" role="listbox" aria-label="models" phx-update="ignore">
+        <div :if={@cur} class="mp-grp" data-g="current">
+          <div class="mp-gh">Current</div>
+          <.mp_row :if={@cur_m} m={@cur_m} sel={@sel} cur={@cur} dflt={@dflt} />
+          <div :if={!@cur_m} class={["mp-opt", @sel == @cur && "on"]} role="option" data-ref={@cur} data-q={String.downcase(to_string(@cur))}>
+            <span class="mp-l">{model_short(@cur)} · current (not in the available list)</span>
+          </div>
+        </div>
+        <div class="mp-grp" data-g="recent" hidden><div class="mp-gh">Recent</div></div>
+        <div :for={{prov, ms} <- @groups} class="mp-grp" data-g="p" data-p={prov}>
+          <div class="mp-gh">{prov_label(prov)}</div>
+          <.mp_row :for={m <- ms} m={m} sel={@sel} cur={@cur} dflt={@dflt} />
+        </div>
+        <div class="mp-none" hidden>No model matches</div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :m, :any, required: true
+  attr :sel, :any, default: nil
+  attr :cur, :any, default: nil
+  attr :dflt, :any, default: nil
+
+  defp mp_row(assigns) do
+    assigns = assign(assigns, r: ref(assigns.m))
+
+    ~H"""
+    <div class={["mp-opt", @r == @sel && "on"]} role="option" aria-selected={to_string(@r == @sel)} data-ref={@r} data-q={query_text(@m)} data-reasoning={if get(@m, :reasoning) == false, do: "0"}>
+      <span class="mp-l">{label(@m)}{tier(@m)}{if @r == @cur, do: " · current"}{if @r == @dflt, do: " · default"}</span>
+      <span class="mp-id">{get(@m, :id)}</span>
+      <span class="mp-tag">{prov_label(to_string(get(@m, :provider) || "other"))}</span>
+    </div>
+    """
+  end
+
+  @doc "What the filter matches a model row against: its readable name, id and provider, lower case."
+  def query_text(m) do
+    p = to_string(get(m, :provider) || "")
+    Enum.join([label(m), get(m, :id), p, prov_label(p)], " ") |> String.downcase()
   end
 
   attr :nid, :string, required: true

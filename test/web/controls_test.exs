@@ -212,7 +212,7 @@ defmodule PoliankaWeb.ControlsTest do
       assert h =~ "high · default"
 
       assert h =~
-               ~r/<option[^>]*selected[^>]*value="anthropic\/claude-opus-4"|value="anthropic\/claude-opus-4"[^>]*selected/
+               ~r/class="mp-opt on"[^>]*data-ref="anthropic\/claude-opus-4"/
 
       {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "openai/gpt-5", "thinking" => "low"}, s)
       assert_received {:set_model, "n_1", "openai/gpt-5", "low"}
@@ -334,7 +334,7 @@ defmodule PoliankaWeb.ControlsTest do
       s = sock(ModelPicker, %{id: "mp", node: @node, read: Fake, actions: Fake})
       {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
       h = html(ModelPicker, s)
-      assert h =~ ~s(<optgroup label="Anthropic">) and h =~ ~s(<optgroup label="OpenAI">)
+      assert h =~ ~s(<div class="mp-gh">Anthropic</div>) and h =~ ~s(<div class="mp-gh">OpenAI</div>)
       assert h =~ ~r/Opus 4 · top · current/
       assert ModelPicker.pretty("claude-opus-5-5") == "Claude Opus 5.5"
       assert ModelPicker.pretty("gpt-6.1-sol") == "GPT-6.1 Sol"
