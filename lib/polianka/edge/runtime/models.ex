@@ -156,15 +156,28 @@ defmodule Polianka.Edge.Runtime.Models do
     s = Map.merge(s0, reject_nil(row(st, sid) || %{}))
     model_reqs = restore_model_reqs(st, m, sid, s, deadline)
 
-    # a spawn and a relaunch send the stored effort when it is valid; a blank one is left to jcode
-    reqs = model_reqs ++ effort_reqs(launch_effort(s))
+    case model_reqs do
+      {:error, why} ->
+        {:error, why}
 
-    for body <- reqs do
-      res = Rpc.request_when_connected(m, sid, body, deadline, fn -> not picked_since?(st, sid, s, body) end)
-      if H.kind(body) == :set_effort, do: log_effort(st, s, H.setting(body), origin, effort_outcome(res))
-      note_unapplied(st, s, body, res)
+      model_reqs ->
+        # a spawn and a relaunch send the stored effort when it is valid; a blank one is left to jcode
+        Enum.reduce(model_reqs ++ effort_reqs(launch_effort(s)), :ok, fn body, acc ->
+          res = Rpc.request_when_connected(m, sid, body, deadline, fn -> not picked_since?(st, sid, s, body) end)
+          if H.kind(body) == :set_effort, do: log_effort(st, s, H.setting(body), origin, effort_outcome(res))
+          note_unapplied(st, s, body, res)
+          if acc == :ok, do: refused(body, res), else: acc
+        end)
     end
   end
+
+  # jcode refused the model the session was started with: the launch stops (it never runs jcode's default)
+  # (jcode's own answer is text; a timeout or a transport error is not a refusal)
+  defp refused(body, {:error, e}) when is_binary(e) do
+    if H.kind(body) == :set_model, do: {:error, "#{H.setting(body)} refused: #{e}"}, else: :ok
+  end
+
+  defp refused(_body, _res), do: :ok
 
   # the row's setting this restore request carries differs from the one it was built from: a pick came in meanwhile
   defp picked_since?(st, sid, s, body) do
@@ -301,10 +314,10 @@ defmodule Polianka.Edge.Runtime.Models do
         else: resolve_short({provider, id}, fn body -> Rpc.call_when_connected(m, sid, body, deadline, true) end)
 
     case checked do
-      # a model jcode does not list: the session says so and keeps jcode's default, no silent switch
+      # a model jcode does not list: the session says so and its launch stops (never jcode's default)
       {:error, why} ->
         model_note(st, s, why)
-        []
+        {:error, why}
 
       {:ok, {p, i}} ->
         if(i in [nil, ""], do: [], else: [H.set_model(H.model_spec(p, i))])

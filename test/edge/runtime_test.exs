@@ -1949,7 +1949,7 @@ defmodule Polianka.Edge.RuntimeTest do
       assert why =~ "xhigh not applied"
     end
 
-    test "a spawn whose stored model jcode does not list starts with a note, never the default", %{rt: rt} do
+    test "a spawn whose stored model jcode does not list stops visibly, never runs the default", %{rt: rt} do
       Runtime.handle(rt, spawn_cmd("un1", %{"model" => "nonesuch-model"}))
 
       assert_receive {:pub, "un1", "t1",
@@ -1957,7 +1957,29 @@ defmodule Polianka.Edge.RuntimeTest do
                      15_000
 
       assert why =~ ~s(unknown model "nonesuch-model")
+      assert_receive {:stop, "un1"}, 15_000
       refute_received {:call, "un1", %{req: "set_model"}}
+      refute_received {:fake, {:send_message, "un1", _}}
+    end
+
+    test "an OpenRouter model the catalog does not list goes to jcode with its prefix", %{rt: rt} do
+      Runtime.handle(rt, spawn_cmd("or1", %{"model" => "qwen/qwen4-max"}))
+      assert_receive {:call, "or1", %{req: "set_model", model: "openrouter:qwen/qwen4-max"}}, 15_000
+      assert_receive {:fake, {:send_message, "or1", "[polianka task] w" <> _}}, 15_000
+    end
+
+    test "a model jcode refuses at launch stops the session and sends no task card", %{rt: rt} do
+      base = :persistent_term.get({CallSession, :reply})
+
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "set_model"} -> {:error, "invalid_request: unknown model"}
+        b -> base.(b)
+      end)
+
+      on_exit(fn -> :persistent_term.put({CallSession, :reply}, base) end)
+      Runtime.handle(rt, spawn_cmd("rf1", %{"model" => "anthropic/claude-gone-1"}))
+      assert_receive {:stop, "rf1"}, 15_000
+      refute_received {:fake, {:send_message, "rf1", _}}
     end
 
     test "a spawn given the short name sonnet starts on the catalog's newest sonnet", %{rt: rt} do

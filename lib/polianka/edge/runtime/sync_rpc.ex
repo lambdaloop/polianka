@@ -210,7 +210,9 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
         rows -> rows
       end
 
-    case ToolModels.resolve_ref(id, rows) do
+    # no catalog to check against: jcode decides (its refusal stops the launch, Models.restore_model)
+    case rows != [] && ToolModels.resolve_ref(id, rows) do
+      false -> {:ok, {"jcode", id}}
       {:ok, %{"provider" => p, "id" => i}, _} -> {:ok, {H.provider_key(p), i}}
       {:error, why} -> {:error, why}
     end
