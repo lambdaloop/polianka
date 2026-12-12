@@ -42,25 +42,23 @@ defmodule PoliankaWeb.ExtHttp.Ops do
            "live" => Enum.map(live, & &1["name"])
          }}
       else
-        cmds = if stop && live != [], do: close_topic(tid, actor, via), else: []
-
-        with :ok <-
-               if(t["archived"] in [1, true],
-                 do: :ok,
-                 else:
-                   append(
-                     tid,
-                     nil,
-                     "topic.archived",
-                     %{"topic" => tid, "stop_sessions" => stop == true, "actor" => actor, "via" => via},
-                     "topic #{t["name"]} archived"
-                   )
-               ) do
-          # always sent: re-archiving an archived topic retries a pause the edge missed while offline
-          paused = watch_pause(tid, true, actor, via)
-          {:ok, %{"topic" => tid, "archived" => true, "stopped" => cmds, "watches_paused" => paused}}
-        end
+        archive_write(tid, t, stop, live, actor, via)
       end
+    end
+  end
+
+  defp archive_write(tid, t, stop, live, actor, via) do
+    cmds = if stop && live != [], do: close_topic(tid, actor, via), else: []
+    payload = %{"topic" => tid, "stop_sessions" => stop == true, "actor" => actor, "via" => via}
+
+    with :ok <-
+           if(t["archived"] in [1, true],
+             do: :ok,
+             else: append(tid, nil, "topic.archived", payload, "topic #{t["name"]} archived")
+           ) do
+      # always sent: re-archiving an archived topic retries a pause the edge missed while offline
+      paused = watch_pause(tid, true, actor, via)
+      {:ok, %{"topic" => tid, "archived" => true, "stopped" => cmds, "watches_paused" => paused}}
     end
   end
 

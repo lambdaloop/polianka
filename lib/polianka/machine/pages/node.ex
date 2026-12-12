@@ -26,6 +26,8 @@ defmodule Polianka.Machine.Pages.Node do
   """
   alias Polianka.Machine.Pages
   alias Polianka.Pages.{PageCursor, Send, Views}
+  alias PoliankaWeb.Actions.Sessions
+  alias PoliankaWeb.ExtHttp.Ops
   alias PoliankaWeb.Read.{Home, HomeTopic}
 
   # a session's transcript rows (indexed by kind, topic), else any event of it (a session with no entry yet)
@@ -93,12 +95,12 @@ defmodule Polianka.Machine.Pages.Node do
     do: Send.send(nid, text, Keyword.merge(clean(opts), topic: id, store: st))
 
   def run({:answer, aid, answer, opts}, id, st) when is_binary(aid),
-    do: PoliankaWeb.Actions.Sessions.answer_here(aid, answer, here(opts, id, st))
+    do: Sessions.answer_here(aid, answer, here(opts, id, st))
 
   def run({:archive_topic, stop, actor, via}, id, _st) when stop in [true, false, nil],
-    do: PoliankaWeb.ExtHttp.Ops.archive_here(id, stop, actor, via)
+    do: Ops.archive_here(id, stop, actor, via)
 
-  def run({:unarchive_topic, actor, via}, id, _st), do: PoliankaWeb.ExtHttp.Ops.unarchive_here(id, actor, via)
+  def run({:unarchive_topic, actor, via}, id, _st), do: Ops.unarchive_here(id, actor, via)
 
   defp here(opts, id, st), do: Keyword.merge(clean(opts), topic: id, store: st)
 
