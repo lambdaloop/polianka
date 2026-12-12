@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Relaunch the stale-build jcode sessions on every topic of this machine. Dry run unless asked for "false".
 # Runs on the core through the hub run (with the core's own cookie). The core hosts no session, so the
-# expression asks each topic for its relaunch_stale, waits for that answer and prints it. Exit 1 unless
-# every topic answered (a topic that fails, or has no build probe after 12 tries, is printed as FAILED).
+# expression asks each topic for its relaunch_stale, waits for that answer and prints it. Exit 1 only when
+# a live topic fails (an error other than an offline node, or no build probe after 12 tries; printed as
+# FAILED). A topic whose node is offline is printed as skipped and does not fail the run.
 set -euo pipefail
 DRY=${1:-true}
 case "$DRY" in
@@ -49,6 +50,8 @@ settle = fn tid, tries, settle ->
   end
 end
 
+offline? = fn e -> String.contains?(inspect(e), ["offline_node", "topic_node_down"]) end
+
 report = fn tid ->
   case settle.(tid, 12, settle) do
     {:ok, %{"probed" => true} = d} ->
@@ -61,17 +64,24 @@ report = fn tid ->
       :failed
 
     {:error, e} ->
-      IO.puts("#{tid}: FAILED #{inspect(e)}")
-      :failed
+      if offline?.(e) do
+        IO.puts("#{tid}: skipped: node offline")
+        :skipped
+      else
+        IO.puts("#{tid}: FAILED #{inspect(e)}")
+        :failed
+      end
   end
 end
 
 results = Enum.map(ids, report)
 failed = Enum.count(results, &(&1 == :failed))
+skipped = Enum.count(results, &(&1 == :skipped))
 
 cond do
   ids == [] -> IO.puts("FAILED no topics in #{topics_dir}")
   failed > 0 -> IO.puts("RESULT FAILED #{failed} of #{length(ids)} topic(s)")
+  skipped > 0 -> IO.puts("RESULT ok #{length(ids) - skipped} topic(s), #{skipped} skipped: node offline")
   true -> IO.puts("RESULT ok #{length(ids)} topic(s)")
 end
 EOF

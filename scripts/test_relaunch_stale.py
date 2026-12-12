@@ -114,6 +114,55 @@ class RelaunchStaleTest(unittest.TestCase):
         r = self.run_script(out="")
         self.assertEqual(r.returncode, 1)
 
+    def test_offline_topics_are_skipped_and_exit_zero(self):
+        out = "t1: current b2 as of 5 dry_run true\nt2: skipped: node offline\nRESULT ok 1 topic(s), 1 skipped: node offline\n"
+        r = self.run_script(out=out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("t2: skipped: node offline", r.stdout)
+
+    def test_a_live_failure_beside_offline_topics_still_exits_one(self):
+        out = "t1: skipped: node offline\nt2: FAILED {:error, :timeout}\nRESULT FAILED 1 of 2 topic(s)\n"
+        r = self.run_script(out=out)
+        self.assertEqual(r.returncode, 1)
+
+    @unittest.skipUnless(shutil.which("elixir"), "needs the elixir CLI")
+    def test_expression_runs_and_classifies_offline_topics(self):
+        # Run the real expression under Elixir with stub topic modules, then feed its output to the wrapper.
+        self.run_script(out="")
+        expr_file = self.tmp / "expr.exs"
+        expr_file.write_text(PRELUDE + "\n" + self.expression())
+        r = subprocess.run(["elixir", str(expr_file)], capture_output=True, text=True, timeout=120)
+        self.assertIn("live1: current f1 as of 1 dry_run true", r.stdout, r.stderr)
+        self.assertIn("dead1: skipped: node offline", r.stdout)
+        self.assertIn("down1: skipped: node offline", r.stdout)
+        self.assertIn("bad1: FAILED :timeout", r.stdout)
+        self.assertIn("RESULT FAILED 1 of 4 topic(s)", r.stdout)
+        wrapped = self.run_script(out=r.stdout)
+        self.assertEqual(wrapped.returncode, 1, wrapped.stdout)
+
+
+PRELUDE = '''
+defmodule Polianka.Config do
+  def get(:topic_call_ms), do: 1000
+  def get(:data_dir), do: "/unused"
+end
+
+defmodule Polianka.TopicNode.Registry do
+  def read(_dir), do: %{"live1" => %{}, "dead1" => %{}, "down1" => %{}, "bad1" => %{}}
+end
+
+defmodule Polianka.Topic do
+  def command(tid, _cmd, _timeout), do: {:ok, %{"id" => "cmd-" <> tid}}
+
+  def await_command("live1", _id, _t),
+    do: {:ok, %{"status" => "ok", "data" => %{"probed" => true, "current" => "f1", "as_of" => 1, "dry_run" => true, "sessions" => []}}}
+
+  def await_command("dead1", _id, _t), do: {:error, :offline_node}
+  def await_command("down1", _id, _t), do: {:error, {:store_unavailable, {:error, {:topic_node_down, "x"}}}}
+  def await_command("bad1", _id, _t), do: {:error, :timeout}
+end
+'''
+
 
 if __name__ == "__main__":
     unittest.main()
