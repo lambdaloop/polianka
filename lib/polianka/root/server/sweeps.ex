@@ -3,6 +3,7 @@ defmodule Polianka.Root.Server.Sweeps do
 
   require Logger
   import Polianka.Root.Server.Base
+  alias Polianka.Asks.ProseNudge
   alias Polianka.Root.MgrQueue
   alias Polianka.Root.Obligations
   alias Polianka.Root.Stale
@@ -128,9 +129,9 @@ defmodule Polianka.Root.Server.Sweeps do
 
     with %{asks: asks, send: f} <- st.o[:nudge],
          true <- n - Map.get(seen, sid, n - @ask_nudge_ms) >= @ask_nudge_ms,
-         true <- Polianka.Asks.ProseNudge.prose?(last),
+         true <- ProseNudge.prose?(last),
          text when is_binary(text) <-
-           safe(fn -> Polianka.Asks.ProseNudge.text(last, List.wrap(cb(asks, [sid])), sid) end) do
+           safe(fn -> ProseNudge.text(last, List.wrap(cb(asks, [sid])), sid) end) do
       run_task(fn -> cb(f, [sid, text]) end)
       Map.put(st, :ask_nudged, Map.put(seen, sid, n))
     else
