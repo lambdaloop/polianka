@@ -5,8 +5,9 @@ defmodule Polianka.EdgeLink.HubRun do
   no node name or cookie (rel/env.sh.eex, POLIANKA_ROLE=topic), so its scripts refuse there; core runs the
   same scripts with its own node name and cookie.
 
-  Only these three names run, each with a fixed argv in the core checkout; the frame never carries a
-  command. `deploy` takes its commit from `args.sha` (7 to 40 lowercase hex). Over an edge link (`res/3`) it is
+  Only these four names run, each with a fixed argv in the core checkout; the frame never carries a
+  command. `deploy` takes its commit from `args.sha` (7 to 40 lowercase hex); `relaunch-stale-sessions` takes
+  `args.dry_run` (`true` or `false`, default `true`). Over an edge link (`res/3`) it is
   refused unless `:remote_edges` is literally `true` and the edge is paired and up; a topic node asks over its
   topic link instead (`topic_res/3`), which admitted it as the topic's home already. One run per name at a
   time (`Polianka.Registry` key `{:hub_run, name}`). Each script runs in its own systemd user scope, so
@@ -46,7 +47,8 @@ defmodule Polianka.EdgeLink.HubRun do
   @runs %{
     "hot-reload-polianka-elixir" => {"scripts/hot-reload.sh", 900_000},
     "restart-polianka-elixir" => {"scripts/restart.sh", 300_000},
-    "deploy" => {"scripts/deploy-jcode.sh", 1_800_000}
+    "deploy" => {"scripts/deploy-jcode.sh", 1_800_000},
+    "relaunch-stale-sessions" => {"scripts/relaunch-stale.sh", 240_000}
   }
   @sha ~r/\A[0-9a-f]{7,40}\z/
   @req ~r/\Ahub-run-[A-Za-z0-9_-]{1,80}\z/
@@ -152,7 +154,7 @@ defmodule Polianka.EdgeLink.HubRun do
   defp rec_submit(id, frame, opts) do
     with {store, topic} <- rec_on(opts) do
       submit = opts[:submit] || (&Requests.submit/5)
-      data = Map.take(args(frame), ["action", "sha", "manager"])
+      data = Map.take(args(frame), ["action", "sha", "manager", "dry_run"])
       fields = [topic: topic, owner: @rec_writer, parent: false, data: data]
 
       case Polianka.Safe.run(
@@ -487,11 +489,27 @@ defmodule Polianka.EdgeLink.HubRun do
           name == "deploy" ->
             {:ok, name, ["bash", script, Path.join(checkout, "jcode"), args["sha"]], checkout, timeout}
 
+          name == "relaunch-stale-sessions" ->
+            relaunch(name, script, checkout, timeout, args["dry_run"])
+
           true ->
             {:ok, name, ["bash", script], checkout, timeout}
         end
     end
   end
+
+  defp relaunch(name, script, checkout, timeout, dry) do
+    case dry_run(dry) do
+      {:ok, flag} -> {:ok, name, ["bash", script, flag], checkout, timeout}
+      :error -> {:error, "_hub_run refused: dry_run must be true or false"}
+    end
+  end
+
+  # the relaunch script's argument; a missing value is the dry run, so a request that forgets it changes nothing
+  defp dry_run(nil), do: {:ok, "true"}
+  defp dry_run(v) when v in [true, "true"], do: {:ok, "true"}
+  defp dry_run(v) when v in [false, "false"], do: {:ok, "false"}
+  defp dry_run(_), do: :error
 
   defp register(name, id) do
     case Registry.register(Polianka.Registry, {:hub_run, name}, id) do

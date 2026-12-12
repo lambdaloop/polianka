@@ -70,6 +70,39 @@ defmodule Polianka.Actions.HubReleaseTest do
     refute_received {:local, _, _}
   end
 
+  test "relaunch-stale-sessions forwards its dry_run flag to core, not run in the sandbox", ctx do
+    d = decl("relaunch-stale-sessions", ["bash", "/r/scripts/relaunch-stale.sh", "{dry_run}"])
+    exec = HubRelease.exec_for(d, %{"dry_run" => "false"}, ctx.base, tool_req: core(ctx.test_pid, done()))
+
+    assert %{code: 0} = exec.(["bash", "/r/scripts/relaunch-stale.sh", "false"], opts())
+    assert_received {:core_req, frame, timeout}
+    assert frame["tool"] == "_hub_run"
+    assert frame["args"] == %{"action" => "relaunch-stale-sessions", "dry_run" => "false"}
+    assert timeout == 300_000
+    assert HubRelease.wait_ms("relaunch-stale-sessions") == 300_000
+    assert HubRelease.forwarded?("relaunch-stale-sessions")
+    refute_received {:local, _, _}
+  end
+
+  test "a relaunch-stale-sessions start that never got through is refused within its window", ctx do
+    d = decl("relaunch-stale-sessions", ["bash", "/r/scripts/relaunch-stale.sh", "{dry_run}"])
+    t0 = System.monotonic_time(:millisecond)
+
+    exec =
+      HubRelease.exec_for(d, %{"dry_run" => "true"}, ctx.base,
+        run: "r7",
+        retry_ms: 1,
+        start_window_ms: 20,
+        wait_ms: 2_000,
+        tool_req: core(ctx.test_pid, fn _ -> {:error, :not_sent} end)
+      )
+
+    r = exec.(["bash", "/r/scripts/relaunch-stale.sh", "true"], opts())
+    assert r.code == nil and r.error =~ "core never got the request"
+    assert System.monotonic_time(:millisecond) - t0 < 1_500
+    refute_received {:local, _, _}
+  end
+
   test "the health check of a hub release action stays local", ctx do
     d = decl("restart-polianka-elixir", ["bash", "/r/scripts/restart.sh"])
     exec = HubRelease.exec_for(d, %{}, ctx.base, tool_req: core(ctx.test_pid, {:error, :never}))
@@ -90,7 +123,7 @@ defmodule Polianka.Actions.HubReleaseTest do
   end
 
   test "other declared actions stay local even in a topic sandbox", ctx do
-    d = decl("relaunch-stale-sessions", ["bash", "/r/scripts/relaunch.sh"])
+    d = decl("warm-cache", ["bash", "/r/scripts/relaunch.sh"])
     exec = HubRelease.exec_for(d, %{}, ctx.base, tool_req: core(ctx.test_pid, {:error, :never}))
 
     exec.(["bash", "/r/scripts/relaunch.sh"], opts())

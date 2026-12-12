@@ -9,7 +9,7 @@ defmodule Polianka.EdgeLink.HubRunTest do
   setup %{tmp_dir: dir} do
     Polianka.Config.put_test(:remote_edges, true)
 
-    for rel <- ["scripts/hot-reload.sh", "scripts/restart.sh", "scripts/deploy-jcode.sh"] do
+    for rel <- ["scripts/hot-reload.sh", "scripts/restart.sh", "scripts/deploy-jcode.sh", "scripts/relaunch-stale.sh"] do
       path = Path.join(dir, rel)
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, "exit 0\n")
@@ -115,6 +115,37 @@ defmodule Polianka.EdgeLink.HubRunTest do
            ]
 
     assert opts.timeout_ms == 1_800_000
+  end
+
+  test "relaunch-stale-sessions runs its script with dry_run in the checkout, with its own timeout", ctx do
+    assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "relaunch-stale-sessions", "dry_run" => "false"})
+
+    assert_received {:exec, argv, opts}
+    assert Enum.take(argv, -3) == ["bash", Path.join(ctx.dir, "scripts/relaunch-stale.sh"), "false"]
+    assert opts.timeout_ms == 240_000
+  end
+
+  test "relaunch-stale-sessions is a dry run unless dry_run is literally false, and refuses any other value", ctx do
+    assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "relaunch-stale-sessions"})
+    assert_received {:exec, argv, _}
+    assert List.last(argv) == "true"
+
+    assert %{"ok" => true} =
+             run(ctx, "ws1", %{"action" => "relaunch-stale-sessions", "dry_run" => false}, id: "hub-run-2")
+
+    assert_received {:exec, argv, _}
+    assert List.last(argv) == "false"
+
+    for bad <- ["maybe", "false; rm -rf /", 0] do
+      assert %{"ok" => false, "text" => text} =
+               run(ctx, "ws1", %{"action" => "relaunch-stale-sessions", "dry_run" => bad},
+                 id: "hub-run-bad-#{:erlang.phash2(bad)}"
+               )
+
+      assert text =~ "dry_run must be true or false"
+    end
+
+    refute_received {:exec, _, _}
   end
 
   test "a failed run is a done verdict with ok false, and the text says failed", ctx do
