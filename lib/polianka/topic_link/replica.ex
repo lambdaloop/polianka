@@ -81,6 +81,40 @@ defmodule Polianka.TopicLink.Replica do
     end
   end
 
+  @doc """
+  What the hub holds at `seq` and the id the node sent there: `%{seq, stored, incoming}`. `stored` is the hub's id
+  (nil when it has no row at `seq`), `incoming` the node's (nil when the batch has no event at `seq`).
+  """
+  @spec divergence_at(term, String.t(), [map], non_neg_integer) :: %{seq: non_neg_integer, stored: term, incoming: term}
+  def divergence_at(store, topic, events, seq) do
+    incoming = Enum.find_value(events, fn e -> is_map(e) and e["seq"] == seq and e["id"] end)
+
+    stored =
+      case EventStore.read(store, topic, seq - 1, 1) do
+        {:ok, [%{"seq" => ^seq, "id" => id}]} -> id
+        _ -> nil
+      end
+
+    %{seq: seq, stored: stored, incoming: incoming}
+  end
+
+  @doc """
+  One log line for a divergence at `seq` of `events`: the two ids there, the batch's seq range and count, `from_seq`,
+  the hub's position, and the `welcome_pos` and `node_head` the node was welcomed at (`meta` keys `from_seq`,
+  `position`, `welcome_pos`, `node_head`).
+  """
+  @spec divergence_text(term, String.t(), [map], non_neg_integer, map) :: String.t()
+  def divergence_text(store, topic, events, seq, meta) do
+    d = divergence_at(store, topic, events, seq)
+    seqs = for e <- events, is_map(e), is_integer(e["seq"]), do: e["seq"]
+    {first, last} = if seqs == [], do: {nil, nil}, else: Enum.min_max(seqs)
+
+    "topic link #{topic}: diverged at seq #{seq}: hub holds #{inspect(d.stored)}, node sent #{inspect(d.incoming)}; " <>
+      "batch #{inspect(first)}..#{inspect(last)} (#{length(seqs)} events) from #{inspect(meta[:from_seq])}, " <>
+      "hub position #{inspect(meta[:position])}, welcome acked #{inspect(meta[:welcome_pos])}, " <>
+      "node head #{inspect(meta[:node_head])}"
+  end
+
   defp diverged_in(store, topic, theirs, after_seq, hi) do
     case EventStore.read(store, topic, after_seq, 1_000) do
       {:ok, []} ->

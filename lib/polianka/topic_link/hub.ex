@@ -408,6 +408,7 @@ defmodule Polianka.TopicLink.Hub do
         refused: Map.delete(st.refused, topic)
     }
 
+    st = put_in(st.conns[topic], Map.merge(st.conns[topic], %{welcome_pos: pos, node_head: h["head_seq"]}))
     if ahead, do: send(self(), {:strays, topic, pid, ahead})
     remember_caps(topic, List.wrap(h["caps"]))
     {{:ok, [Proto.welcome(topic, welcome(st, topic, pos)) | cmds_frames(st, topic)]}, st}
@@ -521,6 +522,14 @@ defmodule Polianka.TopicLink.Hub do
         st
 
       {:error, {:diverged, seq}} ->
+        meta = %{
+          from_seq: from_seq,
+          position: position(st, topic),
+          welcome_pos: get_in(st.conns, [topic, :welcome_pos]),
+          node_head: get_in(st.conns, [topic, :node_head])
+        }
+
+        Logger.warning(Replica.divergence_text(st.store, topic, evs, seq, meta))
         heal(st, topic, pid, seq)
 
       {:error, reason} ->
