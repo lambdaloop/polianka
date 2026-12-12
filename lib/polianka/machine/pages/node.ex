@@ -94,13 +94,15 @@ defmodule Polianka.Machine.Pages.Node do
   def run({:send, nid, text, opts}, id, st) when is_binary(nid) and is_binary(text) and is_list(opts),
     do: Send.send(nid, text, Keyword.merge(clean(opts), topic: id, store: st))
 
-  def run({:answer, aid, answer, opts}, id, st) when is_binary(aid),
+  def run(op, id, st) when elem(op, 0) in [:answer, :archive_topic, :unarchive_topic], do: write(op, id, st)
+
+  defp write({:answer, aid, answer, opts}, id, st) when is_binary(aid),
     do: Sessions.answer_here(aid, answer, here(opts, id, st))
 
-  def run({:archive_topic, stop, actor, via}, id, _st) when stop in [true, false, nil],
+  defp write({:archive_topic, stop, actor, via}, id, _st) when stop in [true, false, nil],
     do: Ops.archive_here(id, stop, actor, via)
 
-  def run({:unarchive_topic, actor, via}, id, _st), do: Ops.unarchive_here(id, actor, via)
+  defp write({:unarchive_topic, actor, via}, id, _st), do: Ops.unarchive_here(id, actor, via)
 
   defp here(opts, id, st), do: Keyword.merge(clean(opts), topic: id, store: st)
 
