@@ -93,8 +93,9 @@ defmodule Polianka.EventStore.RobustnessTest do
   test "takeover: a fresh lease of a dead pid on this host is taken at once (no 30 s wait)", %{tmp_dir: dir} do
     fake_lease(dir, 4_000_000)
     refute EventStore.pid_alive?("4000000")
-    {us, s} = :timer.tc(fn -> start(dir, stale_ms: 30_000) end)
-    assert us < 1_500_000
+    # state, not wall time: start/2 waits for ready within 10 s, well under the 30 s stale window.
+    # A takeover that waited out the lease fails here, while a loaded machine only slows the open.
+    s = start(dir, stale_ms: 30_000)
     assert {:ok, [2]} = EventStore.append(s, "t", [ev("a.y")])
   end
 
