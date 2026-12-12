@@ -1,32 +1,89 @@
 #!/usr/bin/env bash
-# relaunch-stale.sh [true|false] : the hub action `relaunch-stale-sessions`.
-# Runs the `relaunch_stale` node op in the running polianka-elixir node and prints one line per live session
-# (name | id | role | launched->current | state | action). The argument is dry_run (default true): true only
-# lists the plan; false queues every stale-build session, each restarted once its run is idle (a running turn,
-# background task, ask, child process or swarm helper is never cut off). See lib/polianka/jcode/builds.ex.
+# Relaunch the stale-build jcode sessions on every topic of this machine. Dry run unless asked for "false".
+# Runs on the core through the hub run (with the core's own cookie). The core hosts no session, so the
+# expression asks each topic for its relaunch_stale, waits for that answer and prints it. Exit 1 unless
+# every topic answered (a topic that fails, or has no build probe after 12 tries, is printed as FAILED).
 set -euo pipefail
 DRY=${1:-true}
-case "$DRY" in true | false) ;; *) echo "usage: relaunch-stale.sh [true|false]" >&2; exit 2 ;; esac
-HERE=$(cd "$(dirname "$0")" && pwd)
+case "$DRY" in
+  true|false) ;;
+  *) echo "usage: relaunch-stale.sh [true|false]" >&2; exit 2 ;;
+esac
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXPR=$(cat <<EOF
-names = Polianka.Edge.Runtime.sessions() |> Map.new(fn {k, s} -> {k, s["name"] || k} end)
-r = Polianka.Edge.Runtime.handle(%{"op" => "relaunch_stale", "args" => %{"dry_run" => $DRY}})
-if r["accepted"] == true do
-  IO.puts("relaunch_stale dry_run=$DRY current=#{r["current"]} probed=#{r["probed"]} as_of=#{r["as_of"]}")
-  for row <- r["sessions"] || [] do
-    IO.puts(Enum.join([names[row["session"]] || row["session"], row["session"], row["role"], "#{row["launched"]}->#{row["current"]}", row["state"], row["action"]], " | "))
-  end
-else
-  IO.puts("ERROR: " <> inspect(r))
+dry = "$DRY" == "true"
+timeout = Polianka.Config.get(:topic_call_ms)
+topics_dir = Path.join(Polianka.Config.get(:data_dir), "topics")
+ids = topics_dir |> Polianka.TopicNode.Registry.read() |> Map.keys() |> Enum.sort()
+
+command = fn ->
+  %{"op" => "relaunch_stale", "args" => %{"dry_run" => dry}, "node" => nil, "actor" => "human", "via" => "web", "idem_key" => nil}
 end
-:ok
+
+once = fn tid ->
+  try do
+    case Polianka.Topic.command(tid, command.(), timeout) do
+      {:ok, %{"id" => id}} ->
+        case Polianka.Topic.await_command(tid, id, timeout) do
+          {:ok, %{"status" => "ok", "data" => %{} = d}} -> {:ok, d}
+          {:ok, cmd} -> {:error, {cmd["status"], cmd["error"]}}
+          {:error, e} -> {:error, e}
+        end
+
+      other ->
+        {:error, other}
+    end
+  catch
+    :exit, e -> {:error, {:exit, e}}
+  end
+end
+
+settle = fn tid, tries, settle ->
+  case once.(tid) do
+    {:ok, %{"probed" => false}} when tries > 1 ->
+      Process.sleep(5_000)
+      settle.(tid, tries - 1, settle)
+
+    other ->
+      other
+  end
+end
+
+report = fn tid ->
+  case settle.(tid, 12, settle) do
+    {:ok, %{"probed" => true} = d} ->
+      IO.puts("#{tid}: current #{d["current"]} as of #{d["as_of"]} dry_run #{d["dry_run"]}")
+      for r <- d["sessions"] || [], do: IO.puts("  #{r["session"]} #{r["state"]} #{r["action"]}")
+      :ok
+
+    {:ok, d} ->
+      IO.puts("#{tid}: FAILED no build probe after 12 tries (probed #{inspect(d["probed"])})")
+      :failed
+
+    {:error, e} ->
+      IO.puts("#{tid}: FAILED #{inspect(e)}")
+      :failed
+  end
+end
+
+results = Enum.map(ids, report)
+failed = Enum.count(results, &(&1 == :failed))
+
+cond do
+  ids == [] -> IO.puts("FAILED no topics in #{topics_dir}")
+  failed > 0 -> IO.puts("RESULT FAILED #{failed} of #{length(ids)} topic(s)")
+  true -> IO.puts("RESULT ok #{length(ids)} topic(s)")
+end
 EOF
 )
-# right after a reload the node has no probe yet: the first call starts it, ask again until it is done (about 60 s)
-for _ in $(seq 1 12); do
-  OUT=$(bash "$HERE/rehearsal/rpc.sh" "$EXPR")
-  case "$OUT" in *"probed=false"*) sleep 5 ;; *) break ;; esac
-done
-echo "$OUT"
-case "$OUT" in *"probed=false"*) echo "ERROR: no build probe after 60 s" ; exit 1 ;; esac
-case "$OUT" in *"ERROR: "*) exit 1 ;; esac
+rc=0
+OUT=$(bash "$HERE/rehearsal/rpc.sh" "$EXPR" 2>&1) || rc=$?
+printf '%s\n' "$OUT"
+case "$OUT" in
+  *"RESULT ok"*) ;;
+  *) rc=1 ;;
+esac
+case "$OUT" in
+  *FAILED*) rc=1 ;;
+esac
+exit "$rc"
