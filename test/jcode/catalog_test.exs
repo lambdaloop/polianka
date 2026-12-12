@@ -1,6 +1,7 @@
 defmodule Polianka.Jcode.CatalogTest do
   use ExUnit.Case, async: true
   alias Polianka.Jcode.Catalog
+  alias Polianka.Tools.Models, as: ToolModels
 
   test "provider keys and model specs" do
     assert Catalog.provider_key("Claude") == "anthropic"
@@ -134,7 +135,7 @@ defmodule Polianka.Jcode.CatalogTest do
 
       # every listed model is accepted by spawn and switch, and launches as jcode spells it
       for r <- rows do
-        assert {:ok, got, _} = Polianka.Tools.Models.resolve_ref("#{r["provider"]}/#{r["id"]}", rows)
+        assert {:ok, got, _} = ToolModels.resolve_ref("#{r["provider"]}/#{r["id"]}", rows)
         assert got["id"] == r["id"]
         {p, id} = Catalog.split_model("#{got["provider"]}/#{got["id"]}")
         assert {p, id} == {r["provider"], r["id"]}
@@ -146,7 +147,7 @@ defmodule Polianka.Jcode.CatalogTest do
 
       for m <- ["qwen/qwen4-max", "openrouter/qwen/qwen4-max", "openrouter:qwen/qwen4-max"] do
         assert {:ok, %{"provider" => "openrouter", "id" => "qwen/qwen4-max"}, _} =
-                 Polianka.Tools.Models.resolve_ref(m, rows)
+                 ToolModels.resolve_ref(m, rows)
       end
 
       for m <- ["qwen/qwen4-max", "openrouter/qwen/qwen4-max", "openrouter:qwen/qwen4-max", "auto/qwen/qwen4-max"] do
@@ -154,8 +155,8 @@ defmodule Polianka.Jcode.CatalogTest do
         assert Catalog.model_spec(p, id) == "openrouter:qwen/qwen4-max"
       end
 
-      assert {:error, _} = Polianka.Tools.Models.resolve_ref("anthropic/claude-opsu-5", rows)
-      assert {:error, _} = Polianka.Tools.Models.resolve_ref("claude-opsu-5", rows)
+      assert {:error, _} = ToolModels.resolve_ref("anthropic/claude-opsu-5", rows)
+      assert {:error, _} = ToolModels.resolve_ref("claude-opsu-5", rows)
     end
   end
 end
