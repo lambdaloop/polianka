@@ -462,7 +462,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         <span id={"msum-#{@dom}"}><span class="mfull">{model_short(@model)} · {blank_or(@thinking, "default thinking")} ▾<span :if={@queued} class="mp-queued"> · {@queued}</span><span :if={@state in [:pending, :queued]} class="mp-applying" title="applying" aria-hidden="true"> ◌</span></span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
       </summary>
       <div class="models muted small" phx-click={nil}>
-        <div :if={@error} class="warn">{@error}</div>
+        <div :if={@error} class="warn mp-err" title={@error}>{@error}</div>
         <div :if={!@loaded and !@error} class="skeleton w60"></div>
         <%!-- inside the composer <form> a nested <form> is dropped by the browser: there the fields join an
              outer `<form id={@form}>` (see form_shell/1) through the `form` attribute --%>
