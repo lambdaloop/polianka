@@ -93,7 +93,8 @@ defmodule Polianka.Sandbox.SelfTest do
         p = String.replace(p, ~r{/\*\*?$}, ""),
         Path.type(p) == :absolute,
         File.dir?(p),
-        not bound_writable?(p, spec),
+        real = Polianka.Sandbox.realpath_loose(p, Polianka.Sandbox.real_fs()),
+        not bound_writable?(real, spec),
         do: %{
           name: "bind " <> p,
           ok: false,

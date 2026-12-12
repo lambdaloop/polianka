@@ -148,6 +148,23 @@ defmodule Polianka.Sandbox.SelfTestTest do
       assert [%{ok: false}] = SelfTest.bind_gaps(inp, sp.("ro-bind"))
     end
 
+    test "a grant through a symlink is bound by its real folder, an unbound one is a gap", %{dir: dir} do
+      # the home is a symlink (as ~/ghome is): the record says link/..., the bind is the real folder
+      File.mkdir_p!(Path.join(dir, "real/proj/ok"))
+      File.mkdir_p!(Path.join(dir, "real/proj/other"))
+      File.ln_s!(Path.join(dir, "real"), Path.join(dir, "link"))
+      real_dir = Polianka.Sandbox.realpath_loose(dir, Polianka.Sandbox.real_fs())
+      real_ok = Path.join(real_dir, "real/proj/ok")
+      sp = Map.put(spec([], dir), :binds, [%{op: "ro-bind", dst: "/"}, %{op: "bind", dst: real_ok}])
+
+      through = %{access: %{"write" => [Path.join(dir, "link/proj/ok") <> "/**"], "data_write" => []}}
+      assert SelfTest.bind_gaps(through, sp) == []
+
+      unbound = %{access: %{"write" => [Path.join(dir, "link/proj/other")], "data_write" => []}}
+      assert [%{ok: false, name: name}] = SelfTest.bind_gaps(unbound, sp)
+      assert name == "bind " <> Path.join(dir, "link/proj/other")
+    end
+
     test "a missing folder or a relative entry is not checked", %{dir: dir} do
       inp = %{access: %{"write" => [dir <> "/missing", "rel/path"], "data_write" => []}}
       assert SelfTest.bind_gaps(inp, spec([], dir)) == []
