@@ -560,7 +560,20 @@ defmodule Polianka.TopicLink.Hub do
         put_in(st.healed[topic], %{at: now(), from_seq: seq, moved: length(strays), position: pos})
 
       {:error, reason} ->
-        refuse(st, topic, pid, "diverged from seq #{seq} and could not be repaired: #{inspect(reason)}")
+        refuse(
+          st,
+          topic,
+          pid,
+          "diverged from seq #{seq} and could not be repaired: #{inspect(reason)}" <> position_detail(st, topic)
+        )
+    end
+  end
+
+  # where the hub stood when it refused: its position, the position the node was welcomed at, and the node's head
+  defp position_detail(st, topic) do
+    case st.conns[topic] do
+      %{welcome_pos: w, node_head: h} -> "; hub position #{position(st, topic)}, welcome acked #{w}, node head #{h}"
+      _ -> "; hub position #{position(st, topic)}"
     end
   end
 

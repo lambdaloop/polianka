@@ -22,6 +22,8 @@ defmodule Polianka.TopicLink.CopyCheck do
   alias Polianka.EventStore.Reader
   alias Polianka.TopicLink.Replica
 
+  require Logger
+
   @block 4096
   @timeout 30_000
   # differing blocks compared per pass, and rows filled per pass: the next pass continues
@@ -57,7 +59,7 @@ defmodule Polianka.TopicLink.CopyCheck do
 
   defp block_sum(store, topic, b, upto) do
     with {:ok, rows} <- rows(store, topic, b * @block, min((b + 1) * @block, upto)) do
-      [b, length(rows), hash(Enum.map(rows, fn [s, id] -> "#{s}:#{id}\n" end))]
+      [b, length(rows), hash(Enum.map(rows, fn [s, id] -> "#{s}:#{Replica.canonical_id(id, topic, s)}\n" end))]
     end
   end
 
@@ -85,7 +87,9 @@ defmodule Polianka.TopicLink.CopyCheck do
     at = Map.new(h, fn [s, id] -> {s, id} end)
 
     from_home =
-      for [s, id] <- c, at[s] != id, do: %{"prop" => "CopyFromHome", "seq" => s, "id" => id, "home" => at[s]}
+      for [s, id] <- c,
+          at[s] != Replica.canonical_id(id, topic, s),
+          do: %{"prop" => "CopyFromHome", "seq" => s, "id" => id, "home" => at[s]}
 
     prefix =
       c
@@ -322,7 +326,7 @@ defmodule Polianka.TopicLink.CopyCheck do
 
     with {:ok, mine} <- rows(store, topic, from, to),
          {:ok, %{"rows" => theirs}} <- ask.("copy_ids", %{"from" => from, "to" => to}) do
-      compare_rows(mine, theirs)
+      compare_rows(mine, theirs, topic)
     else
       {:ok, other} -> {:error, "bad copy_ids answer: #{inspect(other, limit: 5)}"}
       e -> e
@@ -330,10 +334,11 @@ defmodule Polianka.TopicLink.CopyCheck do
   end
 
   # the first hub row the node does not have at that seq, and the node's rows (`[seq, id]`) the hub lacks
-  defp compare_rows(mine, theirs) do
+  defp compare_rows(mine, theirs, topic) do
     node = Map.new(theirs, fn [s, id] -> {s, id} end)
     hub = Map.new(mine, fn [s, id] -> {s, id} end)
-    wrong = Enum.find(mine, fn [s, id] -> node[s] != id end)
+    # a hub row re-keyed to a taken id (see Replica.rekey_taken/3) is the node's row at its seq
+    wrong = Enum.find(mine, fn [s, id] -> node[s] != Replica.canonical_id(id, topic, s) end)
     missing = for [s, _] = row <- theirs, not Map.has_key?(hub, s), do: row
     {:ok, wrong && hd(wrong), missing}
   end
@@ -347,6 +352,7 @@ defmodule Polianka.TopicLink.CopyCheck do
     do: {:ok, %{"state" => "diverged", "from_seq" => seq, "extra" => extra(env, seq, upto)}}
 
   defp heal(%{heal: heal} = env, seq, upto) do
+    log_divergence(env, seq, upto)
     before = extra(env, seq, upto)
 
     case heal.(seq) do
@@ -354,6 +360,31 @@ defmodule Polianka.TopicLink.CopyCheck do
       {:ok, _} -> healed(env, seq, upto, before)
       e -> {:error, "heal from #{seq} failed: #{inspect(e)}"}
     end
+  end
+
+  # the hub rows (`[seq, id]`) whose id is not the node's at their seq, re-keyed ids counted as the node's
+  defp unmatched(mine, theirs, topic) do
+    home = Map.new(theirs, fn [s, id] -> {s, id} end)
+    Enum.count(mine, fn [s, id] -> home[s] != Replica.canonical_id(id, topic, s) end)
+  end
+
+  # both ids at the diverging seq, before the heal moves anything: the line that says what the copies disagree on
+  defp log_divergence(%{store: store, topic: topic, ask: ask}, seq, upto) do
+    hub =
+      case rows(store, topic, seq - 1, seq) do
+        {:ok, [[^seq, id]]} -> id
+        _ -> nil
+      end
+
+    node =
+      case ask.("copy_ids", %{"from" => seq - 1, "to" => seq}) do
+        {:ok, %{"rows" => [[^seq, id]]}} -> id
+        _ -> nil
+      end
+
+    Logger.warning(
+      "topic link #{topic}: copy check diverged at seq #{seq}: hub holds #{inspect(hub)}, node holds #{inspect(node)}; checked up to #{upto}"
+    )
   end
 
   defp healed(env, seq, upto, before) do
@@ -375,8 +406,7 @@ defmodule Polianka.TopicLink.CopyCheck do
 
       with {:ok, mine} <- rows(store, topic, from, to),
            {:ok, %{"rows" => theirs}} <- ask.("copy_ids", %{"from" => from, "to" => to}) do
-        home = Map.new(theirs, fn [s, id] -> {s, id} end)
-        {:cont, {:ok, n + Enum.count(mine, fn [s, id] -> home[s] != id end)}}
+        {:cont, {:ok, n + unmatched(mine, theirs, topic)}}
       else
         e -> {:halt, {:error, "copy check: rows left after heal unread: #{inspect(e, limit: 5)}"}}
       end

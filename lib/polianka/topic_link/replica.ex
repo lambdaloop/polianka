@@ -308,6 +308,14 @@ defmodule Polianka.TopicLink.Replica do
 
   defp rekeyed_id(id, topic, seq), do: "#{id}@#{topic}:#{seq}"
 
+  @doc "The node's id for a stored id: the re-keyed form `id@topic:seq` (see `rekey_taken/3`) maps back to `id`."
+  def canonical_id(id, topic, seq) when is_binary(id) do
+    suffix = "@#{topic}:#{seq}"
+    if String.ends_with?(id, suffix), do: binary_part(id, 0, byte_size(id) - byte_size(suffix)), else: id
+  end
+
+  def canonical_id(id, _topic, _seq), do: id
+
   # a stored id is the node's own id, or the re-keyed form of it (see rekey_taken/3)
   defp same_event_id?(stored, theirs, topic, seq), do: stored == theirs or stored == rekeyed_id(theirs, topic, seq)
 

@@ -3,6 +3,7 @@ defmodule Polianka.TopicLink.CopyCheckTest do
   use ExUnit.Case, async: false
   alias Polianka.EventStore
   alias Polianka.TopicLink.{CopyCheck, Replica}
+  import ExUnit.CaptureLog
 
   @moduletag :tmp_dir
 
@@ -85,6 +86,23 @@ defmodule Polianka.TopicLink.CopyCheckTest do
     put(h, Enum.map(1..6, &ev/1) ++ [ev(7, "t", "other7")] ++ Enum.map(8..10, &ev/1))
     assert {:ok, %{"state" => "healed", "from_seq" => 7}} = CopyCheck.check(env(h, n))
     assert_received {:heal, 7}
+  end
+
+  test "a diverged row is logged with both ids before it heals", %{hub: h, node: n} do
+    put(n, Enum.map(1..10, &ev/1))
+    put(h, Enum.map(1..6, &ev/1) ++ [ev(7, "t", "other7")] ++ Enum.map(8..10, &ev/1))
+    log = capture_log(fn -> assert {:ok, %{"state" => "healed"}} = CopyCheck.check(env(h, n)) end)
+    assert log =~ "diverged at seq 7: hub holds \"other7\", node holds \"e7\""
+    assert_received {:heal, 7}
+  end
+
+  test "a row re-keyed to an id the node already had at that seq is the same event", %{hub: h, node: n} do
+    # the hub re-keys a node event whose id it already held elsewhere (replica.ex rekey_taken/3): `e3@t:3` is node's `e3`
+    put(n, Enum.map(1..5, &ev/1))
+    put(h, Enum.map(1..2, &ev/1) ++ [ev(3, "t", "e3@t:3")] ++ Enum.map(4..5, &ev/1))
+    assert {:ok, %{"state" => "same", "count" => 5}} = CopyCheck.check(env(h, n))
+    assert CopyCheck.violations(n, h, "t") == []
+    refute_received {:heal, _}
   end
 
   test "hub rows past the node's head heal", %{hub: h, node: n} do
