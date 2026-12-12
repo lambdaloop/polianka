@@ -92,4 +92,14 @@ defmodule Polianka.Root.LateConversionTest do
     assert match?({_, _, %{"why" => %{"rule" => "presence:forced_away"}}}, Enum.at(p.events, 1))
     assert L.plan([q], now: @now).events == []
   end
+
+  test "a non-blocking mid-work ask with a recommendation goes ahead as an assumption after 10 min" do
+    p = L.plan([ask(%{"id" => "N1", "blocking" => false, "meanwhile" => "carry on with sqlite"})], now: @now)
+
+    assert [
+             {"ledger.appended", "s1", %{"entry" => %{"type" => "assumption"}}},
+             {"assumption.made", "s1", _},
+             {"ask.answered", "s1", %{"ask" => "N1", "answer" => %{"option" => "a"}}}
+           ] = p.events
+  end
 end

@@ -350,6 +350,34 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "a done turn ending on a question for Lili in prose with no card open is nudged once per 30 min", %{dir: dir} do
+    me = self()
+    asks = fn _sid -> [%{"session" => "c2", "status" => "open"}] end
+
+    nudge = %{
+      intents: fn _ -> [] end,
+      watches: fn _ -> [] end,
+      asks: asks,
+      send: fn sid, text -> send(me, {:nudge, sid, text}) end
+    }
+
+    s = start(dir, deliver: deliver_to(me), nudge: nudge)
+    held = "The figure stays held until Lili answers the inclusion question."
+    Server.turn_ended(s, "c1", %{"outcome" => "errored", "error" => "x", "last_text" => held})
+    refute_receive {:nudge, _, _}, 200
+    Server.turn_ended(s, "c1", %{"outcome" => "done", "last_text" => "Landed it."})
+    refute_receive {:nudge, _, _}, 200
+    Server.turn_ended(s, "c1", %{"outcome" => "done", "last_text" => held})
+    assert_receive {:nudge, "c1", text}, 2_000
+    assert text =~ "hub_ask"
+    Server.turn_ended(s, "c1", %{"outcome" => "done", "last_text" => held})
+    refute_receive {:nudge, _, _}, 200
+    # c2 already has an open card: nothing to file
+    Server.turn_ended(s, "c2", %{"outcome" => "done", "last_text" => held})
+    refute_receive {:nudge, _, _}, 200
+    GenServer.stop(s)
+  end
+
   test "G45: turn_ended runs the host's after_turn hook", %{dir: dir} do
     me = self()
     s = start(dir, deliver: deliver_to(me), after_turn: fn sid, t -> send(me, {:after, sid, t["outcome"]}) end)

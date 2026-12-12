@@ -277,6 +277,8 @@ defmodule Polianka.Edge.Runtime.Roots do
       nudge: %{
         intents: {Polianka.Edge.Runtime.Roots, :root_rows_for, [topic, "intents"]},
         watches: {Polianka.Edge.Runtime.Roots, :root_rows_for, [topic, "watches"]},
+        # a turn ending on a question for Lili in prose, with no card open (Asks.ProseNudge)
+        asks: {Polianka.Edge.Runtime.Roots, :root_rows_for, [topic, "asks"]},
         send: {Polianka.Edge.Runtime.Roots, :root_nudge, [m]}
       },
       # G45/C28: reviewer sessions settle through the runtime

@@ -110,7 +110,12 @@ defmodule Polianka.Root.Server.Calls do
           "root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}"
         )
 
-    st = %{st | resume: res} |> Sweeps.audit(sid, t["unsandboxed"] == true) |> Sweeps.nudge(sid, t["outcome"])
+    st =
+      %{st | resume: res}
+      |> Sweeps.audit(sid, t["unsandboxed"] == true)
+      |> Sweeps.nudge(sid, t["outcome"])
+      |> Sweeps.prose_nudge(sid, t)
+
     # G45/C28: the host's post-turn hook (reviewer settling); never blocks the root
     if f = st.o[:after_turn], do: run_task(fn -> cb(f, [sid, t]) end)
     it = if sid != st.root_sid, do: Items.turn_end(sid, t, plan, n)

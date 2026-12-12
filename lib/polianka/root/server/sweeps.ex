@@ -117,6 +117,29 @@ defmodule Polianka.Root.Server.Sweeps do
 
   def nudge(st, _sid, _), do: st
 
+  # a done turn that ends on a question for Lili in prose, with no card open, gets one line asking for a
+  # hub_ask card (o[:nudge].asks = f(sid) -> the topic's asks rows); at most once per session per 30 min,
+  # so the turn that answers the nudge cannot loop; the asks are read only when the text matches
+  @ask_nudge_ms 30 * 60_000
+
+  def prose_nudge(st, sid, %{"outcome" => "done", "last_text" => last}) when is_binary(last) do
+    seen = Map.get(st, :ask_nudged) || %{}
+    n = now(st)
+
+    with %{asks: asks, send: f} <- st.o[:nudge],
+         true <- n - Map.get(seen, sid, n - @ask_nudge_ms) >= @ask_nudge_ms,
+         true <- Polianka.Asks.ProseNudge.prose?(last),
+         text when is_binary(text) <-
+           safe(fn -> Polianka.Asks.ProseNudge.text(last, List.wrap(cb(asks, [sid])), sid) end) do
+      run_task(fn -> cb(f, [sid, text]) end)
+      Map.put(st, :ask_nudged, Map.put(seen, sid, n))
+    else
+      _ -> st
+    end
+  end
+
+  def prose_nudge(st, _sid, _t), do: st
+
   # o[:audit] = %{repo, sessions: {m, f, a} (-> [%{id name write}]), emit: {m, f, a}}: after a turn ends,
   # open the tracked-code audit card (AuditScan) in a task, throttled like TS (10 s)
   # C30 (TS guardrt.ts audit): an unsandboxed session's turn skips the throttle; a throttled one runs

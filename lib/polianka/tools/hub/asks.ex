@@ -19,18 +19,27 @@ defmodule Polianka.Tools.Hub.Asks do
     "start" => "hub_spawn"
   }
 
+  @mid_work_blocking "hub_ask: mid_work: a question in the middle of the work is non-blocking: set blocking false, give recommended and say in meanwhile what you do until it is answered"
+  @mid_work_meanwhile "hub_ask: mid_work: meanwhile: say what you do until Lili answers (a question in the middle of the work never stops you)"
+
   # hub_ask (asks.ts create): ask.created
   @doc false
   def hub_ask(a, ctx) do
+    mid = mid_work?(a, ctx)
+
     cond do
       blank?(a["takeaway"]) ->
         {:error, "hub_ask: takeaway is required"}
 
-      mid_work?(a, ctx) ->
-        {:error,
-         "hub_ask: mid_work: no questions in the middle of the work. Take your recommended option, record it with hub_choice{text, options, chosen, why} and keep going; Lili can switch it on your card. Questions are for the start: your first turn, or a turn Lili started."}
+      mid and a["blocking"] not in [nil, false, "false"] ->
+        {:error, @mid_work_blocking}
+
+      mid and blank?(a["meanwhile"]) ->
+        {:error, @mid_work_meanwhile}
 
       true ->
+        a = if mid, do: Map.put(a, "blocking", false), else: a
+
         case ask_errors(a, ctx) do
           # R13: no presence modes; every ask opens a card (Root.LateConversion goes ahead after 10 min)
           [] -> build_ask(a, ctx)
@@ -40,8 +49,9 @@ defmodule Polianka.Tools.Hub.Asks do
   end
 
   @doc """
-  A session's questions go to Lili only at a task start: its first turn (no turn settled yet) or a turn
-  Lili started. The topic manager, together-pace sessions and irreversible asks are not gated.
+  A question in the middle of the work: a turn after the session's first, not one Lili started. The topic
+  manager, together-pace sessions and irreversible asks are exempt. Such an ask is allowed but never blocks:
+  `blocking` defaults to false (true is refused), and `meanwhile` and a recommendation are required.
   """
   def mid_work?(a, ctx) do
     settled?(ctx[:last_settled_at]) and ctx[:actor] != "human" and not is_binary(a["irreversible_class"]) and
@@ -117,12 +127,58 @@ defmodule Polianka.Tools.Hub.Asks do
 
   def ask_errors(a, ctx) do
     irr = a["irreversible_class"]
-    open = Db.where(ctx.proj, "asks", &(&1["session"] == ctx.session and &1["status"] == "open")) |> length()
+    mine = Db.where(ctx.proj, "asks", &(&1["session"] == ctx.session and &1["status"] == "open"))
+    open = length(mine)
 
     (class_errors(open, irr, a) ++ question_errors(a["questions"], irr) ++ access_ask_errors(a, irr))
     |> Enum.filter(&is_binary/1)
     |> Kernel.++(ask_shape_errors(a))
     |> Kernel.++(supersede_errors(a, ctx))
+    |> Kernel.++(duplicate_errors(a, mine))
+  end
+
+  # one open card per question: the same takeaway, or a question set sharing a question, is the same card
+  defp duplicate_errors(a, mine) do
+    keys = MapSet.new(question_keys(a))
+
+    case Enum.find(mine, &(&1["id"] != a["supersedes"] and not MapSet.disjoint?(keys, MapSet.new(question_keys(&1))))) do
+      %{"id" => id} ->
+        [
+          "duplicate: ask #{id} is already open with this question; to change it, send it again with supersedes: \"#{id}\""
+        ]
+
+      _ ->
+        []
+    end
+  end
+
+  @doc "The normalized texts that make two asks the same question: the takeaway and each question of a set."
+  def question_keys(a) do
+    qs = for q <- as_list(a["questions"]), is_map(q), is_binary(q["question"]), do: q["question"]
+
+    [a["takeaway"] | qs]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&norm_question/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp as_list(l) when is_list(l), do: l
+
+  defp as_list(s) when is_binary(s) do
+    case JSON.decode(s) do
+      {:ok, l} when is_list(l) -> l
+      _ -> []
+    end
+  end
+
+  defp as_list(_), do: []
+
+  defp norm_question(s) do
+    s
+    |> String.downcase()
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+    |> String.replace(~r/[?.!:\s]+$/u, "")
   end
 
   # supersedes cancels the old ask: only whoever could cancel it may name it
