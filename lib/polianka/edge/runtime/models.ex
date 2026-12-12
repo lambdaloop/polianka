@@ -150,6 +150,25 @@ defmodule Polianka.Edge.Runtime.Models do
   # A pick made while the session starts is recorded on the row and sent by its own path, which also waits for the
   # connection: the restore reads the row when it begins and, before each attempt, gives way when the row's model or
   # thinking changed since (a stale spawn value sent after the pick used to override it).
+  @doc """
+  `restore_model/5` for a launch: a model jcode refuses stops the session (no prompt runs on another model),
+  tells its manager why, and raises with the reason, which the launch reports as its error.
+  """
+  def restore_or_stop(st, m, sid, s, origin) do
+    with {:error, why} <- restore_model(st, m, sid, s, origin) do
+      text = "model #{s["model"]} refused, so the session did not start: #{why}"
+
+      try do
+        Polianka.Edge.Runtime.Ops.stop_bounded(st.o, sid)
+      rescue
+        e -> Logger.warning("edge runtime: stop of #{sid} after a refused model: #{Exception.message(e)}")
+      end
+
+      Polianka.Edge.Runtime.HostDeps.manager_line(sid, "[polianka] #{s["name"] || sid} failed to start: #{text}")
+      raise text
+    end
+  end
+
   @doc false
   def restore_model(st, m, sid, s0, origin) do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)

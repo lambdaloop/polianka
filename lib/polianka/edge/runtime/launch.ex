@@ -105,11 +105,8 @@ defmodule Polianka.Edge.Runtime.Launch do
   defp launch_first_prompts(st, s, first?, me, cwd) do
     sid = s["id"]
     m = Runtime.mod(st)
-    # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with); a model jcode refuses
-    # stops the launch, visibly, instead of running jcode's default
-    with {:error, why} <- Models.restore_model(st, m, sid, s, if(first?, do: "spawn", else: "replay")),
-         do: throw({:model_refused, model_refused(st, s, why)})
-
+    # J46: a spawn's model/thinking (adopted: the TS host's); a refused model raises: stopped, never the default
+    Models.restore_or_stop(st, m, sid, s, if(first?, do: "spawn", else: "replay"))
     # the task card is the first prompt: sent before the session goes live, so a message
     # that arrived while it was starting (queued, flushed on :spawned) lands after it
     if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
@@ -121,22 +118,7 @@ defmodule Polianka.Edge.Runtime.Launch do
   rescue
     e -> {:error, Exception.message(e)}
   catch
-    :throw, {:model_refused, why} -> {:error, why}
     k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
-  end
-
-  # the session stops (no prompt runs on another model) and its manager hears why
-  defp model_refused(st, s, why) do
-    text = "model #{s["model"]} refused, so the session did not start: #{why}"
-
-    try do
-      Polianka.Edge.Runtime.Ops.stop_bounded(st.o, s["id"])
-    rescue
-      e -> Logger.warning("edge runtime: stop of #{s["id"]} after a refused model: #{Exception.message(e)}")
-    end
-
-    Polianka.Edge.Runtime.HostDeps.manager_line(s["id"], "[polianka] #{s["name"] || s["id"]} failed to start: #{text}")
-    text
   end
 
   @doc false
