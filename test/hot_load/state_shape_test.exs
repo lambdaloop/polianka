@@ -57,6 +57,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
       "owns the named ETS tables :polianka_records_monitors and the monitors log; state is opts, memo, history and slow summary maps; :stores may be a test fun, production passes none",
     PoliankaWeb.PageCache => "named ETS table @cache and a PubSub subscription; state is vsn and dirty maps only",
     PoliankaWeb.PageWarmer => "warm-up work runs in Task.Supervisor children; state holds only the overview task pid",
+    Polianka.Blobs.Derive.Warm =>
+      "blob derivative warm-up queue; state is a queue of {sha, mime, store}, the backfill cursor, store name, pace and a test-only :run fun (nil in production); ffmpeg work runs in Polianka.Tasks children (audited)",
     Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
     Polianka.EdgeLink.Core => "opens the blob mirror on the event store",
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",

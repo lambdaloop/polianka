@@ -44,7 +44,7 @@ defmodule Polianka.Blobs.Derive.Warm do
       cursor: @top,
       store: opts[:store],
       pace: Keyword.get(opts, :pace_ms, @pace_ms),
-      run: opts[:run] || (&make/4),
+      run: opts[:run],
       backfill: Keyword.get(opts, :first_ms, @first_ms)
     }
 
@@ -69,7 +69,7 @@ defmodule Polianka.Blobs.Derive.Warm do
       {{sha, mime, store, kinds}, st} ->
         task =
           Task.Supervisor.async_nolink(Polianka.Tasks, fn ->
-            Enum.each(kinds, fn kind -> st.run.(sha, kind, mime, store) end)
+            Enum.each(kinds, fn kind -> run(st, sha, kind, mime, store) end)
           end)
 
         {:noreply, %{st | busy: task.ref}}
@@ -164,4 +164,8 @@ defmodule Polianka.Blobs.Derive.Warm do
   end
 
   defp make(sha, kind, mime, store), do: Derive.get(sha, kind, mime, store: store)
+
+  # production keeps no fun in state; a test may inject :run
+  defp run(%{run: nil}, sha, kind, mime, store), do: make(sha, kind, mime, store)
+  defp run(%{run: f}, sha, kind, mime, store), do: f.(sha, kind, mime, store)
 end
