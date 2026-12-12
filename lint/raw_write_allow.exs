@@ -6,6 +6,7 @@
   "lib/polianka/actions/runner.ex" => [:log],
   "lib/polianka/blobs.ex" => [:blob],
   "lib/polianka/blobs/derive.ex" => [:blob],
+  "lib/polianka/blobs/derive/stream.ex" => [:blob],
   "lib/polianka/blobs/gc.ex" => [:blob],
   "lib/polianka/topic/export.ex" => [:export],
   "lib/polianka/topic/export/blobs.ex" => [:blob],

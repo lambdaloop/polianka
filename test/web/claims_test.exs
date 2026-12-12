@@ -80,9 +80,9 @@ defmodule PoliankaWeb.ClaimsTest do
     assert html =~ ~s(class="p-car")
     assert html =~ "v2"
     assert html =~ "<s>gone</s>" and html =~ "jitter persists"
-    assert html =~ ~s(<video preload="metadata" muted playsinline)
+    assert html =~ ~s(<video preload="none" muted playsinline poster="/blob/vb/d/poster" src="/blob/vb/d/stream")
     refute html =~ "autoplay" or html =~ "loop"
-    assert html =~ ~s(data-video="/blob/vb")
+    assert html =~ ~s(data-video="/blob/vb/d/stream") and html =~ ~s(href="/blob/vb")
   end
 
   test "popup figures are one carousel row of thumbnails, images then videos, each opening the lightbox" do
@@ -95,7 +95,7 @@ defmodule PoliankaWeb.ClaimsTest do
     html = render_component(&Components.carousel/1, it: it)
     assert html =~ ~s(class="p-car")
     assert length(Regex.scan(~r/class="pc-t/, html)) == 3
-    assert html =~ ~s(/blob/a1/d/thumb480) and html =~ ~s(data-video="/blob/v1") and html =~ "3 figures"
+    assert html =~ ~s(/blob/a1/d/thumb480) and html =~ ~s(data-video="/blob/v1/d/stream") and html =~ "3 figures"
     refute html =~ "autoplay"
     [_, after_img] = String.split(html, "a2/d/thumb480", parts: 2)
     assert after_img =~ "v1"

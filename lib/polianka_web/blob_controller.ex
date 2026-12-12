@@ -17,21 +17,40 @@ defmodule PoliankaWeb.BlobController do
 
   def show(conn, %{"sha" => sha}) do
     with true <- Regex.match?(@hex, sha),
+         false <- fresh?(conn, ~s("#{sha}")),
          :ok <- ensure_local(sha),
          {:ok, path, size} <- Blobs.plain(sha, store: store()) do
-      mime = mime(sha) || sniff(head(path))
+      mime = mime(sha) || remember(sha, sniff(head(path)))
 
       conn
-      |> Plug.Conn.put_resp_header("cache-control", "private, max-age=31536000, immutable")
-      |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
-      |> Plug.Conn.put_resp_header("accept-ranges", "bytes")
+      |> media_headers(~s("#{sha}"))
       |> disposition(mime, sha)
       |> Plug.Conn.put_resp_content_type(mime, nil)
       |> send_range(path, size)
     else
+      true -> not_modified(conn, ~s("#{sha}"))
       _ -> Plug.Conn.send_resp(conn, 404, "not found")
     end
   end
+
+  # Blobs are named by their hash, so an ETag of the hash never goes stale: a revalidation is a 304
+  # without touching the disk. No content-encoding is ever set (media is already compressed; Range needs
+  # the bytes as stored).
+  defp media_headers(conn, etag) do
+    conn
+    |> Plug.Conn.put_resp_header("cache-control", "private, max-age=31536000, immutable")
+    |> Plug.Conn.put_resp_header("etag", etag)
+    |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
+    |> Plug.Conn.put_resp_header("accept-ranges", "bytes")
+  end
+
+  defp fresh?(conn, etag), do: etag in Enum.flat_map(Plug.Conn.get_req_header(conn, "if-none-match"), &etags/1)
+
+  defp etags(header) do
+    header |> String.split(",") |> Enum.map(fn t -> t |> String.trim() |> String.replace_prefix("W/", "") end)
+  end
+
+  defp not_modified(conn, etag), do: conn |> media_headers(etag) |> Plug.Conn.send_resp(304, "")
 
   @doc false
   def send_range(conn, path, size) do
@@ -125,18 +144,24 @@ defmodule PoliankaWeb.BlobController do
   end
 
   defp send_derived(conn, sha, kind) do
+    etag = ~s("#{sha}-#{kind}")
+
+    if fresh?(conn, etag), do: not_modified(conn, etag), else: derived(conn, sha, kind, etag)
+  end
+
+  # A derivative is served like the original: ranged, so a video starts and seeks before it is all there.
+  defp derived(conn, sha, kind, etag) do
     mime = mime(sha) || sniffed(sha)
 
-    case Derive.get(sha, kind, mime, store: store()) do
-      {:ok, path, dmime} ->
-        conn
-        |> Plug.Conn.put_resp_header("cache-control", "private, max-age=31536000, immutable")
-        |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
-        |> Plug.Conn.put_resp_content_type(dmime, nil)
-        |> Plug.Conn.send_file(200, path)
-
-      :error ->
-        if String.starts_with?(mime, "image/"),
+    with {:ok, path, dmime} <- Derive.get(sha, kind, mime, store: store()),
+         {:ok, %{size: size}} <- File.stat(path) do
+      conn
+      |> media_headers(etag)
+      |> Plug.Conn.put_resp_content_type(dmime, nil)
+      |> send_range(path, size)
+    else
+      _ ->
+        if String.starts_with?(mime, "image/") or kind == "stream",
           do: conn |> Plug.Conn.put_resp_header("location", "/blob/" <> sha) |> Plug.Conn.send_resp(302, ""),
           else: Plug.Conn.send_resp(conn, 404, "not found")
     end
@@ -227,8 +252,16 @@ defmodule PoliankaWeb.BlobController do
 
   defp store, do: Polianka.Config.get(:test_blob_store)
 
-  # nil when the row has no mime (blobs that arrived without one): callers sniff the bytes
+  # nil when the row has no mime (blobs that arrived without one): callers sniff the bytes. A blob's type
+  # never changes, so it is looked up once per hash (kept in the page cache, not in a query per request).
   defp mime(sha) do
+    case PoliankaWeb.PageCache.keep_get({:mime, sha}) do
+      [{_, _, m, _}] -> m
+      _ -> remember(sha, mime_row(sha))
+    end
+  end
+
+  defp mime_row(sha) do
     case EventStore.Reader.q(store(), "SELECT mime FROM blobs WHERE sha256 = ?1", [sha], 5_000) do
       {:ok, [[m]]} when is_binary(m) and m != "" -> m
       _ -> nil
@@ -238,6 +271,16 @@ defmodule PoliankaWeb.BlobController do
   catch
     :exit, _ -> nil
   end
+
+  # Only a real media type is kept: a text/plain or octet-stream fallback may just be a lookup that failed.
+  defp remember(sha, m) when is_binary(m) do
+    if String.starts_with?(m, ["image/", "video/", "audio/", "application/pdf"]),
+      do: PoliankaWeb.PageCache.keep_put({:mime, sha}, m)
+
+    m
+  end
+
+  defp remember(_, m), do: m
 
   defp sniffed(sha) do
     case Blobs.plain(sha, store: store()) do

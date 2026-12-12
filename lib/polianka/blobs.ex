@@ -10,7 +10,7 @@ defmodule Polianka.Blobs do
   and the directory fsynced, so a reader never sees a partial blob and a crash never
   leaves an indexed blob whose file is lost.
   """
-  alias Polianka.EventStore
+  alias Polianka.{Blobs.Derive.Warm, EventStore}
   alias Polianka.EventStore.Fsync
   alias Polianka.Persist.Raw
 
@@ -59,7 +59,8 @@ defmodule Polianka.Blobs do
                mime: opts[:mime],
                origin: opts[:origin] || "elixir",
                created_at: opts[:created_at]
-             }) do
+             }),
+           :ok <- Warm.note(sha, opts[:mime], store) do
         {:ok, sha}
       end
     end
@@ -174,7 +175,8 @@ defmodule Polianka.Blobs do
              mime: mime,
              origin: opts[:origin] || "elixir",
              created_at: opts[:created_at]
-           }) do
+           }),
+         :ok <- Warm.note(sha, mime, opts[:store] || EventStore) do
       {:ok, sha}
     else
       e ->

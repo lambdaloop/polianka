@@ -136,7 +136,7 @@
     var svg = t.closest(".mmd-fig");
     if (svg) return { kind: "svg", src: svg.querySelector("svg"), cap: "diagram" };
     var a = t.closest("a[data-lightbox], a.md-imgl, .timgs a");
-    if (a && a.dataset.video) return { kind: "video", a: a, src: a.dataset.video, full: a.dataset.video, cap: a.dataset.caption || "" };
+    if (a && a.dataset.video) return { kind: "video", a: a, src: a.dataset.video, full: a.getAttribute("href") || a.dataset.video, cap: a.dataset.caption || "" };
     if (a) {
       var img = a.querySelector("img");
       return { kind: "img", a: a, src: a.getAttribute("href"), full: a.dataset.full || (a.classList.contains("md-imgl") ? null : a.getAttribute("href")), cap: a.dataset.caption || (img && img.alt) || "" };

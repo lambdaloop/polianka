@@ -3,7 +3,7 @@ defmodule Polianka.Blobs.Derive do
   Image and video derivatives, generated lazily on first request and cached on disk, like the TS/Python
   hub's media jobs (media/jobs.py, derive.py): `thumb480` and `view1600` (WebP, bounded to that width and
   4x that height, never upscaled, EXIF dropped by re-encoding) for images, `poster` (JPEG frame at 1 s, else
-  the first frame) for videos.
+  the first frame) for videos, and `stream` (the light 720p H.264 rendition, `Derive.Stream`) for videos.
 
   Derivatives are a regenerable cache in `<blobs_dir>/../blob_derived/<ab>/<sha>.<kind>`, not indexed
   blobs, so they need no schema and `Polianka.Blobs.Gc` can drop them freely. ffmpeg does the work
@@ -15,7 +15,12 @@ defmodule Polianka.Blobs.Derive do
   alias Polianka.Persist.Raw
 
   @image ~w(image/png image/jpeg image/webp image/gif image/tiff image/bmp)
-  @kinds %{"thumb480" => {:image, 480, 80}, "view1600" => {:image, 1600, 85}, "poster" => {:video, 0, 0}}
+  @kinds %{
+    "thumb480" => {:image, 480, 80},
+    "view1600" => {:image, 1600, 85},
+    "poster" => {:video, 0, 0},
+    "stream" => {:stream, 0, 0}
+  }
   @retry_s 3600
   @timeout 60_000
 
@@ -25,7 +30,7 @@ defmodule Polianka.Blobs.Derive do
   def applies?(kind, mime) do
     case @kinds[kind] do
       {:image, _, _} -> mime in @image
-      {:video, _, _} -> String.starts_with?(mime || "", "video/")
+      {v, _, _} when v in [:video, :stream] -> String.starts_with?(mime || "", "video/")
       nil -> false
     end
   end
@@ -38,8 +43,8 @@ defmodule Polianka.Blobs.Derive do
 
       cond do
         File.regular?(out) -> {heal(out, kind), out, out_mime(kind)}
-        failed_recently?(out) -> :error
-        true -> :global.trans({{__MODULE__, sha, kind}, self()}, fn -> make(sha, kind, out, opts) end)
+        failed_recently?(out) or File.regular?(out <> ".light") -> :error
+        true -> :global.trans({{__MODULE__, sha, kind}, self()}, fn -> run(sha, kind, out, opts) end)
       end
     else
       _ -> :error
@@ -50,6 +55,7 @@ defmodule Polianka.Blobs.Derive do
   def derived_dir(blobs_dir), do: Path.join(Path.dirname(blobs_dir), "blob_derived")
 
   defp out_mime("poster"), do: "image/jpeg"
+  defp out_mime("stream"), do: "video/mp4"
   defp out_mime(_), do: "image/webp"
 
   defp failed_recently?(out) do
@@ -170,4 +176,21 @@ defmodule Polianka.Blobs.Derive do
         end
     end
   end
+
+  @doc false
+  # Is there nothing to gain from asking again: the file exists, the clip is light, or it failed recently?
+  def cached?(sha, kind, opts) do
+    case Blobs.blobs_dir(opts) do
+      {:ok, dir} ->
+        out = Path.join([derived_dir(dir), binary_part(sha, 0, 2), sha <> "." <> kind])
+        File.regular?(out) or File.regular?(out <> ".light") or failed_recently?(out)
+
+      _ ->
+        true
+    end
+  end
+
+  # The light stream is a whole-file transcode (Derive.Stream); the image and poster kinds are one ffmpeg pipe.
+  defp run(sha, "stream", out, opts), do: Polianka.Blobs.Derive.Stream.make(sha, out, opts)
+  defp run(sha, kind, out, opts), do: make(sha, kind, out, opts)
 end
