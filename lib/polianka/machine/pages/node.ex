@@ -21,6 +21,8 @@ defmodule Polianka.Machine.Pages.Node do
     * `{:send_on, nid, opts}`, `{:send, nid, text, opts}`: a page send (`Polianka.Pages.Send`); the node writes
     * `{:answer, aid, answer, opts}`: a page answer to an ask of this topic (`PoliankaWeb.Actions.Sessions`), read and
       recorded here, so a start card answered on a machine starts its session
+    * `{:archive_topic, stop, actor, via}`, `{:unarchive_topic, actor, via}`: archive or unarchive this topic
+      (`PoliankaWeb.ExtHttp.Ops`), written here because the machine cannot write `topic.db`
   """
   alias Polianka.Machine.Pages
   alias Polianka.Pages.{PageCursor, Send, Views}
@@ -36,7 +38,8 @@ defmodule Polianka.Machine.Pages.Node do
     Send,
     Views,
     PoliankaWeb.SessionLive.Transcript,
-    PoliankaWeb.Actions.Sessions
+    PoliankaWeb.Actions.Sessions,
+    PoliankaWeb.ExtHttp.Ops
   ]
 
   @doc "Answer one `page` request (`call` the base64 ETF operation) for topic `id`, as the cli.sock reply map."
@@ -91,6 +94,11 @@ defmodule Polianka.Machine.Pages.Node do
 
   def run({:answer, aid, answer, opts}, id, st) when is_binary(aid),
     do: PoliankaWeb.Actions.Sessions.answer_here(aid, answer, here(opts, id, st))
+
+  def run({:archive_topic, stop, actor, via}, id, _st) when stop in [true, false, nil],
+    do: PoliankaWeb.ExtHttp.Ops.archive_here(id, stop, actor, via)
+
+  def run({:unarchive_topic, actor, via}, id, _st), do: PoliankaWeb.ExtHttp.Ops.unarchive_here(id, actor, via)
 
   defp here(opts, id, st), do: Keyword.merge(clean(opts), topic: id, store: st)
 

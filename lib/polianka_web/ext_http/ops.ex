@@ -2,9 +2,14 @@ defmodule PoliankaWeb.ExtHttp.Ops do
   @moduledoc """
   Topic archive / unarchive for the web actions: `topic.archived|unarchived` events appended to the
   topic and reduced by `Polianka.Projection`. Results are `{:ok, body} | {:error, http_status, body}`.
+
+  On a machine serving the topic's pages (`PoliankaWeb.Read.Select.machine_topic/1`) this BEAM cannot write the
+  topic (its node holds `topic.db`): archive and unarchive then run in the topic's node (`Polianka.Machine.Pages.Node`).
   """
+  alias Polianka.Machine.Pages, as: MachinePages
   alias Polianka.Topic
   alias PoliankaWeb.Read
+  alias PoliankaWeb.Read.Select
 
   @t 5_000
   @live ~w(starting running working waiting_watch waiting_ask idle claimed errored)
@@ -12,6 +17,21 @@ defmodule PoliankaWeb.ExtHttp.Ops do
   # ---------------------------------------------------------------- topics
 
   def archive_topic(tid, stop, actor, via) do
+    case Select.machine_topic(tid) do
+      nil -> archive_here(tid, stop, actor, via)
+      t -> in_node(t, {:archive_topic, stop, actor, via})
+    end
+  end
+
+  def unarchive_topic(tid, actor, via) do
+    case Select.machine_topic(tid) do
+      nil -> unarchive_here(tid, actor, via)
+      t -> in_node(t, {:unarchive_topic, actor, via})
+    end
+  end
+
+  @doc "Archive in this BEAM, which holds the topic (the hub, or the topic's node)."
+  def archive_here(tid, stop, actor, via) do
     with {:ok, t} <- topic(tid),
          {:ok, live} <- live_sessions(tid) do
       if stop == nil and live != [] do
@@ -44,7 +64,8 @@ defmodule PoliankaWeb.ExtHttp.Ops do
     end
   end
 
-  def unarchive_topic(tid, actor, via) do
+  @doc "Unarchive in this BEAM, which holds the topic (the hub, or the topic's node)."
+  def unarchive_here(tid, actor, via) do
     with {:ok, t} <- topic(tid),
          :ok <-
            if(t["archived"] in [1, true],
@@ -63,6 +84,17 @@ defmodule PoliankaWeb.ExtHttp.Ops do
   end
 
   # ---------------------------------------------------------------- plumbing
+
+  defp in_node(tid, op) do
+    case MachinePages.call(tid, op) do
+      {:ok, {:ok, _} = ok} -> ok
+      {:ok, {:error, code, %{} = body}} -> {:error, code, body}
+      {:ok, other} -> {:error, 502, %{"error" => "bad_reply", "detail" => inspect(other)}}
+      {:error, r} -> {:error, 503, %{"error" => "node_unavailable", "detail" => node_down(r)}}
+    end
+  end
+
+  defp node_down(r), do: "the topic's node did not answer (#{inspect(r)}); open the topic to start it, then try again"
 
   defp topic_row(tid) do
     with {:ok, rows} <- Read.table(tid, "topics", timeout: @t) do

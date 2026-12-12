@@ -214,6 +214,37 @@ defmodule PoliankaWeb.MachinePagesTest do
     refute Keyword.has_key?(opts, :node)
   end
 
+  test "archiving and unarchiving a topic served here runs in its node, which holds topic.db" do
+    me = self()
+    :erlang.trace_pattern({Polianka.Machine.Pages.Node, :run, 3}, true, [:local])
+    :erlang.trace(:all, true, [:call, {:tracer, me}])
+
+    try do
+      assert {tag, _} = PoliankaWeb.Actions.archive_topic(@tid)
+      assert tag in [:ok, :error]
+      assert {tag, _} = PoliankaWeb.Actions.unarchive_topic(@tid)
+      assert tag in [:ok, :error]
+    after
+      :erlang.trace(:all, false, [:call])
+      :erlang.trace_pattern({Polianka.Machine.Pages.Node, :run, 3}, false, [:local])
+    end
+
+    assert_receive {:trace, _, :call,
+                    {Polianka.Machine.Pages.Node, :run, [{:archive_topic, true, "human", "web"}, @tid, _]}}
+
+    assert_receive {:trace, _, :call,
+                    {Polianka.Machine.Pages.Node, :run, [{:unarchive_topic, "human", "web"}, @tid, _]}}
+  end
+
+  test "archiving a topic whose node is down says so instead of writing a copy", %{cli: cli} do
+    stop_supervised!(cli)
+    Application.put_env(:polianka, :machine_pages_call_ms, 300)
+    on_exit(fn -> Application.delete_env(:polianka, :machine_pages_call_ms) end)
+
+    assert {:error, msg} = PoliankaWeb.Actions.archive_topic(@tid)
+    assert msg =~ "the topic's node did not answer"
+  end
+
   test "the topic's node is down: the page and the reads say so at once", %{cli: cli} do
     stop_supervised!(cli)
     Application.put_env(:polianka, :machine_pages_call_ms, 300)
