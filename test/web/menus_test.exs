@@ -203,7 +203,7 @@ defmodule PoliankaWeb.MenusTest do
 
     in_side = side |> element("dialog.smenu") |> render()
 
-    topic = ~w(rename settings model where relaunch tops archive_topic)
+    topic = ~w(rename settings model where relaunch move tops archive_topic)
     assert items(on_page) == topic
     assert items(in_side) == topic
 
@@ -213,7 +213,8 @@ defmodule PoliankaWeb.MenusTest do
       "◇ Model",
       "✎ Where to",
       "⟳ Restart manager",
-      "Merge, move or undo…",
+      "📁 Move folder…",
+      "⇉ Merge or undo…",
       "🗄 Archive topic…"
     ]
 

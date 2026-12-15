@@ -46,7 +46,8 @@ defmodule PoliankaWeb.Actions.TopicMove do
   end
 
   defp start_dir(""), do: home()
-  defp start_dir(folder), do: Path.dirname(folder)
+  # the browser opens on the topic's folder itself (Move here there is "already here", never its parent)
+  defp start_dir(folder), do: folder
 
   defp home, do: System.user_home() || "/"
 

@@ -19,7 +19,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     * `:on_close` (optional) JS for Close (default hides the dialog)
 
   Topic menu (7): Rename topic, Topic settings, Model, Where to (one sentence, up to 140 characters, saved with
-  `PoliankaWeb.SidebarPrefs.set_note/2`), Restart manager, Merge, move or undo… (`TopicOps`), Archive topic….
+  `PoliankaWeb.SidebarPrefs.set_note/2`), Restart manager, Move folder… (`MoveBrowser`), Merge or undo… (`TopicOps`), Archive topic….
   Session menu (at most 8, by state, plus Rename session / Undo rename): Mark complete…, Stop, Send now, Resume, Reopen, Archive / Unarchive,
   Delete…, Kill.
   """
@@ -205,7 +205,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     """
   end
 
-  # the topic menu: exactly these 7 items, in this order (the mockup's "Topic" and "Move and undo" groups)
+  # the topic menu: exactly these 8 items, in this order
   defp topic_items(assigns) do
     ~H"""
       <div class="smenu-list smenu-topic">
@@ -219,8 +219,9 @@ defmodule PoliankaWeb.Controls.SessionMenu do
         <form :if={@where} data-mi="where" phx-submit="where_save" phx-target={@myself} class="rename-f where-f"><input name="text" value={@where_note || ""} maxlength="140" autocomplete="off" placeholder="One sentence; blank removes it" aria-label="Where to" autofocus/><button class="btn">Save</button></form>
         <button data-mi="relaunch" id={"#{@id}-relaunch"} phx-click="op" phx-value-op="relaunch" phx-target={@myself}>⟳ Restart manager<span class="hint">reload the manager when its turn ends</span></button>
         <hr class="smenu-sep"/>
-        <h3 class="smenu-h">Move and undo</h3>
-        <details class="smenu-tops" data-mi="tops"><summary>⇉ Merge, move or undo…<span class="hint">into a topic, a folder, or undo</span></summary>
+        <details class="smenu-mv" data-mi="move"><summary>📁 Move folder…<span class="hint">where its files live</span></summary>
+          <.live_component module={PoliankaWeb.Controls.MoveBrowser} id={"#{@id}-mv"} tid={get(@node, :topic)} actions={@actions_override} /></details>
+        <details class="smenu-tops" data-mi="tops"><summary>⇉ Merge or undo…<span class="hint">into another topic, or undo a change</span></summary>
           <.live_component module={PoliankaWeb.Controls.TopicOps} id={"#{@id}-tops"} tid={get(@node, :topic)} actions={@actions_override} /></details>
         <hr class="smenu-sep"/>
         <button data-mi="archive_topic" id={"#{@id}-archive-topic"} class="danger" phx-click="op" phx-value-op="archive_topic" phx-target={@myself} data-confirm={"Archive the topic #{@name}? Its running sessions are paused first."}>🗄 Archive topic…<span class="hint">pause its sessions and hide the topic; chats are kept</span></button>

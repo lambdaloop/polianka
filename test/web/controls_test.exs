@@ -511,16 +511,16 @@ defmodule PoliankaWeb.ControlsTest do
       end
     end
 
-    test "the topic menu has exactly the seven topic items, in order, and none of the removed ones" do
+    test "the topic menu has exactly the eight topic items, in order, and none of the removed ones" do
       for st <- ~w(working idle) do
         r = render_component(SessionMenu, id: "sm", node: %{@root | status: st}, actions: Fake)
-        assert mi(r) == ~w(rename settings model where relaunch tops archive_topic)
+        assert mi(r) == ~w(rename settings model where relaunch move tops archive_topic)
 
         assert r =~ "✎ Rename topic" and r =~ "⚙ Topic settings" and r =~ "◇ Model" and r =~ "✎ Where to" and
-                 r =~ "⟳ Restart manager" and r =~ "⇉ Merge, move or undo…" and r =~ "🗄 Archive topic…"
+                 r =~ "⟳ Restart manager" and r =~ "📁 Move folder…" and r =~ "⇉ Merge or undo…" and
+                 r =~ "🗄 Archive topic…"
 
-        assert r =~ ~s(id="smenu-topic-settings" href="/t/t_1/settings") and r =~ ">Topic</h3>" and
-                 r =~ ">Move and undo</h3>"
+        assert r =~ ~s(id="smenu-topic-settings" href="/t/t_1/settings") and r =~ ">Topic</h3>"
 
         for g <- @gone ++ ["Mark complete", "■ Stop", "Send now"], do: refute(r =~ g, g)
       end

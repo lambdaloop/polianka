@@ -474,11 +474,13 @@ defmodule PoliankaWeb.Actions.Admin do
 
   defp ctx(opts), do: %{actor: opts[:actor] || "human", via: opts[:via] || "web"}
 
-  # writing into the destination's parent: inside the topic's project roots, Lili's topic grant, or neither
+  # writing into the destination's parent (or, for an existing folder the topic uses, that folder): inside the
+  # topic's project roots, Lili's topic grant, or neither
   @doc false
   def move_access(tid, to) do
     grant = Polianka.TopicAccess.merged(tid)["write"] || []
-    Ops.move_access(Path.dirname(to), Polianka.ProjectRoots.for_topic(tid), grant)
+    dir = if File.dir?(to), do: to, else: Path.dirname(to)
+    Ops.move_access(dir, Polianka.ProjectRoots.for_topic(tid), grant)
   end
 
   defp plan_ok(plan, now, hash) do

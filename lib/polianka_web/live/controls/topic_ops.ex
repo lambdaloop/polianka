@@ -1,8 +1,7 @@
 defmodule PoliankaWeb.Controls.TopicOps do
   @moduledoc """
-  The topic menu's "Merge, move or undo…": merge into a topic (type-ahead over the topic list), move to a folder
-  (`PoliankaWeb.Controls.MoveBrowser`), and one Undo list (last rename, folder move, past merges). Every change starts
-  with a preview in plain words; Confirm stays off while the plan is blocked and re-checks the plan hash, so a topic
+  The topic menu's "Merge or undo…": merge into a topic (type-ahead over the topic list) and one Undo list (last
+  rename, folder move, past merges). Every change starts with a preview in plain words; Confirm stays off while the plan is blocked and re-checks the plan hash, so a topic
   that changed since the preview refuses.
 
   Mount: `<.live_component module={PoliankaWeb.Controls.TopicOps} id="tops" tid={tid} actions={nil} />`
@@ -27,8 +26,6 @@ defmodule PoliankaWeb.Controls.TopicOps do
   @impl true
   def handle_event("open", %{"kind" => "merge"}, socket),
     do: {:noreply, assign(reset(socket, "merge"), topics: socket.assigns.topics || load_topics())}
-
-  def handle_event("open", %{"kind" => "move"}, socket), do: {:noreply, reset(socket, "move")}
 
   def handle_event("open", %{"kind" => "undo"}, socket),
     do: {:noreply, assign(reset(socket, "undo"), merges: load_merges(socket.assigns))}
@@ -173,13 +170,11 @@ defmodule PoliankaWeb.Controls.TopicOps do
     ~H"""
     <div class="tops">
       <div class="tops-tabs" role="tablist">
-        <button :for={{k, label} <- [{"merge", "⇉ Merge into a topic"}, {"move", "📁 Move to folder"}, {"undo", "↶ Undo"}]}
+        <button :for={{k, label} <- [{"merge", "⇉ Merge into a topic"}, {"undo", "↶ Undo"}]}
           type="button" role="tab" id={"#{@id}-tab-#{k}"} aria-selected={to_string(@kind == k)} class={["tops-tab", @kind == k && "on"]}
           phx-click="open" phx-value-kind={k} phx-target={@myself}>{label}</button>
       </div>
       <.merge :if={@kind == "merge"} {assigns} />
-      <.live_component :if={@kind == "move"} module={PoliankaWeb.Controls.MoveBrowser} id={"#{@id}-mv"} tid={@tid}
-        actions={assigns[:actions]} parent={@id} target={@myself} />
       <.undo :if={@kind == "undo"} {assigns} />
       <.plan_card :if={@preview} preview={@preview} myself={@myself} />
       <div :if={@error} class="warn">{@error}</div>

@@ -98,15 +98,14 @@ defmodule Polianka.Topic.Ops do
       "live_sessions" => Enum.map(live, & &1["name"]),
       "worktrees" => if(move?, do: facts[:worktrees] || [], else: []),
       "roots" => if(move?, do: facts[:roots] || [], else: []),
-      "needs_access" => needs_access(to, facts[:access]),
+      "needs_access" => needs_access(if(move?, do: Path.dirname(to), else: to), facts[:access]),
       "blockers" => blockers
     }
   end
 
-  defp needs_access(to, route) when route in [:manager, :lili],
-    do: %{"dir" => Path.dirname(to), "route" => Atom.to_string(route)}
-
-  defp needs_access(_to, _route), do: nil
+  # a move writes into the destination's parent; using an existing folder needs that folder itself
+  defp needs_access(dir, route) when route in [:manager, :lili], do: %{"dir" => dir, "route" => Atom.to_string(route)}
+  defp needs_access(_dir, _route), do: nil
 
   @doc """
   Who lets a topic folder move into `dir`: `:granted` when `dir` lies inside the topic's approved project `roots`,

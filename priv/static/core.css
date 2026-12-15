@@ -2616,45 +2616,32 @@ hr.smenu-sep{border:0;border-top:1px solid var(--line-2);margin:6px .7rem;width:
 .tops-card{border:1px solid var(--line-2);border-radius:var(--r);padding:var(--s2) var(--s3);margin:6px 0;overflow-wrap:anywhere}
 .tops-undo{margin:0}
 
-/* Move folder dialog: one small column (phone first): where it is, where it goes, a folder browser, one plain line */
-dialog.smenu:has(.mvb){width:min(34rem,96vw);max-width:96vw}
-.mvb{display:flex;flex-direction:column;gap:var(--s3);min-width:0}
-.mvb-body{display:flex;flex-direction:column;gap:var(--s3);min-width:0}
-.mvb-paths{display:flex;flex-direction:column;gap:6px;min-width:0}
-.mvb-from{display:flex;gap:8px;align-items:baseline;min-width:0}
-.mvb-from code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.mvb-to{display:flex;flex-direction:column;gap:2px;min-width:0}
-.mvb-to input{width:100%;box-sizing:border-box;min-height:40px;font-size:var(--fs-input);font-family:var(--mono)}
-.mvb-chips{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
-.smenu-list .mvb-chip,.mvb-chip{flex:none;padding:.25rem .6rem;border:1px solid var(--line-2);border-radius:var(--r-pill);white-space:nowrap}
-.mvb-chip.on{border-color:var(--accent)}
-.mvb-browse{display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid var(--line);border-radius:var(--r-sm);padding:6px}
-.mvb-tools{display:flex;gap:var(--s2);align-items:center;min-width:0}
-.mvb-tools .btn{flex:none;min-width:36px;min-height:36px}
-.mvb-crumbs{display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
-.mvb-crumb{flex:none;padding:.2rem .3rem;color:var(--link);background:none;border:0}
-.mvb-filter input{width:100%;box-sizing:border-box;font-size:var(--fs-input)}
-.mvb-list{list-style:none;margin:0;padding:0;max-height:min(16rem,38vh);overflow-y:auto}
+/* Move folder (Lili 19:49): where it goes now, a folder browser with its own scroll, one Move here button */
+dialog.smenu:has(.smenu-mv[open]){width:min(34rem,96vw);max-width:96vw}
+details.smenu-mv[open]>summary{margin-bottom:var(--s2)}
+.mvb{display:flex;flex-direction:column;gap:var(--s2);min-width:0}
+.mvb-body{display:flex;flex-direction:column;gap:var(--s2);min-width:0}
+.mvb-at{display:flex;gap:8px;align-items:baseline;min-width:0}
+.mvb-at code{flex:1;min-width:0;overflow-wrap:anywhere}
+.mvb-newtag{margin-left:6px;padding:0 6px;border-radius:var(--r-pill);background:var(--accent-soft);color:var(--fg);font-size:var(--fs-1)}
+.smenu-list .mvb .linkb,.mvb .linkb{flex:none;width:auto;min-height:0;padding:0;border:0;background:none;color:var(--link);font-size:var(--fs-1);cursor:pointer}
+.mvb-to{display:flex;gap:6px;min-width:0}
+.mvb-to input{flex:1;min-width:0;min-height:36px;box-sizing:border-box;font-size:var(--fs-input);font-family:var(--mono)}
+.mvb-list{list-style:none;margin:0;padding:4px;max-height:min(16rem,40vh);overflow-y:auto;border:1px solid var(--line);border-radius:var(--r-sm)}
 .smenu-list .mvb-dir,.mvb-dir{display:flex;flex-direction:row;justify-content:flex-start;width:100%;gap:8px;align-items:center;min-height:40px;padding:.3rem .5rem;text-align:left;overflow-wrap:anywhere}
-.mvb-dir:disabled{opacity:.55;cursor:not-allowed}
 .mvb-dir .hint{margin:0 0 0 auto;flex:none;font-size:var(--fs-1);color:var(--muted)}
+.mvb-up{color:var(--muted)}
+.mvb-empty{padding:.4rem .5rem}
+.smenu-list .mvb-new,.mvb-new{width:100%;min-height:36px;border:1px dashed var(--line);color:var(--muted)}
+.mvb-newf{display:flex;gap:6px;min-width:0}.mvb-newf input{flex:1;min-width:0;font-size:var(--fs-input)}
+.mvb-err{margin:0;color:var(--red-fg);overflow-wrap:anywhere}
+.mvb-toast{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;padding:var(--s2) var(--s3);border-radius:var(--r-sm);background:var(--surface-2);overflow-wrap:anywhere}
+.mvb-toast code{overflow-wrap:anywhere}
+.mvb-toast .mvb-err{flex-basis:100%}
+.mvb .cdlg-acts{justify-content:flex-end;flex-wrap:wrap;position:sticky;bottom:0;z-index:1;margin:0;padding:var(--s2) 0 0;background:var(--surface)}
+.smenu-list .mvb .btn{flex:none;width:auto}
 .smenu-list .mvb .btn.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .smenu-list .mvb .btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}
-.mvb-empty{padding:.4rem .5rem}
-.smenu-list .mvb-new,.mvb-new{min-height:36px;border:1px dashed var(--line);color:var(--muted)}
-.mvb-newf{display:flex;gap:6px;min-width:0}.mvb-newf input{flex:1;min-width:0;font-size:var(--fs-input)}
-.mvb-say{margin:0;overflow-wrap:anywhere}
-.mvb-need{margin:0;padding:var(--s2) var(--s3);border-radius:var(--r-sm);background:var(--amber-bg);color:var(--amber-fg);overflow-wrap:anywhere}
-.mvb-err,.mvb-block{margin:0;overflow-wrap:anywhere}
-.mvb-busy{display:flex;gap:8px;align-items:center;color:var(--muted)}
-.mvb-spin{width:14px;height:14px;border:2px solid var(--line-2);border-top-color:var(--accent);border-radius:50%;animation:mvbspin .8s linear infinite}
-@keyframes mvbspin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.mvb-spin{animation:none}}
-.mvb-after{display:flex;flex-direction:column;gap:var(--s3);overflow-wrap:anywhere}
-.mvb-ok{margin:0;color:var(--green-fg)}
-.mvb .cdlg-acts{flex-wrap:wrap;position:sticky;bottom:0;z-index:1;margin:0;padding:var(--s2) 0;background:var(--surface)}
-.smenu-list .mvb-tools .mvb-use{flex:none;width:auto;margin-left:auto;white-space:nowrap}
-.mvb-use.on{border-color:var(--accent)}
 
 
 /* foldable cards (Lili 18:49): every card folds to one line "icon · type badge · takeaway", a click toggles it;

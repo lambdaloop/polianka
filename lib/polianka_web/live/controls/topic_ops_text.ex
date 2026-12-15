@@ -90,12 +90,22 @@ defmodule PoliankaWeb.Controls.TopicOpsText do
   def blocker(b, _p), do: "Blocked: #{String.replace(to_string(b), "_", " ")}."
 
   @doc "The Needs access block of a move whose destination lies outside the topic's write access."
-  def needs_access(%{"dir" => dir} = n) do
-    who = if n["route"] == "manager", do: "your manager (it is inside Lili's topic access)", else: "Lili"
+  def needs_access(n, plan \\ nil)
+
+  def needs_access(%{"dir" => dir} = n, %{"op" => "use_folder"}) do
+    "Needs access: write to #{short(dir)}, not granted to this topic. Using it sends one access card to #{who(n)} " <>
+      "and switches after approval. If it is declined, nothing changes."
+  end
+
+  def needs_access(%{"dir" => dir} = n, _plan) do
+    who = who(n)
 
     "Needs access: write to #{short(dir)}, not granted to this topic. The move sends one access card to #{who} " <>
       "and runs after approval. If it is declined, nothing moves."
   end
+
+  defp who(%{"route" => "manager"}), do: "your manager (it is inside Lili's topic access)"
+  defp who(_n), do: "Lili"
 
   @doc "A path with the home folder shown as ~."
   def short(nil), do: ""
