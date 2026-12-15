@@ -7,6 +7,8 @@ defmodule PoliankaWeb.Account do
   `live_socket_id`, so revoking it disconnects open pages, and `RequireLogin` drops cookies whose
   login id is in "revoked_logins" (a deny list, so cookies from before tracking stay valid).
   """
+  alias Polianka.Fs
+  alias Polianka.Persist.Raw
   alias PoliankaWeb.HubSettings
 
   @max_logins 50
@@ -31,6 +33,83 @@ defmodule PoliankaWeb.Account do
       String.length(new || "") < 8 -> {:error, "The new password needs at least 8 characters."}
       new != confirm -> {:error, "The two new passwords differ."}
       true -> HubSettings.put("password:" <> user, Argon2.hash_pwd_salt(new)) && :ok
+    end
+  end
+
+  # ---------------------------------------------------------------- first account
+
+  @doc "Is there any account (a password override in HubSettings or a hub.db user)?"
+  def any_user? do
+    Enum.any?(Map.keys(HubSettings.all()), &String.starts_with?(&1, "password:")) or
+      map_size(Polianka.Auth.users()) > 0
+  end
+
+  @doc "The file that holds the one-time token of the first-account form."
+  def setup_token_path, do: Path.join(Polianka.Config.get(:data_dir), "setup_token")
+
+  @doc """
+  While there is no account, make sure the setup token file exists (0600, reused if present) and
+  return `{:ok, path}`; `:exists` once an account exists.
+  """
+  def ensure_setup_token do
+    path = setup_token_path()
+
+    cond do
+      any_user?() ->
+        :exists
+
+      File.exists?(path) ->
+        {:ok, path}
+
+      true ->
+        Fs.mkdir_p!(Path.dirname(path))
+        tmp = path <> ".tmp"
+        Raw.write!(:secret, tmp, Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false))
+        File.chmod(tmp, 0o600)
+        Raw.rename!(:secret, tmp, path)
+        {:ok, path}
+    end
+  end
+
+  @user_re ~r/^[a-z][a-z0-9_.-]{0,31}$/
+
+  @spec create_first_user(String.t(), String.t(), String.t(), String.t()) :: :ok | {:error, String.t()}
+  def create_first_user(user, pass, confirm, token) do
+    with :ok <- check_setup_token(token),
+         :ok <- check_new_account(user, pass, confirm) do
+      HubSettings.put("password:" <> user, Argon2.hash_pwd_salt(pass))
+      File.rm(setup_token_path())
+      :ok
+    end
+  end
+
+  defp check_setup_token(token) do
+    expected =
+      case File.read(setup_token_path()) do
+        {:ok, t} -> String.trim(t)
+        _ -> ""
+      end
+
+    cond do
+      any_user?() -> {:error, "An account already exists: sign in instead."}
+      expected != "" and Plug.Crypto.secure_compare(expected, String.trim(token || "")) -> :ok
+      true -> {:error, "Wrong setup token."}
+    end
+  end
+
+  defp check_new_account(user, pass, confirm) do
+    cond do
+      not Regex.match?(@user_re, user || "") ->
+        {:error, "The username needs lowercase letters, digits, '_', '.' or '-', starting with a letter."}
+
+      String.length(pass || "") < 8 ->
+        {:error, "The password needs at least 8 characters."}
+
+      pass != confirm ->
+        {:error, "The two passwords differ."}
+
+      true ->
+        :ok
     end
   end
 

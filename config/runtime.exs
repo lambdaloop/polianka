@@ -51,7 +51,7 @@ if "core" in roles do
 
   # Screenshot nodes on a data copy only; refused on the public port.
   if System.get_env("POLIANKA_AUTOLOGIN") == "1" and port not in [8442, 8452] do
-    config :polianka, autologin: "lili"
+    config :polianka, autologin: System.get_env("POLIANKA_AUTOLOGIN_USER", "lili")
   end
 
   # Random secret kept in the data dir (0600), so session cookies cannot be forged.
@@ -72,9 +72,9 @@ if "core" in roles do
           s
       end
 
-  # Listen address and TLS (row 9): POLIANKA_BIND (default 0.0.0.0) and
-  # POLIANKA_TLS_CERT + POLIANKA_TLS_KEY for direct https.
-  {:ok, ip} = :inet.parse_address(String.to_charlist(System.get_env("POLIANKA_BIND", "0.0.0.0")))
+  # Listen address and TLS (row 9): POLIANKA_BIND (default 127.0.0.1, this machine only; the shipped
+  # systemd unit sets 0.0.0.0) and POLIANKA_TLS_CERT + POLIANKA_TLS_KEY for direct https.
+  {:ok, ip} = :inet.parse_address(String.to_charlist(System.get_env("POLIANKA_BIND", "127.0.0.1")))
   cert = System.get_env("POLIANKA_TLS_CERT")
   key = System.get_env("POLIANKA_TLS_KEY")
 

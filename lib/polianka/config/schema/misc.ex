@@ -59,9 +59,17 @@ defmodule Polianka.Config.Schema.Misc do
     {:test_unread_baseline, :any, nil, :misc, [:test], "test seam: fixed unread baseline timestamp"},
     {:user_jcode_home, :any, nil, :misc, [:global, :user],
      "the user's own jcode home, read for models and auth (default ~/.jcode)"},
-    {:view_base_url, :string, "http://127.0.0.1:8442", :misc, [:global, :user], "base URL used in view-only links"},
+    {:view_base_url, :string, &__MODULE__.default_view_base_url/0, :misc, [:global, :user],
+     "base URL used in view-only links (default http://127.0.0.1:<the hub's port>)"},
     {:watch_guards, :any, nil, :misc, [:global, :user], "guard settings of the watch commands by guard name"}
   ]
+
+  @doc "http://127.0.0.1:<port of the endpoint>, 8452 when the endpoint has no port configured."
+  def default_view_base_url do
+    ep = Polianka.Config.module_opts(PoliankaWeb.Endpoint)
+    port = get_in(ep, [:http, :port]) || get_in(ep, [:https, :port]) || 8452
+    "http://127.0.0.1:#{port}"
+  end
 
   @doc "The `%Key{}` declarations of this module."
   def keys, do: Enum.map(@entries, &Key.new/1)

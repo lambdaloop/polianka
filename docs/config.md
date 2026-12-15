@@ -293,5 +293,5 @@ Read values with `Polianka.Config.get/2`.
 | `topic_link_enabled` | bool | `false` | global | serve /ws/topic: topic nodes link here and the hub keeps their replica (off until `polianka migrate node-setup` turns it on) |
 | `topic_node` | any | `nil` | deploy | topic node settings (id, edge, hub url) from config/runtime.exs |
 | `user_jcode_home` | any | `nil` | global, user | the user's own jcode home, read for models and auth (default ~/.jcode) |
-| `view_base_url` | string | `"http://127.0.0.1:8442"` | global, user | base URL used in view-only links |
+| `view_base_url` | string | `(computed)` | global, user | base URL used in view-only links (default http://127.0.0.1:<the hub's port>) |
 | `watch_guards` | any | `nil` | global, user | guard settings of the watch commands by guard name |

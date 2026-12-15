@@ -77,6 +77,7 @@
   "lib/polianka/worktrees/git.ex" => [:marker],
   "lib/polianka/worktrees/prune.ex" => [:export],
   "lib/polianka/worktrees/repo.ex" => [:marker, :workfile],
+  "lib/polianka_web/account.ex" => [:secret],
   "lib/polianka_web/host_api_controller.ex" => [:export],
   "lib/polianka_web/hub_settings.ex" => [:quarantine],
   "lib/polianka_web/uploads/uploads.ex" => [:blob]

@@ -48,7 +48,7 @@ defmodule PoliankaWeb.ViewOnlyTest do
       Polianka.Tools.Hub.build("hub_view_cookie", %{"minutes" => 500}, ctx())
 
     assert c["name"] == "_polianka_elixir"
-    assert c["base_url"] == "http://127.0.0.1:8442"
+    assert c["base_url"] == Polianka.Config.Schema.Misc.default_view_base_url()
     now = System.os_time(:second)
     assert c["exp"] <= now + 3600 and c["exp"] > now + 3500
     assert text =~ "export PE_COOKIE='#{c["cookie"]}'"

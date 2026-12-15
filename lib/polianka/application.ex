@@ -128,6 +128,17 @@ defmodule Polianka.Application do
 
     # lands that died with the last VM end now, so their rows leave the Jobs list (their records name the dead boot)
     Polianka.Bg.start("land jobs boot sweep", {Polianka.Tools.Worktree.LandJobs, :sweep_boot, []})
+    if "core" in roles, do: Polianka.Bg.start("first account setup token", &setup_token_notice/0)
     result
+  end
+
+  # a fresh hub has no account: write the one-time token of the first-account form and say where it is
+  @doc false
+  def setup_token_notice do
+    with {:ok, path} <- PoliankaWeb.Account.ensure_setup_token() do
+      ep = Polianka.Config.module_opts(PoliankaWeb.Endpoint)
+      port = get_in(ep, [:http, :port]) || get_in(ep, [:https, :port])
+      Logger.warning("no accounts yet: open http://<host>:#{port}/login and use the setup token in #{path}")
+    end
   end
 end

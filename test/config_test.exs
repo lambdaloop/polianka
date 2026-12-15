@@ -50,7 +50,6 @@ defmodule Polianka.ConfigTest do
       resume_ack_ms: 40_000,
       test_session_stall_ms: 120_000,
       tool_deadline_ms: 100_000,
-      view_base_url: "http://127.0.0.1:8442",
       web_view_after_s: 60,
       worktree_spares_cap: 8
     }
