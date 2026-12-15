@@ -221,6 +221,7 @@ defmodule PoliankaWeb.TopicOpsControlTest do
 
   describe "undo list" do
     test "one list: last rename, folder move, and each past merge" do
+      :persistent_term.erase(:topic_ops_moved)
       s = ops() |> ev(TopicOps, "open", %{"kind" => "undo"})
       h = html(TopicOps, s)
       assert h =~ "↶ Undo last rename" and h =~ "↶ Undo folder move" and h =~ "↶ Undo merge of merged-one"

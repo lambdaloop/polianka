@@ -60,6 +60,9 @@ defmodule Polianka.Machine.Pages.Node do
     e -> %{"ok" => false, "error" => Exception.message(e)}
   end
 
+  @writes [:answer, :pick_version, :archive_topic, :unarchive_topic] ++
+            [:topic_move_preview, :topic_move, :topic_move_undo, :topic_move_request]
+
   @doc false
   def run({:home, fun, nid, opts}, id, st) when is_binary(nid) and is_list(opts) do
     true = fun in Home.funs()
@@ -81,11 +84,7 @@ defmodule Polianka.Machine.Pages.Node do
   def run({:serves, host}, id, st), do: Pages.serves_in?(st, id, host)
   def run({:has_session, nid}, _id, st) when is_binary(nid), do: has?(st, @entry_sql, nid) or has?(st, @event_sql, nid)
 
-  def run(:mark, id, st) do
-    view = with {:ok, n} <- Views.seq(st), do: n
-    {:ok, [[ev]]} = Views.q(st, "SELECT coalesce(max(seq), 0) FROM events WHERE topic = ?1", [id])
-    {view, ev}
-  end
+  def run(:mark, id, st), do: mark(id, st)
 
   def run({:cursor_start, nid}, id, st) when is_binary(nid), do: PageCursor.start(st, id, nid)
 
@@ -99,18 +98,13 @@ defmodule Polianka.Machine.Pages.Node do
   def run({:send, nid, text, opts}, id, st) when is_binary(nid) and is_binary(text) and is_list(opts),
     do: Send.send(nid, text, Keyword.merge(clean(opts), topic: id, store: st))
 
-  def run(op, id, st)
-      when elem(op, 0) in [
-             :answer,
-             :pick_version,
-             :archive_topic,
-             :unarchive_topic,
-             :topic_move_preview,
-             :topic_move,
-             :topic_move_undo,
-             :topic_move_request
-           ],
-      do: write(op, id, st)
+  def run(op, id, st) when elem(op, 0) in @writes, do: write(op, id, st)
+
+  defp mark(id, st) do
+    view = with {:ok, n} <- Views.seq(st), do: n
+    {:ok, [[ev]]} = Views.q(st, "SELECT coalesce(max(seq), 0) FROM events WHERE topic = ?1", [id])
+    {view, ev}
+  end
 
   defp write({:answer, aid, answer, opts}, id, st) when is_binary(aid),
     do: Sessions.answer_here(aid, answer, here(opts, id, st))
