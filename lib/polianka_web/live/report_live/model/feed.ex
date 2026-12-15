@@ -74,14 +74,7 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     d = if is_map(r["detail"]), do: Polianka.ContextRef.strip_deep(r["detail"]), else: %{}
     chain = Enum.reverse([r | r["older"] || []])
 
-    versions =
-      for {x, v} <- Enum.with_index(chain, 1) do
-        xd = if is_map(x["detail"]), do: Polianka.ContextRef.strip_deep(x["detail"]), else: %{}
-        kind = if v > 1, do: xd["version_kind"] || "revised"
-        reason = if v > 1, do: xd["reason"] || "migrated"
-        %{v: v, at: x["created_at"], kind: kind, reason: reason, claim: Util.one(x["claim"])}
-      end
-
+    versions = versions(chain)
     list = fn k -> d[k] |> List.wrap() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")) end
     out? = d["state"] == "ruled_out"
 
@@ -102,6 +95,15 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
       versions: versions,
       picked: picked_v(r)
     }
+  end
+
+  defp versions(chain) do
+    for {x, v} <- Enum.with_index(chain, 1) do
+      xd = if is_map(x["detail"]), do: Polianka.ContextRef.strip_deep(x["detail"]), else: %{}
+      kind = if v > 1, do: xd["version_kind"] || "revised"
+      reason = if v > 1, do: xd["reason"] || "migrated"
+      %{v: v, at: x["created_at"], kind: kind, reason: reason, claim: Util.one(x["claim"])}
+    end
   end
 
   defp picked_v(%{"picked" => %{"v" => v}}) when is_integer(v), do: v

@@ -1,7 +1,7 @@
 defmodule Polianka.Tools.FilesTest do
   use ExUnit.Case, async: true
 
-  alias Polianka.Tools.Files
+  alias Polianka.Tools.{Defs, Files}
 
   @fixtures Path.expand("files", __DIR__)
 
@@ -180,8 +180,8 @@ defmodule Polianka.Tools.FilesTest do
   end
 
   test "hub_studio is gone: studio versions are claims now" do
-    refute "hub_studio" in Polianka.Tools.Defs.names_for("thread")
-    assert Polianka.Tools.Defs.retired("hub_studio") =~ "post each version as a hub_claim"
+    refute "hub_studio" in Defs.names_for("thread")
+    assert Defs.retired("hub_studio") =~ "post each version as a hub_claim"
   end
 
   test "H2: hub_fix diff_path and register_tasks path stay inside the session's folders", %{
