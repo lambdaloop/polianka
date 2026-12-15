@@ -197,6 +197,9 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     # the event says where the command was: the queue is up and holds it
     assert %{"queue_pid" => true, "holds_command" => true, "items" => n} = stalled["payload"]["queue"]
     assert n >= 1
+    # and what the queue does with it: running its first attempt, with where that task is now
+    assert %{"running" => true, "attempts" => 1, "stack" => stack} = stalled["payload"]["queue"]["mine"]
+    assert is_binary(stack)
 
     send(Topic.whereis(t), :resume_open)
     assert events_of("ask.answer_stalled", 300) == []

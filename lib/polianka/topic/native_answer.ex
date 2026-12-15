@@ -639,11 +639,15 @@ defmodule Polianka.Topic.NativeAnswer do
       "holds_command" => Enum.any?(items, &(&1[:id] == id)),
       "items" => length(items),
       "held" => Enum.count(items, &(&1[:held] == true)),
-      "ids" => items |> Enum.map(& &1[:id]) |> Enum.take(5)
+      "ids" => items |> Enum.map(& &1[:id]) |> Enum.take(5),
+      "mine" => items |> Enum.find(&(&1[:id] == id)) |> stringify()
     }
   catch
     kind, why -> %{"error" => inspect({kind, why})}
   end
+
+  defp stringify(nil), do: nil
+  defp stringify(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
 
   defp receipt(st, cmd, type, id, extra) do
     payload =

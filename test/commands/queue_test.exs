@@ -74,6 +74,22 @@ defmodule Polianka.Commands.QueueTest do
     refute_receive {:try, "slow", _}, 500
   end
 
+  test "a hung send is killed after its attempt bound, says where it hung, and the retry goes out", %{topic: t} do
+    Queue.submit(t, item("hung", "s1") |> Map.put(:attempt_ms, 150))
+    assert_receive {:try, "hung", first}, 2_000
+    # while it hangs the snapshot says it is running, how long, and the top of its stack
+    assert [%{id: "hung", running: true, running_ms: ms, stack: stack}] = Queue.snapshot(t)
+    assert is_integer(ms) and is_binary(stack) and stack =~ "QueueTest"
+    ref = Process.monitor(first)
+    assert_receive {:DOWN, ^ref, _, _, _}, 2_000
+    assert_receive {:try, "hung", second}, 3_000
+    send(second, {:ans, {:ok, %{"accepted" => true}}})
+    f = result("hung")
+    assert f["ok"]
+    assert f["timing"]["attempts"] == 2
+    assert f["timing"]["last_error"] =~ "send_timeout in "
+  end
+
   def send_ok(pid, id) do
     send(pid, {:mfa_sent, id})
     {:ok, %{"accepted" => true}}

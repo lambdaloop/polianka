@@ -12,6 +12,7 @@ defmodule Polianka.Commands.Queue do
   every open command again after a restart.
   """
   use GenServer, restart: :temporary
+  require Logger
   alias Polianka.Commands.{Dispatch, Held, Retry}
 
   @idle_ms 60_000
@@ -210,7 +211,7 @@ defmodule Polianka.Commands.Queue do
     do:
       {:reply,
        Enum.map(st.items, &Map.take(&1, [:id, :attempts, :last_error, :held])) ++
-         Enum.map(st.running, fn {_, {_, i}} -> %{id: i.id, attempts: i.attempts} end), st}
+         Enum.map(st.running, fn {_, {_, i}} -> running_entry(i) end), st}
 
   @impl true
   def handle_info(:sweep, st) do
@@ -232,9 +233,11 @@ defmodule Polianka.Commands.Queue do
           {:noreply, finished(st, ref, outcome)}
       after
         0 ->
+          where = where_stuck(pid)
           Task.Supervisor.terminate_child(Polianka.Tasks, pid)
           Process.demonitor(ref, [:flush])
-          {:noreply, finished(st, ref, {:error, "send_timeout"})}
+          Logger.warning("command queue: a send hung and was killed, it was in #{where}")
+          {:noreply, finished(st, ref, {:error, "send_timeout in " <> where})}
       end
     else
       {:noreply, st}
@@ -250,6 +253,21 @@ defmodule Polianka.Commands.Queue do
     do: {:noreply, finished(st, ref, {:error, "native_crash: " <> Exception.format_exit(why)})}
 
   def handle_info(_, st), do: {:noreply, st}
+
+  # one running send as the snapshot shows it: how long it has run and where its task is now
+  defp running_entry(i) do
+    %{id: i.id, attempts: i.attempts, running: true, running_ms: now() - i.started, stack: where_stuck(i[:task])}
+  end
+
+  # the top frames of a send task's stack, so a hung send says where it hangs
+  defp where_stuck(pid) when is_pid(pid) do
+    case Process.info(pid, :current_stacktrace) do
+      {_, frames} -> frames |> Enum.take(4) |> Enum.map_join(" < ", &Exception.format_stacktrace_entry/1)
+      _ -> "a task that already ended"
+    end
+  end
+
+  defp where_stuck(_), do: "no task"
 
   defp submit_item(st, item) do
     cond do

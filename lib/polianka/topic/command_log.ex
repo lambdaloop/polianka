@@ -267,10 +267,12 @@ defmodule Polianka.Topic.CommandLog do
 
   # an answer to an ask card, and the notice that it did not arrive, is held through noproc (the session node down or
   # relaunching) until the 24 h message deadline, not dropped after five attempts: the asking session must hear it
+  @answer_attempt_ms 90_000
+
   @doc false
   def queue_opts(c) do
     if NativeAnswer.answer?(c) or NativeAnswer.notice?(c),
-      do: %{patient: true, deadline_ms: Retry.deadline_ms("message")},
+      do: %{patient: true, deadline_ms: Retry.deadline_ms("message"), attempt_ms: @answer_attempt_ms},
       else: %{}
   end
 
