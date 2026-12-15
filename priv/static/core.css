@@ -3430,7 +3430,7 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .info-btn.on{border-color:var(--violet-fg);color:inherit}
 .info-btn.warn{border-color:var(--warn,#d9a441);color:var(--warn,#d9a441)}
 .shead .set-info{left:0;right:auto;width:min(360px,calc(100vw - 20px))}
-@media (max-width:640px){.shead .set-info{left:8px;right:8px;width:auto}}
+@media (max-width:700px){.shead .set-info{position:fixed;left:12px;right:12px;top:52px;width:auto;max-height:calc(100vh - 64px);overflow:auto}}
 .set-row{display:flex;flex-direction:column;gap:2px}
 .set-chip{display:flex;justify-content:space-between;gap:10px;width:100%;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
 .set-chip:hover{background:var(--bg-2,rgba(127,127,127,.12))}
