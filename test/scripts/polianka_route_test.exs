@@ -182,7 +182,9 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
           "rows",
           Path.join(c.topics, "index.json"),
           Path.join(nested, "data")
-        ], env: c.env)
+        ],
+        env: c.env
+      )
 
     assert out |> String.split("\n", trim: true) |> Enum.map(&hd(String.split(&1, "\t"))) |> Enum.sort() ==
              ["fish", "fish-two"]
