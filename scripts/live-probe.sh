@@ -32,6 +32,17 @@ step.("ready", fn -> {Polianka.Topic.Tables.ready?(tid), Polianka.Topic.Tables.s
 step.("tables.row sessions", fn -> Polianka.Topic.Tables.row(tid, "sessions", sid) end)
 step.("page topic_of", fn -> PoliankaWeb.Read.Topics.topic_of(sid) end)
 step.("page read.node", fn -> PoliankaWeb.Read.node(sid) end)
+step.("page data.read node", fn -> PoliankaWeb.Components.Data.read(:node, [sid]) end)
+step.("machine running", fn -> Polianka.Machine.Pages.running?() end)
+step.("machine lookup", fn -> Polianka.Machine.Pages.lookup(sid) end)
+step.("page select.machine", fn -> PoliankaWeb.Read.Select.machine(sid) end)
+step.("page select.node", fn -> PoliankaWeb.Read.Select.node(sid) end)
+step.("machine home node", fn ->
+  case PoliankaWeb.Read.Select.machine(sid) do
+    nil -> :not_on_machine_path
+    t -> Polianka.Machine.Pages.call(t, {:home, :node, sid, []})
+  end
+end)
 IO.puts("RESULT probe done")
 EOF
 )

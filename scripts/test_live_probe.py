@@ -65,6 +65,10 @@ class LiveProbeTest(unittest.TestCase):
         self.assertIn(f'sid = "{SESSION}"', expr)
         self.assertIn('Polianka.Topic.Tables.row(tid, "sessions", sid)', expr)
         self.assertIn("PoliankaWeb.Read.node(sid)", expr)
+        # the page's own read path: Data.read, the machine router and its home read
+        self.assertIn("PoliankaWeb.Components.Data.read(:node, [sid])", expr)
+        self.assertIn("PoliankaWeb.Read.Select.machine(sid)", expr)
+        self.assertIn("Polianka.Machine.Pages.call(t, {:home, :node, sid, []})", expr)
         self.assertNotIn("$", expr)
         for write in ["Tables.put", "Tables.write", "Topic.command", "Repo", "delete"]:
             self.assertNotIn(write, expr)
