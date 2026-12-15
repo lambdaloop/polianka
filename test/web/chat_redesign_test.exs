@@ -3,6 +3,7 @@ defmodule PoliankaWeb.ChatRedesignTest do
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest
   alias PoliankaWeb.CardPop
+  alias PoliankaWeb.Components.PageHead
   alias PoliankaWeb.ReportLive.Components, as: RC
   alias PoliankaWeb.ReportLive.Model.Feed
 
@@ -40,7 +41,7 @@ defmodule PoliankaWeb.ChatRedesignTest do
     test "one title row: phone drawer button, `topic / name` with the status dot, no crumb row" do
       html =
         rendered_to_string(
-          PoliankaWeb.Components.PageHead.head(%{
+          PageHead.head(%{
             title: "chat-redesign",
             status: "working",
             topic: %{name: "polianka", href: "/t/t_1"},
@@ -74,7 +75,7 @@ defmodule PoliankaWeb.ChatRedesignTest do
   describe "filters" do
     defp head(tab, dec) do
       rendered_to_string(
-        PoliankaWeb.Components.PageHead.head(%{
+        PageHead.head(%{
           title: "s",
           tabs: [%{id: "tab-x", label: tab, on: true, href: "/n/n_1"}],
           main: [],

@@ -25,8 +25,8 @@ defmodule PoliankaWeb.Components.PageHead do
   slot :inner_block
 
   def head(assigns) do
-    # Claims / Decisions filters: only on Chat tabs. Client-side (chat_ui.js): html.co / html.dc + localStorage plk.co / plk.dc,
-    # CSS hides the rest. The dec slot (open decisions count + popover) sits next to them on Chat, in the side row elsewhere.
+    # Claims / Decisions filters: only on Chat tabs. Client-side (chat_ui.js): html.co / html.dc
+    # + localStorage plk.co / plk.dc, CSS hides the rest. The dec slot (open decisions count + popover) sits next to them on Chat, in the side row elsewhere.
     assigns =
       assigns
       |> assign_new(:dec, fn -> [] end)
