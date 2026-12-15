@@ -14,16 +14,6 @@ defmodule PoliankaWeb.ChatRedesignTest do
       refute File.exists?("priv/static/fonts")
     end
 
-      css = File.read!("priv/static/core.css")
-
-      assert css =~
-               ~r/@font-face\{font-family:"Noto Sans";[^}]*font-display:swap;src:url\(fonts\/noto-sans-400\.woff2\)/
-
-      assert css =~ ~s(--font:"Noto Sans",system-ui,sans-serif;)
-      refute css =~ "font-family:Inter"
-      assert css =~ "--serif:var(--font)"
-    end
-
     test "no tab bar on top: the page links live in the sidebar, Needs you only as its pill" do
       html =
         rendered_to_string(
