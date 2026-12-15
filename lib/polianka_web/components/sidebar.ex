@@ -433,8 +433,7 @@ defmodule PoliankaWeb.Sidebar do
   def side(assigns) do
     side = assigns.side || []
     prefs = (side != [] && hd(side)[:prefs]) || PoliankaWeb.SidebarPrefs.empty()
-    now_us = div(System.os_time(:microsecond), 60_000_000) * 60_000_000
-    view = Model.side_view(side, prefs, now_us)
+    view = Model.side_view(side, prefs)
 
     assigns =
       assigns
@@ -442,7 +441,6 @@ defmodule PoliankaWeb.Sidebar do
       |> assign(:view, view)
       |> assign(:prefs, prefs)
       |> assign(:star, MapSet.new(prefs.starred))
-      |> assign(:now_us, now_us)
 
     ~H"""
     <div class="side-head">
@@ -472,10 +470,9 @@ defmodule PoliankaWeb.Sidebar do
       </div>
       <p class="sb-fempty" data-f="need">Nothing waiting. Enjoy the quiet.</p>
       <p class="sb-fempty" data-f="jobs">Nothing running.</p>
-      <p class="sb-fempty" data-f="old">All visited today.</p>
       <p class="sb-fempty" data-f="star">Star a session to find it here.</p>
       <p class="sb-fempty" data-f="recent">Nothing opened yet.</p>
-      <.topic_node :for={t <- @tree} t={t} star={@star} view={@view} now_us={@now_us} />
+      <.topic_node :for={t <- @tree} t={t} star={@star} view={@view} />
     </div>
     <.side_foot cur_topic={@cur_topic} />
     """
@@ -504,7 +501,6 @@ defmodule PoliankaWeb.Sidebar do
       <button type="button" class="pill" data-filter="star" aria-pressed="false" aria-label="Starred sessions"><.icon name="star" class="pi" /> <b>{@view.star}</b></button>
       <button type="button" class="pill" data-filter="need" aria-pressed="false">Needs you <b>{@view.need}</b></button>
       <button type="button" class="pill" data-filter="jobs" aria-pressed="false">Jobs <b>{@view.jobs}</b></button>
-      <button type="button" class="pill" data-filter="old" aria-pressed="false">Unvisited 1d+ <b>{@view.old}</b></button>
       <button type="button" class="pill" data-filter="recent" aria-pressed="false">Recent <b>{@view.recent_n}</b></button>
     </div>
     """
@@ -558,7 +554,6 @@ defmodule PoliankaWeb.Sidebar do
   attr :t, :map, required: true
   attr :star, :any, required: true
   attr :view, :map, required: true
-  attr :now_us, :integer, required: true
 
   defp topic_node(assigns) do
     assigns = topic_assigns(assigns)
@@ -580,15 +575,15 @@ defmodule PoliankaWeb.Sidebar do
       </div>
       <div :if={@note} class="sb-tnote">{@note}</div>
       <div :if={@t.kids != []} class="sb-kids" role="group">
-        <.sess :for={s <- @open} s={s} star={@star} view={@view} now_us={@now_us} />
+        <.sess :for={s <- @open} s={s} star={@star} view={@view} />
         <.done_toggle :if={@done_top} t={@t} open={true} />
         <%= if @grouped do %>
           <%= for g <- @grouped do %>
             <div class="sb-day sb-done" role="none">{Model.day_label(hd(g))} · {length(g)}</div>
-            <.sess :for={s <- g} s={s} star={@star} view={@view} now_us={@now_us} />
+            <.sess :for={s <- g} s={s} star={@star} view={@view} />
           <% end %>
         <% else %>
-          <.sess :for={s <- @shown_done} s={s} star={@star} view={@view} now_us={@now_us} />
+          <.sess :for={s <- @shown_done} s={s} star={@star} view={@view} />
         <% end %>
         <.done_toggle :if={@t.n_done > 0} t={@t} open={@done_on} />
       </div>
@@ -690,20 +685,17 @@ defmodule PoliankaWeb.Sidebar do
   attr :s, :map, required: true
   attr :star, :any, required: true
   attr :view, :map, required: true
-  attr :now_us, :integer, required: true
 
   defp sess(assigns) do
     s = assigns.s
     id = to_string(s.id)
     starred = MapSet.member?(assigns.star, id)
-    old = Model.unvisited?(s, assigns.now_us)
 
     f =
       [
         Model.need_you?(s) && "need",
         Model.has_jobs?(s) && "jobs",
         starred && "star",
-        old && "old",
         MapSet.member?(assigns.view.recent, id) && "recent"
       ]
       |> Enum.filter(& &1)
@@ -713,11 +705,10 @@ defmodule PoliankaWeb.Sidebar do
       assigns
       |> assign(:id, id)
       |> assign(:starred, starred)
-      |> assign(:old, old)
       |> assign(:f, f)
 
     ~H"""
-    <div class={["sb-node sb-sess", @s.kids != [] && "has-kids", @s.done && "sb-done", @starred && "is-star", @old && "stale", @s.status == "needs_you" && "askrow"]}
+    <div class={["sb-node sb-sess", @s.kids != [] && "has-kids", @s.done && "sb-done", @starred && "is-star", @s.status == "needs_you" && "askrow"]}
       data-key={@s.key} data-need={@s.status == "needs_you" && "1"} data-f={@f} role="none">
       <div class="sb-row sess">
         <button :if={@s.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
@@ -730,7 +721,7 @@ defmodule PoliankaWeb.Sidebar do
           phx-click={Phoenix.LiveView.JS.push("open", value: %{id: @id}, target: "#side-smenu")}>⋯</button>
         <.mark n={@s} />
       </div>
-      <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} star={@star} view={@view} now_us={@now_us} /></div>
+      <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} star={@star} view={@view} /></div>
     </div>
     """
   end

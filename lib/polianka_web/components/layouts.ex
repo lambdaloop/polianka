@@ -77,7 +77,7 @@ defmodule PoliankaWeb.Layouts do
   function cur(root){var p=location.pathname,best=null,bl=0;root.querySelectorAll('.sb-row > .lbl').forEach(function(a){[a.getAttribute('href')].concat((a.dataset.alt||'').split(' ')).forEach(function(h){if(h&&(p===h||p.indexOf(h+'/')===0)&&h.length>bl){best=a;bl=h.length}})});return best}
   function applySide(){var side=document.getElementById('side'),t=document.getElementById('side-tree');if(!side||!t)return;
     var c=J(KC,[]),d=J(KD,[]),fl=J(KP,'');
-    ['need','star','jobs','old','recent'].forEach(function(k){t.classList.toggle('f-'+k,fl===k)});t.classList.toggle('filtered',!!fl);
+    ['need','star','jobs','recent'].forEach(function(k){t.classList.toggle('f-'+k,fl===k)});t.classList.toggle('filtered',!!fl);
     t.querySelectorAll('.pill[data-filter]').forEach(function(p){var on=p.dataset.filter===fl;p.classList.toggle('on',on);p.setAttribute('aria-pressed',on?'true':'false')});
     t.querySelectorAll('.sb-node.has-kids').forEach(function(n){n.classList.toggle('collapsed',c.indexOf(n.dataset.key)>=0)});
     t.querySelectorAll('.sb-topic').forEach(function(n){n.classList.toggle('jump-hit',n.dataset.key===hitK&&Date.now()-hitT<1600)});

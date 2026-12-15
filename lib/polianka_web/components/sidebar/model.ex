@@ -176,7 +176,6 @@ defmodule PoliankaWeb.Sidebar.Model do
 
   # ------------------------------------------------------------------ dots, filters
 
-  @day_us 86_400_000_000
   @recent_n 5
 
   @doc """
@@ -207,14 +206,6 @@ defmodule PoliankaWeb.Sidebar.Model do
   @doc "Needs you: a session that waits on you or is stuck."
   def need_you?(n), do: dot_kind(n) in [:move, :stuck]
 
-  @doc "Open session not opened for a day or more (a session younger than a day is not unvisited)."
-  def unvisited?(%{done: true}, _now), do: false
-
-  def unvisited?(n, now_us) do
-    seen = max(Map.get(n, :opened) || 0, PoliankaWeb.Unread.us(Map.get(n, :created)))
-    seen > 0 and now_us - seen >= @day_us
-  end
-
   @doc "Ids of the last #{@recent_n} opened open sessions, most recent first."
   def recent_ids(side) do
     side
@@ -227,10 +218,10 @@ defmodule PoliankaWeb.Sidebar.Model do
 
   @doc """
   What the filter pills, the Watching box and the running-jobs panel need, from the model and the prefs:
-  `%{recent: MapSet, star: n, need: n, old: n, jobs: n, running: [%{s, topic, jb}], recent_n: n}`.
+  `%{recent: MapSet, star: n, need: n, jobs: n, running: [%{s, topic, jb}], recent_n: n}`.
   `running` lists the open sessions with running jobs; `jobs` is its length.
   """
-  def side_view(side, prefs, now_us \\ System.os_time(:microsecond)) do
+  def side_view(side, prefs) do
     rows = for t <- side, s <- flatten(t.kids), do: {t, s}
     recent = recent_ids(side)
     star = MapSet.new(prefs.starred)
@@ -245,7 +236,6 @@ defmodule PoliankaWeb.Sidebar.Model do
       need:
         Enum.count(open, fn {_, s} -> need_you?(s) end) +
           Enum.count(side, &(&1.status in ["needs_you", "errored"])),
-      old: Enum.count(open, fn {_, s} -> unvisited?(s, now_us) end),
       jobs: length(running),
       running: running,
       recent_n: length(recent)

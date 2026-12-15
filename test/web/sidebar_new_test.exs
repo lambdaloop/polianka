@@ -116,15 +116,6 @@ defmodule PoliankaWeb.SidebarNewTest do
   end
 
   describe "filters" do
-    test "unvisited means open, not opened for a day, and a session younger than a day is not" do
-      t = now()
-      assert Model.unvisited?(n(%{opened: t - 2 * @day, created: iso(t - 5 * @day)}), t)
-      refute Model.unvisited?(n(%{opened: t - 1000, created: iso(t - 5 * @day)}), t)
-      refute Model.unvisited?(n(%{opened: 0, created: iso(t - 1000)}), t)
-      assert Model.unvisited?(n(%{opened: 0, created: iso(t - 3 * @day)}), t)
-      refute Model.unvisited?(n(%{opened: t - 9 * @day, created: iso(t - 9 * @day), done: true}), t)
-    end
-
     test "recent is the last five opened open sessions, newest first, finished ones left out" do
       t = now()
 
@@ -146,17 +137,22 @@ defmodule PoliankaWeb.SidebarNewTest do
       ]
 
       prefs = %{SidebarPrefs.empty() | starred: ["c", "d"]}
-      v = Model.side_view([topic(kids)], prefs, t)
-      assert %{star: 2, need: 2, old: 1, recent_n: 3} = v
+      v = Model.side_view([topic(kids)], prefs)
+      assert %{star: 2, need: 2, recent_n: 3} = v
+      refute Map.has_key?(v, :old)
       refute Map.has_key?(v, :watching)
     end
 
-    test "the pill row has the five filters with counts, no All pill, and wraps onto rows" do
+    test "the pill row has the four filters with counts, no All pill, and wraps onto rows" do
       html = render([topic([n(%{id: "a", status: "needs_you"})])])
-      for f <- ~w(star need jobs old recent), do: assert(html =~ ~s(data-filter="#{f}"))
+      for f <- ~w(star need jobs recent), do: assert(html =~ ~s(data-filter="#{f}"))
       refute html =~ ~s(data-filter="all")
       assert html =~ "Needs you"
-      assert html =~ "Unvisited 1d+"
+      # experts are long-lived: no unvisited filter, label or faded row
+      refute html =~ ~s(data-filter="old")
+      refute html =~ "Unvisited"
+      refute html =~ "All visited today"
+      refute File.read!("priv/static/sidebar.css") =~ "f-old"
       assert html =~ "Recent"
       assert File.read!("priv/static/sidebar.css") =~ ".sb-pills"
       css = File.read!("priv/static/sidebar.css")
@@ -417,7 +413,7 @@ defmodule PoliankaWeb.SidebarNewTest do
         n(%{id: "c", opened: t})
       ]
 
-      v = Model.side_view([topic(kids)], SidebarPrefs.empty(), t)
+      v = Model.side_view([topic(kids)], SidebarPrefs.empty())
       assert v.jobs == 1
       assert [%{jb: %{n: 2}}] = v.running
       assert render([topic(kids)]) =~ "Jobs <b>1</b>"
