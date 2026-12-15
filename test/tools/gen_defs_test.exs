@@ -62,7 +62,7 @@ defmodule Polianka.Tools.GenDefsTest do
     assert Enum.find(j["defs"], &(&1["name"] == "hub_git"))["parameters"]["required"] == []
   end
 
-  test "the checked-in defs.json carries every Elixir-only tool def and role entry" do
+  test "the checked-in defs.json carries every Elixir-only tool def (no role lists: every session gets every tool)" do
     defs = JSON.decode!(File.read!(@defs))
     extra = JSON.decode!(File.read!(Path.join(Path.dirname(@gen), "elixir_only.json")))["tools"]
 
@@ -70,7 +70,7 @@ defmodule Polianka.Tools.GenDefsTest do
       n = t["def"]["name"]
       assert t["def"] == Enum.find(defs["defs"], &(&1["name"] == n))
       assert n in defs["names"]
-      for {r, _} <- t["roles"], do: assert(n in defs["roles"][r], "#{n} missing from role #{r}")
+      refute Map.has_key?(defs, "roles")
     end
   end
 end

@@ -41,10 +41,11 @@ defmodule Polianka.ToolsTest do
       assert Enum.any?(Tools.specs("manager"), &(&1["name"] == "hub_action_cancel"))
     end
 
-    test "role filtering" do
+    test "one list for every role: no role filtering, pruned tools stay out" do
       worker = Defs.names_for("worker")
       assert "hub_worktree" in worker
-      refute "hub_spawn" in worker
+      assert "hub_spawn" in worker
+      assert worker == Defs.names_for("manager")
       refute "hub_rule" in Defs.names_for("manager")
     end
   end

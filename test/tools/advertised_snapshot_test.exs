@@ -1,7 +1,7 @@
 defmodule Polianka.Tools.AdvertisedSnapshotTest do
   @moduledoc """
-  The tool names each role is offered are pinned in snapshots/advertised.json. A tool added to or
-  removed from a role fails here until the snapshot is updated on purpose (UPDATE_SNAPSHOT=1 mix test
+  The tool names every session is offered (one list, the same for every role) are pinned in
+  snapshots/advertised.json. A tool added or removed fails here until the snapshot is updated on purpose (UPDATE_SNAPSHOT=1 mix test
   test/tools/advertised_snapshot_test.exs). Aliases stay callable, pruned tools stay refused, and the
   tools with no other test through Polianka.Tools.call/3 get one happy-path call each.
   """
@@ -25,28 +25,12 @@ defmodule Polianka.Tools.AdvertisedSnapshotTest do
     assert now == @snap |> File.read!() |> JSON.decode!()
   end
 
-  test "counts per role" do
-    c = current() |> Map.new(fn {k, v} -> {k, length(v)} end)
-
-    assert c == %{
-             "_all" => 42,
-             "manager" => 35,
-             "thread" => 31,
-             "operator" => 31,
-             "builder" => 32,
-             "worker" => 24,
-             "studio" => 31,
-             "reviewer" => 11,
-             "treevee_init" => 21
-           }
+  test "every role is offered the same tools, the whole list" do
+    for {_role, names} <- current(), do: assert(names == Enum.sort(Defs.names()))
+    assert length(Defs.names()) == 42
   end
 
-  test "studio sessions are offered the watch tools, so a job they start can be watched" do
-    for n <- ~w(hub_watch hub_unwatch hub_watches), do: assert(n in Defs.names_for("studio"))
-  end
-
-  test "children never see hub_spawn, nobody sees an alias or a pruned tool" do
-    for role <- @roles -- ["manager"], do: refute("hub_spawn" in Defs.names_for(role), role)
+  test "nobody sees an alias or a pruned tool" do
     for {_role, names} <- current(), n <- Defs.pruned() ++ ["hub_post", "hub_result"], do: refute(n in names)
   end
 

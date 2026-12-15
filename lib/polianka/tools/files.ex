@@ -30,7 +30,17 @@ defmodule Polianka.Tools.Files do
   end
 
   # ============================================================== entry
-  def call(ctx, tool, args) do
+  def call(ctx, tool, args) when tool in ["hub_spec", "hub_fix"] do
+    if Polianka.Tools.Worktree.manager?(ctx),
+      do:
+        {:error,
+         "refused: manager: #{tool} is how a session builds; the manager reviews specs and fixes, it does not write them"},
+      else: run(ctx, tool, args)
+  end
+
+  def call(ctx, tool, args), do: run(ctx, tool, args)
+
+  defp run(ctx, tool, args) do
     case tool do
       "hub_spec" -> SpecOps.spec(ctx, args)
       "hub_fix" -> Fix.fix(ctx, args)

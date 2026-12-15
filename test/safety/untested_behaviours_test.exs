@@ -73,12 +73,14 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
     assert g.(%{"hosts" => ["api.example.org"]}) == nil
   end
 
-  test "row 23: no non-manager role is offered hub_spawn" do
-    assert "hub_spawn" in Defs.names_for("manager")
-
-    for role <- ~w(thread operator builder worker studio reviewer treevee_init) do
-      refute "hub_spawn" in Defs.names_for(role), "#{role} sees hub_spawn"
+  # every session is offered every tool now; a child's hub_spawn is refused by permission
+  # (test/tools/hub/hub_spawn_host_test.exs "manager only")
+  test "row 23: hub_spawn is offered to every role and described as the manager's tool" do
+    for role <- ~w(manager thread operator builder worker studio reviewer treevee_init) do
+      assert "hub_spawn" in Defs.names_for(role), role
     end
+
+    assert Defs.get("hub_spawn")["description"] =~ "The topic manager's tool"
   end
 
   test "row 19: the systemd unit stops the node with SIGTERM, no rpc stop, daemons outlive it" do

@@ -20,16 +20,18 @@ defmodule Polianka.Tools.Defs do
 
   @by_name Map.new(@raw["defs"], &{&1["name"], &1})
   @order (@top ++ (Enum.map(@raw["defs"], & &1["name"]) -- @top)) -- (@pruned ++ @aliases)
-  @roles @raw["roles"]
 
   def pruned, do: @pruned
   def reads, do: @reads
   def names, do: @order
   def get(name), do: if(name in @pruned, do: nil, else: @by_name[name])
 
-  @doc "Ported tool names a TS role sees (nil = all)."
-  def names_for(nil), do: @order
-  def names_for(role), do: Enum.filter(@order, &(&1 in Map.get(@roles, role, @roles["thread"])))
+  @doc """
+  The tool names a session is offered: every session gets every tool, whatever its role, mode or
+  preset. Tools only the manager may use (hub_spawn, hub_git, hub_approve...) refuse other callers in
+  their own handlers.
+  """
+  def names_for(_role), do: @order
 
   @doc "jcode custom tool specs: name, description, JSON Schema parameters."
   def specs(role \\ nil) do
