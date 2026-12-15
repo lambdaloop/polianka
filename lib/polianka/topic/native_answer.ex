@@ -8,6 +8,7 @@ defmodule Polianka.Topic.NativeAnswer do
   require Logger
 
   alias Polianka.Asks.AnswerCheck
+  alias Polianka.Commands.Queue
   alias Polianka.Topic.{CommandLog, Effects, Write}
 
   # TS asks.ts:199-221 answer validation (question sets, free text, review notes)
@@ -623,8 +624,25 @@ defmodule Polianka.Topic.NativeAnswer do
   def stalled(st, cmd, waited_ms) do
     receipt(st, cmd, "ask.answer_stalled", "e_stall_" <> cmd["id"], %{
       "status" => cmd["status"],
-      "waited_ms" => waited_ms
+      "waited_ms" => waited_ms,
+      "queue" => queue_state(st.topic, cmd["id"])
     })
+  end
+
+  # where the command is when it stalls: the queue process, whether it holds the command, and what it holds or runs,
+  # so the next wait before a send is explained by the event itself
+  defp queue_state(topic, id) do
+    items = Queue.snapshot(topic)
+
+    %{
+      "queue_pid" => is_pid(Queue.whereis(topic)),
+      "holds_command" => Enum.any?(items, &(&1[:id] == id)),
+      "items" => length(items),
+      "held" => Enum.count(items, &(&1[:held] == true)),
+      "ids" => items |> Enum.map(& &1[:id]) |> Enum.take(5)
+    }
+  catch
+    kind, why -> %{"error" => inspect({kind, why})}
   end
 
   defp receipt(st, cmd, type, id, extra) do

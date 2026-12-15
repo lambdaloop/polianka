@@ -1,7 +1,7 @@
 defmodule Polianka.Topic.AnswerSweep do
   @moduledoc """
   The answer sweep. An answer to an ask card that is still waiting (queued or sent) with no receipt after the stall mark
-  (`:answer_stall_ms`, 10 min) is flagged once as `ask.answer_stalled`, so the card and the log show it is waiting and
+  (`:answer_stall_ms`, 30 s) is flagged once as `ask.answer_stalled`, so the card and the log show it is waiting and
   not lost. The sweep never sends: a sent answer is re-sent by `CommandLog.send_open` on every command tick, and an
   answer the queue gives up on ends dead or expired, which `CommandLog.finish` records as undelivered with the asking
   session's notice.

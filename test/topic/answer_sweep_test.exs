@@ -30,8 +30,8 @@ defmodule Polianka.Topic.AnswerSweepTest do
 
   defp flagged(list), do: AnswerSweep.stalled(Map.new(list, &{&1["id"], &1}), @now) |> Enum.map(&elem(&1, 0)["id"])
 
-  test "a sent answer waiting past ten minutes is flagged, a young one is not" do
-    assert flagged([cmd("old", "answer_ask", "sent", 11 * 60_000), cmd("young", "answer_ask", "sent", 60_000)]) == [
+  test "a sent answer waiting past the stall mark is flagged, a young one is not" do
+    assert flagged([cmd("old", "answer_ask", "sent", 11 * 60_000), cmd("young", "answer_ask", "sent", 5_000)]) == [
              "old"
            ]
   end

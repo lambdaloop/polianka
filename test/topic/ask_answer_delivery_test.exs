@@ -87,6 +87,15 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     end
   end
 
+  # the events of one type the topic broadcast within `ms` (subscribe first)
+  defp events_of(type, ms, acc \\ []) do
+    receive do
+      {:events, evs} -> events_of(type, ms, acc ++ Enum.filter(evs, &(&1["type"] == type)))
+    after
+      ms -> acc
+    end
+  end
+
   test "a plain answer the edge refuses for good is recorded as undelivered, not silently closed" do
     %{topic: t, manager: m} = create("plain #{System.unique_integer([:positive])}")
     {:ok, _} = Topic.append(t, [hello(t, m)])
@@ -183,10 +192,14 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
 
     send(Topic.whereis(t), :resume_open)
-    assert Enum.count(event_types(500), &(&1 == "ask.answer_stalled")) == 1
+    [stalled] = events_of("ask.answer_stalled", 500)
+
+    # the event says where the command was: the queue is up and holds it
+    assert %{"queue_pid" => true, "holds_command" => true, "items" => n} = stalled["payload"]["queue"]
+    assert n >= 1
 
     send(Topic.whereis(t), :resume_open)
-    refute Enum.any?(event_types(300), &(&1 == "ask.answer_stalled"))
+    assert events_of("ask.answer_stalled", 300) == []
 
     send(task, {:reply, {:ok, %{"accepted" => true}}})
     {:ok, _} = Topic.await_command(t, c["id"], 15_000)
