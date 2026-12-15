@@ -337,22 +337,9 @@ defmodule PoliankaWeb.Uploads do
   """
   def send(nid, text, p, opts \\ []) do
     {imgs, files} = parts(p)
-    atts = attachments(p)
 
     with {:ok, s} <- Read.node(nid, opts) do
-      type =
-        case Keyword.get(opts, :mode, :send) do
-          :send -> "prompt"
-          :steer -> "steer"
-          :follow_up -> "follow_up"
-        end
-
-      rpc = %{"type" => type, "message" => text}
-      rpc = if type == "prompt", do: Map.put(rpc, "streamingBehavior", "steer"), else: rpc
-      rpc = if list(p["images"]) != [], do: Map.put(rpc, "images", imgs), else: rpc
-      rpc = if atts != [], do: Map.put(rpc, "attachments", atts), else: rpc
-      rpc = with r when is_binary(r) <- files_reminder(atts), do: Map.put(rpc, "reminder", r), else: (_ -> rpc)
-      args = %{"rpc" => rpc}
+      args = %{"rpc" => send_rpc(text, p, imgs, Keyword.get(opts, :mode, :send))}
       args = if list(p["files"]) != [], do: Map.put(args, "files", files), else: args
 
       cond do
@@ -369,6 +356,20 @@ defmodule PoliankaWeb.Uploads do
         true ->
           cmd(s["topic"], nid, args, opts)
       end
+    end
+  end
+
+  defp send_rpc(text, p, imgs, mode) do
+    type = %{send: "prompt", steer: "steer", follow_up: "follow_up"} |> Map.fetch!(mode)
+    atts = attachments(p)
+    rpc = %{"type" => type, "message" => text}
+    rpc = if type == "prompt", do: Map.put(rpc, "streamingBehavior", "steer"), else: rpc
+    rpc = if list(p["images"]) != [], do: Map.put(rpc, "images", imgs), else: rpc
+    rpc = if atts != [], do: Map.put(rpc, "attachments", atts), else: rpc
+
+    case files_reminder(atts) do
+      r when is_binary(r) -> Map.put(rpc, "reminder", r)
+      _ -> rpc
     end
   end
 

@@ -362,8 +362,13 @@ defmodule Polianka.Session.Server.Msg do
         else: d
 
     ev = if actor, do: Map.put(ev, "actor", actor), else: ev
-    ev = if is_map(msg) and is_binary(msg["via"]), do: Map.put(ev, "via", msg["via"]), else: ev
-    ev = if is_map(msg) and is_list(msg["attachments"]), do: Map.put(ev, "attachments", msg["attachments"]), else: ev
-    Fanout.fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
+    Fanout.fanout(d, if(is_map(msg), do: from_msg(ev, msg), else: ev))
+  end
+
+  # via, attachments and the command id ride from the message onto the durable row
+  defp from_msg(ev, msg) do
+    ev = if is_binary(msg["via"]), do: Map.put(ev, "via", msg["via"]), else: ev
+    ev = if is_list(msg["attachments"]), do: Map.put(ev, "attachments", msg["attachments"]), else: ev
+    if msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev
   end
 end

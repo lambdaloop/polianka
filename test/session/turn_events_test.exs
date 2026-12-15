@@ -4,6 +4,7 @@ defmodule Polianka.Session.TurnEventsTest do
   @moduledoc "Steer acks (J2), turn.ended notes (C24), thinking (J16), model switches (J13/J14), context (J22), queue (J9), compaction continue (B6)."
   use ExUnit.Case, async: false
   alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.EdgeLink.Native
   alias Polianka.Jcode.Daemon
   alias Polianka.Test.FakeHarness
 
@@ -89,7 +90,7 @@ defmodule Polianka.Session.TurnEventsTest do
     wait(fn -> status(id) == :idle end)
 
     for {row, cmd, new?} <- [{first, "cmd-first", true}, {steer, "cmd-steer", false}] do
-      evs = row |> Map.put("sid", "s_1") |> Server.link_event() |> Polianka.EdgeLink.Native.protocol_events()
+      evs = row |> Map.put("sid", "s_1") |> Server.link_event() |> Native.protocol_events()
       assert %{"payload" => %{"cmd_id" => ^cmd, "new_turn" => ^new?}} = Enum.find(evs, &(&1["type"] == "turn.started"))
     end
   end
@@ -99,7 +100,7 @@ defmodule Polianka.Session.TurnEventsTest do
     :ok = Server.send_message(id, "read it", cmd_id: "cmd-att", actor: "human", attachments: [a, %{"sha256" => "bad"}])
 
     assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "read it", "attachments" => [^a]} = row}, 2_000
-    [e] = row |> Map.put("sid", "s_1") |> Server.link_event() |> Polianka.EdgeLink.Native.entries()
+    [e] = row |> Map.put("sid", "s_1") |> Server.link_event() |> Native.entries()
     assert e["kind"] == "user" and e["attachments"] == [a]
   end
 
