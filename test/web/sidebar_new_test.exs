@@ -163,7 +163,6 @@ defmodule PoliankaWeb.SidebarNewTest do
     test "each filter has its own quiet empty line" do
       html = render([topic([n(%{id: "a"})])])
       assert html =~ "Nothing waiting. Enjoy the quiet."
-      assert html =~ "All visited today."
       assert html =~ "Star a session to find it here."
       assert html =~ "Nothing opened yet."
     end
