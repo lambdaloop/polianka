@@ -294,4 +294,15 @@ defmodule PoliankaWeb.ChatRedesignTest do
       end
     end
   end
+
+  describe "firefox phone header" do
+    test "the phone header is fixed in Firefox, and the page padding follows its height" do
+      css = File.read!("priv/static/core.css")
+      js = File.read!("priv/static/chat_ui.js")
+      assert css =~ "@supports (-moz-appearance:none){@media (max-width:700px){"
+      assert css =~ ".main .shead-wrap.phd{position:fixed;top:0;left:0;right:0;"
+      assert css =~ ".main:has(.shead-wrap.phd){padding-top:var(--phd-h,86px)}"
+      assert js =~ "setProperty('--phd-h'"
+    end
+  end
 end
