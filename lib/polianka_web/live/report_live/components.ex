@@ -701,15 +701,9 @@ defmodule PoliankaWeb.ReportLive.Components do
   def newer(%{cl: %{posted: p, v: v}}) when is_integer(p) and p < v, do: "v#{p} · newer v#{v}"
   def newer(_), do: nil
 
-  defp meta_line(c),
-    do:
-      Enum.join(
-        Enum.reject(
-          [c.label, c.state == "ruled_out" && "ruled out"],
-          &(&1 in [nil, false, ""])
-        ),
-        " · "
-      )
+  defp meta_line(c) do
+    [c.label, c.state == "ruled_out" && "ruled out"] |> Enum.reject(&(&1 in [nil, false, ""])) |> Enum.join(" · ")
+  end
 
   # read-time migration reasons ("migrated", "migrated (v3 in text)") are bookkeeping, not news
   defp shown_reason(r) when is_binary(r), do: not String.starts_with?(r, "migrated")
