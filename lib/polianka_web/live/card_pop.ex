@@ -21,8 +21,8 @@ defmodule PoliankaWeb.CardPop do
   alias PoliankaWeb.ReportLive.Components, as: C
 
   def on_mount(:default, _params, _session, socket) do
-    {:cont,
-     socket |> assign(card_pop: nil, card_extra: nil, card_here: nil) |> attach_hook(:card_pop, :handle_event, &event/3)}
+    socket = assign(socket, card_pop: nil, card_extra: nil, card_here: nil)
+    {:cont, attach_hook(socket, :card_pop, :handle_event, &event/3)}
   end
 
   @doc "Feed items of the page's inline cards, oldest first."

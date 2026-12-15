@@ -2,6 +2,9 @@ defmodule PoliankaWeb.ChatRedesignTest do
   @moduledoc "The session chat page redesign (mockup v37), one describe per slice."
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest
+  alias PoliankaWeb.CardPop
+  alias PoliankaWeb.ReportLive.Components, as: RC
+  alias PoliankaWeb.ReportLive.Model.Feed
 
   describe "frame and font" do
     test "Noto Sans ships with the app, loads with swap and is the font of every text" do
@@ -174,18 +177,18 @@ defmodule PoliankaWeb.ChatRedesignTest do
       }
     ]
 
-    defp versioned, do: PoliankaWeb.ReportLive.Model.Feed.chat_items(@posts, @results, [], only: "s1", versions: true)
+    defp versioned, do: Feed.chat_items(@posts, @results, [], only: "s1", versions: true)
 
     test "each version joins the chat at its own time; the older card stays at its version and says a newer one exists" do
       items = versioned() |> Enum.filter(&(&1[:cl] != nil))
       assert [%{id: "r1", at: "2026-12-01T10:00:00Z"} = v1, %{id: "r2"} = v2] = Enum.sort_by(items, & &1.at)
       assert v1.cl.posted == 1 and v1.cl.v == 2
       assert v2.cl.posted == 2
-      assert PoliankaWeb.ReportLive.Components.newer(v1) == "v1 · newer v2"
-      assert PoliankaWeb.ReportLive.Components.newer(v2) == nil
+      assert RC.newer(v1) == "v1 · newer v2"
+      assert RC.newer(v2) == nil
       # without the option there is one card per claim, at its newest version
       assert [%{id: "r2"}] =
-               PoliankaWeb.ReportLive.Model.Feed.chat_items(@posts, @results, [], only: "s1")
+               Feed.chat_items(@posts, @results, [], only: "s1")
                |> Enum.filter(&(&1[:cl] != nil))
     end
 
@@ -196,14 +199,14 @@ defmodule PoliankaWeb.ChatRedesignTest do
         assigns: %{__changed__: %{}, cards: [], card_extra: items, card_pop: nil, card_here: nil}
       }
 
-      {:halt, s} = PoliankaWeb.CardPop.event("pop", %{"id" => "r2"}, s)
+      {:halt, s} = CardPop.event("pop", %{"id" => "r2"}, s)
       assert s.assigns.card_here == "r2"
-      {:halt, s} = PoliankaWeb.CardPop.event("popkey", %{"key" => "ArrowDown"}, s)
+      {:halt, s} = CardPop.event("popkey", %{"key" => "ArrowDown"}, s)
       assert s.assigns.card_pop == "r1"
       assert s.assigns.card_here == "r2"
-      {:halt, s} = PoliankaWeb.CardPop.event("popkey", %{"key" => "ArrowDown"}, s)
+      {:halt, s} = CardPop.event("popkey", %{"key" => "ArrowDown"}, s)
       assert s.assigns.card_pop == "r1"
-      {:halt, s} = PoliankaWeb.CardPop.event("popkey", %{"key" => "ArrowUp"}, s)
+      {:halt, s} = CardPop.event("popkey", %{"key" => "ArrowUp"}, s)
       assert s.assigns.card_pop == "r2"
       assert File.read!("priv/static/pop.js") =~ "ArrowUp"
     end
