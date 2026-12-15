@@ -133,6 +133,8 @@ defmodule PoliankaWeb.ChatRedesignTest do
       assert js =~ "function dayMarks(el)"
       assert js =~ ~S|n.classList.contains("day")|
       assert js =~ ~s("endday-")
+      # today gets no date label: only earlier days do
+      assert js =~ ~s|if (k === today) { lastHtml = ""; return; }|
       assert File.read!("lib/polianka_web/live/session_live.ex") =~ ~s(class="entry day endday" phx-update="ignore")
       css = File.read!("priv/static/core.css")
 

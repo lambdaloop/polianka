@@ -73,7 +73,7 @@
     return d && !isNaN(d) ? d : null;
   }
   function dayMarks(el) {
-    var last = null, keep = {}, lastHtml = null;
+    var last = null, keep = {}, lastHtml = null, today = dayKey(new Date());
     Array.prototype.slice.call(el.children).forEach(function (n) {
       if (n.nodeType !== 1 || n.classList.contains("day") || n.hidden || n.classList.contains("sf-hide")) return;
       var d = rowTime(n);
@@ -81,6 +81,8 @@
       var k = dayKey(d);
       if (k === last) return;
       last = k;
+      // today needs no date: only earlier days get a label (and the closing caption)
+      if (k === today) { lastHtml = ""; return; }
       var id = "day-" + el.id + "-" + k, m = document.getElementById(id);
       if (!m) { m = document.createElement("div"); m.id = id; m.className = "entry day"; m.setAttribute("role", "separator"); }
       var html = dayHtml(d);
