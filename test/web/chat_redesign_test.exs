@@ -190,7 +190,7 @@ defmodule PoliankaWeb.ChatRedesignTest do
                ".session-grid .tx .entry.thinking>summary{padding:4px 10px;min-height:28px;border:1px dashed var(--line)"
 
       # the steps line has no outline; the closing date hides while the session works
-      assert css =~ "padding:2px 0;border:0;border-radius:0;font-size:12.5px"
+      assert css =~ "padding:2px 0;border:0;border-radius:0;font-size:var(--fs-1)"
       assert css =~ ".session-grid .tx:has(.cstat) .entry.day.endday{display:none}"
       assert css =~ ".session-grid .needs .card.ask{border-left:3px solid var(--amber)"
     end
@@ -276,6 +276,23 @@ defmodule PoliankaWeb.ChatRedesignTest do
       assert css =~ "body.offbot .sx-bar,body.offbot .sx-rows{opacity:0"
       assert css =~ ".sx-rows{box-sizing:border-box;width:100%;max-width:720px;margin:0 auto 6px;max-height:42vh"
       assert css =~ ".pend-after .bubble{opacity:1;background:transparent;border:1.5px dashed var(--accent)"
+    end
+  end
+
+  describe "type scale" do
+    test "five rem tokens, old names as aliases, a compact transcript and no hard pixel font sizes" do
+      css = File.read!("priv/static/core.css")
+      assert css =~ "--fs-1:.75rem;--fs-2:.875rem;--fs-3:.9375rem;--fs-4:1.1875rem;--fs-5:1.3125rem;"
+      assert css =~ "--fs-xs:var(--fs-1);--fs-sm:var(--fs-1);--fs-ui:var(--fs-2);--fs-md:var(--fs-3)"
+      assert css =~ ".session-grid>.tx{--fs-2:.8125rem;--fs-4:1.125rem;--fs-5:1.25rem}"
+      assert css =~ "--fs-input:max(1rem,var(--fs-3))"
+
+      for f <- Path.wildcard("priv/static/*.css") do
+        text = File.read!(f)
+        refute text =~ ~r/font-size:\s*[0-9.]+px/, "#{f} has a pixel font size"
+        refute text =~ ~r/font:[^;}]*[0-9.]+px/, "#{f} has a pixel font shorthand"
+        refute text =~ ~r/font-weight:\s*(300|500|550|650|700)\b/, "#{f} has a third weight"
+      end
     end
   end
 end

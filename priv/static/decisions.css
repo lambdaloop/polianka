@@ -4,7 +4,7 @@
 .dec>summary::-webkit-details-marker{display:none}
 .dec-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
   border:1px solid color-mix(in srgb,var(--wait,#e0a020) 60%,transparent);
-  background:color-mix(in srgb,var(--wait,#e0a020) 14%,transparent);font-size:13px;white-space:nowrap}
+  background:color-mix(in srgb,var(--wait,#e0a020) 14%,transparent);font-size:var(--fs-2);white-space:nowrap}
 .dec-dot{width:8px;height:8px;border-radius:50%;background:var(--wait,#e0a020)}
 .dec-n{font-variant-numeric:tabular-nums}
 .dec[open]>.dec-chip{background:color-mix(in srgb,var(--wait,#e0a020) 26%,transparent)}

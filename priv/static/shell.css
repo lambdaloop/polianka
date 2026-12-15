@@ -5,9 +5,9 @@
 .ht-title{font-size:var(--fs-xl,22px);margin:0 0 var(--s4)}
 .ht-title .t-need{color:var(--amber-fg)}.ht-title .t-low{color:var(--muted)}.ht-title .t-run{color:var(--blue-fg)}
 .ht-sec{margin:0 0 var(--s5)}
-.ht-h{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-sm,12.5px);font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 var(--s2)}
+.ht-h{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-sm,12.5px);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 var(--s2)}
 .ht-h .count{color:var(--muted);font-size:var(--fs-xs,11.5px);letter-spacing:0}
-.ht-donebtn{margin-left:auto;background:none;border:0;color:var(--muted);font-size:var(--fs-sm,12.5px);text-transform:none;letter-spacing:0;font-weight:500;padding:2px 6px;border-radius:4px;cursor:pointer}
+.ht-donebtn{margin-left:auto;background:none;border:0;color:var(--muted);font-size:var(--fs-sm,12.5px);text-transform:none;letter-spacing:0;font-weight:600;padding:2px 6px;border-radius:4px;cursor:pointer}
 .ht-donebtn:hover,.ht-donebtn:focus-visible,.ht-donebtn[aria-pressed=true]{color:var(--fg);background:var(--surface-2)}
 
 /* primary rows (needs you / running) */
@@ -17,13 +17,13 @@
 .ht-prim:focus-visible,.ht-lbl:focus-visible,.ht-hit:focus-visible,.ht-hl-all:focus-visible{outline:2px solid var(--focus,var(--accent));outline-offset:-2px}
 .ht-prim.need{border-left:3px solid var(--amber)}
 .ht-prim.need:not(.urgent){border-left-color:var(--line-2)}
-.ht-prim .ht-lab{flex:none;font-size:var(--fs-xs,11.5px);font-weight:650;text-transform:uppercase;letter-spacing:.05em;color:var(--amber-fg);background:var(--amber-bg);border-radius:var(--r-pill);padding:2px 8px}
+.ht-prim .ht-lab{flex:none;font-size:var(--fs-xs,11.5px);font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--amber-fg);background:var(--amber-bg);border-radius:var(--r-pill);padding:2px 8px}
 .ht-prim.need:not(.urgent) .ht-lab{color:var(--muted);background:var(--surface-3)}
 .ht-prim .ht-st{flex:none;display:inline-flex;align-items:center}
-.ht-prim .ht-name{flex:none;font-weight:650;max-width:14em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht-prim .ht-name{flex:none;font-weight:600;max-width:14em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ht-prim .ht-take{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg-2)}
-.ht-prim.need .ht-take{color:var(--fg);font-weight:550}
-.ht-prim .ht-take b{font-weight:650;color:var(--fg)}
+.ht-prim.need .ht-take{color:var(--fg);font-weight:600}
+.ht-prim .ht-take b{font-weight:600;color:var(--fg)}
 .ht-prim .ht-who{flex:none;max-width:16em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-sm,12.5px);color:var(--muted)}
 .ht-prim .ht-jb{flex:none;font-size:var(--fs-sm,12.5px);color:var(--muted)}
 .ht-age{flex:none;font-size:var(--fs-sm,12.5px);color:var(--muted);font-variant-numeric:tabular-nums;min-width:2.4em;text-align:right;white-space:nowrap}
@@ -48,7 +48,7 @@
 .ht-now.k-wait{color:var(--amber-fg)}.ht-now.k-fail{color:var(--red-fg)}
 .ht-topic>.ht-row{margin-top:var(--s3);min-height:34px}
 .ht-topic:first-child>.ht-row{margin-top:0}
-.ht-topic>.ht-row .ht-name{font-weight:650;font-size:var(--fs-md,15px)}
+.ht-topic>.ht-row .ht-name{font-weight:600;font-size:var(--fs-md,15px)}
 .ht-session>.ht-row .ht-name{font-size:var(--fs-ui,13.5px)}
 .ht-done>.ht-row .ht-name{opacity:.62}
 .ht-kids{margin-left:var(--ht-indent);padding-left:2px;border-left:1px solid var(--line)}
@@ -62,7 +62,7 @@
 .ht-hl{margin:2px 0 6px 22px}
 .ht-hl:empty{display:none}
 .ht-hl-in{display:flex;flex-direction:column;gap:2px;padding:6px 8px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
-.ht-hl-h{font-size:var(--fs-xs,11.5px);font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:4px 0 2px}
+.ht-hl-h{font-size:var(--fs-xs,11.5px);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:4px 0 2px}
 .ht-hl-h span{text-transform:none;letter-spacing:0;font-weight:400}
 .ht-hit{display:flex;align-items:center;gap:var(--s2);min-height:40px;padding:3px 6px;border-radius:var(--r-sm);cursor:pointer}
 .ht-hit:hover{background:var(--hover)}
