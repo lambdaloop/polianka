@@ -67,7 +67,7 @@ defmodule Polianka.EdgeLink.Native do
       entry("u:" <> id, "user", "user", ts, %{"text" => text(p["text"]), "src" => "native"})
       |> maybe("actor", p["actor"])
       |> maybe("via", p["via"])
-      |> maybe("attachments", if(is_list(p["attachments"]) and p["attachments"] != [], do: p["attachments"]))
+      |> maybe("attachments", if(is_list(p["attachments"]), do: p["attachments"]))
 
     [if(p["cmd_id"], do: Map.put(e, "cmd_id", p["cmd_id"]), else: e)]
   end
@@ -210,8 +210,7 @@ defmodule Polianka.EdgeLink.Native do
   defp entry(id, kind, role, ts, extra),
     do: Map.merge(%{"entry_id" => id, "kind" => kind, "role" => role, "ts" => ts}, extra)
 
-  defp maybe(m, _k, nil), do: m
-  defp maybe(m, k, v), do: Map.put(m, k, v)
+  defp maybe(m, k, v), do: if(v in [nil, []], do: m, else: Map.put(m, k, v))
 
   defp text(t) when is_binary(t), do: t
   defp text(nil), do: ""
