@@ -272,6 +272,9 @@ defmodule PoliankaWeb.ChatRedesignTest do
     test "the assumed bar fades away far above the end of the chat and comes back near it" do
       js = File.read!("priv/static/chat_ui.js")
       assert js =~ "d < 60" and js =~ "d > 320" and js =~ "offbot"
+      # no blinking at the end: measured from the transcript's end, a quiet spell after each change
+      assert js =~ "tx.getBoundingClientRect().bottom" and js =~ "still = Date.now() + 400"
+      assert js =~ "quiet = Date.now() + 400" and js =~ "y >= mx - 2"
       css = File.read!("priv/static/core.css")
       assert css =~ "body.offbot .sx-bar,body.offbot .sx-rows{opacity:0"
       assert css =~ ".sx-rows{box-sizing:border-box;width:100%;max-width:720px;margin:0 auto 6px;max-height:42vh"
