@@ -54,19 +54,7 @@ defmodule PoliankaWeb.CardPop do
     end
   end
 
-  def event("pick_version", %{"id" => rid, "v" => v}, s) do
-    a = s.assigns
-    it = Enum.find(seq(a[:cards], a[:card_extra]), &(&1.id == rid))
-
-    with {v, ""} <- Integer.parse(to_string(v)),
-         %{cl: cl} <- it,
-         opts = if(a[:tid], do: [topic: a[:tid]], else: [node: it[:node]]),
-         {:ok, _} <- PoliankaWeb.HomeLive.Pages.action(:pick_version, [rid, v, opts]) do
-      {:halt, assign(s, card_extra: extra(%{it | cl: Map.put(cl, :picked, v)}, a[:card_extra]))}
-    else
-      _ -> {:halt, s}
-    end
-  end
+  def event("pick_version", %{"id" => rid, "v" => v}, s), do: pick(rid, v, s)
 
   def event("popclose", _, s), do: {:halt, assign(s, card_pop: nil)}
   def event("popnav", %{"d" => d}, s), do: {:halt, step(s, if(d in ["-1", -1], do: -1, else: 1))}
@@ -82,6 +70,21 @@ defmodule PoliankaWeb.CardPop do
   end
 
   def event(_, _, s), do: {:cont, s}
+
+  # Lili picks one version of a claim in its popup's Revisions
+  defp pick(rid, v, s) do
+    a = s.assigns
+    it = Enum.find(seq(a[:cards], a[:card_extra]), &(&1.id == rid))
+
+    with {v, ""} <- Integer.parse(to_string(v)),
+         %{cl: cl} <- it,
+         opts = if(a[:tid], do: [topic: a[:tid]], else: [node: it[:node]]),
+         {:ok, _} <- PoliankaWeb.HomeLive.Pages.action(:pick_version, [rid, v, opts]) do
+      {:halt, assign(s, card_extra: extra(%{it | cl: Map.put(cl, :picked, v)}, a[:card_extra]))}
+    else
+      _ -> {:halt, s}
+    end
+  end
 
   # a claim found outside the page's list joins the popup's sequence (newest 20 kept)
   defp extra(x, old), do: Enum.take([x | Enum.reject(List.wrap(old), &(&1.id == x.id))], 20)
