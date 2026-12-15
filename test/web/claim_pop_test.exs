@@ -1,6 +1,6 @@
 defmodule PoliankaWeb.ClaimPopTest do
   # Every claim opens on click: a claim the page did not load (an older card, a "claim narrowed"
-  # line, the Overview, a findings row, a table card) is read by its id and shown in the popup.
+  # line, the Overview, a table card) is read by its id and shown in the popup.
   use ExUnit.Case, async: false
   import Phoenix.LiveViewTest, only: [render_component: 2]
   alias PoliankaWeb.{CardPop, ClaimLookup}

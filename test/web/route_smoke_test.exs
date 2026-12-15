@@ -66,7 +66,7 @@ defmodule PoliankaWeb.RouteSmokeTest do
   end
 
   test "the router has routes to smoke (guards against the list going empty)" do
-    assert length(routes()) >= 80
+    assert length(routes()) >= 70
   end
 
   @route_pin Path.expand("snapshots/routes.txt", __DIR__)

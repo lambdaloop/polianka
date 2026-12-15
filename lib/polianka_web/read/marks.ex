@@ -7,7 +7,7 @@ defmodule PoliankaWeb.Read.Marks do
     * `found`  - claims it wrote (`result.created` events)
     * `talked` - messages Lili sent it (`input.received` with actor human)
 
-  Shown in the session header and on the Findings page, not in the sidebar.
+  Shown in the session settings chips, not in the sidebar.
   """
   alias Polianka.EventStore.Reader
   require Logger

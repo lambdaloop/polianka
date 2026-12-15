@@ -229,8 +229,8 @@ as `worktree_prune` in the health report. An `only` option limits a run to named
 
 Phoenix LiveView, routes in `lib/polianka_web/router.ex`. Pages read ETS (`Topic.Tables`) and the
 `PageCache` (warmed by `PageWarmer`), and subscribe to `"topic:<tid>"` / `"node:<sid>"`. Attention pages
-(`lib/polianka_web/attention/`): Sessions, Needs you (`/needs`), Findings (`/findings`), Loose ends (`/loose`),
-Activity (`/activity`), one tab row (`Attention.Nav`). Operations: `/health` (JSON), `/status`,
+(`lib/polianka_web/attention/`): Sessions, Needs you (`/needs`), Activity (`/activity`),
+Table (`/table`), one tab row (`Attention.Nav`). Operations: `/health` (JSON), `/status`,
 `/dashboard` (LiveDashboard), `/admin`.
 
 ## History

@@ -468,11 +468,7 @@ lib/polianka_web/actions/topics.ex
 lib/polianka_web/api_controller.ex
 lib/polianka_web/assets.ex
 lib/polianka_web/attention/activity.ex
-lib/polianka_web/attention/findings.ex
-lib/polianka_web/attention/groups.ex
-lib/polianka_web/attention/loose.ex
 lib/polianka_web/attention/needs.ex
-lib/polianka_web/attention/typed.ex
 lib/polianka_web/blob_controller.ex
 lib/polianka_web/components/data.ex
 lib/polianka_web/components/decisions.ex
@@ -518,7 +514,6 @@ lib/polianka_web/live/controls/side_menu.ex
 lib/polianka_web/live/controls/topic_ops.ex
 lib/polianka_web/live/controls/topic_ops_text.ex
 lib/polianka_web/live/cost_live.ex
-lib/polianka_web/live/findings_live.ex
 lib/polianka_web/live/grants_live.ex
 lib/polianka_web/live/home_live.ex
 lib/polianka_web/live/home_live/pages.ex
@@ -527,7 +522,6 @@ lib/polianka_web/live/inbox_live/human.ex
 lib/polianka_web/live/inbox_live/sent.ex
 lib/polianka_web/live/job_sheet.ex
 lib/polianka_web/live/ledger_live.ex
-lib/polianka_web/live/loose_live.ex
 lib/polianka_web/live/machine_index_live.ex
 lib/polianka_web/live/media_live.ex
 lib/polianka_web/live/monitors_live.ex

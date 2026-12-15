@@ -168,10 +168,6 @@ defmodule PoliankaWeb.Router do
       live "/inbox", InboxLive
       live "/needs", NeedsLive
       live "/monitors", MonitorsLive
-      live "/findings", FindingsLive
-      live "/findings/:tid", FindingsLive
-      live "/findings/:tid/:nid", FindingsLive
-      live "/loose", LooseLive
       live "/activity", ActivityLive
       # hub pages lane
       live "/settings", SettingsLive

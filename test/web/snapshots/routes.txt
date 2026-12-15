@@ -22,9 +22,6 @@ GET /dashboard/:node/:page
 GET /dashboard/:page
 GET /dashboard/css-:md5
 GET /dashboard/js-:md5
-GET /findings
-GET /findings/:tid
-GET /findings/:tid/:nid
 GET /frag/jobs/:nid
 GET /frag/local/:nid
 GET /frag/md/:sha
@@ -37,7 +34,6 @@ GET /health
 GET /home/api/read/:fun
 GET /inbox
 GET /login
-GET /loose
 GET /machine
 GET /manifest.webmanifest
 GET /md/:sha
