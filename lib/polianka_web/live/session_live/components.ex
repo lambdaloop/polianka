@@ -463,7 +463,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         <% :update -> %>
           <div class={["mnr cline update", @row.upd.bad && "upd-bad", !@row.upd.bad && "muted"]} phx-click="pop" phx-value-id={@row.id} role="button" tabindex="0"><span class="mnr-ic" aria-hidden="true">⟳</span><span class="mnr-s">{@row.upd.text}<span :if={@row.upd.n > 1}> ×{@row.upd.n}</span></span></div>
         <% :note -> %>
-          <div class="mnr cline note muted" title={@row[:text]} phx-click="pop" phx-value-id={@row.id} role="button" tabindex="0"><span class="mnr-ic" aria-hidden="true">✎</span><span class="mnr-s"><span :if={@from} class="fd-who">{@from}</span> {@row.takeaway}</span></div>
+          <div class={["mnr cline note muted", String.starts_with?(to_string(@row[:text]), to_string(@row.takeaway)) && "nt-rep"]} data-xtoggle phx-click={Phoenix.LiveView.JS.toggle_class("x-open") |> Phoenix.LiveView.JS.toggle_attribute({"aria-expanded", "true", "false"})} role="button" tabindex="0" aria-expanded="false"><span class="mnr-ic" aria-hidden="true">✎</span><span class="mnr-s"><span :if={@from} class="fd-who">{@from}</span> <span class="nt-tk">{@row.takeaway}</span><span :if={@row[:text] not in [nil, ""] and @row[:text] != @row.takeaway} class="nt-full">{@row[:text]}</span></span><button type="button" class="nt-open" phx-click="pop" phx-value-id={@row.id} aria-label="Open the full card" title="Open the full card">↗</button></div>
         <% :done -> %>
           <.done_row row={@row} from={@from} />
         <% _ -> %>

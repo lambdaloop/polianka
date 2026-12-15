@@ -136,6 +136,6 @@
   // Enter / Space on a focused card opens it
   document.addEventListener("keydown", function (e) {
     var t = e.target;
-    if ((e.key === "Enter" || e.key === " ") && t && t.matches && t.matches('[phx-click="pop"][tabindex]')) { e.preventDefault(); t.click(); }
+    if ((e.key === "Enter" || e.key === " ") && t && t.matches && t.matches('[phx-click="pop"][tabindex],[data-xtoggle][tabindex]')) { e.preventDefault(); t.click(); }
   });
 })();

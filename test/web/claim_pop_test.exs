@@ -133,7 +133,7 @@ defmodule PoliankaWeb.ClaimPopTest do
     assert html =~ ~s(phx-click="ev" phx-value-id="c1")
 
     src = File.read!("lib/polianka_web/live/session_live/components.ex")
-    assert src =~ ~s(class="mnr cline note muted" title={@row[:text]} phx-click="pop" phx-value-id={@row.id})
+    assert src =~ ~s(class="nt-open" phx-click="pop" phx-value-id={@row.id})
     assert src =~ ~s(phx-click="pop" phx-value-id={@row.id} role="button")
 
     assert View.card_claims(@results, @atts) == %{"s1" => "r2"}
