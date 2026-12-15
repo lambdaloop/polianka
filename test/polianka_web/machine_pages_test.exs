@@ -236,6 +236,34 @@ defmodule PoliankaWeb.MachinePagesTest do
                     {Polianka.Machine.Pages.Node, :run, [{:unarchive_topic, "human", "web"}, @tid, _]}}
   end
 
+  test "checking, moving and undoing a topic's folder served here runs in its node, which holds topic.db" do
+    me = self()
+    :erlang.trace_pattern({Polianka.Machine.Pages.Node, :run, 3}, true, [:local])
+    :erlang.trace(:all, true, [:call, {:tracer, me}])
+
+    try do
+      for r <- [
+            PoliankaWeb.Actions.topic_move_preview(@tid, "/tmp/mv-x"),
+            PoliankaWeb.Actions.topic_move(@tid, "/tmp/mv-x", "h"),
+            PoliankaWeb.Actions.topic_move_undo(@tid),
+            PoliankaWeb.Actions.topic_move_request(@tid, "/tmp/mv-x", "h")
+          ],
+          do: assert(elem(r, 0) in [:ok, :error])
+    after
+      :erlang.trace(:all, false, [:call])
+      :erlang.trace_pattern({Polianka.Machine.Pages.Node, :run, 3}, false, [:local])
+    end
+
+    assert_receive {:trace, _, :call,
+                    {Polianka.Machine.Pages.Node, :run, [{:topic_move_preview, "/tmp/mv-x"}, @tid, _]}}
+
+    assert_receive {:trace, _, :call, {Polianka.Machine.Pages.Node, :run, [{:topic_move, "/tmp/mv-x", "h"}, @tid, _]}}
+    assert_receive {:trace, _, :call, {Polianka.Machine.Pages.Node, :run, [{:topic_move_undo}, @tid, _]}}
+
+    assert_receive {:trace, _, :call,
+                    {Polianka.Machine.Pages.Node, :run, [{:topic_move_request, "/tmp/mv-x", "h"}, @tid, _]}}
+  end
+
   test "archiving a topic whose node is down says so instead of writing a copy", %{cli: cli} do
     stop_supervised!(cli)
     Application.put_env(:polianka, :machine_pages_call_ms, 300)

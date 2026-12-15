@@ -109,7 +109,10 @@ defmodule PoliankaWeb.Actions.TopicMove do
   Ask for the access a previewed move needs; the move runs when the card is approved. `{:ok, %{"ask", "route"}}`,
   `{:error, :plan_changed}`, `{:error, {:blocked, blockers}}` or `{:error, :no_access_needed}` (move it directly).
   """
-  def request(tid, to, hash, opts \\ []) do
+  def request(tid, to, hash, opts \\ []),
+    do: Admin.in_node(tid, {:topic_move_request, to, hash}, opts) || request_here(tid, to, hash, opts)
+
+  defp request_here(tid, to, hash, opts) do
     with {:ok, plan, need} <- needing(tid, to, hash, opts),
          {:ok, row} <- Admin.topic_row(tid, opts),
          root when is_binary(root) <- row["root_session"] || {:error, "this topic has no manager to carry the move"} do

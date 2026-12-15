@@ -3,6 +3,7 @@ defmodule PoliankaWeb.Actions.Admin do
   Access, grants, command resend, replay and topic rename.
   """
   alias Polianka.EventStore.Reader
+  alias Polianka.Machine.Pages, as: MachinePages
   alias Polianka.Topic
   alias Polianka.Topic.{Merge, Move, Ops}
   alias Polianka.TopicLink.MetaRec
@@ -10,6 +11,7 @@ defmodule PoliankaWeb.Actions.Admin do
   alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Actions.Grants
   alias PoliankaWeb.Read
+  alias PoliankaWeb.Read.Select
 
   @doc """
   Change a session's access (TS /api/nodes/{nid}/access, D51): `set_access {node, access, confirm_widen}`. The manager's
@@ -372,7 +374,10 @@ defmodule PoliankaWeb.Actions.Admin do
   Dry run of moving a topic's folder to `to`: `{:ok, %{"plan", "hash"}}`, with the worktrees and project roots that
   follow it and the `"blockers"` that stop it. Reads the disk (stat, listing), writes nothing.
   """
-  def topic_move_preview(tid, to, opts \\ []) do
+  def topic_move_preview(tid, to, opts \\ []),
+    do: in_node(tid, {:topic_move_preview, to}, opts) || move_preview_here(tid, to, opts)
+
+  defp move_preview_here(tid, to, opts) do
     with {:ok, row} <- topic_row(tid, opts) do
       to = Path.expand(to || "")
       from = row["folder"] || ""
@@ -423,8 +428,11 @@ defmodule PoliankaWeb.Actions.Admin do
   Move the topic's folder to `to`, only if the previewed plan (`hash` from `topic_move_preview/3`) is still the plan and
   has no blockers. Project roots inside the old folder follow.
   """
-  def topic_move(tid, to, hash, opts \\ []) do
-    with {:ok, %{"plan" => plan, "hash" => now}} <- topic_move_preview(tid, to, opts),
+  def topic_move(tid, to, hash, opts \\ []),
+    do: in_node(tid, {:topic_move, to, hash}, opts) || move_here(tid, to, hash, opts)
+
+  defp move_here(tid, to, hash, opts) do
+    with {:ok, %{"plan" => plan, "hash" => now}} <- move_preview_here(tid, to, opts),
          :ok <- plan_ok(plan, now, hash),
          {:ok, res} <- Move.run(tid, plan["from"], plan["to"], ctx(opts)) do
       {:ok, Map.put(res, "roots", follow_roots(tid, plan["from"], plan["to"], opts))}
@@ -432,9 +440,31 @@ defmodule PoliankaWeb.Actions.Admin do
   end
 
   @doc "Undo the last folder move: the folder goes back and so do the project roots that followed it."
-  def topic_move_undo(tid, opts \\ []) do
+  def topic_move_undo(tid, opts \\ []),
+    do: in_node(tid, {:topic_move_undo}, opts) || move_undo_here(tid, opts)
+
+  defp move_undo_here(tid, opts) do
     with {:ok, res} <- Move.undo(tid, ctx(opts)) do
       {:ok, Map.put(res, "roots", follow_roots(tid, res["from"], res["to"], opts))}
+    end
+  end
+
+  @doc false
+  # On a machine serving the topic's pages this BEAM holds only a read copy: the move's checks, its event and its undo
+  # run in the topic's node, which holds the topic database. nil: run here (`here: true` is the node's own call).
+  def in_node(tid, op, opts) do
+    with false <- opts[:here] == true,
+         t when is_binary(t) <- Select.machine_topic(tid) do
+      case MachinePages.call(t, op) do
+        {:ok, res} ->
+          res
+
+        {:error, r} ->
+          {:error,
+           "the topic's node did not answer (#{inspect(r, limit: 5)}); open the topic to start it, then try again"}
+      end
+    else
+      _ -> nil
     end
   end
 

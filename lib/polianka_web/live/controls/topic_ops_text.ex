@@ -5,6 +5,22 @@ defmodule PoliankaWeb.Controls.TopicOpsText do
   """
   import PoliankaWeb.Controls.Helpers, only: [plural: 1]
 
+  @doc "The one-line preview of a folder move: where it goes, what goes along, that it can be undone."
+  def say(%{"op" => "move_folder"} = p) do
+    along =
+      case {length(p["worktrees"] || []), length(p["roots"] || [])} do
+        {0, 0} -> ""
+        {w, 0} -> " with its #{count(w, "worktree")}"
+        {0, r} -> " with its #{count(r, "project root")}"
+        {w, r} -> " with its #{count(w, "worktree")} and #{count(r, "project root")}"
+      end
+
+    "Moves the folder from #{short(p["from"])} to #{short(p["to"])}#{along}. Other topics are not touched, and " <>
+      "you can undo it right after."
+  end
+
+  def say(_plan), do: ""
+
   @doc "The lines of a plan preview, in reading order."
   def lines(%{"op" => "merge"} = p) do
     from = p["from_name"] || p["from"]
