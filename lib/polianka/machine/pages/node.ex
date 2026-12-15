@@ -31,9 +31,10 @@ defmodule Polianka.Machine.Pages.Node do
   alias PoliankaWeb.ExtHttp.Ops
   alias PoliankaWeb.Read.{Home, HomeTopic}
 
-  # a session's transcript rows (indexed by kind, topic), else any event of it (a session with no entry yet)
+  # a session's transcript rows (indexed by kind, topic), else the event that makes it this topic's (a spawn, or a
+  # manager's hello: a commit or watch event it wrote here from another topic does not)
   @entry_sql "SELECT 1 FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 LIMIT 1"
-  @event_sql "SELECT 1 FROM events WHERE node = ?1 LIMIT 1"
+  @event_sql "SELECT 1 FROM events WHERE node = ?1 AND type IN ('session.spawned', 'topic.hello') LIMIT 1"
   @op_modules [
     Home,
     HomeTopic,

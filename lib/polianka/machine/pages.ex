@@ -30,6 +30,8 @@ defmodule Polianka.Machine.Pages do
   alias Polianka.Records.Store
 
   @table Readers.table()
+  # a found session's topic is trusted this long, so a wrong answer heals without a restart
+  @found_ms 60_000
 
   @doc "Whether the machine agent starts the pages endpoint."
   def on?, do: Polianka.Config.get(:machine_pages) == true
@@ -136,7 +138,7 @@ defmodule Polianka.Machine.Pages do
     now = System.monotonic_time(:millisecond)
 
     case running?() && :ets.lookup(@table, {:nid, nid}) do
-      [{_, tid, _}] when is_binary(tid) -> {:ok, tid}
+      [{_, tid, at}] when is_binary(tid) and now - at < @found_ms -> {:ok, tid}
       [{_, nil, at}] when now - at < 5_000 -> :none
       false -> :none
       _ -> find(nid, now)
