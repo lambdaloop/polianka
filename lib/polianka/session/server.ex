@@ -74,7 +74,7 @@ defmodule Polianka.Session.Server do
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
     msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
-    msg = Msg.put_images(msg, opts[:images]) |> Msg.stamp_human()
+    msg = Msg.put_images(msg, opts[:images]) |> Msg.put_attachments(opts[:attachments]) |> Msg.stamp_human()
 
     msg =
       if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
@@ -206,7 +206,7 @@ defmodule Polianka.Session.Server do
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
     msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
-    msg = Msg.put_images(msg, opts[:images]) |> Msg.stamp_human()
+    msg = Msg.put_images(msg, opts[:images]) |> Msg.put_attachments(opts[:attachments]) |> Msg.stamp_human()
 
     msg =
       if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg

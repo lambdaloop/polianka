@@ -177,10 +177,12 @@ defmodule PoliankaWeb.SessionLive.Pending do
         do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem_key: idem),
         else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem_key: idem]])
 
-    sent_result(socket, sent, %{text: text, idem: idem, mode: mode, at: at, images?: images?})
+    # what she attached shows in the bubble at once (thumbnails and file chips), before the row lands
+    atts = if images?, do: PoliankaWeb.Uploads.attachments(p), else: []
+    sent_result(socket, sent, %{text: text, idem: idem, mode: mode, at: at, images?: images?, atts: atts})
   end
 
-  defp sent_result(socket, sent, %{text: text, idem: idem, mode: mode, at: at, images?: images?}) do
+  defp sent_result(socket, sent, %{text: text, idem: idem, mode: mode, at: at, images?: images?} = m) do
     case sent do
       {:ok, cid} ->
         if connected?(socket), do: Process.send_after(self(), {:pend_check, socket.assigns.nid, idem}, Model.pend_ms())
@@ -192,7 +194,8 @@ defmodule PoliankaWeb.SessionLive.Pending do
            text: text,
            mode: mode,
            state: :sending,
-           at: at
+           at: at,
+           atts: m.atts
          })}
 
       # the page waited past its cap, but the write runs on in its task and the hub may still record it: queued,
@@ -206,7 +209,7 @@ defmodule PoliankaWeb.SessionLive.Pending do
       {:error, :timeout} when images? ->
         {:ok,
          socket
-         |> put_pending(%{idem: idem, cid: nil, text: text, mode: mode, state: :queued, at: at})
+         |> put_pending(%{idem: idem, cid: nil, text: text, mode: mode, state: :queued, at: at, atts: m.atts})
          |> schedule_check(idem)}
 
       {:error, :timeout} ->

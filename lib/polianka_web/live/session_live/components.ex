@@ -24,11 +24,11 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
-        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny"><span class="wn">{who(@body)} · </span><time :if={@ts} class="muted lt" datetime={@ts} data-f="hm">{short_ts(@ts)}</time><span class="muted pend-state" title="the session's turn took this message"> · read</span></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
+        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny"><span class="wn">{who(@body)} · </span><time :if={@ts} class="muted lt" datetime={@ts} data-f="hm">{short_ts(@ts)}</time><span class="muted pend-state" title="the session's turn took this message"> · read</span></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /><.atts list={g(@body, :attachments)} /></div></div>
       <% @kind == "user" -> %>
         <div class="entry hnotes" id={@id} data-ts={@ts}>
           <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} me={@me} />
-          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble"><div class="who tiny"><span class="wn">{who(@body)} · </span><time :if={@ts} class="muted lt" datetime={@ts} data-f="hm">{short_ts(@ts)}</time></div>{Md.html(elem(@hs, 1))}</div></div>
+          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble"><div class="who tiny"><span class="wn">{who(@body)} · </span><time :if={@ts} class="muted lt" datetime={@ts} data-f="hm">{short_ts(@ts)}</time></div>{Md.html(elem(@hs, 1))}<.atts list={g(@body, :attachments)} /></div></div>
         </div>
       <% @kind == "assistant_text" -> %>
         <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div>
@@ -75,7 +75,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     assigns = assign(assigns, later: after_turn?(assigns.e))
 
     ~H"""
-    <div class={["entry user pend", "pend-#{g(@e, :state)}", @later && "pend-after"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div :if={@later} class="pa-k tiny">⏭ After turn</div><div class="who tiny"><span class="wn">Lili · </span><time class="muted pend-state">{Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<div :if={@later} class="pa-line tiny muted">sends when this turn ends · <button type="button" class="linkb" phx-click="edit_queued" title="Take the queued message back into the box to edit it">Edit</button> · <button type="button" class="linkb" phx-click="send_now" title="Send it now, into the running turn">Send now</button></div><span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+    <div class={["entry user pend", "pend-#{g(@e, :state)}", @later && "pend-after"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div :if={@later} class="pa-k tiny">⏭ After turn</div><div class="who tiny"><span class="wn">Lili · </span><time class="muted pend-state">{Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<.atts list={g(@e, :atts)} /><div :if={@later} class="pa-line tiny muted">sends when this turn ends · <button type="button" class="linkb" phx-click="edit_queued" title="Take the queued message back into the box to edit it">Edit</button> · <button type="button" class="linkb" phx-click="send_now" title="Send it now, into the running turn">Send now</button></div><span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
     """
   end
 
@@ -177,6 +177,47 @@ defmodule PoliankaWeb.SessionLive.Components do
   end
 
   defp img_shas(_), do: []
+
+  attr :list, :any, default: nil
+
+  @doc """
+  What Lili attached to her message (body.attachments: [%{sha256, name, bytes, mime}]): images as fixed-size
+  thumbnails that open the lightbox, other files as a chip with name and size that opens (PDF, text) or
+  downloads under its own name. The boxes have fixed sizes, so a thumbnail loading never moves the chat.
+  """
+  def atts(assigns) do
+    {ims, files} = Enum.split_with(att_list(assigns.list), &String.starts_with?(&1.mime, "image/"))
+    assigns = assign(assigns, ims: ims, files: files)
+
+    ~H"""
+    <div :if={@ims != []} class="timgs tatt">
+      <a :for={a <- @ims} href={"/blob/#{a.sha}"} target="_blank" rel="noopener" data-no-pop title={a.name}><img src={"/blob/#{a.sha}/d/thumb480"} width="120" height="120" loading="lazy" decoding="async" alt={a.name} /></a>
+    </div>
+    <div :if={@files != []} class="tfiles">
+      <a :for={a <- @files} class="tfile" href={"/blob/#{a.sha}"} target="_blank" rel="noopener" data-no-pop download={if(not a.inline, do: a.name)} title={a.name}><span class="tf-ic" aria-hidden="true">{a.ic}</span><span class="tf-n">{a.name}</span><span class="tf-s">{a.size}</span></a>
+    </div>
+    """
+  end
+
+  @inline_mimes ~w(application/pdf text/plain)
+
+  defp att_list(l) when is_list(l) do
+    for a <- Enum.take(l, 20), is_map(a), sha = g(a, :sha256), is_binary(sha), Regex.match?(~r/^[0-9a-f]{64}$/, sha) do
+      mime = to_string(g(a, :mime) || "")
+      name = to_string(g(a, :name) || "")
+
+      %{
+        sha: sha,
+        mime: mime,
+        name: if(name == "", do: String.slice(sha, 0, 12), else: name),
+        size: PoliankaWeb.Uploads.human(g(a, :bytes)),
+        inline: mime in @inline_mimes,
+        ic: if(mime == "application/pdf", do: "PDF", else: "FILE")
+      }
+    end
+  end
+
+  defp att_list(_), do: []
 
   @tres_lines 24
 

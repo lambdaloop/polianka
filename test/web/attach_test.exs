@@ -130,4 +130,32 @@ defmodule PoliankaWeb.AttachTest do
     assert {:error, :empty_message} = Uploads.send(c.child, " ", %{"files" => [missing]})
     assert Uploads.any?(%{"files" => [missing]}) and not Uploads.any?(%{"text" => "x"})
   end
+
+  test "a sent image and PDF ride with the message as attachments, the PDF named in the reminder with its path", c do
+    png = <<137, 80, 78, 71, 13, 10, 26, 10>> <> "img-#{System.unique_integer()}"
+    pdf = "%PDF-1.4\n%#{System.unique_integer()}\n%%EOF\n"
+    {:ok, ih} = Blobs.put(png, mime: "image/png", store: Fixtures.store())
+    {:ok, ph} = Blobs.put(pdf, mime: "application/pdf", store: Fixtures.store())
+    p = %{"images" => [ih], "files" => [ph], "names" => %{ih => "shot.png", ph => "paper.pdf"}}
+
+    assert [
+             %{"sha256" => ^ih, "name" => "shot.png", "mime" => "image/png", "bytes" => ib},
+             %{"sha256" => ^ph, "name" => "paper.pdf", "mime" => "application/pdf", "bytes" => pb}
+           ] = Uploads.attachments(p)
+
+    assert ib == byte_size(png) and pb == byte_size(pdf)
+
+    assert {:ok, id} = Uploads.send(c.child, "read this", p, idem_key: "att-#{System.unique_integer([:positive])}")
+    {:ok, cmd} = Topic.get_command(c.topic, id)
+    rpc = cmd["args"]["rpc"]
+    assert [%{"name" => "shot.png"}, %{"name" => "paper.pdf"}] = rpc["attachments"]
+    # only the non-image file is named in the reminder (jcode gets the image inline), with a plain copy on disk
+    assert rpc["reminder"] =~ "paper.pdf (#{byte_size(pdf)} B, application/pdf): /"
+    refute rpc["reminder"] =~ "shot.png"
+    [path] = Regex.run(~r{: (/\S+)$}m, rpc["reminder"], capture: :all_but_first)
+    assert File.read!(path) == pdf
+
+    # images only: no reminder
+    assert Uploads.files_reminder(Uploads.attachments(%{"images" => [ih]})) == nil
+  end
 end

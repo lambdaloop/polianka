@@ -230,6 +230,52 @@ defmodule PoliankaWeb.Uploads do
     {imgs, files}
   end
 
+  @doc """
+  What a message carries for its bubble: `[%{"sha256", "name", "bytes", "mime"}]` for every complete image
+  and file, in the order sent. It rides with the message to its durable user row, so her bubble shows
+  thumbnails and file chips after the send and after a reload.
+  """
+  def attachments(p) do
+    names = if is_map(p["names"]), do: p["names"], else: %{}
+
+    for sha <- Enum.uniq(list(p["images"]) ++ list(p["files"])), r = row(sha), r != nil do
+      %{
+        "sha256" => sha,
+        "name" => present(names[sha]) || name(sha) || String.slice(sha, 0, 12),
+        "bytes" => r["bytes"],
+        "mime" => r["mime"]
+      }
+    end
+  end
+
+  @doc """
+  The system reminder that tells the session where the non-image files are (jcode gets images inline, other
+  files only through this line): one line per file with its name, size and a plain copy on disk. nil when none.
+  """
+  def files_reminder(atts) do
+    lines =
+      for a <- atts, not image?(a), path = plain_path(a["sha256"]) do
+        "- #{a["name"]} (#{human(a["bytes"])}, #{a["mime"]}): #{path}"
+      end
+
+    if lines != [], do: Enum.join(["Lili attached these files to her message (read them from disk):" | lines], "\n")
+  end
+
+  defp image?(a), do: String.starts_with?(to_string(a["mime"]), "image/")
+
+  defp plain_path(sha) do
+    case Blobs.plain(sha, store: store()) do
+      {:ok, path, _} -> path
+      _ -> nil
+    end
+  end
+
+  @doc "Bytes for people: 812 B, 14 KB, 3.2 MB."
+  def human(n) when is_integer(n) and n < 1024, do: "#{n} B"
+  def human(n) when is_integer(n) and n < 1_048_576, do: "#{round(n / 1024)} KB"
+  def human(n) when is_integer(n), do: "#{Float.round(n / 1_048_576, 1)} MB"
+  def human(_), do: "?"
+
   @doc "True when the params name any attachment (complete or not)."
   def any?(p), do: list(p["images"]) != [] or list(p["files"]) != []
 
@@ -291,6 +337,7 @@ defmodule PoliankaWeb.Uploads do
   """
   def send(nid, text, p, opts \\ []) do
     {imgs, files} = parts(p)
+    atts = attachments(p)
 
     with {:ok, s} <- Read.node(nid, opts) do
       type =
@@ -303,6 +350,8 @@ defmodule PoliankaWeb.Uploads do
       rpc = %{"type" => type, "message" => text}
       rpc = if type == "prompt", do: Map.put(rpc, "streamingBehavior", "steer"), else: rpc
       rpc = if list(p["images"]) != [], do: Map.put(rpc, "images", imgs), else: rpc
+      rpc = if atts != [], do: Map.put(rpc, "attachments", atts), else: rpc
+      rpc = with r when is_binary(r) <- files_reminder(atts), do: Map.put(rpc, "reminder", r), else: (_ -> rpc)
       args = %{"rpc" => rpc}
       args = if list(p["files"]) != [], do: Map.put(args, "files", files), else: args
 

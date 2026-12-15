@@ -40,6 +40,30 @@ defmodule Polianka.Session.Server.Msg do
   def put_images(msg, imgs) when is_list(imgs),
     do: Map.put(if(is_map(msg), do: msg, else: %{"text" => msg}), "images", imgs)
 
+  @doc false
+  # what Lili attached (sha256, name, bytes, mime) rides on the message to its durable user row
+  def put_attachments(msg, atts) when is_list(atts) and atts != [] do
+    case for(a <- Enum.take(atts, 20), att = attachment(a), do: att) do
+      [] -> msg
+      l -> Map.put(if(is_map(msg), do: msg, else: %{"text" => msg}), "attachments", l)
+    end
+  end
+
+  def put_attachments(msg, _), do: msg
+
+  defp attachment(%{"sha256" => sha} = a) when is_binary(sha) do
+    if Regex.match?(~r/\A[0-9a-f]{64}\z/, sha) do
+      %{
+        "sha256" => sha,
+        "name" => String.slice(to_string(a["name"] || ""), 0, 200),
+        "bytes" => if(is_integer(a["bytes"]), do: a["bytes"]),
+        "mime" => String.slice(to_string(a["mime"] || ""), 0, 100)
+      }
+    end
+  end
+
+  defp attachment(_), do: nil
+
   def msg_text(%{"text" => t}), do: t
   def msg_text(t), do: t
 
@@ -339,6 +363,7 @@ defmodule Polianka.Session.Server.Msg do
 
     ev = if actor, do: Map.put(ev, "actor", actor), else: ev
     ev = if is_map(msg) and is_binary(msg["via"]), do: Map.put(ev, "via", msg["via"]), else: ev
+    ev = if is_map(msg) and is_list(msg["attachments"]), do: Map.put(ev, "attachments", msg["attachments"]), else: ev
     Fanout.fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
   end
 end

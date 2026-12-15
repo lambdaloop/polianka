@@ -94,6 +94,15 @@ defmodule Polianka.Session.TurnEventsTest do
     end
   end
 
+  test "what Lili attached rides on her durable user row and its transcript entry", %{id: id} do
+    a = %{"sha256" => String.duplicate("e", 64), "name" => "paper.pdf", "bytes" => 2048, "mime" => "application/pdf"}
+    :ok = Server.send_message(id, "read it", cmd_id: "cmd-att", actor: "human", attachments: [a, %{"sha256" => "bad"}])
+
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "read it", "attachments" => [^a]} = row}, 2_000
+    [e] = row |> Map.put("sid", "s_1") |> Server.link_event() |> Polianka.EdgeLink.Native.entries()
+    assert e["kind"] == "user" and e["attachments"] == [a]
+  end
+
   test "J2: a steer's transcript row waits for jcode's injection ack", %{id: id, h: h} do
     :ok = Server.send_message(id, "hold on")
     :ok = Server.steer(id, "go left")

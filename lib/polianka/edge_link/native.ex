@@ -67,6 +67,7 @@ defmodule Polianka.EdgeLink.Native do
       entry("u:" <> id, "user", "user", ts, %{"text" => text(p["text"]), "src" => "native"})
       |> maybe("actor", p["actor"])
       |> maybe("via", p["via"])
+      |> maybe("attachments", if(is_list(p["attachments"]) and p["attachments"] != [], do: p["attachments"]))
 
     [if(p["cmd_id"], do: Map.put(e, "cmd_id", p["cmd_id"]), else: e)]
   end

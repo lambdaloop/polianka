@@ -172,7 +172,8 @@ defmodule PoliankaWeb.SessionLive.Model do
       text: p[:text] || "",
       idem: p.idem,
       state: pend_state(p),
-      mode: p[:mode]
+      mode: p[:mode],
+      atts: p[:atts] || []
     }
 
   @doc false

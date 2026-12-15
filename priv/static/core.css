@@ -3543,3 +3543,13 @@ time,.who,.tc-k,.tc-meta,.tc-tap,.cl-v,.rec,.mnr-ic,.ctxu-t,.tbadge,.pill,.pill 
 .phd .ttopic,.phd .tsep,.phd .tname,.brand-name,.p-take{font-size:var(--fs-4);line-height:var(--lh-1)}
 code,kbd{font-size:max(.9em,var(--fs-1))}
 .tsep{font-weight:400}
+
+/* attachments in Lili's bubble: fixed-size thumbnails (no shift while they load) and file chips */
+.timgs.tatt img{width:120px;height:120px;max-width:none;max-height:none;object-fit:cover;background:var(--surface-2)}
+.tfiles{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+.tfile{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-width:0;height:36px;box-sizing:border-box;padding:0 10px;border:1px solid var(--line);border-radius:var(--r-sm,6px);background:var(--surface-2);color:var(--fg);text-decoration:none;font-size:var(--fs-2)}
+.tfile:hover{border-color:var(--accent)}
+.tf-ic{flex:none;font-size:var(--fs-1);font-weight:600;color:var(--amber-fg,var(--muted))}
+.tf-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tf-s{flex:none;color:var(--muted);font-size:var(--fs-1)}
+@media (max-width:480px){.timgs.tatt img{width:96px;height:96px}}

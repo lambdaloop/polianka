@@ -196,16 +196,18 @@ defmodule Polianka.Edge.Runtime.Rpc do
     # the actor ("human" when Lili sent it) feeds the human-only tool checks (hub_delegate, hub_session)
     imgs = if is_map(r) and is_list(r["images"]) and r["images"] != [], do: r["images"]
     rem = if is_map(r) and is_binary(r["reminder"]) and r["reminder"] != "", do: r["reminder"]
-    ctx = %{m: Runtime.mod(st), id: s["id"], cid: cid, actor: actor, imgs: imgs, rem: rem}
+    # what she attached (sha, name, bytes, mime) goes to the durable user row: her bubble shows it
+    atts = if is_map(r) and is_list(r["attachments"]) and r["attachments"] != [], do: r["attachments"]
+    ctx = %{m: Runtime.mod(st), id: s["id"], cid: cid, actor: actor, imgs: imgs, rem: rem, atts: atts}
     results = for req <- Runtime.rpc_requests(r), do: rpc_one(req, ctx, st, s, r)
     # the first failure decides (Delivery retries :noproc/:errored/:timeout until the session is back)
     Enum.find(results, :ok, &match?({:error, _}, &1))
   end
 
-  defp rpc_send(%{m: m, id: id, cid: cid, actor: actor, imgs: imgs, rem: rem}, msg) do
+  defp rpc_send(%{m: m, id: id, cid: cid, actor: actor, imgs: imgs, rem: rem} = ctx, msg) do
     cond do
       (is_binary(cid) or is_binary(actor) or imgs != nil or rem != nil) and function_exported?(m, :send_message, 3) ->
-        m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem)
+        m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem, attachments: ctx[:atts])
 
       rem != nil ->
         m.send_message(id, rem <> "\n\n" <> msg)
@@ -244,14 +246,22 @@ defmodule Polianka.Edge.Runtime.Rpc do
 
   defp rpc_follow_up(%{m: m, id: id, cid: cid, actor: actor, imgs: imgs, rem: rem} = ctx, msg) do
     if function_exported?(m, :send_message, 3),
-      do: m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem, after_turn: true),
+      do:
+        m.send_message(id, msg,
+          cmd_id: cid,
+          actor: actor,
+          images: imgs,
+          reminder: rem,
+          after_turn: true,
+          attachments: ctx[:atts]
+        ),
       else: rpc_send(ctx, msg)
   end
 
   defp rpc_steer(%{m: m, id: id, cid: cid, actor: actor, imgs: imgs} = ctx, msg) do
     cond do
       (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :steer, 3) ->
-        m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs)
+        m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: ctx[:rem], attachments: ctx[:atts])
 
       function_exported?(m, :steer, 2) ->
         m.steer(id, msg)

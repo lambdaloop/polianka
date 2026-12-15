@@ -5,7 +5,7 @@ defmodule Polianka.Session.Submit do
   gone, slow or errored) with backoff until the deadline, and calls `:on_fail` when it gave up.
 
   `cmd` is `%{"op" => "send_message" | "steer", "text" => text}` plus optional `"cmd_id"`, `"actor"`, `"via"`,
-  `"images"`, `"reminder"`, `"after_turn"` (the options `Session.Server.send_message/3` takes). Returns `:ok`,
+  `"images"`, `"reminder"`, `"after_turn"`, `"attachments"` (the options `Session.Server.send_message/3` takes). Returns `:ok`,
   `:no_supervisor` when the queue is not running (the caller then calls the session itself) or
   `{:error, :bad_command}`.
   """
@@ -19,7 +19,8 @@ defmodule Polianka.Session.Submit do
     {"via", :via},
     {"images", :images},
     {"reminder", :reminder},
-    {"after_turn", :after_turn}
+    {"after_turn", :after_turn},
+    {"attachments", :attachments}
   ]
 
   def submit(sid, cmd, opts \\ [])
