@@ -151,7 +151,6 @@ defmodule PoliankaWeb.Layouts do
 
   defp styles(assigns) do
     ~H"""
-    <link rel="preload" href="/static/fonts/noto-sans-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("core.css")} />
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("lv.css")} />
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("shell.css")} />

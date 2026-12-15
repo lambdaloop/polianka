@@ -7,12 +7,12 @@ defmodule PoliankaWeb.ChatRedesignTest do
   alias PoliankaWeb.ReportLive.Model.Feed
 
   describe "frame and font" do
-    test "Noto Sans ships with the app, loads with swap and is the font of every text" do
-      for w <- ~w(400 600) do
-        bin = File.read!("priv/static/fonts/noto-sans-#{w}.woff2")
-        assert <<"wOF2", _::binary>> = bin
-        assert byte_size(bin) < 60_000
-      end
+    test "the system font stack, with no bundled font or font-face" do
+      css = File.read!("priv/static/core.css")
+      assert css =~ ~s(--font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;)
+      refute css =~ "@font-face"
+      refute File.exists?("priv/static/fonts")
+    end
 
       css = File.read!("priv/static/core.css")
 
