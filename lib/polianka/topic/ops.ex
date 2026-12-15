@@ -90,20 +90,28 @@ defmodule Polianka.Topic.Ops do
           ],
           do: why
 
-    %{
-      "op" => if(move?, do: "move_folder", else: "use_folder"),
+    Map.merge(carried(move?, to, facts), %{
       "topic" => row["id"],
       "from" => from,
       "to" => to,
       "live_sessions" => Enum.map(live, & &1["name"]),
-      "worktrees" => if(move?, do: facts[:worktrees] || [], else: []),
-      "roots" => if(move?, do: facts[:roots] || [], else: []),
-      "needs_access" => needs_access(if(move?, do: Path.dirname(to), else: to), facts[:access]),
       "blockers" => blockers
+    })
+  end
+
+  # what a real move carries along; using an existing folder carries nothing and needs that folder itself
+  defp carried(true, to, facts) do
+    %{
+      "op" => "move_folder",
+      "worktrees" => facts[:worktrees] || [],
+      "roots" => facts[:roots] || [],
+      "needs_access" => needs_access(Path.dirname(to), facts[:access])
     }
   end
 
-  # a move writes into the destination's parent; using an existing folder needs that folder itself
+  defp carried(false, to, facts),
+    do: %{"op" => "use_folder", "worktrees" => [], "roots" => [], "needs_access" => needs_access(to, facts[:access])}
+
   defp needs_access(dir, route) when route in [:manager, :lili], do: %{"dir" => dir, "route" => Atom.to_string(route)}
   defp needs_access(_dir, _route), do: nil
 
