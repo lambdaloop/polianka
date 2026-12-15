@@ -542,6 +542,23 @@ defmodule PoliankaWeb.ActionsTest do
       assert "target_exists" in blockers
     end
 
+    test "a topic with a blank folder row takes its folder from the topic registry", c do
+      free = Path.join(System.tmp_dir!(), "topic-move-#{System.unique_integer([:positive])}")
+      assert {:ok, %{"plan" => %{"blockers" => blockers}}} = Actions.topic_move_preview(c.topic, free)
+      assert "no_folder" in blockers
+
+      dir = Path.join(System.tmp_dir!(), "topics-#{System.unique_integer([:positive])}")
+      cwd = Path.join(dir, "work")
+      File.mkdir_p!(cwd)
+      File.write!(Path.join(dir, "index.json"), JSON.encode!(%{c.topic => %{"slug" => "web", "cwd" => cwd}}))
+      Polianka.Config.put_test(:machine_topics_dir, dir)
+      on_exit(fn -> Polianka.Config.delete_test(:machine_topics_dir) end)
+
+      assert {:ok, %{"plan" => %{"from" => ^cwd, "blockers" => blockers}}} = Actions.topic_move_preview(c.topic, free)
+      refute "no_folder" in blockers
+      assert {:ok, %{"folder" => ^cwd}} = PoliankaWeb.Actions.TopicMove.browse(c.topic, nil)
+    end
+
     test "topic_merge and topic_move refuse a stale or blocked plan before touching anything", c do
       {:ok, %{"hash" => h}} = Actions.topic_merge_preview(c.topic, c.topic)
       assert {:error, :plan_changed} = Actions.topic_merge(c.topic, c.topic, "0000000000000000")

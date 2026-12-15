@@ -541,8 +541,31 @@ defmodule PoliankaWeb.Actions.Admin do
     with {:ok, ts} <- Read.table(tid, "topics", opts) do
       case Enum.find(ts, &(&1["id"] == tid)) do
         nil -> {:error, :not_found}
-        r -> {:ok, r}
+        r -> {:ok, with_folder(r, tid)}
       end
+    end
+  end
+
+  # a topic made before folders were recorded has a blank folder row: its registry entry (index.json) knows its cwd
+  defp with_folder(%{"folder" => f} = r, _tid) when is_binary(f) and f != "", do: r
+
+  defp with_folder(r, tid) do
+    case registry_cwd(tid) do
+      nil -> r
+      cwd -> Map.put(r, "folder", cwd)
+    end
+  end
+
+  defp registry_cwd(tid) do
+    case MachinePages.topics_dir() do
+      dir when is_binary(dir) ->
+        case Polianka.TopicNode.Registry.read(dir) do
+          %{^tid => %{"cwd" => c}} when is_binary(c) and c != "" -> Path.expand(c)
+          _ -> nil
+        end
+
+      _ ->
+        nil
     end
   end
 
