@@ -5,7 +5,7 @@ defmodule Polianka.Topic.MergeMoveTest do
   use ExUnit.Case, async: false
   alias Polianka.Test.ToolHost
   alias Polianka.Topic
-  alias Polianka.Topic.{Merge, Move}
+  alias Polianka.Topic.{Merge, Move, Ops}
   alias PoliankaWeb.Read
 
   @moduletag :tmp_dir
@@ -214,7 +214,7 @@ defmodule Polianka.Topic.MergeMoveTest do
       File.write!(Path.join(other, "theirs.txt"), "keep")
       to = Path.join(other, "proj")
       facts = %{to_kind: :missing, same_device: true, other_folders: [other], sessions: []}
-      assert Polianka.Topic.Ops.move_plan(%{"id" => "t_move", "folder" => from}, to, facts)["blockers"] == []
+      assert Ops.move_plan(%{"id" => "t_move", "folder" => from}, to, facts)["blockers"] == []
 
       assert {:ok, %{"to" => ^to}} = Move.run("t_move", from, to, %{actor: "t", via: "test"})
       assert topic_row("t_move")["folder"] == to
@@ -232,7 +232,7 @@ defmodule Polianka.Topic.MergeMoveTest do
       File.mkdir_p!(other)
       File.write!(Path.join(other, "theirs.txt"), "keep")
       facts = %{to_kind: :dir, same_device: true, other_folders: [other], sessions: [%{"status" => "idle"}]}
-      plan = Polianka.Topic.Ops.move_plan(%{"id" => "t_move", "folder" => from}, other, facts)
+      plan = Ops.move_plan(%{"id" => "t_move", "folder" => from}, other, facts)
       assert plan["op"] == "use_folder" and plan["blockers"] == []
 
       assert {:ok, %{"to" => ^other}} = Move.use("t_move", from, other, %{actor: "t", via: "test"})

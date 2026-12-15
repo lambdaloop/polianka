@@ -26,7 +26,7 @@ defmodule Polianka.Topic.Move do
   `topic.root_moved` with `"mode" => "use"` is appended. `{:ok, %{from, to, mode}}` or `{:error, reason}`.
   """
   def use(tid, from, to, ctx \\ %{}) do
-    with :ok <- announce(tid, from, to, ctx, nil, false, "use"),
+    with :ok <- announce(tid, from, to, ctx, nil, :use),
          do: {:ok, %{"from" => from, "to" => to, "mode" => "use"}}
   end
 
@@ -43,7 +43,7 @@ defmodule Polianka.Topic.Move do
   end
 
   defp undo_use(tid, from, to, ctx, seq) do
-    with :ok <- announce(tid, to, from, ctx, seq, false, "use"),
+    with :ok <- announce(tid, to, from, ctx, seq, :use),
          do: {:ok, %{"from" => to, "to" => from, "mode" => "use"}}
   end
 
@@ -107,7 +107,10 @@ defmodule Polianka.Topic.Move do
     end
   end
 
-  defp announce(tid, from, to, ctx, undo_of, link?, mode \\ "move") do
+  # how: :use (nothing moved on disk), or whether the move left a link at the old path
+  defp announce(tid, from, to, ctx, undo_of, how) do
+    mode = if how == :use, do: "use", else: "move"
+
     payload = %{
       "mode" => mode,
       "topic" => tid,
@@ -129,7 +132,7 @@ defmodule Polianka.Topic.Move do
         {:error, {:append_failed, other}}
 
       other ->
-        if link?, do: File.rm(from)
+        if how == true, do: File.rm(from)
         _ = Raw.rename(:workfile, to, from)
         {:error, {:append_failed, other}}
     end
