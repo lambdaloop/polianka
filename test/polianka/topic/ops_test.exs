@@ -92,7 +92,8 @@ defmodule Polianka.Topic.OpsTest do
       blockers = fn to, facts -> Ops.move_plan(@row, to, Map.merge(@ok, facts))["blockers"] end
       assert blockers.("/p/new", %{to_kind: :dir}) == ["target_exists"]
       assert blockers.("/p/new", %{same_device: false}) == ["cross_filesystem"]
-      assert blockers.("/p/other/x", %{}) == ["target_inside_other_topic"]
+      # another topic's folder is a fine place: topics may nest and share folders
+      assert blockers.("/p/other/x", %{}) == []
       assert blockers.("/p/old/x", %{}) == ["target_inside_source"]
       assert blockers.("rel", %{}) == ["target_not_absolute"]
       assert blockers.("/p/new", %{sessions: [%{"status" => "idle"}]}) == ["live_sessions"]

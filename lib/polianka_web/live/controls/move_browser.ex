@@ -135,7 +135,7 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
 
   @tags %{
     "own" => "this topic's folder",
-    "other" => "another topic's folder: can't move inside it",
+    "other" => "another topic's folder",
     "holds" => "has topic folders inside",
     "free" => "no topic in it"
   }
@@ -187,7 +187,7 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
       <p :if={@d["exists"] == false} class="small muted">New folder: it is made when the move runs.</p>
       <ul class="mvb-list">
         <li :for={f <- shown(@d["folders"] || [], @filter)}>
-          <button type="button" class={["mvb-dir", f["tag"]]} disabled={f["tag"] in ["other", "own"]}
+          <button type="button" class={["mvb-dir", f["tag"]]} disabled={f["tag"] == "own"}
             phx-click="cd" phx-value-path={f["path"]} phx-target={@myself}>📁 {f["name"]}<span class="hint">{@tags[f["tag"]]}</span></button>
         </li>
         <li :if={(@d["folders"] || []) != [] and shown(@d["folders"], @filter) == []} class="small muted">No folder here matches.</li>

@@ -80,7 +80,10 @@ defmodule Polianka.TopicLink.Owner do
 
   defp offline(_), do: "offline"
 
-  @doc "The topic a node owns for `slug` in `cwd` (either may be nil: then it must be unique), or `:none`."
+  @doc """
+  The topic a node owns for `slug` in `cwd` (either may be nil): `{:ok, row}`, `{:several, rows}` when more than one
+  matches (topics may share a folder: the caller asks which, it never guesses one nor creates another), or `:none`.
+  """
   def moved(slug, cwd, opts \\ []) do
     opts = merged(opts)
     if enabled?(opts), do: find_moved(Catalog.all!(store(opts)), slug, cwd), else: :none
@@ -110,7 +113,8 @@ defmodule Polianka.TopicLink.Owner do
 
     case hits do
       [row] -> {:ok, row}
-      _ -> :none
+      [] -> :none
+      rows -> {:several, Enum.sort_by(rows, & &1["slug"])}
     end
   end
 

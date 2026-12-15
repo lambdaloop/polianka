@@ -494,8 +494,15 @@ defmodule Polianka.CLI.Open do
 
     case found do
       {:ok, row} -> {:moved, row}
+      {:several, rows} -> {:error, several_text(rows, cwd)}
       _ -> :none
     end
+  end
+
+  # topics may share a folder: when more than one node topic matches, say which and never create another one
+  defp several_text(rows, cwd) do
+    names = Enum.map_join(rows, ", ", &(&1["slug"] || &1["topic"]))
+    "several topics in #{cwd}: #{names} (run pjcode with no name and pick one)"
   end
 
   # a manager row of a moved topic stays (paused) on the live node after the window: the topic lives on its node

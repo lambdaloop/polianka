@@ -63,7 +63,8 @@ defmodule Polianka.Topic.Ops do
 
   @doc """
   Dry run of moving a topic's folder to `to`. `facts`: `:sessions` (rows), `:to_kind` (`:dir | :file | :missing`),
-  `:same_device` (rename(2) works only within one filesystem), `:other_folders` (folders of the other topics),
+  `:same_device` (rename(2) works only within one filesystem), `:other_folders` (folders of the other topics: listed
+  for the browser only, a topic may move into or under any of them, and topics may share a folder),
   `:worktrees` (names under `<from>/dev/worktrees`), `:roots` (project roots under the old folder),
   `:access` (`move_access/3` of the destination's parent: `:granted | :manager | :lili`). A destination outside the
   topic's write access is not a blocker: `"needs_access"` names the folder and who answers the access card.
@@ -71,7 +72,6 @@ defmodule Polianka.Topic.Ops do
   def move_plan(row, to, facts) do
     from = row["folder"] || ""
     live = Enum.filter(facts[:sessions] || [], &(&1["status"] in @live))
-    others = facts[:other_folders] || []
 
     blockers =
       for {true, why} <- [
@@ -80,7 +80,6 @@ defmodule Polianka.Topic.Ops do
             {not String.starts_with?(to, "/"), "target_not_absolute"},
             {facts[:to_kind] != :missing, "target_exists"},
             {facts[:same_device] == false, "cross_filesystem"},
-            {Enum.any?(others, &inside?(to, &1)), "target_inside_other_topic"},
             {inside?(to, from), "target_inside_source"},
             {live != [], "live_sessions"}
           ],

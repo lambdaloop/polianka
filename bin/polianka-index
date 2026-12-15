@@ -9,9 +9,12 @@ bin/pjcode (what its picker lists).
       no name: the entry of the deepest folder that is pwd or holds pwd, where a folder that holds other topics'
       folders counts only when pwd is that folder itself (a folder under ~/pi never opens the pi topic); several
       entries of that folder: nothing (name one).
-  rows <index.json> <pwd>   picker rows "slug\tnode\tstatus\tupdated" of this folder's topics: the one `route`
-      opens with no name first, then those of folders at or under pwd, newest first (others open by name). A slug two
-      entries share is shown as slug@<id> (so no two rows have the same name; route resolves it by id).
+      A name that several entries match equally (topics may share a folder) prints nothing and exits 3: bin/polianka
+      then refuses instead of creating another topic of that name; the picker names it slug@id.
+  rows <index.json> <pwd>   picker rows "slug\tnode\tstatus\tupdated" of this folder's topics: every entry of the
+      deepest folder `route` would open with no name (all of them when they share it) first, then those of folders
+      at or under pwd, newest first (others open by name). A slug two entries share is shown as slug@<id> (so no two
+      rows have the same name; route resolves it by id).
 """
 import datetime
 import json
@@ -45,6 +48,17 @@ def deepest(cands):
     return [(k, v) for k, v in cands if len(v["cwd"]) == n]
 
 
+class Several(Exception):
+    """A name several registry entries match equally: never guess one."""
+
+
+def here(entries, pwd):
+    """The entries of the deepest folder that is pwd or holds it (a container counts only as pwd itself)."""
+    return deepest(
+        [(k, v) for k, v in entries if holds(v.get("cwd"), pwd) and (v["cwd"] == pwd or not container(v["cwd"], entries))]
+    )
+
+
 def route(entries, slug, pwd):
     if slug:
         if "@" in slug:
@@ -55,13 +69,10 @@ def route(entries, slug, pwd):
         up = deepest([(k, v) for k, v in named if holds(v.get("cwd"), pwd)])
         if len(up) == 1:
             return up[0]
-        return named[0] if len(named) == 1 else None
-    up = [
-        (k, v)
-        for k, v in entries
-        if holds(v.get("cwd"), pwd) and (v["cwd"] == pwd or not container(v["cwd"], entries))
-    ]
-    up = deepest(up)
+        if len(up) > 1 or len(named) > 1:
+            raise Several(slug)
+        return named[0] if named else None
+    up = here(entries, pwd)
     return up[0] if len(up) == 1 else None
 
 
@@ -79,13 +90,13 @@ def rows(entries, pwd, topics):
     counts = {}
     for _, v in entries:
         counts[v.get("slug")] = counts.get(v.get("slug"), 0) + 1
-    first = route(entries, "", pwd)
+    first = {k for k, _ in here(entries, pwd)}
     out = []
     for k, v in entries:
         s = v.get("slug") or k
         name = s if counts.get(v.get("slug"), 0) <= 1 else f"{s}@{k}"
         status = "running" if os.path.exists(os.path.join(topics, k, "cli.sock")) else "closed"
-        rank = 0 if first and k == first[0] else (1 if holds(pwd, v.get("cwd")) else 2)
+        rank = 0 if k in first else (1 if holds(pwd, v.get("cwd")) else 2)
         if rank == 2:
             continue
         out.append((rank, updated(topics, k), name, status))
@@ -96,7 +107,10 @@ def rows(entries, pwd, topics):
 
 def main(argv):
     if len(argv) == 4 and argv[0] == "route":
-        hit = route(load(argv[1]), argv[2], os.path.normpath(argv[3]))
+        try:
+            hit = route(load(argv[1]), argv[2], os.path.normpath(argv[3]))
+        except Several:
+            return 3
         if hit:
             print(f"{hit[0]}\t{hit[1].get('cwd') or ''}\t{hit[1].get('slug') or ''}")
         return 0

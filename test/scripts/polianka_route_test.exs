@@ -130,6 +130,61 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     assert {"from node\n", 0} = run(c, ["topic", "open", "x@tb"])
     assert [line] = calls(c)
     assert line =~ ~r{^NODE open tb x --pid \d+ --cwd /b$}
+    # the bare shared name is never guessed, nor sent on to be created again
+    assert {out, 2} = run(c, ["topic", "open", "x"])
+    assert out =~ "several topics are named x; run pjcode with no name and pick one"
+    assert length(calls(c)) == 1
+  end
+
+  test "topics sharing one folder: the picker lists every one of them, also from a folder below it", c do
+    sub = Path.join(c.work, "src")
+    File.mkdir_p!(sub)
+
+    register_all(c, [
+      {"tc", %{"slug" => "tailcycle", "home" => "ws1", "cwd" => c.work}},
+      {"tf", %{"slug" => "universal-fish", "home" => "ws1", "cwd" => c.work}},
+      {"tr", %{"slug" => "universal-rodent", "home" => "ws1", "cwd" => c.work}},
+      {"tz", %{"slug" => "elsewhere", "home" => "ws1", "cwd" => "/z"}}
+    ])
+
+    for dir <- [c.work, sub] do
+      {out, 0} =
+        System.cmd("python3", [Path.join(c.base, "bin/polianka-index"), "rows", Path.join(c.topics, "index.json"), dir])
+
+      slugs = out |> String.split("\n", trim: true) |> Enum.map(&hd(String.split(&1, "\t")))
+      assert Enum.sort(slugs) == ["tailcycle", "universal-fish", "universal-rodent"]
+    end
+
+    # no name in a shared folder opens nothing by guess (the live node answers, which asks for a name); each name opens
+    assert {"from live\n", 0} = System.cmd(c.bin, ["topic", "open"], env: c.env, cd: sub)
+    assert {"from node\n", 0} = System.cmd(c.bin, ["topic", "open", "universal-fish"], env: c.env, cd: sub)
+    assert List.last(calls(c)) =~ ~r{^NODE open tf universal-fish --pid \d+ --cwd #{c.work}$}
+    refute Enum.any?(calls(c), &(&1 =~ "create"))
+  end
+
+  test "a nested topic folder lists its own topics first, then the shared folder above is not guessed", c do
+    nested = Path.join(c.work, "fish")
+    File.mkdir_p!(Path.join(nested, "data"))
+
+    register_all(c, [
+      {"tc", %{"slug" => "tailcycle", "home" => "ws1", "cwd" => c.work}},
+      {"tf", %{"slug" => "fish", "home" => "ws1", "cwd" => nested}},
+      {"tg", %{"slug" => "fish-two", "home" => "ws1", "cwd" => nested}}
+    ])
+
+    {out, 0} =
+      System.cmd("python3", [
+        Path.join(c.base, "bin/polianka-index"),
+        "rows",
+        Path.join(c.topics, "index.json"),
+        Path.join(nested, "data")
+      ])
+
+    assert out |> String.split("\n", trim: true) |> Enum.map(&hd(String.split(&1, "\t"))) |> Enum.sort() ==
+             ["fish", "fish-two"]
+
+    assert {"from node\n", 0} = System.cmd(c.bin, ["topic", "open", "fish"], env: c.env, cd: Path.join(nested, "data"))
+    assert List.last(calls(c)) =~ ~r{^NODE open tf fish --pid \d+ --cwd #{nested}$}
   end
 
   test "the picker rows list this folder's topics only, its own first, shared slugs as slug@id", c do

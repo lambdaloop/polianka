@@ -59,9 +59,6 @@ defmodule PoliankaWeb.Controls.TopicOpsText do
   def blocker("target_exists", p), do: "Something already exists at #{short(p["to"])}: pick another name."
   def blocker("cross_filesystem", _p), do: "That folder is on another disk; the move only works on the same disk."
 
-  def blocker("target_inside_other_topic", _p),
-    do: "That is inside another topic's folder: a topic can't move inside another topic."
-
   def blocker("target_inside_source", _p), do: "That is inside the topic's own folder."
 
   def blocker("live_sessions", p),

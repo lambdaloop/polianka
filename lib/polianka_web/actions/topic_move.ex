@@ -3,7 +3,7 @@ defmodule PoliankaWeb.Actions.TopicMove do
   The Move folder browser behind the topic ⋯ menu, and the access card a move sends when its destination lies
   outside the topic's write access.
 
-    * `browse/3` lists one folder's subfolders (another topic's folder is marked: a topic can't move inside it) and
+    * `browse/3` lists one folder's subfolders (another topic's folder is marked; a topic may move into or under it) and
       the shortcuts to start from: home, where the folder is now, the topic's project roots, the folders other
       topics live in. Reads the disk, writes nothing.
     * `request/4` re-runs the move preview, and when the plan still has the previewed hash, no blockers and a

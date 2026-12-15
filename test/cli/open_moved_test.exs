@@ -73,6 +73,16 @@ defmodule Polianka.CLI.OpenMovedTest do
     assert {:print, "live"} = Open.owner("polianka", "/work", opts)
   end
 
+  test "several node topics matching the folder or name are refused by name, never created again", %{opts: opts} do
+    rows = [@row, %{@row | "topic" => "t_two", "slug" => "proj"}]
+    Api.put(:moved, {:several, rows})
+    assert {:error, text} = Open.run("proj", "/work", %{}, opts)
+    assert text =~ "several topics in /work: proj, proj (run pjcode with no name and pick one)"
+    assert {:error, _} = Open.run(nil, "/work", %{}, opts)
+    refute {:print, "none"} == Open.owner("proj", "/work", opts)
+    assert Api.get(:created) == nil
+  end
+
   test "a slug no node owns is created as before", %{opts: opts} do
     assert {:print, "none"} = Open.owner("proj", "/work", opts)
     assert {:error, "polianka: creating topic proj: create refused in test"} = Open.run("proj", "/work", %{}, opts)

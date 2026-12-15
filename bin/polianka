@@ -118,7 +118,14 @@ node_route() {
   [[ $slug != -* ]] || slug=""
   # the registry entry for this name here (bin/polianka-index route: the deepest folder holding $PWD, a unique name
   # anywhere, or slug@id from the picker)
-  hit="$(python3 "$ROOT/bin/polianka-index" route "$TOPICS/index.json" "$slug" "$PWD" 2>/dev/null)" || return 1
+  # exit 3: several registry topics have that name (topics may share a folder): refuse rather than guess or create
+  hit="$(python3 "$ROOT/bin/polianka-index" route "$TOPICS/index.json" "$slug" "$PWD" 2>/dev/null)" || rc=$?
+  if ((rc == 3)); then
+    rm -f "$(opening_marker)"
+    printf 'polianka: several topics are named %s; run pjcode with no name and pick one\n' "$slug" >&2
+    exit 2
+  fi
+  ((rc == 0)) || return 1
   if [[ -n $hit ]]; then
     IFS=$'\t' read -r id tcwd slug <<<"$hit"
   else

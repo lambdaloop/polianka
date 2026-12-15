@@ -207,6 +207,25 @@ defmodule Polianka.Topic.MergeMoveTest do
       assert topic_row("t_move")["folder"] == to
     end
 
+    test "moves into another topic's folder (topics may nest), and undo leaves that topic's folder as it was",
+         %{from: from, tmp_dir: dir} do
+      other = Path.join(dir, "other")
+      File.mkdir_p!(other)
+      File.write!(Path.join(other, "theirs.txt"), "keep")
+      to = Path.join(other, "proj")
+      facts = %{to_kind: :missing, same_device: true, other_folders: [other], sessions: []}
+      assert Polianka.Topic.Ops.move_plan(%{"id" => "t_move", "folder" => from}, to, facts)["blockers"] == []
+
+      assert {:ok, %{"to" => ^to}} = Move.run("t_move", from, to, %{actor: "t", via: "test"})
+      assert topic_row("t_move")["folder"] == to
+      assert File.read!(Path.join(to, "note.txt")) == "hi"
+
+      assert {:ok, _} = Move.undo("t_move", %{actor: "t", via: "test"})
+      assert topic_row("t_move")["folder"] == from
+      refute File.exists?(to)
+      assert File.ls!(other) == ["theirs.txt"] and File.read!(Path.join(other, "theirs.txt")) == "keep"
+    end
+
     test "a failed rename changes nothing", %{from: from} do
       assert {:error, {:rename_failed, _}} = Move.run("t_move", from, "/nonexistent-root-dir/x/y", %{})
       assert File.dir?(from)

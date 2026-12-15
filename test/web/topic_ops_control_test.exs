@@ -51,7 +51,6 @@ defmodule PoliankaWeb.TopicOpsControlTest do
         cond do
           to == "/h/projects/pi/topic-a" -> ["same_folder"]
           to == "/h/projects/pi/zeta/topic-a" -> ["target_exists"]
-          String.starts_with?(to, "/h/projects/pi/jcode/") -> ["target_inside_other_topic"]
           String.starts_with?(to, "/h/projects/pi/notes/busy") -> ["live_sessions"]
           true -> []
         end
@@ -225,7 +224,7 @@ defmodule PoliankaWeb.TopicOpsControlTest do
       assert s.assigns.data["dir"] == @pi
       h = html(MoveBrowser, s)
       assert names(h) == ["jcode", "notes", "topic-a", "zeta"]
-      assert h =~ "another topic&#39;s folder: can&#39;t move inside it" and h =~ "no topic in it"
+      assert h =~ "another topic&#39;s folder" and h =~ "no topic in it"
       assert h =~ "Start here" and h =~ "Recent: ops" and h =~ "access granted"
       assert h =~ ~s(placeholder="Type to filter folders...")
 
@@ -256,18 +255,21 @@ defmodule PoliankaWeb.TopicOpsControlTest do
       assert s.assigns.preview.plan["to"] == "#{@pi}/notes/land-reliability/renamed"
     end
 
-    test "an existing path or another topic's folder blocks the move and keeps Move folder off" do
+    test "an existing path blocks the move and keeps Move folder off; another topic's folder is a fine place" do
       s = browser() |> ev(MoveBrowser, "cd", %{"path" => "#{@pi}/zeta"})
       h = html(MoveBrowser, s)
       assert s.assigns.preview.plan["blockers"] == ["target_exists"]
       assert h =~ "Something already exists at" and h =~ ~r/id="mv-go"[^>]*disabled/
 
+      h = html(MoveBrowser, browser())
+      assert h =~ ~r/class="mvb-dir other"[^>]*phx-click="cd" phx-value-path="#{@pi}\/jcode"/
+      refute h =~ ~r/class="mvb-dir other"[^>]*disabled/
+      assert h =~ "another topic&#39;s folder" and not (h =~ "move inside it")
+
       s = browser() |> ev(MoveBrowser, "cd", %{"path" => "#{@pi}/jcode"})
-      assert s.assigns.preview.plan["blockers"] == ["target_inside_other_topic"]
-      assert html(MoveBrowser, s) =~ ~r/id="mv-go"[^>]*disabled/
-      s = ev(s, MoveBrowser, "confirm")
-      refute_received {:moved, _}
-      assert s.assigns.preview.plan["blockers"] == ["target_inside_other_topic"]
+      assert s.assigns.preview.plan["blockers"] == []
+      assert s.assigns.preview.plan["to"] == "#{@pi}/jcode/topic-a"
+      refute html(MoveBrowser, s) =~ ~r/id="mv-go"[^>]*disabled/
     end
 
     test "the changes panel lists the worktrees and project roots moving along; a running session blocks" do

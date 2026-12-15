@@ -89,14 +89,21 @@ defmodule Polianka.TopicLink.OwnerTest do
     assert text =~ "owner lookup failed"
   end
 
-  test "moved finds a node's topic by slug and folder, and only when unique", c do
+  test "moved finds a node's topic by slug and folder; several matches are several", c do
     :ok = Catalog.put(c.store, "t1", Catalog.moved_row("m1", 1, "alpha", "/work"))
     :ok = Catalog.put(c.store, "t2", Catalog.moved_row("m1", 1, "beta", "/work"))
     :ok = Catalog.put(c.store, "t3", %{"owner" => "live", "window_epoch" => 0, "slug" => "gamma", "cwd" => "/work"})
     assert {:ok, %{"topic" => "t1", "home" => "m1"}} = Owner.moved("alpha", "/work", c.opts)
     assert :none = Owner.moved("alpha", "/other", c.opts)
     assert :none = Owner.moved("gamma", "/work", c.opts)
-    assert :none = Owner.moved(nil, "/work", c.opts)
+    assert {:several, [%{"topic" => "t1"}, %{"topic" => "t2"}]} = Owner.moved(nil, "/work", c.opts)
+  end
+
+  test "two node topics of one folder and name are several, never one of them guessed", c do
+    :ok = Catalog.put(c.store, "t1", Catalog.moved_row("m1", 1, "alpha", "/work"))
+    :ok = Catalog.put(c.store, "t2", Catalog.moved_row("m1", 1, "alpha", "/work"))
+    assert {:several, [_, _]} = Owner.moved("alpha", "/work", c.opts)
+    assert {:several, [_, _]} = Owner.moved("alpha", nil, c.opts)
   end
 
   test "the moved text names the home and the pjcode version" do
