@@ -1,0 +1,93 @@
+# Models and providers
+
+A **provider** is the service that runs the model (Anthropic, OpenAI, OpenRouter,
+Google, a local server, and so on). A **model** is the specific brain you talk to.
+jcode can use many providers and switch between them without restarting.
+
+## I want to sign in
+
+In the TUI, run `/login` and pick a provider. From a shell:
+
+```bash
+jcode login claude
+jcode login openai
+```
+
+Most providers open a browser to sign in. On a remote machine with no browser,
+add `--no-browser` (also `--headless`): jcode prints a URL and asks you to paste
+back the code. For OpenAI you can use `--device-code` instead.
+
+To sign in to a second account for the same provider, add `--account <name>`:
+
+```bash
+jcode login claude --account work
+```
+
+## I want to pick a model
+
+Run `/model` (or `/models`) in the TUI. Type to search, press Enter to select.
+The picker can refresh the provider's model list, so new models show up without
+a jcode update.
+
+From a shell, choose at launch:
+
+```bash
+jcode --provider openrouter --model <model-id>
+```
+
+`--provider` (short `-p`) defaults to `auto`, which picks a provider you are
+signed in to. `--model` (short `-m`) sets the model.
+
+## I want to switch accounts
+
+Run `/account` to choose among the accounts you have signed in to. In the picker,
+`[` raises an account's priority and `]` lowers it; `Ctrl+R` restores the automatic
+plan-based order.
+
+Without leaving the chat, **Ctrl+Alt+J** cycles to the next saved account and
+**Ctrl+Alt+K** to the previous one. Your draft is kept, and a running reply
+finishes before the switch.
+
+## I want to use a local model
+
+jcode talks to local servers too. Sign in to `ollama` or `lmstudio` and pick one
+of their models in `/model`. Nothing leaves your machine for those.
+
+## I want to add an OpenAI-compatible endpoint
+
+Any service that speaks the OpenAI API can be added as `openai-compatible`:
+
+```bash
+jcode login openai-compatible --api-base https://your-host/v1 --api-key-env YOUR_KEY_VAR
+```
+
+`--api-base` is the endpoint URL. `--api-key-env` names an environment variable
+holding the key (or pass `--api-key` directly). Then check it works:
+
+```bash
+jcode provider-doctor openai-compatible --tier catalog
+```
+
+`provider-doctor` runs a ladder of checks and points at the first failure:
+
+- `offline`: no key, no spend. Checks the wiring only.
+- `catalog` (default): uses your key, costs almost nothing. Fetches the live
+  model list.
+- `full`: uses your key and spends a little balance. Runs a real chat, streaming
+  and a tool call.
+
+It exits non-zero if the chosen tier did not fully pass. Add `--model <id>` to
+pin a model, or `--json` for machine-readable output.
+
+## I want to know what a model costs
+
+In the TUI the status line and `/model` show usage. From a shell, `jcode usage`
+reports it (`--json` for raw numbers). In the hub, each topic has a cost page; see
+[models and effort](../../docs/models-and-effort.md) for the lab's defaults and
+how effort levels change cost.
+
+## Next
+
+- [Using the TUI](using-the-tui.md): the everyday commands.
+- [Troubleshooting](troubleshooting.md): sign-in and provider problems.
+- [Provider doctor reference](PROVIDER_DOCTOR.md): every check in detail.

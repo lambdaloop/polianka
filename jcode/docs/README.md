@@ -1,28 +1,76 @@
 # jcode Docs
 
-Reference documentation for the jcode codebase.
+Two shelves: **using jcode** (start here if you just want to get things done) and
+the **engineering reference** (how the system is built). Historical records live
+under `internals/`.
 
-## Layout
+## Using jcode
 
-- `docs/*.md` — architecture, feature, and behavior docs (current state of the system).
-- `docs/plans/` — forward-looking plans, roadmaps, and TODO trackers. May be partially implemented or stale.
-- `docs/audits/` — point-in-time audits and reviews. Historical snapshots, not kept up to date.
-- `docs/proposals/` — design proposals not yet committed to.
-- `docs/dev/` — developer-facing process and testing notes.
+- [Using the TUI](using-the-tui.md): start, talk, commands, resume, colors.
+- [Models and providers](models-and-providers.md): sign in, pick a model, add a
+  provider.
+- [Troubleshooting](troubleshooting.md): symptom-by-symptom fixes.
 
-## Key entry points
+## Everyday reference
 
-- Architecture: `SERVER_ARCHITECTURE.md`, `MODULAR_ARCHITECTURE_RFC.md`, `CRATE_OWNERSHIP_BOUNDARIES.md`
-- Swarm: `SWARM_ARCHITECTURE.md`
-- Memory: `MEMORY_ARCHITECTURE.md`, `MEMORY_BUDGET.md`, `MEMORY_INCIDENT_RUNBOOK.md`
-- Refactoring and quality: `REFACTORING.md`, `plans/CODE_QUALITY_10_10_PLAN.md`
-- Desktop app: `DESKTOP_APP_ARCHITECTURE.md`, `DESKTOP_CODEBASE_ARCHITECTURE.md`
-- Providers: `PROVIDER_DOCTOR.md`, `AWS_BEDROCK_PROVIDER.md`
-- MCP servers: `MCP_REMOTE.md`
-- Platform: `WINDOWS.md`, `TERMINAL_CAPABILITIES.md`
+- Accounts and routing: [ACCOUNT_ROUTING.md](ACCOUNT_ROUTING.md)
+- Resuming sessions: [RESUME_BEHAVIOR.md](RESUME_BEHAVIOR.md)
+- Newlines and Shift+Enter: [SHIFT_ENTER.md](SHIFT_ENTER.md)
+- Shortcut conflicts: [KEYMAP_CONFLICTS.md](KEYMAP_CONFLICTS.md)
+- Colors: [TUI_COLOR_CONFIGURATION.md](TUI_COLOR_CONFIGURATION.md)
+- Updates and channels: [UPDATE_CHANNELS.md](UPDATE_CHANNELS.md)
+- Usage and limits: [MODEL_USAGE.md](MODEL_USAGE.md),
+  [USAGE_LIMIT_ROUTING.md](USAGE_LIMIT_ROUTING.md)
+- Long conversations: [CONTEXT_FOLDING.md](CONTEXT_FOLDING.md)
+- Windows: [WINDOWS.md](WINDOWS.md)
+- Terminals: [TERMINAL_CAPABILITIES.md](TERMINAL_CAPABILITIES.md)
+
+## Tools and extensions
+
+- [HARNESS.md](HARNESS.md), [HOOKS.md](HOOKS.md), [SPAWN_HOOK.md](SPAWN_HOOK.md)
+- [MCP_REMOTE.md](MCP_REMOTE.md), [WRAPPERS.md](WRAPPERS.md)
+- [RUNTIME_COMMANDS.md](RUNTIME_COMMANDS.md), [PANELS.md](PANELS.md)
+- Providers: [PROVIDER_DOCTOR.md](PROVIDER_DOCTOR.md),
+  [AWS_BEDROCK_PROVIDER.md](AWS_BEDROCK_PROVIDER.md),
+  [CONIFER_PROVIDER.md](CONIFER_PROVIDER.md)
+- Supervisor recovery: [SUPERVISOR_RECOVERY.md](SUPERVISOR_RECOVERY.md)
+
+## Engineering reference
+
+- Architecture: [SERVER_ARCHITECTURE.md](SERVER_ARCHITECTURE.md),
+  [MODULAR_ARCHITECTURE_RFC.md](MODULAR_ARCHITECTURE_RFC.md),
+  [CRATE_OWNERSHIP_BOUNDARIES.md](CRATE_OWNERSHIP_BOUNDARIES.md),
+  [MULTI_SESSION_CLIENT_ARCHITECTURE.md](MULTI_SESSION_CLIENT_ARCHITECTURE.md)
+- Swarm: [SWARM_ARCHITECTURE.md](SWARM_ARCHITECTURE.md)
+- Memory: [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md),
+  [MEMORY_BUDGET.md](MEMORY_BUDGET.md),
+  [MEMORY_INCIDENT_RUNBOOK.md](MEMORY_INCIDENT_RUNBOOK.md)
+- Safety and sessions: [SAFETY_SYSTEM.md](SAFETY_SYSTEM.md),
+  [SESSION_HIBERNATION.md](SESSION_HIBERNATION.md),
+  [SESSION_RUNTIME_OWNERSHIP.md](SESSION_RUNTIME_OWNERSHIP.md)
+- Quality: [REFACTORING.md](REFACTORING.md)
+
+The rest of `docs/` holds feature and behavior notes; browse the directory for a
+specific topic.
+
+## Internals
+
+Point-in-time records, kept for history and not kept up to date. They live under
+`internals/` and are not bundled into the jcode binary:
+
+- `internals/audits/`: reviews and audits.
+- `internals/benchmarks/`, `internals/discovery-baselines/`,
+  `internals/evidence/`: measurements and their raw evidence.
+- `internals/plans/`, `internals/proposals/`: roadmaps and design proposals, some
+  stale or unimplemented.
+- `internals/dev/`: developer process and testing notes.
+- `internals/releases/`, `internals/sponsors/`: release and sponsor records.
 
 ## Conventions
 
-- Docs describing current behavior live at the top level; anything speculative goes in `plans/` or `proposals/`.
+- Docs describing current behavior live at the top level and are bundled into
+  jcode (for `/docs` and search). Anything historical or speculative goes under
+  `internals/`.
 - Prefer updating an existing doc over adding a near-duplicate.
-- Root of the repo should only hold README, CONTRIBUTING, RELEASING, AGENTS, LICENSE, and similar meta files. Put everything else here.
+- The repo root holds only meta files (README, CONTRIBUTING, AGENTS, LICENSE and
+  similar); everything else lives here.
