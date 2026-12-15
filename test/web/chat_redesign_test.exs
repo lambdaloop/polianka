@@ -138,7 +138,9 @@ defmodule PoliankaWeb.ChatRedesignTest do
 
       assert css =~ ".session-grid .tx .entry.sf-line{display:inline-flex"
       # a thought keeps its dashed outline so it reads apart from tool rows
-      assert css =~ ".session-grid .tx .entry.thinking>summary{padding:4px 10px;min-height:28px;border:1px dashed var(--line)"
+      assert css =~
+               ".session-grid .tx .entry.thinking>summary{padding:4px 10px;min-height:28px;border:1px dashed var(--line)"
+
       # the steps line has no outline; the closing date hides while the session works
       assert css =~ "padding:2px 0;border:0;border-radius:0;font-size:12.5px"
       assert css =~ ".session-grid .tx:has(.cstat) .entry.day.endday{display:none}"
