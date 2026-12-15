@@ -4,16 +4,17 @@ defmodule PoliankaWeb.ChatRedesignTest do
   import Phoenix.LiveViewTest
 
   describe "frame and font" do
-    test "Inter ships with the app, loads with swap and is the font of every text" do
+    test "Noto Sans ships with the app, loads with swap and is the font of every text" do
       for w <- ~w(400 600) do
-        bin = File.read!("priv/static/fonts/inter-#{w}.woff2")
+        bin = File.read!("priv/static/fonts/noto-sans-#{w}.woff2")
         assert <<"wOF2", _::binary>> = bin
         assert byte_size(bin) < 60_000
       end
 
       css = File.read!("priv/static/core.css")
-      assert css =~ ~r/@font-face\{font-family:Inter;[^}]*font-display:swap;src:url\(fonts\/inter-400\.woff2\)/
-      assert css =~ "--font:Inter,"
+      assert css =~ ~r/@font-face\{font-family:"Noto Sans";[^}]*font-display:swap;src:url\(fonts\/noto-sans-400\.woff2\)/
+      assert css =~ ~s(--font:"Noto Sans",system-ui,sans-serif;)
+      refute css =~ "font-family:Inter"
       assert css =~ "--serif:var(--font)"
     end
 
