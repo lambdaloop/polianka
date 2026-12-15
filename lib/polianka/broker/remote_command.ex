@@ -13,6 +13,7 @@ defmodule Polianka.Broker.RemoteCommand do
   def safe?([c | rest]) do
     if ssh?(c) do
       {opts, _host, cmd} = split(rest, [])
+      cmd = drop_cd(cmd)
 
       not Enum.any?(opts, &Regex.match?(~r/command|^-F|include/i, &1)) and not option_after_host?(cmd) and
         not shell_active?(Enum.join(cmd, " "))
@@ -54,6 +55,37 @@ defmodule Polianka.Broker.RemoteCommand do
         false
     end
   end
+
+  @doc """
+  Host names that name one machine: equal, or a short name (`login1`) and the full name it starts
+  (`login1.int.janelia.org`). A grant names the full name; the agent types the short one.
+  """
+  def same_host?(a, b) when is_binary(a) and is_binary(b), do: a == b or short_of?(a, b) or short_of?(b, a)
+  def same_host?(_, _), do: false
+
+  defp short_of?(short, full),
+    do: short != "" and not String.contains?(short, ".") and hd(String.split(full, ".")) == short
+
+  @cd_dir ~r/\A\/[^\s'"\\;&|<>`$()*?\[\]{}~#]+\z/
+  @cd_line ~r/\A\s*cd\s+(\/[^\s'"\\;&|<>`$()*?\[\]{}~#]+)\s+&&\s+(\S.*)\z/s
+
+  @doc """
+  The remote command without a leading `cd <absolute path> &&`. `cd` runs nothing and only sets the
+  directory the next command starts in, so a grant that covers the command covers it after the cd.
+  A cd with a variable, quote, glob or a second chain is left whole and stays refused.
+  """
+  def drop_cd([one]) when is_binary(one) do
+    case Regex.run(@cd_line, one) do
+      [_, _dir, rest] -> [rest]
+      _ -> [one]
+    end
+  end
+
+  def drop_cd(["cd", dir, "&&" | rest]) when rest != [] do
+    if Regex.match?(@cd_dir, dir), do: rest, else: ["cd", dir, "&&" | rest]
+  end
+
+  def drop_cd(cmd), do: cmd
 
   defp split([f, v | rest], acc) when f in @ssh_arg_flags, do: split(rest, [v, f | acc])
   defp split(["-" <> _ = o | rest], acc), do: split(rest, [o | acc])

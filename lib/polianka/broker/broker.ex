@@ -259,7 +259,7 @@ defmodule Polianka.Broker do
 
   defp remote_prog(cmd) do
     words =
-      case cmd do
+      case RemoteCommand.drop_cd(cmd) do
         [one] ->
           case RemoteCommand.plain_words(one) do
             {:ok, ws} -> ws
@@ -281,9 +281,8 @@ defmodule Polianka.Broker do
   defp prog_name(c), do: RemoteCommand.prog_name(c)
 
   # a jobs grant is "host: prog prog ..." (host or program `*` = any); "*" alone is everything.
-  # Old topic24 patterns were a glob over the command line: still honoured
-  # the scheduler family is one capability per host: a grant naming any of them covers all of them there.
-  # A shell or wrapper program is never covered by a program list: it can run anything.
+  # Old topic24 patterns were a glob over the command line: still honoured. One scheduler family
+  # per host: a grant naming any of it covers all of it. A shell or wrapper is never covered by a list.
   @jobs_family ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod sbatch squeue scancel)
   @jobs_wrappers ~w(sh bash dash zsh ksh csh tcsh env nohup time exec xargs eval)
 
@@ -302,7 +301,8 @@ defmodule Polianka.Broker do
       [_, host, progs] ->
         {h, prog} = jobs_target(argv)
 
-        (host == "*" or host == h) and prog != "" and prog_granted?(progs, prog) and RemoteCommand.safe?(argv)
+        (host == "*" or RemoteCommand.same_host?(host, h)) and prog != "" and prog_granted?(progs, prog) and
+          RemoteCommand.safe?(argv)
 
       _ ->
         glob_match?(p, line) and RemoteCommand.safe?(argv)
