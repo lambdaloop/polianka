@@ -149,7 +149,9 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
 
     for dir <- [c.work, sub] do
       {out, 0} =
-        System.cmd("python3", [Path.join(c.base, "bin/polianka-index"), "rows", Path.join(c.topics, "index.json"), dir])
+        System.cmd("python3", [Path.join(c.base, "bin/polianka-index"), "rows", Path.join(c.topics, "index.json"), dir],
+          env: c.env
+        )
 
       slugs = out |> String.split("\n", trim: true) |> Enum.map(&hd(String.split(&1, "\t")))
       assert Enum.sort(slugs) == ["tailcycle", "universal-fish", "universal-rodent"]
@@ -173,12 +175,14 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     ])
 
     {out, 0} =
-      System.cmd("python3", [
-        Path.join(c.base, "bin/polianka-index"),
-        "rows",
-        Path.join(c.topics, "index.json"),
-        Path.join(nested, "data")
-      ])
+      System.cmd(
+        "python3",
+        [
+          Path.join(c.base, "bin/polianka-index"),
+          "rows",
+          Path.join(c.topics, "index.json"),
+          Path.join(nested, "data")
+        ], env: c.env)
 
     assert out |> String.split("\n", trim: true) |> Enum.map(&hd(String.split(&1, "\t"))) |> Enum.sort() ==
              ["fish", "fish-two"]
