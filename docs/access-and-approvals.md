@@ -81,4 +81,4 @@ Open the topic's Access panel and revoke the grant. The next matching action ask
 
 - [Questions and answers](questions-and-answers.md): how to read and answer the cards.
 - [Cluster jobs](cluster-jobs.md): the job grant and submitting work.
-- Engineering detail: [access](access.md), [approvals](approvals.md), [egress](egress.md).
+- Engineering detail: [access](internals/access.md), [approvals](internals/approvals.md), [egress](internals/egress.md).

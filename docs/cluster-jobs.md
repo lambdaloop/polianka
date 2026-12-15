@@ -63,4 +63,4 @@ grant that covers killing, it runs at once.
 
 - [Access and approvals](access-and-approvals.md): grants and the Access panel.
 - [When things look stuck](when-things-look-stuck.md): telling a running job from a stuck session.
-- Engineering detail: [access](access.md) (rule 5, jobs).
+- Engineering detail: [access](internals/access.md) (rule 5, jobs).

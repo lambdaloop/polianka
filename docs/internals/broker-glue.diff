@@ -1,0 +1,49 @@
+Broker glue (lane-broker). The lead applies this; it is not in the lane's commits.
+
+1) lib/polianka/tools/defs.json: add "hub_run_approved" to "names" and this entry to the tool list:
+
+  {
+   "name": "hub_run_approved",
+   "label": "Run approved command",
+   "description": "Your sandbox blocks git push, deletes in data paths and job submission (sbatch etc.). For those, call this with the EXACT argv you would run (a list, no shell; use [\"sh\",\"-c\",\"...\"] only if you truly need a pipeline). Lili sees the command, cwd and paths on a card; nothing runs before she allows it (or a standing grant covers it). It then runs ONCE outside your sandbox with network and your host credentials, but only cwd and `paths` are writable, so list every file or dir it must write or delete. 10 min timeout, last 256 KB of output. Returns at once; the outcome arrives later as ONE message. Never retry by other means after a refusal.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "exact command and args, e.g. [\"git\",\"push\",\"origin\",\"main\"]"},
+     "cwd": {"type": "string", "description": "absolute working dir, inside your writable roots"},
+     "class": {"type": "string", "enum": ["publish", "data_delete", "jobs"], "description": "publish: git push / uploads; data_delete: rm in data paths; jobs: job submission"},
+     "paths": {"type": "array", "items": {"type": "string"}, "description": "absolute paths the command may write or delete (for data_delete every rm target must be inside them)"},
+     "reason": {"type": "string", "description": "one line for Lili's card"}
+    },
+    "required": ["argv", "cwd", "class"]
+   }
+  }
+
+2) lib/polianka/core/tool_handler/tools.ex: add hub_run_approved to @edge_only (line 17), the run happens on the edge.
+
+3) Edge tool route (where hub_action is answered), roughly:
+
+  def handle("hub_run_approved", args, ctx) do
+    case Polianka.Broker.request(ctx.session, %{argv: args["argv"], cwd: args["cwd"], class: args["class"],
+                                                paths: args["paths"] || [], reason: args["reason"]}) do
+      {:error, why} -> {:error, "refused: " <> why}
+      {:run, id} -> {:ok, "Covered by a standing grant; running (#{id}). You'll get one message with the outcome."}
+      {:attached, id} -> {:ok, "Same request already waiting (#{id}); it runs once. End your turn; you'll get one message with the outcome."}
+      {:ask, spec} ->
+        # emit spec as an ask.created card (irreversible_class = class); on answer:
+        #   "once" | "topic24" -> Polianka.Broker.approve(spec["id"], approver, option)
+        #   "deny" -> Polianka.Broker.deny(spec["id"])
+        # (topic24 makes the broker call create_grant; the grant then covers later matches silently)
+        {:ok, "Waiting for Lili's approval (#{spec["id"]}). End your turn; you'll get one message with the outcome."}
+    end
+  end
+
+4) Supervision (edge application children):
+
+  {Polianka.Broker, data_dir: data_dir, writable_roots: &Sandbox.writable_roots/1,
+   grants: &Grants.broker_grants/1,           # [%{class, pattern}] valid now for this topic
+   create_grant: fn sid, %{class: c, pattern: p, ttl_ms: ttl} -> Grants.create(sid, c, p, ttl) end,
+   emit: fn type, m -> Events.emit(type, m) end,  # broker.requested/approved/ran/denied, m.id = ask id
+   deliver: fn sid, r -> Session.wake(sid, Broker result message) end}
+  # Grants.broker_grants must return the stored pattern unchanged: publish = git remote URL or repo
+  # path, data_delete = parent dir, jobs = "*" (or an argv glob).

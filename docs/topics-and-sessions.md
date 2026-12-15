@@ -83,4 +83,4 @@ record and the pages; the edge machine runs the agents. You do not manage these 
 
 - [The manager](the-manager.md): what it does and what to ask it.
 - [Access and approvals](access-and-approvals.md): what a session may do on its own.
-- Engineering detail on topic placement: [topic-node](topic-node.md).
+- Engineering detail on topic placement: [topic-node](internals/topic-node.md).
