@@ -62,12 +62,12 @@ defmodule PoliankaWeb.ChatRedesignTest do
       refute html =~ "rp-crumb"
     end
 
-    test "on a phone the title row hides on scroll down and the header is the top bar" do
+    test "on a phone the header is the top bar and never hides on scroll" do
       css = File.read!("priv/static/core.css")
-      assert css =~ "body.hdhide .main .phd>.shead{display:none}"
+      refute css =~ "hdhide"
       assert css =~ "body:has(.main .shead-wrap.phd) .mtop{display:none}"
       js = File.read!("priv/static/chat_ui.js")
-      assert js =~ "hdhide"
+      refute js =~ "hdhide" or js =~ "addEventListener('scroll'"
       assert File.read!("lib/polianka_web/components/layouts.ex") =~ ~s|Assets.url("chat_ui.js")|
     end
   end
@@ -269,14 +269,10 @@ defmodule PoliankaWeb.ChatRedesignTest do
       refute h =~ "ctxu-p" or h =~ "21%</span>"
     end
 
-    test "the assumed bar fades away far above the end of the chat and comes back near it" do
-      js = File.read!("priv/static/chat_ui.js")
-      assert js =~ "d < 60" and js =~ "d > 320" and js =~ "offbot"
-      # no blinking at the end: measured from the transcript's end, a quiet spell after each change
-      assert js =~ "tx.getBoundingClientRect().bottom" and js =~ "still = Date.now() + 400"
-      assert js =~ "quiet = Date.now() + 400" and js =~ "y >= mx - 2"
+    test "the assumed bar always stays (nothing hides on scroll)" do
+      refute File.read!("priv/static/chat_ui.js") =~ "offbot"
       css = File.read!("priv/static/core.css")
-      assert css =~ "body.offbot .sx-bar,body.offbot .sx-rows{opacity:0"
+      refute css =~ "offbot"
       assert css =~ ".sx-rows{box-sizing:border-box;width:100%;max-width:720px;margin:0 auto 6px;max-height:42vh"
       assert css =~ ".pend-after .bubble{opacity:1;background:transparent;border:1.5px dashed var(--accent)"
     end

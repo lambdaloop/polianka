@@ -3318,7 +3318,7 @@ html:is(.co,.dc):has(#lvl) .tx .entry.day.day-empty{display:none!important}
 #topic.topic-page>.shead-wrap.phd{margin-bottom:var(--s4)}
 .rp-wrap{margin-top:var(--s4)}
 /* phone: the header is the top bar (drawer button in it), the topic name goes, tabs scroll sideways, and the title
-   row hides while scrolling down (body.hdhide, chat_ui.js) */
+   row always stays (no hiding on scroll) */
 @media (max-width:700px){
   body:has(.main .shead-wrap.phd){--top-h:0px}
   body:has(.main .shead-wrap.phd) .mtop{display:none}
@@ -3327,7 +3327,6 @@ html:is(.co,.dc):has(#lvl) .tx .entry.day.day-empty{display:none!important}
   .rp-title .ttopic,.rp-title .tsep{display:none}
   .main .phd>.rp-tabs{overflow-x:auto;scrollbar-width:none;gap:16px}
   .main .phd>.rp-tabs::-webkit-scrollbar{display:none}
-  body.hdhide .main .phd>.shead{display:none}
 }
 
 /* header box is the same on every tab regardless of the page's own main padding (--mpx = that padding) */
@@ -3531,7 +3530,6 @@ html:is(.co,.dc):has(#lvl) .tx .entry.day.day-empty{display:none!important}
 .sx-chip.on{border:1px solid var(--amber);background:color-mix(in srgb,var(--amber) 22%,transparent)}
 .sx-chips .sx-ok{margin-left:auto;min-height:32px}
 @media (max-width:480px){.sx-bar .sx-away{display:none}.sx-bar{padding:4px 6px 4px 10px}}
-body.offbot .sx-bar,body.offbot .sx-rows{opacity:0;max-height:0;margin-top:0;margin-bottom:0;padding-top:0;padding-bottom:0;border-width:0;overflow:hidden;pointer-events:none}
 
 /* Type scale roles (one size per kind of text). The transcript stays compact: it redefines ui, titles and display. */
 .session-grid>.tx{--fs-2:.8125rem;--fs-4:1.125rem;--fs-5:1.25rem}
