@@ -13,6 +13,7 @@ defmodule PoliankaWeb.TopicOpsControlTest do
       "/h/projects" => ["pi"],
       "/h/projects/pi" => ["jcode", "notes", "topic-a", "zeta"],
       "/h/projects/pi/notes" => [],
+      "/h/projects/pi/jcode" => [],
       "/h/projects/pi/zeta" => []
     }
     @tags %{
@@ -59,7 +60,7 @@ defmodule PoliankaWeb.TopicOpsControlTest do
         if String.starts_with?(to, "/h/projects/pi"), do: nil, else: %{"dir" => Path.dirname(to), "route" => "lili"}
 
       plan = %{
-        "op" => "move_folder",
+        "op" => if(to in ["/h/projects/pi/jcode", "/h/projects/pi/notes"], do: "use_folder", else: "move_folder"),
         "topic" => "t1",
         "from" => "/h/projects/pi/topic-a",
         "to" => to,
@@ -276,7 +277,7 @@ defmodule PoliankaWeb.TopicOpsControlTest do
       s = browser() |> ev(MoveBrowser, "cd", %{"path" => "#{@pi}/zeta"})
       h = html(MoveBrowser, s)
       assert s.assigns.preview.plan["blockers"] == ["target_exists"]
-      assert h =~ "Something already exists at" and h =~ ~r/id="mv-go"[^>]*disabled/
+      assert h =~ "A file is at" and h =~ ~r/id="mv-go"[^>]*disabled/
 
       s = browser() |> ev(MoveBrowser, "path", %{"path" => "#{@pi}/notes/busy"})
       assert s.assigns.preview.plan["blockers"] == ["live_sessions"]
@@ -306,7 +307,23 @@ defmodule PoliankaWeb.TopicOpsControlTest do
 
       s = ev(s, MoveBrowser, "undo")
       assert_received :undone
-      assert s.assigns.state == :undone and html(MoveBrowser, s) =~ "Moved back"
+      assert s.assigns.state == :undone and html(MoveBrowser, s) =~ "Back. The topic's folder"
+    end
+
+    test "Use this folder points the topic at an existing folder: nothing moves, and Undo points it back" do
+      s = browser() |> ev(MoveBrowser, "cd", %{"path" => "#{@pi}/jcode"})
+      assert html(MoveBrowser, s) =~ ~s(id="mv-use")
+      s = ev(s, MoveBrowser, "use")
+      assert s.assigns.preview.plan["op"] == "use_folder" and s.assigns.preview.plan["to"] == "#{@pi}/jcode"
+      h = html(MoveBrowser, s)
+      assert h =~ "Nothing on disk moves" and h =~ ~r/id="mv-go"[^>]*>\s*Use this folder/
+      s = ev(s, MoveBrowser, "confirm")
+      assert_received {:moved, "/h/projects/pi/jcode"}
+      h = html(MoveBrowser, s)
+      assert s.assigns.state == :moved and h =~ "now uses" and h =~ "Nothing moved on disk"
+      s = ev(s, MoveBrowser, "undo")
+      assert_received :undone
+      assert s.assigns.state == :undone
     end
 
     test "a failed move says why and offers Retry; a changed plan is checked again" do

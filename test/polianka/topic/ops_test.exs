@@ -90,7 +90,7 @@ defmodule Polianka.Topic.OpsTest do
 
     test "each precondition is its own blocker" do
       blockers = fn to, facts -> Ops.move_plan(@row, to, Map.merge(@ok, facts))["blockers"] end
-      assert blockers.("/p/new", %{to_kind: :dir}) == ["target_exists"]
+      assert blockers.("/p/new", %{to_kind: :file}) == ["target_exists"]
       assert blockers.("/p/new", %{same_device: false}) == ["cross_filesystem"]
       # another topic's folder is a fine place: topics may nest and share folders
       assert blockers.("/p/other/x", %{}) == []
@@ -98,6 +98,14 @@ defmodule Polianka.Topic.OpsTest do
       assert blockers.("rel", %{}) == ["target_not_absolute"]
       assert blockers.("/p/new", %{sessions: [%{"status" => "idle"}]}) == ["live_sessions"]
       assert Ops.move_plan(%{@row | "folder" => ""}, "/p/new", @ok)["blockers"] == ["no_folder"]
+    end
+
+    test "an existing folder is used, not moved onto: open sessions and filesystems don't block it" do
+      facts = Map.merge(@ok, %{to_kind: :dir, same_device: false, sessions: [%{"status" => "idle"}]})
+      plan = Ops.move_plan(@row, "/p/other", facts)
+      assert plan["op"] == "use_folder" and plan["blockers"] == []
+      assert plan["worktrees"] == [] and plan["roots"] == []
+      assert Ops.move_plan(@row, "/p/new", @ok)["op"] == "move_folder"
     end
 
     test "a destination outside the topic's write access is flagged, not blocked, with who answers the card" do

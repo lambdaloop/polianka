@@ -7,6 +7,9 @@ defmodule Polianka.Topic.Move do
   then shows the new folder. A failed step rolls the earlier ones back. Undo removes the symlink, moves the folder
   back and appends a `topic.root_moved` whose `undo_of` is the seq it reverses.
 
+  `use/4` is the other kind: the topic takes an existing folder (maybe another topic's) and nothing on disk moves;
+  its undo points the topic back.
+
   Runs on the node that holds the folder, after `Polianka.Topic.Ops.move_plan/3` said no live sessions.
   """
   alias Polianka.EventStore.Reader
@@ -18,11 +21,34 @@ defmodule Polianka.Topic.Move do
   @doc "Move `tid`'s folder `from` to `to`. `{:ok, %{from, to, repaired}}` or `{:error, reason}`."
   def run(tid, from, to, ctx \\ %{}), do: move(tid, from, to, ctx, nil, true)
 
+  @doc """
+  Let `tid` use the existing folder `to` instead of `from`: nothing on disk moves (topics may share a folder), only
+  `topic.root_moved` with `"mode" => "use"` is appended. `{:ok, %{from, to, mode}}` or `{:error, reason}`.
+  """
+  def use(tid, from, to, ctx \\ %{}) do
+    with :ok <- announce(tid, from, to, ctx, nil, false, "use"),
+         do: {:ok, %{"from" => from, "to" => to, "mode" => "use"}}
+  end
+
   @doc "Undo the newest move that is not an undo and not undone. `{:error, :nothing_to_undo | :link_changed}`."
   def undo(tid, ctx \\ %{}) do
     with {:ok, evs} <- Reader.of_type(Polianka.Topic.Store.name(tid), tid, "topic.root_moved", 50),
-         %{"seq" => seq, "payload" => %{"from" => from, "to" => to}} <- target(evs),
-         :ok <- link_intact(from, to),
+         %{"seq" => seq, "payload" => %{"from" => from, "to" => to} = p} <- target(evs) do
+      if p["mode"] == "use", do: undo_use(tid, from, to, ctx, seq), else: undo_move(tid, from, to, ctx, seq)
+    else
+      nil -> {:error, :nothing_to_undo}
+      {:error, _} = err -> err
+      other -> {:error, other}
+    end
+  end
+
+  defp undo_use(tid, from, to, ctx, seq) do
+    with :ok <- announce(tid, to, from, ctx, seq, false, "use"),
+         do: {:ok, %{"from" => to, "to" => from, "mode" => "use"}}
+  end
+
+  defp undo_move(tid, from, to, ctx, seq) do
+    with :ok <- link_intact(from, to),
          :ok <- File.rm(from) do
       case move(tid, to, from, ctx, seq, false) do
         {:ok, _} = ok ->
@@ -32,10 +58,6 @@ defmodule Polianka.Topic.Move do
           _ = Raw.symlink(:workfile, to, from)
           err
       end
-    else
-      nil -> {:error, :nothing_to_undo}
-      {:error, _} = err -> err
-      other -> {:error, other}
     end
   end
 
@@ -85,8 +107,9 @@ defmodule Polianka.Topic.Move do
     end
   end
 
-  defp announce(tid, from, to, ctx, undo_of, link?) do
+  defp announce(tid, from, to, ctx, undo_of, link?, mode \\ "move") do
     payload = %{
+      "mode" => mode,
       "topic" => tid,
       "from" => from,
       "to" => to,
@@ -95,11 +118,15 @@ defmodule Polianka.Topic.Move do
       "via" => ctx[:via]
     }
 
-    ev = %{"type" => "topic.root_moved", "takeaway" => "folder moved to #{to}", "payload" => payload}
+    take = if mode == "use", do: "now uses the folder #{to}", else: "folder moved to #{to}"
+    ev = %{"type" => "topic.root_moved", "takeaway" => take, "payload" => payload}
 
     case Topic.append(tid, [ev], @t) do
       {:ok, _} ->
         :ok
+
+      other when mode == "use" ->
+        {:error, {:append_failed, other}}
 
       other ->
         if link?, do: File.rm(from)

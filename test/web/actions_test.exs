@@ -534,7 +534,11 @@ defmodule PoliankaWeb.ActionsTest do
       assert {:ok, %{"hash" => ^h}} = Actions.topic_move_preview(c.topic, free)
       refute File.exists?(free)
 
-      assert {:ok, %{"plan" => %{"blockers" => blockers}}} = Actions.topic_move_preview(c.topic, System.tmp_dir!())
+      assert {:ok, %{"plan" => %{"op" => "use_folder"}}} = Actions.topic_move_preview(c.topic, System.tmp_dir!())
+      file = Path.join(System.tmp_dir!(), "topic-move-file-#{System.unique_integer([:positive])}")
+      File.write!(file, "x")
+      assert {:ok, %{"plan" => %{"blockers" => blockers}}} = Actions.topic_move_preview(c.topic, file)
+      File.rm(file)
       assert "target_exists" in blockers
     end
 

@@ -434,10 +434,14 @@ defmodule PoliankaWeb.Actions.Admin do
   defp move_here(tid, to, hash, opts) do
     with {:ok, %{"plan" => plan, "hash" => now}} <- move_preview_here(tid, to, opts),
          :ok <- plan_ok(plan, now, hash),
-         {:ok, res} <- Move.run(tid, plan["from"], plan["to"], ctx(opts)) do
-      {:ok, Map.put(res, "roots", follow_roots(tid, plan["from"], plan["to"], opts))}
+         {:ok, res} <- move_or_use(tid, plan, ctx(opts)) do
+      {:ok, Map.put(res, "roots", follow_roots(tid, res, opts))}
     end
   end
+
+  # an existing folder is used as it is: nothing moves, so project roots stay where they are
+  defp move_or_use(tid, %{"op" => "use_folder"} = p, ctx), do: Move.use(tid, p["from"], p["to"], ctx)
+  defp move_or_use(tid, p, ctx), do: Move.run(tid, p["from"], p["to"], ctx)
 
   @doc "Undo the last folder move: the folder goes back and so do the project roots that followed it."
   def topic_move_undo(tid, opts \\ []),
@@ -445,7 +449,7 @@ defmodule PoliankaWeb.Actions.Admin do
 
   defp move_undo_here(tid, opts) do
     with {:ok, res} <- Move.undo(tid, ctx(opts)) do
-      {:ok, Map.put(res, "roots", follow_roots(tid, res["from"], res["to"], opts))}
+      {:ok, Map.put(res, "roots", follow_roots(tid, res, opts))}
     end
   end
 
@@ -486,6 +490,9 @@ defmodule PoliankaWeb.Actions.Admin do
   end
 
   # project roots that sat inside `from` now sit inside `to`; the list is written back as it was otherwise
+  defp follow_roots(_tid, %{"mode" => "use"}, _opts), do: false
+  defp follow_roots(tid, %{"from" => from, "to" => to}, opts), do: follow_roots(tid, from, to, opts)
+
   defp follow_roots(tid, from, to, opts) do
     with {:ok, row} <- topic_row(tid, opts),
          roots when roots != [] <- List.wrap(get_in(row, ["settings", "project_roots"])),

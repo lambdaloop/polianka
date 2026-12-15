@@ -21,7 +21,11 @@ defmodule PoliankaWeb.Actions.TopicMove do
   @max_recent 4
 
   @doc "One folder of the Move browser: `{:ok, map}` with dir, folder, exists, parent, crumbs, folders, shortcuts, others."
-  def browse(tid, dir, opts \\ []) do
+  def browse(tid, dir, opts \\ []),
+    do: Admin.in_node(tid, {:topic_move_browse, dir, opts[:others]}, opts) || browse_here(tid, dir, opts)
+
+  # on a machine the topic row (its folder) lives in the topic's node: the local read copy may not have it
+  defp browse_here(tid, dir, opts) do
     with {:ok, row} <- Admin.topic_row(tid, opts) do
       folder = row["folder"] || ""
       others = opts[:others] || Admin.other_folders(tid, opts)

@@ -2,8 +2,9 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
   @moduledoc """
   The Move folder dialog of the topic menu, small enough for a phone: where the folder is now, one path field for
   where it goes (type a path, or pick a folder below: shortcuts, Up, filter, New folder here), one plain line saying
-  what will happen, the few blocks in plain words (something already there, inside its own folder, sessions
-  running), then Move folder.
+  what will happen, the few blocks in plain words (a file already there, inside its own folder, sessions
+  running), then Move folder. Use this folder (or typing an existing folder) points the topic at a folder that
+  already exists, shared with other topics or not: nothing on disk moves, so open sessions don't block it.
 
   The move runs in the background with a visible state: Moving…, then Moved with an Undo button right there, or the
   error with Retry. A move still running after the cap says so and offers Check again, which looks at where the
@@ -39,7 +40,8 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
        moved: nil,
        waiting: nil,
        target: nil,
-       parent: nil
+       parent: nil,
+       use: nil
      )}
   end
 
@@ -59,6 +61,10 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
     do: {:noreply, go(socket, up)}
 
   def handle_event("up", _p, socket), do: {:noreply, socket}
+
+  def handle_event("use", _p, %{assigns: %{data: %{"dir" => dir}}} = socket),
+    do: {:noreply, plan(assign(socket, use: dir, error: nil))}
+
   def handle_event("filter", %{"filter" => f}, socket), do: {:noreply, assign(socket, filter: f)}
   def handle_event("mkdir", _p, socket), do: {:noreply, assign(socket, making: true, error: nil)}
   def handle_event("mkdir_cancel", _p, socket), do: {:noreply, assign(socket, making: false)}
@@ -83,11 +89,12 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
 
   # the path field: a full path (~ allowed) is the destination itself; its folder opens in the browser below
   defp path(socket, "") do
-    assign(socket, preview: nil, name: nil, error: nil)
+    assign(socket, preview: nil, name: nil, use: nil, error: nil)
   end
 
   defp path(socket, p) do
     full = Path.expand(p)
+    socket = assign(socket, use: nil)
 
     cond do
       not String.starts_with?(p, ["/", "~"]) ->
@@ -111,13 +118,14 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
     case safe(fn -> actions_mod(a).topic_move_browse(a.tid, dir, others: a.data && a.data["others"]) end, @look) do
       {:ok, d} ->
         name = a.name || Path.basename(d["folder"] || "")
-        plan(assign(socket, data: d, filter: "", name: name, error: nil, retry: nil, sent: false))
+        plan(assign(socket, data: d, filter: "", name: name, use: nil, error: nil, retry: nil, sent: false))
 
       {:error, r} ->
         assign(socket, error: "The folder list did not load: #{why(r)}", retry: {:go, dir})
     end
   end
 
+  defp dest(%{use: use}) when is_binary(use), do: use
   defp dest(%{data: %{"dir" => dir}, name: name}) when is_binary(name) and name != "", do: Path.join(dir, name)
   defp dest(_a), do: nil
 
@@ -241,10 +249,10 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
 
     ~H"""
     <div class={["mvb", @state && "mvb-#{@state}"]} id={@id}>
-      <.result :if={@state in [:moved, :undoing, :undone, :still]} {assigns} />
+      <.result :if={@state in [:moved, :undoing, :undone, :still]} {assigns} used={used?(@preview)} />
       <div :if={@state not in [:moved, :undoing, :undone, :still]} class="mvb-body">
         <.paths d={@d} to={@to} id={@id} myself={@myself} busy={@state in [:moving, :requesting]} />
-        <.browser d={@d} filter={@filter} making={@making} myself={@myself} id={@id} />
+        <.browser d={@d} filter={@filter} making={@making} myself={@myself} id={@id} use={@use} />
         <.say {assigns} />
       </div>
     </div>
@@ -279,6 +287,8 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
         <nav class="mvb-crumbs" aria-label="Folder">
           <%= for {c, i} <- Enum.with_index(@d["crumbs"] || []) do %><span :if={i > 0} class="muted">/</span><button type="button" class="mvb-crumb" phx-click="cd" phx-value-path={c["path"]} phx-target={@myself}>{c["name"]}</button><% end %>
         </nav>
+        <button :if={@d["exists"] != false and @d["dir"] != @d["folder"]} type="button" class={["btn sm mvb-use", @use == @d["dir"] && "on"]}
+          id={"#{@id}-use"} phx-click="use" phx-target={@myself} title={"Use #{@d["dir"]} itself as the topic's folder"}>Use this folder</button>
       </div>
       <form :if={length(@d["folders"] || []) > 8} phx-change="filter" phx-submit="filter" phx-target={@myself} class="mvb-filter">
         <input name="filter" value={@filter} autocomplete="off" placeholder="Filter folders" aria-label="Filter folders" phx-debounce="100"/>
@@ -330,7 +340,7 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
         <button type="button" class="btn ghost" phx-click="cancel" phx-target={@target} disabled={@state in [:moving, :requesting]}>Cancel</button>
         <button :if={@retry} type="button" class="btn ghost" id={"#{@id}-retry"} phx-click="retry" phx-target={@myself}>Retry</button>
         <button :if={is_nil(@need)} type="button" class="btn primary" id={"#{@id}-go"} phx-click="confirm" phx-target={@myself}
-          disabled={is_nil(@preview) or @blockers != [] or @state == :moving}>{if @state == :moving, do: "Moving…", else: "Move folder"}</button>
+          disabled={is_nil(@preview) or @blockers != [] or @state == :moving}>{go_label(@state, @plan)}</button>
         <button :if={@need} type="button" class="btn primary" id={"#{@id}-req"} phx-click="request" phx-target={@myself}
           disabled={is_nil(@preview) or @blockers != [] or @sent or @state == :requesting}>Request access &amp; move</button>
       </div>
@@ -338,17 +348,25 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
     """
   end
 
+  defp used?(%{plan: %{"op" => "use_folder"}}), do: true
+  defp used?(_p), do: false
+
+  defp go_label(:moving, _p), do: "Moving…"
+  defp go_label(_s, %{"op" => "use_folder"}), do: "Use this folder"
+  defp go_label(_s, _p), do: "Move folder"
+
   defp result(assigns) do
     ~H"""
     <div class="mvb-after" role="status">
-      <p :if={@state in [:moved, :undoing]} class="mvb-ok">✓ Moved. The folder is now at <code>{Text.short(@moved)}</code>.</p>
-      <p :if={@state == :undone} class="mvb-ok">↶ Moved back. The folder is at <code>{Text.short(@preview && @preview.plan["from"])}</code> again.</p>
+      <p :if={@state in [:moved, :undoing] and not @used} class="mvb-ok">✓ Moved. The folder is now at <code>{Text.short(@moved)}</code>.</p>
+      <p :if={@state in [:moved, :undoing] and @used} class="mvb-ok">✓ This topic now uses <code>{Text.short(@moved)}</code>. Nothing moved on disk.</p>
+      <p :if={@state == :undone} class="mvb-ok">↶ Back. The topic's folder is <code>{Text.short(@preview && @preview.plan["from"])}</code> again.</p>
       <p :if={@state == :still} class="mvb-busy">Still moving after a few minutes; it runs on. Check again to see where the folder is.</p>
       <p :if={@state == :undoing} class="mvb-busy"><span class="mvb-spin" aria-hidden="true"></span>Moving it back…</p>
       <div :if={@error} class="warn mvb-err" role="alert">{@error}</div>
       <div class="cdlg-acts">
         <button :if={@state in [:moved, :undoing]} type="button" class="btn" id={"#{@id}-undo"} phx-click="undo"
-          phx-target={@myself} disabled={@state == :undoing}>↶ Undo move</button>
+          phx-target={@myself} disabled={@state == :undoing}>↶ Undo</button>
         <button :if={@state == :still} type="button" class="btn ghost" id={"#{@id}-check"} phx-click="check" phx-target={@myself}>Check again</button>
         <button type="button" class="btn primary" phx-click="cancel" phx-target={@target} disabled={@state == :undoing}>Close</button>
       </div>

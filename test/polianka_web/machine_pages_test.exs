@@ -246,7 +246,8 @@ defmodule PoliankaWeb.MachinePagesTest do
             PoliankaWeb.Actions.topic_move_preview(@tid, "/tmp/mv-x"),
             PoliankaWeb.Actions.topic_move(@tid, "/tmp/mv-x", "h"),
             PoliankaWeb.Actions.topic_move_undo(@tid),
-            PoliankaWeb.Actions.topic_move_request(@tid, "/tmp/mv-x", "h")
+            PoliankaWeb.Actions.topic_move_request(@tid, "/tmp/mv-x", "h"),
+            PoliankaWeb.Actions.topic_move_browse(@tid, "/tmp")
           ],
           do: assert(elem(r, 0) in [:ok, :error])
     after
@@ -262,6 +263,9 @@ defmodule PoliankaWeb.MachinePagesTest do
 
     assert_receive {:trace, _, :call,
                     {Polianka.Machine.Pages.Node, :run, [{:topic_move_request, "/tmp/mv-x", "h"}, @tid, _]}}
+
+    # the folder browser reads the topic's folder there too: the machine's copy may not have it
+    assert_receive {:trace, _, :call, {Polianka.Machine.Pages.Node, :run, [{:topic_move_browse, "/tmp", _}, @tid, _]}}
   end
 
   test "archiving a topic whose node is down says so instead of writing a copy", %{cli: cli} do

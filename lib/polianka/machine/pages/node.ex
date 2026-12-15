@@ -23,13 +23,14 @@ defmodule Polianka.Machine.Pages.Node do
       recorded here, so a start card answered on a machine starts its session
     * `{:pick_version, rid, v, opts}`: Lili's pick of one version of a claim, recorded here
     * `{:archive_topic, stop, actor, via}`, `{:unarchive_topic, actor, via}`: archive or unarchive this topic
-    * `{:topic_move_preview, to}`, `{:topic_move, to, hash}`, `{:topic_move_undo}`, `{:topic_move_request, to, hash}`: check, move, move back or ask access for this
+    * `{:topic_move_preview, to}`, `{:topic_move, to, hash}`, `{:topic_move_undo}`, `{:topic_move_request, to, hash}`,
+      `{:topic_move_browse, dir, others}`: check, move, move back, ask access for or browse folders around this
       topic's folder (`PoliankaWeb.Actions.Admin`), so the move's event lands in the topic's own database
       (`PoliankaWeb.ExtHttp.Ops`), written here because the machine cannot write `topic.db`
   """
   alias Polianka.Machine.Pages
   alias Polianka.Pages.{PageCursor, Send, Views}
-  alias PoliankaWeb.Actions.{Admin, Sessions}
+  alias PoliankaWeb.Actions.{Admin, Sessions, TopicMove}
   alias PoliankaWeb.ExtHttp.Ops
   alias PoliankaWeb.Read.{Home, HomeTopic}
 
@@ -61,7 +62,7 @@ defmodule Polianka.Machine.Pages.Node do
   end
 
   @writes [:answer, :pick_version, :archive_topic, :unarchive_topic] ++
-            [:topic_move_preview, :topic_move, :topic_move_undo, :topic_move_request]
+            [:topic_move_preview, :topic_move, :topic_move_undo, :topic_move_request, :topic_move_browse]
 
   @doc false
   def run({:home, fun, nid, opts}, id, st) when is_binary(nid) and is_list(opts) do
@@ -120,6 +121,9 @@ defmodule Polianka.Machine.Pages.Node do
   defp write({:topic_move_preview, to}, id, _st) when is_binary(to), do: Admin.topic_move_preview(id, to, here: true)
   defp write({:topic_move, to, hash}, id, _st) when is_binary(to), do: Admin.topic_move(id, to, hash, here: true)
   defp write({:topic_move_undo}, id, _st), do: Admin.topic_move_undo(id, here: true)
+
+  defp write({:topic_move_browse, dir, others}, id, _st),
+    do: TopicMove.browse(id, dir, here: true, others: others)
 
   defp write({:topic_move_request, to, hash}, id, _st) when is_binary(to),
     do: PoliankaWeb.Actions.TopicMove.request(id, to, hash, here: true)

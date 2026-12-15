@@ -226,6 +226,27 @@ defmodule Polianka.Topic.MergeMoveTest do
       assert File.ls!(other) == ["theirs.txt"] and File.read!(Path.join(other, "theirs.txt")) == "keep"
     end
 
+    test "uses an existing folder another topic shares: nothing on disk moves, and undo points it back",
+         %{from: from, tmp_dir: dir} do
+      other = Path.join(dir, "other")
+      File.mkdir_p!(other)
+      File.write!(Path.join(other, "theirs.txt"), "keep")
+      facts = %{to_kind: :dir, same_device: true, other_folders: [other], sessions: [%{"status" => "idle"}]}
+      plan = Polianka.Topic.Ops.move_plan(%{"id" => "t_move", "folder" => from}, other, facts)
+      assert plan["op"] == "use_folder" and plan["blockers"] == []
+
+      assert {:ok, %{"to" => ^other}} = Move.use("t_move", from, other, %{actor: "t", via: "test"})
+      assert topic_row("t_move")["folder"] == other
+      assert File.read!(Path.join(from, "note.txt")) == "hi"
+      assert {:error, :einval} = File.read_link(from)
+      assert File.ls!(other) == ["theirs.txt"]
+
+      assert {:ok, _} = Move.undo("t_move", %{actor: "t", via: "test"})
+      assert topic_row("t_move")["folder"] == from
+      assert File.ls!(other) == ["theirs.txt"] and File.read!(Path.join(from, "note.txt")) == "hi"
+      assert {:error, :nothing_to_undo} = Move.undo("t_move")
+    end
+
     test "a failed rename changes nothing", %{from: from} do
       assert {:error, {:rename_failed, _}} = Move.run("t_move", from, "/nonexistent-root-dir/x/y", %{})
       assert File.dir?(from)

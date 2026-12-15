@@ -68,31 +68,36 @@ defmodule Polianka.Topic.Ops do
   `:worktrees` (names under `<from>/dev/worktrees`), `:roots` (project roots under the old folder),
   `:access` (`move_access/3` of the destination's parent: `:granted | :manager | :lili`). A destination outside the
   topic's write access is not a blocker: `"needs_access"` names the folder and who answers the access card.
+
+  An existing folder is not moved onto: the plan becomes `"use_folder"`, the topic takes that folder as its own and
+  nothing on disk moves (topics may share a folder), so open sessions do not block it; they keep their folder until
+  they restart, and new sessions start in the new one.
   """
   def move_plan(row, to, facts) do
     from = row["folder"] || ""
     live = Enum.filter(facts[:sessions] || [], &(&1["status"] in @live))
+    move? = facts[:to_kind] != :dir
 
     blockers =
       for {true, why} <- [
             {from == "", "no_folder"},
             {from == to, "same_folder"},
             {not String.starts_with?(to, "/"), "target_not_absolute"},
-            {facts[:to_kind] != :missing, "target_exists"},
-            {facts[:same_device] == false, "cross_filesystem"},
-            {inside?(to, from), "target_inside_source"},
-            {live != [], "live_sessions"}
+            {facts[:to_kind] == :file, "target_exists"},
+            {move? and facts[:same_device] == false, "cross_filesystem"},
+            {move? and inside?(to, from), "target_inside_source"},
+            {move? and live != [], "live_sessions"}
           ],
           do: why
 
     %{
-      "op" => "move_folder",
+      "op" => if(move?, do: "move_folder", else: "use_folder"),
       "topic" => row["id"],
       "from" => from,
       "to" => to,
       "live_sessions" => Enum.map(live, & &1["name"]),
-      "worktrees" => facts[:worktrees] || [],
-      "roots" => facts[:roots] || [],
+      "worktrees" => if(move?, do: facts[:worktrees] || [], else: []),
+      "roots" => if(move?, do: facts[:roots] || [], else: []),
       "needs_access" => needs_access(to, facts[:access]),
       "blockers" => blockers
     }

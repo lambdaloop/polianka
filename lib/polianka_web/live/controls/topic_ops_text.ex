@@ -19,6 +19,11 @@ defmodule PoliankaWeb.Controls.TopicOpsText do
       "you can undo it right after."
   end
 
+  def say(%{"op" => "use_folder"} = p) do
+    "Uses #{short(p["to"])} as this topic's folder. Nothing on disk moves: #{short(p["from"])} stays as it is. " <>
+      "New sessions start in the new folder; open ones keep theirs until they restart. You can undo it right after."
+  end
+
   def say(_plan), do: ""
 
   @doc "The lines of a plan preview, in reading order."
@@ -72,13 +77,15 @@ defmodule PoliankaWeb.Controls.TopicOpsText do
   def blocker("no_folder", _p), do: "This topic has no folder to move."
   def blocker("same_folder", _p), do: "That is the folder it is in now."
   def blocker("target_not_absolute", _p), do: "The destination must be a full path."
-  def blocker("target_exists", p), do: "Something already exists at #{short(p["to"])}: pick another name."
+  def blocker("target_exists", p), do: "A file is at #{short(p["to"])}, not a folder: pick another path."
   def blocker("cross_filesystem", _p), do: "That folder is on another disk; the move only works on the same disk."
 
   def blocker("target_inside_source", _p), do: "That is inside the topic's own folder."
 
-  def blocker("live_sessions", p),
-    do: "Sessions running: #{Enum.join(p["live_sessions"] || [], ", ")}. Stop or complete them first."
+  def blocker("live_sessions", p) do
+    "These sessions are open: #{Enum.join(p["live_sessions"] || [], ", ")}. Moving the folder under them needs " <>
+      "them stopped first. Or pick a folder that already exists: the topic then uses it and nothing moves."
+  end
 
   def blocker(b, _p), do: "Blocked: #{String.replace(to_string(b), "_", " ")}."
 

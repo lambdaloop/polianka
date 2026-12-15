@@ -2625,7 +2625,7 @@ dialog.smenu:has(.mvb){width:min(34rem,96vw);max-width:96vw}
 .mvb-from code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .mvb-to{display:flex;flex-direction:column;gap:2px;min-width:0}
 .mvb-to input{width:100%;box-sizing:border-box;min-height:40px;font-size:var(--fs-input);font-family:var(--mono)}
-.mvb-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;min-width:0}
+.mvb-chips{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
 .smenu-list .mvb-chip,.mvb-chip{flex:none;padding:.25rem .6rem;border:1px solid var(--line-2);border-radius:var(--r-pill);white-space:nowrap}
 .mvb-chip.on{border-color:var(--accent)}
 .mvb-browse{display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid var(--line);border-radius:var(--r-sm);padding:6px}
@@ -2652,7 +2652,9 @@ dialog.smenu:has(.mvb){width:min(34rem,96vw);max-width:96vw}
 @media (prefers-reduced-motion:reduce){.mvb-spin{animation:none}}
 .mvb-after{display:flex;flex-direction:column;gap:var(--s3);overflow-wrap:anywhere}
 .mvb-ok{margin:0;color:var(--green-fg)}
-.mvb .cdlg-acts{flex-wrap:wrap}
+.mvb .cdlg-acts{flex-wrap:wrap;position:sticky;bottom:0;z-index:1;margin:0;padding:var(--s2) 0;background:var(--surface)}
+.smenu-list .mvb-tools .mvb-use{flex:none;width:auto;margin-left:auto;white-space:nowrap}
+.mvb-use.on{border-color:var(--accent)}
 
 
 /* foldable cards (Lili 18:49): every card folds to one line "icon · type badge · takeaway", a click toggles it;
