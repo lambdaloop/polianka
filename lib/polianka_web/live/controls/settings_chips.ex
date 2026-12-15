@@ -2,8 +2,8 @@ defmodule PoliankaWeb.Controls.SettingsChips do
   @moduledoc """
   One small info icon in the session header. Its popover lists the three per-session settings Access, Pace and Plan
   (see `Polianka.Settings`, editable), the kind-of-work marks read from the record (made, ran, found, talked) and the
-  read-only facts: model, effort, harness, type, role, offline and access-pending notes. Nothing else sits in the
-  title row, so it stays one row at phone width.
+  read-only facts: model and effort, cost (own and with sub-sessions), context, started, reports to, and the
+  offline and access-pending notes. Nothing else sits in the title row, so it stays one row at phone width.
 
   Mount:
       <.live_component module={PoliankaWeb.Controls.SettingsChips} id={"settings-" <> nid} node={session_row} />
@@ -12,7 +12,7 @@ defmodule PoliankaWeb.Controls.SettingsChips do
   Plan restart nothing. Access toggles one of read | code | jobs | data and keeps the sandbox relaunch behaviour. The
   tap is Lili's own decision, so a widening needs no second confirmation here.
   Assigns: `:node` (session row), optional `:root` (manager: no settings or marks), `:online`, `:access_pending`,
-  `:harness`, `:actions`, `:marks_inject` (counts, for tests).
+  `:harness`, `:facts` (`[{label, text}]` from the header), `:actions`, `:marks_inject` (counts, for tests).
   """
   use Phoenix.LiveComponent
   import PoliankaWeb.Controls.Helpers
@@ -25,7 +25,9 @@ defmodule PoliankaWeb.Controls.SettingsChips do
 
   @impl true
   def mount(socket),
-    do: {:ok, assign(socket, open: nil, info: false, error: nil, marks: nil, marks_at: 0, node: nil, root: false)}
+    do:
+      {:ok,
+       assign(socket, open: nil, info: false, error: nil, marks: nil, marks_at: 0, node: nil, root: false, facts: [])}
 
   @impl true
   def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
@@ -124,29 +126,10 @@ defmodule PoliankaWeb.Controls.SettingsChips do
             <span :for={{k, n} <- Marks.present(@marks || %{})} class={"chip mark mark-#{k}"} id={"#{@id}-mark-#{k}"} title={"#{Marks.title(k)}: #{n}"}>{Marks.label(k)} {n}</span>
           </div>
           <div class="chpop-h">Session</div>
-          <div :for={{k, v} <- facts(@row, assigns)} class="kv" id={"#{@id}-fact-#{k}"}><span>{k}</span><b>{v}</b></div>
+          <div :for={{k, v} <- facts(@row, assigns)} class="kv" id={"#{@id}-fact-#{k |> String.downcase() |> String.replace(" ", "-")}"}><span>{k}</span><b>{v}</b></div>
         </div>
       </span>
     </span>
-    """
-  end
-
-  @doc """
-  The thin row above a session page's header: the three settings as read-only tags, one row that never wraps and
-  truncates with an ellipsis. A tap on a tag opens the info popover of the header (`SettingsChips` with the same `nid`).
-  """
-  attr :node, :map, required: true
-  attr :nid, :string, required: true
-
-  def strip(assigns) do
-    assigns = assign(assigns, set: Settings.of_row(row_of(assigns.node)), names: @names, titles: @titles)
-
-    ~H"""
-    <div class="set-strip" id={"settings-#{@nid}-strip"}>
-      <button :for={name <- @names} type="button" class={"set-tag set-tag-#{name}"} id={"settings-#{@nid}-tag-#{name}"}
-        phx-click="info" phx-target={"#settings-#{@nid}"} title={"#{@titles[name]}: #{meaning_all(name, @set)}"}>
-        <b>{@titles[name]}</b> {text(@set, name)}</button>
-    </div>
     """
   end
 
@@ -159,16 +142,16 @@ defmodule PoliankaWeb.Controls.SettingsChips do
 
   # read-only facts of the session, only those that are known
   defp facts(row, a) do
-    [
-      {"Model", row["model"]},
-      {"Effort", row["thinking"]},
-      {"Harness", a[:harness]},
-      {"Type", row["mode"]},
-      {"Role", row["role"]},
-      {"Offline", if(a[:online] == false, do: "the workstation is not connected; this is the last copy")},
-      {"Access",
-       if(a[:access_pending] == true, do: "pending until the sandbox relaunches (tool-call boundary or end of turn)")}
-    ]
+    ([
+       {"Model", Enum.join(Enum.filter([row["model"], row["thinking"]], &(is_binary(&1) and &1 != "")), " · ")},
+       {"Harness", a[:harness]}
+     ] ++
+       (a[:facts] || []) ++
+       [
+         {"Offline", if(a[:online] == false, do: "the workstation is not connected; this is the last copy")},
+         {"Access",
+          if(a[:access_pending] == true, do: "pending until the sandbox relaunches (tool-call boundary or end of turn)")}
+       ])
     |> Enum.filter(fn {_k, v} -> is_binary(v) and v != "" end)
   end
 

@@ -3293,23 +3293,42 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 
 /* one header for every session/topic tab (PageHead.head): same box, rows and tab bar on Chat, Overview, Research, Development */
 .main .shead-wrap.phd{position:sticky;top:var(--top-h);z-index:12;background:var(--bg);display:block;height:auto;min-height:0;width:100%;max-width:760px;margin:0 auto;padding:10px 0 0;border-bottom:1px solid var(--line);box-sizing:border-box;overflow:visible;box-shadow:-32px 0 0 var(--bg),32px 0 0 var(--bg)}
-.main .phd>.rp-crumb{height:16px;line-height:16px;margin:0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.main .phd>.rp-crumb{display:none}
 /* Claims-only toggle on Chat tabs: html.co hides every chat entry except claim cards */
 .co-btn{flex:none;height:20px;line-height:18px;white-space:nowrap;padding:0 6px;font:inherit;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:none;border:1px solid var(--line);border-radius:8px;cursor:pointer}
 html.co .co-btn{color:var(--bg);background:var(--accent,var(--fg));border-color:var(--accent,var(--fg))}
 html.co:has(.co-btn) .entry:not(:has(.citem.res)){display:none!important}
 html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
-.main .phd>.shead{height:36px;display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:2px 0 0}
+.main .phd>.shead{min-height:34px;display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:2px 0 0}
 .main .phd>.shead>.sh-main{flex:1 1 0;min-width:0;overflow:hidden;display:flex;flex-wrap:nowrap;align-items:center;gap:8px}
-.main .phd>.shead h1.who.rp-title{font-family:var(--serif);font-size:26px;font-weight:400;line-height:36px;letter-spacing:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;max-width:none}
+.main .phd>.shead h1.who.rp-title{display:flex;align-items:center;gap:8px;font-family:var(--font);font-size:17px;font-weight:600;line-height:1.25;letter-spacing:-.01em;margin:0;white-space:nowrap;overflow:hidden;flex:0 1 auto;min-width:60px;max-width:none}
+/* session title: `topic / name`, the name truncates first; the topic picture is 26 px */
+.rp-title .ttopic{color:var(--muted);font-weight:400;text-decoration:none;flex:none}
+.rp-title .ttopic:hover{color:var(--fg)}
+.rp-title .tsep{color:var(--line);font-weight:300;flex:none}
+.main .phd .rp-title .h-dot{flex:none;margin:0}
+.rp-title .tname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.main .phd .tpic.tp-h img{width:26px;height:26px}
+.phd .drawer-h{display:none}
 .main .phd>.shead>.sh-side{flex:none;display:flex;gap:6px;align-items:center;margin:0;white-space:nowrap}
-.main .phd>.rp-tabs{display:flex;gap:30px;margin:4px 0 0;border:0;height:37px;align-items:flex-end;flex-wrap:nowrap;overflow:hidden}
-.main .phd>.rp-tabs>a,.main .phd>.rp-tabs>button{padding:8px 0;font:inherit;font-size:14px;line-height:20px;white-space:nowrap;background:none;border:0;border-bottom:2px solid transparent;margin:0 0 -1px;color:var(--muted);cursor:pointer;text-decoration:none}
+.main .phd>.rp-tabs{display:flex;gap:22px;margin:4px 0 0;border:0;min-height:0;align-items:center;flex-wrap:nowrap;overflow:hidden}
+.main .phd>.rp-tabs>a,.main .phd>.rp-tabs>button{padding:6px 0 7px;font:inherit;font-size:14px;line-height:20px;white-space:nowrap;background:none;border:0;border-bottom:2px solid transparent;margin:0 0 -1px;color:var(--muted);cursor:pointer;text-decoration:none}
 .main .phd>.rp-tabs>.on{color:var(--fg);border-bottom-color:var(--accent)}
 .main:has(.shead-wrap.phd){padding-top:0}
 #topic.topic-page>.shead-wrap.phd{margin-bottom:var(--s4)}
 .rp-wrap{margin-top:var(--s4)}
-@media (max-width:860px){.main .phd>.shead h1.who.rp-title{font-size:20px}.main .phd>.rp-tabs{gap:22px}}
+/* phone: the header is the top bar (drawer button in it), the topic name goes, tabs scroll sideways, and the title
+   row hides while scrolling down (body.hdhide, chat_ui.js) */
+@media (max-width:700px){
+  body:has(.main .shead-wrap.phd){--top-h:0px}
+  body:has(.main .shead-wrap.phd) .mtop{display:none}
+  .phd .drawer-h{display:inline-flex;flex:none;align-items:center;background:none;border:0;color:var(--muted);padding:2px;margin-left:-4px;cursor:pointer}
+  .phd .drawer-h svg{width:20px;height:20px}
+  .rp-title .ttopic,.rp-title .tsep{display:none}
+  .main .phd>.rp-tabs{overflow-x:auto;scrollbar-width:none;gap:16px}
+  .main .phd>.rp-tabs::-webkit-scrollbar{display:none}
+  body.hdhide .main .phd>.shead{display:none}
+}
 
 /* header box is the same on every tab regardless of the page's own main padding (--mpx = that padding) */
 .main{--mpx:var(--s6)}
@@ -3317,7 +3336,7 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .main.reportmain{--mpx:var(--s5)}
 @media (max-width:860px){.main,.main.sessmain{--mpx:var(--s3)}.main.topicmain{--mpx:0px}}
 @media (max-width:760px){.main.reportmain{--mpx:var(--s3)}}
-.main .shead-wrap.phd{--phw:min(760px,calc(100% + 2 * var(--mpx) - 24px));width:var(--phw);max-width:none;margin:0 0 0 calc((100% - var(--phw)) / 2);padding:10px 0 0}
+.main .shead-wrap.phd{--phw:min(720px,calc(100% + 2 * var(--mpx) - 24px));width:var(--phw);max-width:none;margin:0 0 0 calc((100% - var(--phw)) / 2);padding:10px 0 0}
 .main .phd>.shead>.sh-side{flex:0 1 auto;min-width:0;overflow:visible}
 .main .phd>.shead>.sh-main{flex:1 1 auto;min-width:72px}
 .topic-page>.ov-pills{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 var(--s4)}
@@ -3338,9 +3357,9 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .main .shead-wrap.phd::before{content:"";position:absolute;z-index:-1;top:0;bottom:0;left:-100vmax;right:-100vmax;background:var(--bg);pointer-events:none}
 .rp-doc .rp-b.rp-cls,.rp-doc .rp-b.rp-dev{padding-left:0;padding-right:0}
 @media (min-width:861px){
-  .main.sessmain .tx{--phw:min(760px,calc(100% + 2 * var(--mpx) - 24px));width:calc(var(--phw) + 40px);max-width:none;margin-left:calc((100% - var(--phw)) / 2 - 40px);box-sizing:border-box}
+  .main.sessmain .tx{--phw:min(720px,calc(100% + 2 * var(--mpx) - 24px));width:calc(var(--phw) + 40px);max-width:none;margin-left:calc((100% - var(--phw)) / 2 - 40px);box-sizing:border-box}
 }
-@media (min-width:861px){.main.sessmain .composer{--phw:min(760px,calc(100% + 2 * var(--mpx) - 24px));width:var(--phw);max-width:none;margin-left:calc((100% - var(--phw)) / 2);margin-right:0;box-sizing:border-box}}
+@media (min-width:861px){.main.sessmain .composer{--phw:min(720px,calc(100% + 2 * var(--mpx) - 24px));width:var(--phw);max-width:none;margin-left:calc((100% - var(--phw)) / 2);margin-right:0;box-sizing:border-box}}
 
 @media (max-width:700px){
 .phd>.shead{flex-wrap:nowrap}
@@ -3363,7 +3382,7 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .rp-fb{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px}.rp-fb .rp-k{margin:0;flex:none}.rp-fb .fb-row{flex:none}
 
 /* desktop topic chat: .tx is already sized and centered to the header column (--phw), so the 720px reading-column padding on .qchat must not shrink it further */
-@media (min-width:861px){.main.topicmain .tx.qchat{padding-inline:0}.main.topicmain .qgrid>.qchat>.composer{--phw:min(760px,100%);padding-inline:0}}
+@media (min-width:861px){.main.topicmain .tx.qchat{padding-inline:0}.main.topicmain .qgrid>.qchat>.composer{--phw:min(720px,100%);padding-inline:0}}
 
 /* ---- unread marks: right-hand mark (ask chip, report chip, blue dot), bold name, topic badge, Active box ---- */
 .sb-node.unread>.sb-row .lbl .name{color:#fff}

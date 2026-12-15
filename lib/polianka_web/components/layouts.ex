@@ -118,7 +118,7 @@ defmodule PoliankaWeb.Layouts do
     if(el=x.closest('#side-pick .pk-i')){var pk2=document.getElementById('side-pick'),tid=pk2.dataset.tid;pk2.hidden=true;if(tid&&window.__sideHook)window.__sideHook.pushEvent('side_pic',{tid:tid,pic:el.dataset.pic});return}
     var pkb=document.getElementById('side-pick');if(pkb&&!pkb.hidden&&!x.closest('#side-pick'))pkb.hidden=true;
     if(el=x.closest('[data-done-toggle]')){var k=nodeOf(el).dataset.key,d=J(KD,[]),j=d.indexOf(k);if(j>=0)d.splice(j,1);else d.push(k);S(KD,d);if(window.__sideHook)window.__sideHook.pushEvent('side_done',{keys:d});applySide();return}
-    if(x.closest('#drawer-btn')){document.body.classList.add('drawer-open');return}
+    if(x.closest('#drawer-btn,[data-drawer-open]')){document.body.classList.add('drawer-open');return}
     if(x.closest('[data-drawer-close]')){document.body.classList.remove('drawer-open');return}
     if(el=x.closest('.ht-tw')){e.preventDefault();var hn=el.closest('.ht-node'),st=J(KH,{o:{},d:0});st.o[hn.dataset.key]=hn.classList.contains('open')?0:1;S(KH,st);applyHome();return}
     if(x.closest('[data-done-all]')){var s2=J(KH,{o:{},d:0});s2.d=s2.d?0:1;S(KH,s2);if(window.__homeHook)window.__homeHook.pushEvent('home_done',{on:!!s2.d});applyHome();return}
@@ -186,6 +186,7 @@ defmodule PoliankaWeb.Layouts do
     <script defer src={PoliankaWeb.Assets.url("table.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("modal.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("model_filter.js")}></script>
+    <script defer src={PoliankaWeb.Assets.url("chat_ui.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("assets_reload.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("keys.js")}></script>
     <script defer src={PoliankaWeb.Assets.url("pwa.js")}></script>

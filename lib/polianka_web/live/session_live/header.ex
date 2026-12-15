@@ -19,18 +19,17 @@ defmodule PoliankaWeb.SessionLive.Header do
   attr :dec, :list, default: [], doc: "open asks for the top-bar Decisions control"
   attr :names, :map, default: %{}
   attr :tabs, :any, default: nil
+  attr :parent_name, :any, default: nil, doc: "the name of the session this one reports to"
 
   def shead(assigns) do
     assigns = shead_assigns(assigns)
 
     ~H"""
-    <PoliankaWeb.Controls.SettingsChips.strip :if={!@root && (@mode || @s["role"])} node={Map.put(@s, "id", @nid)} nid={@nid} />
     <PoliankaWeb.Components.PageHead.head row_id={"status-#{@nid}"} tabs_id={"sess-tabs-#{@nid}"} status={@status} status_label={@slabel} title={@title} pic_tid={@tid}
-      tabs={@tabs || sess_tabs(@root, @tid, @nid, true, :chat)}>
-      <:crumb><a :if={!@root} href={"/t/#{@tid}"}>{@tname}</a><span :if={@root}>Topic</span></:crumb>
+      topic={!@root && @tid && %{name: @tname || "Topic", href: "/t/#{@tid}"}} tabs={@tabs || sess_tabs(@root, @tid, @nid, true, :chat)}>
       <:main>
-          <.live_component :if={@mode || @s["role"]} module={PoliankaWeb.Controls.SettingsChips} id={"settings-#{@nid}"} node={Map.put(@s, "id", @nid)} root={@root}
-            online={@online} access_pending={@access_pending} harness={@harness} />
+          <.live_component :if={@mode || @s["role"] || @root} module={PoliankaWeb.Controls.SettingsChips} id={"settings-#{@nid}"} node={Map.put(@s, "id", @nid)} root={@root}
+            online={@online} access_pending={@access_pending} harness={@harness} facts={@facts} />
           <.archived_chips s={@s} root={@root} topic={assigns[:topic_row]} />
           <span :if={!@root && renamed(@s)} class="small muted srenamed" id={"renamed-#{@nid}"}>renamed {renamed(@s)["from"]} to {renamed(@s)["to"]}</span>
       </:main>
@@ -42,7 +41,6 @@ defmodule PoliankaWeb.SessionLive.Header do
             <PoliankaWeb.Components.Jobs.pop jobs={@jobs_dlg.jobs} now={@jobs_dlg.now} on_close="jobs_close" />
           </div>
           <button :if={!@jb and @jobs > 0} type="button" class="chip jobs" data-jobs-pop={@nid} title={"#{@jobs} job(s) running"}>⧗ <span class="jn">{@jobs}</span></button>
-          <.cost_pop nid={@nid} cost={@cost} sigma={@sigma} own_cost={@own_cost} roll={@roll} />
           <span :if={@online} class="controls">
             <button type="button" class="btn ghost" phx-click="menu" phx-value-open="1" aria-label="Session menu" title="More">⋯</button>
           </span>
@@ -92,29 +90,45 @@ defmodule PoliankaWeb.SessionLive.Header do
       online: online,
       access: g(s, :access),
       access_pending: PoliankaWeb.Sidebar.access_pending?(s),
-      title: if(assigns.root, do: assigns.tname || g(s, :name), else: g(s, :name) || assigns.nid)
+      title: if(assigns.root, do: assigns.tname || g(s, :name), else: g(s, :name) || assigns.nid),
+      facts: facts(s, shown, roll, cost, assigns)
     )
   end
 
-  attr :nid, :any, required: true
-  attr :cost, :any, default: nil
-  attr :sigma, :any, default: nil
-  attr :own_cost, :any, default: nil
-  attr :roll, :any, default: nil
-
-  defp cost_pop(assigns) do
-    ~H"""
-    <span class="chpop-anchor" phx-click-away={pop_hide("costpop-#{@nid}")}>
-      <button type="button" class="cost" aria-haspopup="true" aria-controls={"costpop-#{@nid}"} phx-click={pop_toggle("costpop-#{@nid}")}
-        title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost, "$0")}{if @sigma, do: " Σ"}</button>
-      <div class="chpop cpop" id={"costpop-#{@nid}"} hidden phx-window-keydown={pop_hide("costpop-#{@nid}")} phx-key="Escape">
-        <div class="chpop-h">Cost so far</div>
-        <div class="kv"><span>This session</span><b>{PoliankaWeb.Sidebar.money(@own_cost, "$0")}</b></div>
-        <div :if={@roll} class="kv"><span>With sub-sessions</span><b>{PoliankaWeb.Sidebar.money(@roll, "$0")}</b></div>
-      </div>
-    </span>
-    """
+  # the Session part of the ⓘ popover: cost (own and with sub-sessions), context, started, reports to
+  defp facts(s, shown, roll, cost, assigns) do
+    [
+      {"Cost", cost_text(shown, roll, cost)},
+      {"Context", ctx_text(g(s, :context_tokens), g(s, :context_window))},
+      {"Started", PoliankaWeb.ReportLive.Model.Revs.et(g(s, :created_at))},
+      {"Reports to", reports_to(g(s, :parent), assigns)}
+    ]
   end
+
+  defp cost_text(shown, roll, cost) do
+    own = PoliankaWeb.Sidebar.money(cost, "$0")
+    if sigma?(roll, cost), do: "#{own} · with sub-sessions #{PoliankaWeb.Sidebar.money(shown, "$0")}", else: own
+  end
+
+  defp ctx_text(used, win) when is_number(used) and is_number(win) and win > 0, do: "#{kfmt(used)} / #{kfmt(win)}"
+  defp ctx_text(_, _), do: nil
+
+  @doc "The name of the session `s` reports to, from the sidebar model (no reads): its topic's manager or a session."
+  def parent_name(side, s) do
+    p = g(s || %{}, :parent)
+
+    Enum.find_value(side || [], fn t ->
+      cond do
+        p in [nil, ""] -> nil
+        t[:manager] == p -> "#{t[:name]} manager"
+        true -> Enum.find_value(PoliankaWeb.Sidebar.Model.flatten(t[:kids] || []), &(&1[:id] == p && &1[:name]))
+      end
+    end)
+  end
+
+  defp reports_to(nil, _), do: nil
+  defp reports_to("", _), do: nil
+  defp reports_to(parent, a), do: a.names[parent] || a[:parent_name] || to_string(parent)
 
   @doc "The tabs of a session (or, for the manager, its topic): Chat, Overview | Research, Development."
   def sess_tabs(root, tid, nid, _show, on, extra \\ %{}) do
@@ -142,11 +156,6 @@ defmodule PoliankaWeb.SessionLive.Header do
         ]
       )
   end
-
-  # header chip popovers: client-side JS ops (sticky across patches), closed by click-away / Esc
-  defp pop_toggle(id), do: Phoenix.LiveView.JS.toggle_attribute({"hidden", "hidden"}, to: "#" <> id)
-
-  defp pop_hide(id), do: Phoenix.LiveView.JS.set_attribute({"hidden", "hidden"}, to: "#" <> id)
 
   defp num(n) when is_number(n), do: n * 1.0
   defp num(_), do: nil

@@ -51,14 +51,13 @@ defmodule PoliankaWeb.SettingsChipsTest do
     end
   end
 
-  test "the popover also lists model, effort, harness and notes, and the icon warns when offline" do
+  test "the popover also lists model with effort, harness and notes, and the icon warns when offline" do
     node = Map.merge(@node, %{"model" => "claude-opus-5-5", "thinking" => "medium"})
     h = html(opened(Map.merge(@base, %{node: node, harness: "jcode", online: false, access_pending: true})))
-    assert h =~ ~r/settings-n_1-fact-Model.*claude-opus-5-5/s
-    assert h =~ ~r/settings-n_1-fact-Effort.*medium/s
-    assert h =~ "settings-n_1-fact-Harness"
-    assert h =~ "settings-n_1-fact-Offline"
-    assert h =~ "settings-n_1-fact-Access"
+    assert h =~ ~r/settings-n_1-fact-model.*claude-opus-5-5 · medium/s
+    assert h =~ "settings-n_1-fact-harness"
+    assert h =~ "settings-n_1-fact-offline"
+    assert h =~ "settings-n_1-fact-access"
     assert h =~ ~r/info-btn[^"]* warn/
   end
 
@@ -66,7 +65,7 @@ defmodule PoliankaWeb.SettingsChipsTest do
     h = html(opened(Map.merge(@base, %{root: true, harness: "jcode", marks_inject: %{made: 2}})))
     refute h =~ "settings-n_1-pace"
     refute h =~ "mark-made"
-    assert h =~ "settings-n_1-fact-Harness"
+    assert h =~ "settings-n_1-fact-harness"
   end
 
   test "one tap opens a setting and one tap on an option changes it" do
@@ -114,13 +113,13 @@ defmodule PoliankaWeb.SettingsChipsTest do
     assert Marks.present(nil) == []
   end
 
-  test "the strip above the header shows the three settings as one row of tags" do
-    h = render_component(&SettingsChips.strip/1, %{node: %{@node | "mode" => "ops"}, nid: "n_1"})
-    assert h =~ ~s(id="settings-n_1-strip")
-    assert h =~ ~r/id="settings-n_1-tag-access".*Access<\/b> jobs \+ data/s
-    assert h =~ ~r/id="settings-n_1-tag-pace".*Pace<\/b> tending/s
-    assert h =~ ~r/id="settings-n_1-tag-plan".*Plan<\/b> off/s
-    assert h =~ ~s(phx-target="#settings-n_1")
+  test "the info popover lists the session facts the header passes (cost, context, started, reports to)" do
+    facts = [{"Cost", "$1.20"}, {"Context", "212k / 1M"}, {"Reports to", "polianka manager"}]
+    h = html(opened(Map.put(@base, :facts, facts)))
+    refute h =~ ~s(id="settings-n_1-strip")
+    assert h =~ ~r/id="settings-n_1-fact-cost".*\$1\.20/s
+    assert h =~ ~r/id="settings-n_1-fact-context".*212k \/ 1M/s
+    assert h =~ ~r/id="settings-n_1-fact-reports-to".*polianka manager/s
   end
 
   test "the info icon toggles the popover on tap and closes it on a second tap" do

@@ -149,7 +149,7 @@ defmodule PoliankaWeb.SessionLive do
     ~H"""
     <PoliankaWeb.Layouts.app mainclass={"sessmain#{if @root, do: " topicmain"}"} side={@side} cur_topic={@cur_topic}>
       <:crumbs><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span>{g(@s, :name)}</:crumbs>
-      <Header.shead s={@s} nid={@nid} tid={@tid} tname={@tname} root={@root} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} jobs_dlg={assigns[:jobs_dlg]} dec={@asks} names={Model.dec_names(@cards)} />
+      <Header.shead s={@s} nid={@nid} tid={@tid} tname={@tname} root={@root} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} jobs_dlg={assigns[:jobs_dlg]} dec={@asks} names={Model.dec_names(@cards)} parent_name={Header.parent_name(@side, @s)} />
       <Panels.smenu :if={@sm && @menu_open} sm={@sm} s={@s} tid={@tid} tname={@tname} actions={@actions} />
       <div class={"session-grid#{if @root, do: " qgrid"}"} id={"sg-#{@nid}"} data-pane="chat">
         <div class={"tx#{if @root, do: " qchat"}"} data-transcript-node={@nid} data-root={@root && "1"}>

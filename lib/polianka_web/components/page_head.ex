@@ -1,8 +1,8 @@
 defmodule PoliankaWeb.Components.PageHead do
   @moduledoc """
   One page header for every session and topic tab (Chat, Overview, Research, Development):
-  crumb row, title row (status dot, title, inline chips, side chips), tab bar. Same markup and
-  CSS (`.shead-wrap.phd`) on every tab so nothing shifts when switching.
+  title row (phone drawer button, topic picture, `topic / name` with the status dot, inline chips, side
+  chips) and tab bar. Same markup and CSS (`.shead-wrap.phd`) on every tab so nothing shifts when switching.
 
   Tabs are maps: `%{id, label, on, href}` (a link) or `%{id, label, on, click, value}` (a
   phx-click button), optional `n` (a small count after the label).
@@ -15,10 +15,10 @@ defmodule PoliankaWeb.Components.PageHead do
   attr :status_label, :string, default: nil
   attr :title, :any, required: true
   attr :pic_tid, :any, default: nil
+  attr :topic, :any, default: nil, doc: "%{name, href}: the topic link before the title (a session page), or nil"
   attr :tabs, :list, default: []
   attr :tabs_id, :string, default: nil
   attr :tabs_label, :string, default: "Session views"
-  slot :crumb
   slot :main
   slot :side
   slot :inner_block
@@ -29,11 +29,11 @@ defmodule PoliankaWeb.Components.PageHead do
 
     ~H"""
     <div class="shead-wrap phd" id={@id}>
-      <div class="rp-crumb">{render_slot(@crumb)}</div>
       <div class="shead" id={@row_id}>
         <div class="sh-main">
+          <button type="button" class="drawer-h" data-drawer-open aria-label="Open menu"><PoliankaWeb.Sidebar.icon name="menu" /></button>
           <PoliankaWeb.Sidebar.tpic :if={@pic_tid} tid={@pic_tid} prefs={PoliankaWeb.SidebarPrefs.get()} size="h" />
-          <h1 class="who rp-title"><span :if={@status} class={"dot h-dot s-#{@status}"} title={@status_label || @status} role="img" aria-label={@status_label || @status}></span>{@title}</h1>
+          <h1 class="who rp-title"><a :if={@topic} class="ttopic" href={@topic.href}>{@topic.name}</a><span :if={@topic} class="tsep">/</span><span :if={@status} class={"dot h-dot s-#{@status}"} title={@status_label || @status} role="img" aria-label={@status_label || @status}></span><span class="tname">{@title}</span></h1>
           {render_slot(@main)}
         </div>
         <div class="sh-side"><button :if={@chat} type="button" class="co-btn" id="co-btn" phx-update="ignore" title="Show only claims in the chat" onclick="var h=document.documentElement,on=h.classList.toggle('co');try{localStorage.setItem('plk.co',on?'1':'')}catch(e){}">Claims only</button>{render_slot(@side)}</div>
