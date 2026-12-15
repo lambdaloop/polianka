@@ -137,6 +137,8 @@ defmodule PoliankaWeb.ChatRedesignTest do
                ".session-grid .tx .entry.day::before,.session-grid .tx .entry.day::after{content:\"\";flex:1;height:1px"
 
       assert css =~ ".session-grid .tx .entry.sf-line{display:inline-flex"
+      # a thought keeps its dashed outline so it reads apart from tool rows
+      assert css =~ ".session-grid .tx .entry.thinking>summary{padding:4px 10px;min-height:28px;border:1px dashed var(--line)"
       assert css =~ ".session-grid .needs .card.ask{border-left:3px solid var(--amber)"
     end
   end

@@ -3476,6 +3476,7 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .session-grid .tx .entry.tool,.session-grid .tx .entry.thinking,.session-grid .tx .entry.mnr:not(.sf-line),.session-grid .tx .entry.trace,.session-grid .tx .entry.ccard .cline,.session-grid .tx .entry.xcard:not(.rx){background:transparent;border-top:0;border-right:0;border-bottom:0;box-shadow:none;border-radius:8px;padding:3px 8px;font-size:13px;color:var(--muted)}
 .session-grid .tx .entry.tool:not(.sf-open),.session-grid .tx .entry.thinking:not(.sf-open),.session-grid .tx .entry.mnr:not(.sf-line):not(.sf-open),.session-grid .tx .entry.trace:not(.sf-open),.session-grid .tx .entry.xcard:not(.rx):not(.sf-open){border-left:0}
 .session-grid .tx .entry.tool>summary,.session-grid .tx .entry.thinking>summary,.session-grid .tx details.mnr>summary{padding:0;min-height:0;background:none;border:0;gap:8px}
+.session-grid .tx .entry.thinking>summary{padding:4px 10px;min-height:28px;border:1px dashed var(--line);border-radius:var(--r-sm);font-style:italic}
 .session-grid .tx .entry.tool:hover,.session-grid .tx .entry.thinking:hover,.session-grid .tx details.mnr:hover{background:rgba(255,255,255,.035)}
 .session-grid .tx .entry.tool[open],.session-grid .tx .entry.thinking[open],.session-grid .tx details.mnr[open]{background:rgba(255,255,255,.035);padding:6px 8px 10px}
 .session-grid .needs .card.ask{border-left:3px solid var(--amber);border-radius:4px 14px 14px 4px;padding:14px 16px}

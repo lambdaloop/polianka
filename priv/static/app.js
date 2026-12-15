@@ -307,7 +307,6 @@
       var h = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
       ts[j].dataset.lt = "1";
       ts[j].textContent = ts[j].dataset.f === "wd" ? t.toLocaleDateString(undefined, { weekday: "short" }) + " " + h : h;
-      ts[j].title = t.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
     }
   }
   // one stamp pass per frame, and only when nodes were added (robustness 14)
