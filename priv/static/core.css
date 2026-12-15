@@ -3280,11 +3280,21 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 /* one header for every session/topic tab (PageHead.head): same box, rows and tab bar on Chat, Overview, Research, Development */
 .main .shead-wrap.phd{position:sticky;top:var(--top-h);z-index:12;background:var(--bg);display:block;height:auto;min-height:0;width:100%;max-width:760px;margin:0 auto;padding:10px 0 0;border-bottom:1px solid var(--line);box-sizing:border-box;overflow:visible;box-shadow:-32px 0 0 var(--bg),32px 0 0 var(--bg)}
 .main .phd>.rp-crumb{display:none}
-/* Claims-only toggle on Chat tabs: html.co hides every chat entry except claim cards */
-.co-btn{flex:none;height:20px;line-height:18px;white-space:nowrap;padding:0 6px;font:inherit;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:none;border:1px solid var(--line);border-radius:8px;cursor:pointer}
-html.co .co-btn{color:var(--bg);background:var(--accent,var(--fg));border-color:var(--accent,var(--fg))}
-html.co:has(.co-btn) .entry:not(:has(.citem.res)){display:none!important}
-html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
+/* Claims / Decisions filters on Chat tabs (#lvl, chat_ui.js): html.co shows only claim cards, html.dc only decisions
+   (ask cards; a session's own open asks under the transcript are not chat entries and stay), both: either.
+   Empty day labels hide (.day-empty). */
+.lvl{display:inline-flex;align-items:center;gap:2px;margin-left:auto;align-self:center;flex:none;border:1px solid var(--line);border-radius:999px;padding:2px;font-size:12px}
+.lvl-b{display:inline-flex;gap:2px}
+.lvl button{background:none;border:0;color:var(--muted);padding:3px 10px;border-radius:999px;cursor:pointer;font:inherit;white-space:nowrap}
+.lvl button.on{background:var(--accent-soft);color:var(--fg)}
+.lvl .dec{margin-left:2px}.lvl .dec-chip{padding:3px 8px}.lvl .dec-lbl{display:none}
+html.co:not(.dc):has(#lvl) .tx .entry:not(.day):not(:has(.citem.res)),
+html.dc:not(.co):has(#lvl) .tx .entry:not(.day):not(.ccard-ask),
+html.co.dc:has(#lvl) .tx .entry:not(.day):not(.ccard-ask):not(:has(.citem.res)){display:none!important}
+html.co:not(.dc):has(#lvl) .tx .entry .citem:not(.res){display:none!important}
+html:is(.co,.dc):has(#lvl) .tx .entry.day.day-empty{display:none!important}
+@media (min-width:701px){.main .phd>.rp-tabs:has(#lvl){overflow:visible}}
+@media (max-width:700px){.lvl{font-size:11.5px}.lvl button{padding:3px 7px}.lvl .dec-chip{padding:3px 6px}}
 .main .phd>.shead{min-height:34px;display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:2px 0 0}
 .main .phd>.shead>.sh-main{flex:1 1 0;min-width:0;overflow:hidden;display:flex;flex-wrap:nowrap;align-items:center;gap:8px}
 .main .phd>.shead h1.who.rp-title{display:flex;align-items:center;gap:8px;font-family:var(--font);font-size:17px;font-weight:600;line-height:1.25;letter-spacing:-.01em;margin:0;white-space:nowrap;overflow:hidden;flex:0 1 auto;min-width:60px;max-width:none}

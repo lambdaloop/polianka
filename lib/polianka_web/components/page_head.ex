@@ -21,11 +21,16 @@ defmodule PoliankaWeb.Components.PageHead do
   attr :tabs_label, :string, default: "Session views"
   slot :main
   slot :side
+  slot :dec, doc: "open decisions (count + popover): next to the filters on Chat, in the side row elsewhere"
   slot :inner_block
 
   def head(assigns) do
-    # "Claims only" toggle (Lili 04:50): only on Chat tabs. Client-side: html.co + localStorage plk.co, CSS hides the rest.
-    assigns = assign(assigns, chat: Enum.any?(assigns.tabs, &(&1[:on] && &1[:label] == "Chat")))
+    # Claims / Decisions filters: only on Chat tabs. Client-side (chat_ui.js): html.co / html.dc + localStorage plk.co / plk.dc,
+    # CSS hides the rest. The dec slot (open decisions count + popover) sits next to them on Chat, in the side row elsewhere.
+    assigns =
+      assigns
+      |> assign_new(:dec, fn -> [] end)
+      |> assign(chat: Enum.any?(assigns.tabs, &(&1[:on] && &1[:label] == "Chat")))
 
     ~H"""
     <div class="shead-wrap phd" id={@id}>
@@ -36,7 +41,7 @@ defmodule PoliankaWeb.Components.PageHead do
           <h1 class="who rp-title"><a :if={@topic} class="ttopic" href={@topic.href}>{@topic.name}</a><span :if={@topic} class="tsep">/</span><span :if={@status} class={"dot h-dot s-#{@status}"} title={@status_label || @status} role="img" aria-label={@status_label || @status}></span><span class="tname">{@title}</span></h1>
           {render_slot(@main)}
         </div>
-        <div class="sh-side"><button :if={@chat} type="button" class="co-btn" id="co-btn" phx-update="ignore" title="Show only claims in the chat" onclick="var h=document.documentElement,on=h.classList.toggle('co');try{localStorage.setItem('plk.co',on?'1':'')}catch(e){}">Claims only</button>{render_slot(@side)}</div>
+        <div class="sh-side"><%= if !@chat do %>{render_slot(@dec)}<% end %>{render_slot(@side)}</div>
       </div>
       {render_slot(@inner_block)}
       <nav class="rp-tabs sess-tabs" id={@tabs_id} role="tablist" aria-label={@tabs_label}>
@@ -44,6 +49,9 @@ defmodule PoliankaWeb.Components.PageHead do
           <a :if={t[:href]} href={t.href} id={t.id} class={t[:on] && "on"} aria-current={t[:on] && "page"}>{t.label}<span :if={t[:n]} class="n">{t.n}</span></a>
           <button :if={!t[:href]} type="button" role="tab" id={t.id} class={t[:on] && "on"} aria-selected={to_string(!!t[:on])} phx-click={t.click} phx-value-t={t[:value]}>{t.label}<span :if={t[:n]} class="n">{t.n}</span></button>
         <% end %>
+        <span :if={@chat} id="lvl" class="lvl" role="group" aria-label="Show only">
+          <span id="lvl-b" class="lvl-b" phx-update="ignore"><button type="button" data-l="co" aria-pressed="false" title="Show only claims">Claims</button><button type="button" data-l="dc" aria-pressed="false" title="Show only decisions">Decisions</button></span>{render_slot(@dec)}
+        </span>
       </nav>
     </div>
     """

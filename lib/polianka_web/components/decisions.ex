@@ -3,7 +3,8 @@ defmodule PoliankaWeb.Components.Decisions do
   Top-bar Decisions control: a compact count of OPEN decisions (the page's own asks, and on the
   topic manager's page every session's asks), opening a list oldest first. Each item can be
   answered in place (the same `ask_card`, so buttons send the same "answer" event to the page) or
-  jumps to its inline card in the transcript (`#cask-<id>`).
+  jumps to its card on the page: the chat card (`#cask-<id>`), or on a session's own page its open
+  ask under the transcript (`#ask-<id>`).
 
   Pure function component, no JS: a `<details>` popover, a full-width sheet on phones
   (priv/static/decisions.css). Renders nothing when there is nothing open.
@@ -15,6 +16,7 @@ defmodule PoliankaWeb.Components.Decisions do
   attr :names, :map, default: %{}, doc: "session id → name, for the asking session's label"
   attr :nid, :string, default: nil, doc: "the page's session: its own asks get no label"
   attr :tid, :any, default: nil
+  attr :root, :boolean, default: false, doc: "topic manager's page: every ask is a chat card"
 
   def chip(assigns) do
     open =
@@ -35,13 +37,13 @@ defmodule PoliankaWeb.Components.Decisions do
       <div class="dec-pop" role="dialog" aria-label="Open decisions">
         <div class="dec-head tiny muted">{@n} open · oldest first</div>
         <ol class="dec-list">
-          <.dec_item :for={a <- @items} a={a} names={@names} nid={@nid} tid={@tid} />
+          <.dec_item :for={a <- @items} a={a} names={@names} nid={@nid} tid={@tid} root={@root} />
         </ol>
         <details :if={@nq > 0} class="dec-quiet muted" id="dec-quiet">
           <summary class="tiny">Open questions · {@nq}</summary>
           <div class="tiny muted dec-hint">not urgent — the session keeps going meanwhile</div>
           <ol class="dec-list">
-            <.dec_item :for={a <- @quiet} a={a} names={@names} nid={@nid} tid={@tid} class="dec-fyi" />
+            <.dec_item :for={a <- @quiet} a={a} names={@names} nid={@nid} tid={@tid} root={@root} class="dec-fyi" />
           </ol>
         </details>
       </div>
@@ -53,6 +55,7 @@ defmodule PoliankaWeb.Components.Decisions do
   attr :names, :map, default: %{}
   attr :nid, :string, default: nil
   attr :tid, :any, default: nil
+  attr :root, :boolean, default: false
   attr :class, :string, default: nil
 
   defp dec_item(assigns) do
@@ -61,7 +64,7 @@ defmodule PoliankaWeb.Components.Decisions do
       <div class="dec-meta tiny muted">
         <span :if={from(@a, @names, @nid)} class="dec-from">{from(@a, @names, @nid)}</span>
         <span class="dec-age">{age(@a)}</span>
-        <a class="dec-jump" href={"#cask-#{g(@a, :id)}"} title="Jump to the card in the chat">Jump ↓</a>
+        <a class="dec-jump" href={jump(@a, @nid, @root)} title="Jump to the card in the chat">Jump ↓</a>
       </div>
       <PoliankaWeb.SessionLive.Components.ask_card a={@a} tid={@tid} dom="dask" />
     </li>
@@ -70,6 +73,13 @@ defmodule PoliankaWeb.Components.Decisions do
 
   @doc "B33: a non-blocking ask (blocking false / priority fyi) is an open question, not urgent."
   def fyi?(a), do: g(a, :blocking) in [false, 0, "0", "false"] or to_string(g(a, :priority)) == "fyi"
+
+  @doc "Where Jump ↓ goes: a session's own open ask sits under its transcript, every other one is a chat card."
+  def jump(a, nid, root) do
+    node = to_string(g(a, :node) || g(a, :session) || "")
+    own = not root and (node == "" or node == to_string(nid))
+    if own, do: "#ask-#{g(a, :id)}", else: "#cask-#{g(a, :id)}"
+  end
 
   @doc false
   def from(a, names, nid) do

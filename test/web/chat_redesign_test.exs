@@ -71,6 +71,58 @@ defmodule PoliankaWeb.ChatRedesignTest do
     end
   end
 
+  describe "filters" do
+    defp head(tab, dec) do
+      rendered_to_string(
+        PoliankaWeb.Components.PageHead.head(%{
+          title: "s",
+          tabs: [%{id: "tab-x", label: tab, on: true, href: "/n/n_1"}],
+          main: [],
+          side: [],
+          dec: [%{inner_block: fn _, _ -> dec end}],
+          inner_block: [],
+          __changed__: nil
+        })
+      )
+    end
+
+    test "Claims and Decisions are two toggles in the Chat tabs row, with the open decisions count beside them" do
+      html = head("Chat", "DECCHIP")
+      refute html =~ "co-btn"
+
+      assert html =~
+               ~r/<span id="lvl" class="lvl" role="group"[^>]*>\s*<span id="lvl-b" class="lvl-b" phx-update="ignore">/
+
+      assert html =~ ~s(data-l="co" aria-pressed="false")
+      assert html =~ ~s(data-l="dc" aria-pressed="false")
+      {i, _} = :binary.match(html, ~s(id="lvl"))
+      {j, _} = :binary.match(html, "DECCHIP")
+      assert i < j
+
+      other = head("Research", "DECCHIP")
+      refute other =~ ~s(id="lvl")
+      assert other =~ ~r/class="sh-side">\s*DECCHIP/
+    end
+
+    test "the toggles are remembered per browser and the CSS hides the rest, empty day labels too" do
+      js = File.read!("priv/static/chat_ui.js")
+      assert js =~ "plk.co" and js =~ "plk.dc"
+      assert js =~ "day-empty"
+      assert File.read!("lib/polianka_web/components/layouts.ex") =~ "localStorage.getItem('plk.dc')"
+      css = File.read!("priv/static/core.css")
+      assert css =~ "html.dc:not(.co):has(#lvl) .tx .entry:not(.day):not(.ccard-ask)"
+      assert css =~ "html.co.dc:has(#lvl) .tx .entry:not(.day):not(.ccard-ask):not(:has(.citem.res))"
+      assert css =~ "html:is(.co,.dc):has(#lvl) .tx .entry.day.day-empty{display:none!important}"
+    end
+
+    test "Jump goes to a session's own open ask under its transcript, every other ask to its chat card" do
+      alias PoliankaWeb.Components.Decisions
+      assert Decisions.jump(%{"id" => "a1", "node" => "n_1"}, "n_1", false) == "#ask-a1"
+      assert Decisions.jump(%{"id" => "a1", "node" => "n_2"}, "n_1", false) == "#cask-a1"
+      assert Decisions.jump(%{"id" => "a1", "node" => "n_1"}, "n_1", true) == "#cask-a1"
+    end
+  end
+
   describe "transcript" do
     alias PoliankaWeb.SessionLive.Components, as: C
 

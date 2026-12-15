@@ -33,8 +33,8 @@ defmodule PoliankaWeb.SessionLive.Header do
           <.archived_chips s={@s} root={@root} topic={assigns[:topic_row]} />
           <span :if={!@root && renamed(@s)} class="small muted srenamed" id={"renamed-#{@nid}"}>renamed {renamed(@s)["from"]} to {renamed(@s)["to"]}</span>
       </:main>
+      <:dec><PoliankaWeb.Components.Decisions.chip open={@dec} names={@names} nid={@nid} tid={@tid} root={@root} /></:dec>
       <:side>
-          <PoliankaWeb.Components.Decisions.chip open={@dec} names={@names} nid={@nid} tid={@tid} />
           <PoliankaWeb.Components.Jobs.chip :if={@jb} badge={@jb} nid={@nid} />
           <span id="jobs-host" phx-hook="JobsHost" data-nid={@nid} hidden></span>
           <div :if={@jobs_dlg && @jobs_dlg[:jobs]} id="jobs-live">
