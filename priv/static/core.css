@@ -3543,5 +3543,5 @@ time,.who,.tc-k,.tc-meta,.tc-tap,.cl-v,.rec,.mnr-ic,.ctxu-t,.tbadge,.pill,.pill 
 .entry.assistant,.entry.assistant p,.entry.assistant li,.bubble,.bubble p,.take,.qc-qt,pre.tfull{font-size:var(--fs-3);line-height:var(--lh-3)}
 .composer textarea{font-size:var(--fs-input);line-height:var(--lh-3)}
 .phd .ttopic,.phd .tsep,.phd .tname,.brand-name,.p-take{font-size:var(--fs-4);line-height:var(--lh-1)}
-code,kbd{font-size:.9em}
+code,kbd{font-size:max(.9em,var(--fs-1))}
 .tsep{font-weight:400}
