@@ -1,7 +1,8 @@
 defmodule Polianka.Actions.HubRelease do
   @moduledoc """
   A declared action that runs the hub's release (`hot-reload-polianka-elixir`, `restart-polianka-elixir`,
-  `deploy`, `relaunch-stale-sessions`) inside a topic sandbox (POLIANKA_ROLE=topic: no node name, no cookie) runs its run step on core
+  `deploy`, `relaunch-stale-sessions`, `live-probe`) inside a topic sandbox (POLIANKA_ROLE=topic: no node
+  name, no cookie) runs its run step on core
   instead. The step is forwarded as `_hub_run` over the topic's link to core (`Polianka.TopicNode.Link`, a topic
   node has no edge link), and core runs its own fixed script
   (`Polianka.EdgeLink.HubRun`) with its node name and cookie. The cookie never leaves core.
@@ -17,7 +18,7 @@ defmodule Polianka.Actions.HubRelease do
   restarted with the release) waits for that verdict (`_hub_run_status`) instead of being reported as failed.
   A topic that restarted mid-run asks for it the same way (`status/2`, used by `Polianka.Actions.Runs`).
 
-  Only the run step of those four names is forwarded. Health checks, other actions, and every process
+  Only the run step of those five names is forwarded. Health checks, other actions, and every process
   outside a topic sandbox run locally, as before.
   """
 
@@ -26,13 +27,14 @@ defmodule Polianka.Actions.HubRelease do
   alias Polianka.Records.Requests.Reload
   require Logger
 
-  @names ~w(hot-reload-polianka-elixir restart-polianka-elixir deploy relaunch-stale-sessions)
+  @names ~w(hot-reload-polianka-elixir restart-polianka-elixir deploy relaunch-stale-sessions live-probe)
   # the longest a forwarded run is waited for: core's timeout plus a minute
   @wait_ms %{
     "hot-reload-polianka-elixir" => 960_000,
     "restart-polianka-elixir" => 360_000,
     "deploy" => 1_860_000,
-    "relaunch-stale-sessions" => 300_000
+    "relaunch-stale-sessions" => 300_000,
+    "live-probe" => 180_000
   }
   @poll_ms 5_000
   @status_timeout 30_000
@@ -40,7 +42,7 @@ defmodule Polianka.Actions.HubRelease do
   @start_window_ms 30_000
   @retry_ms 5_000
 
-  @doc "Whether a run of `name` in this node is forwarded to core: a topic sandbox and one of the four names."
+  @doc "Whether a run of `name` in this node is forwarded to core: a topic sandbox and one of the five names."
   def forwarded?(name), do: topic_sandbox?() and name in @names
 
   @doc "How long a forwarded run of `name` is waited for, in ms."
@@ -100,11 +102,16 @@ defmodule Polianka.Actions.HubRelease do
     start(run)
   end
 
-  # the action name, its commit (deploy) and its dry_run flag (relaunch) travel to core; nothing else does
+  # the action name, its commit (deploy), its dry_run flag (relaunch) and its topic and session (live-probe)
+  # travel to core; nothing else does
   defp forward_args(decl, values) do
     base = %{"action" => decl.name}
     base = if is_binary(values["sha"]), do: Map.put(base, "sha", values["sha"]), else: base
-    if Map.has_key?(values, "dry_run"), do: Map.put(base, "dry_run", values["dry_run"]), else: base
+    base = if Map.has_key?(values, "dry_run"), do: Map.put(base, "dry_run", values["dry_run"]), else: base
+
+    Enum.reduce(["topic", "session"], base, fn k, acc ->
+      if is_binary(values[k]), do: Map.put(acc, k, values[k]), else: acc
+    end)
   end
 
   # A start that provably never left this node (the link was down) is sent again until the window is over. A

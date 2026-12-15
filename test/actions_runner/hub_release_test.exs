@@ -84,6 +84,23 @@ defmodule Polianka.Actions.HubReleaseTest do
     refute_received {:local, _, _}
   end
 
+  test "live-probe forwards its topic and session ids to core, not run in the sandbox", ctx do
+    topic = "t_01M7RSD40DESBM5PFYE2XH9JFC"
+    session = "s_01M7RSK71ZP0EJNDVY621WQXJ4"
+    d = decl("live-probe", ["bash", "/r/scripts/live-probe.sh", "{topic}", "{session}"])
+    values = %{"topic" => topic, "session" => session}
+    exec = HubRelease.exec_for(d, values, ctx.base, tool_req: core(ctx.test_pid, done()))
+
+    assert %{code: 0} = exec.(["bash", "/r/scripts/live-probe.sh", topic, session], opts())
+    assert_received {:core_req, frame, timeout}
+    assert frame["tool"] == "_hub_run"
+    assert frame["args"] == %{"action" => "live-probe", "topic" => topic, "session" => session}
+    assert timeout == 180_000
+    assert HubRelease.wait_ms("live-probe") == 180_000
+    assert HubRelease.forwarded?("live-probe")
+    refute_received {:local, _, _}
+  end
+
   test "a relaunch-stale-sessions start that never got through is refused within its window", ctx do
     d = decl("relaunch-stale-sessions", ["bash", "/r/scripts/relaunch-stale.sh", "{dry_run}"])
     t0 = System.monotonic_time(:millisecond)

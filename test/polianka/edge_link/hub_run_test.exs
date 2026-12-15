@@ -9,7 +9,13 @@ defmodule Polianka.EdgeLink.HubRunTest do
   setup %{tmp_dir: dir} do
     Polianka.Config.put_test(:remote_edges, true)
 
-    for rel <- ["scripts/hot-reload.sh", "scripts/restart.sh", "scripts/deploy-jcode.sh", "scripts/relaunch-stale.sh"] do
+    for rel <- [
+          "scripts/hot-reload.sh",
+          "scripts/restart.sh",
+          "scripts/deploy-jcode.sh",
+          "scripts/relaunch-stale.sh",
+          "scripts/live-probe.sh"
+        ] do
       path = Path.join(dir, rel)
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, "exit 0\n")
@@ -143,6 +149,39 @@ defmodule Polianka.EdgeLink.HubRunTest do
                )
 
       assert text =~ "dry_run must be true or false"
+    end
+
+    refute_received {:exec, _, _}
+  end
+
+  @topic "t_01M7RSD40DESBM5PFYE2XH9JFC"
+  @session "s_01M7RSK71ZP0EJNDVY621WQXJ4"
+
+  test "live-probe runs its script with the topic and session ids in the checkout, with its own timeout", ctx do
+    assert %{"ok" => true} = run(ctx, "ws1", %{"action" => "live-probe", "topic" => @topic, "session" => @session})
+
+    assert_received {:exec, argv, opts}
+    assert Enum.take(argv, -4) == ["bash", Path.join(ctx.dir, "scripts/live-probe.sh"), @topic, @session]
+    assert opts.timeout_ms == 120_000
+  end
+
+  test "live-probe refuses an id that is not a topic id or a session id, before anything runs", ctx do
+    bad = [
+      {"t_x;rm -rf /", @session},
+      {@topic, "x_01"},
+      {@topic, "s_a b"},
+      {@topic, "s_a\"b"},
+      {@topic, nil},
+      {nil, @session}
+    ]
+
+    for {topic, session} <- bad do
+      assert %{"ok" => false, "text" => text} =
+               run(ctx, "ws1", %{"action" => "live-probe", "topic" => topic, "session" => session},
+                 id: "hub-run-probe-#{:erlang.phash2({topic, session})}"
+               )
+
+      assert text =~ "live-probe needs a topic id and a session id"
     end
 
     refute_received {:exec, _, _}

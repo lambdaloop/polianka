@@ -5,9 +5,10 @@ defmodule Polianka.EdgeLink.HubRun do
   no node name or cookie (rel/env.sh.eex, POLIANKA_ROLE=topic), so its scripts refuse there; core runs the
   same scripts with its own node name and cookie.
 
-  Only these four names run, each with a fixed argv in the core checkout; the frame never carries a
+  Only these five names run, each with a fixed argv in the core checkout; the frame never carries a
   command. `deploy` takes its commit from `args.sha` (7 to 40 lowercase hex); `relaunch-stale-sessions` takes
-  `args.dry_run` (`true` or `false`, default `true`). Over an edge link (`res/3`) it is
+  `args.dry_run` (`true` or `false`, default `true`). `live-probe` takes `args.topic` and
+  `args.session` (checked ids, read-only). Over an edge link (`res/3`) it is
   refused unless `:remote_edges` is literally `true` and the edge is paired and up; a topic node asks over its
   topic link instead (`topic_res/3`), which admitted it as the topic's home already. One run per name at a
   time (`Polianka.Registry` key `{:hub_run, name}`). Each script runs in its own systemd user scope, so
@@ -48,9 +49,12 @@ defmodule Polianka.EdgeLink.HubRun do
     "hot-reload-polianka-elixir" => {"scripts/hot-reload.sh", 900_000},
     "restart-polianka-elixir" => {"scripts/restart.sh", 300_000},
     "deploy" => {"scripts/deploy-jcode.sh", 1_800_000},
-    "relaunch-stale-sessions" => {"scripts/relaunch-stale.sh", 240_000}
+    "relaunch-stale-sessions" => {"scripts/relaunch-stale.sh", 240_000},
+    "live-probe" => {"scripts/live-probe.sh", 120_000}
   }
   @sha ~r/\A[0-9a-f]{7,40}\z/
+  @topic_id ~r/\A[A-Za-z0-9_.-]{1,80}\z/
+  @session_id ~r/\As_[A-Za-z0-9]{1,80}\z/
   @req ~r/\Ahub-run-[A-Za-z0-9_-]{1,80}\z/
   @tail_bytes 4_000
   # a waiting start looks at the record and the file this often; a launch waits this long for its task
@@ -154,7 +158,7 @@ defmodule Polianka.EdgeLink.HubRun do
   defp rec_submit(id, frame, opts) do
     with {store, topic} <- rec_on(opts) do
       submit = opts[:submit] || (&Requests.submit/5)
-      data = Map.take(args(frame), ["action", "sha", "manager", "dry_run"])
+      data = Map.take(args(frame), ["action", "sha", "manager", "dry_run", "topic", "session"])
       fields = [topic: topic, owner: @rec_writer, parent: false, data: data]
 
       case Polianka.Safe.run(
@@ -492,6 +496,9 @@ defmodule Polianka.EdgeLink.HubRun do
           name == "relaunch-stale-sessions" ->
             relaunch(name, script, checkout, timeout, args["dry_run"])
 
+          name == "live-probe" ->
+            probe(name, script, checkout, timeout, args["topic"], args["session"])
+
           true ->
             {:ok, name, ["bash", script], checkout, timeout}
         end
@@ -502,6 +509,19 @@ defmodule Polianka.EdgeLink.HubRun do
     case dry_run(dry) do
       {:ok, flag} -> {:ok, name, ["bash", script, flag], checkout, timeout}
       :error -> {:error, "_hub_run refused: dry_run must be true or false"}
+    end
+  end
+
+  # a read-only probe of one topic and one session: both ids are checked before they reach the script's argv
+  defp probe(name, script, checkout, timeout, topic, session) do
+    valid =
+      is_binary(topic) and is_binary(session) and Regex.match?(@topic_id, topic) and
+        Regex.match?(@session_id, session)
+
+    if valid do
+      {:ok, name, ["bash", script, topic, session], checkout, timeout}
+    else
+      {:error, "_hub_run refused: live-probe needs a topic id and a session id (s_ then letters and digits)"}
     end
   end
 
