@@ -3561,3 +3561,27 @@ code,kbd{font-size:max(.9em,var(--fs-1))}
 .tf-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tf-s{flex:none;color:var(--muted);font-size:var(--fs-1)}
 @media (max-width:480px){.timgs.tatt img{width:96px;height:96px}}
+
+/* light theme: rules above that hard-code the dark palette (white names, a dark composer box, the activity chart's dark poster)
+   get their light counterparts here, from the theme tokens */
+[data-theme=light] :is(.qchat,.sessmain) .composer .box,[data-theme=light] :is(.qchat,.sessmain) .composer .box:focus-within{background:var(--surface);border-color:var(--line-2)}
+[data-theme=light] :is(.qchat,.sessmain) .composer .box:focus-within{border-color:color-mix(in srgb,var(--accent) 45%,var(--line-2))}
+[data-theme=light] :is(.qchat,.sessmain) .composer .box .bar .btn.primary{background:var(--fg);color:var(--surface);border-color:var(--fg)}
+[data-theme=light] :is(.qchat,.sessmain) .composer .box .bar [data-later],[data-theme=light] .composer .cqueue{color:var(--fg-2);border-color:var(--line-2)}
+[data-theme=light] :is(.qchat,.sessmain) .composer .box .bar [data-stop]{color:var(--red-fg)}
+[data-theme=light] :is(.sb-node.unread>.sb-row .lbl .name,.sb-node.sb-topic.unread>.sb-row .name,.av-row.c-report .av-name,.ht-node.unread>.ht-row .ht-name){color:var(--fg)}
+[data-theme=light] #side .sb-row.sess.sel,[data-theme=light] .sb-pills .pill.on,[data-theme=light] .pk-tab.on{color:var(--sel-fg)}
+[data-theme=light] .p-vnote.old{color:var(--amber-fg)}
+[data-theme=light] .at-chip{color:var(--muted)}
+[data-theme=light] .at-chip.on{color:var(--fg)}
+[data-theme=light] .at-days input[type=date]{color-scheme:light}
+[data-theme=light] .at-hm i{background:var(--surface-3)}
+[data-theme=light] #at-chart .b0{stop-color:#ffffff}
+[data-theme=light] #at-chart .b1{stop-color:var(--surface-2)}
+[data-theme=light] #at-chart svg>rect:first-of-type{stroke:var(--line-2)}
+[data-theme=light] #at-chart .pt{fill:var(--fg)}
+[data-theme=light] #at-chart :is(.ps,.pa,.px,.wl){fill:var(--muted)}
+[data-theme=light] #at-chart .pn{fill:#ffffff}
+[data-theme=light] #at-chart .wr{fill:var(--fg);opacity:.14}
+[data-theme=light] #at-chart .wb.on .wr{fill:var(--amber);opacity:1}
+[data-theme=light] #at-chart .rl{stroke:var(--fg)}

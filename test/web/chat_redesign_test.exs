@@ -312,4 +312,18 @@ defmodule PoliankaWeb.ChatRedesignTest do
       refute js =~ "--phd-h"
     end
   end
+
+  describe "light theme" do
+    test "rules that hard-code the dark palette get light counterparts from the theme tokens" do
+      css = File.read!("priv/static/core.css")
+      assert css =~ "[data-theme=light] :is(.qchat,.sessmain) .composer .box,"
+      assert css =~ "background:var(--surface);border-color:var(--line-2)}"
+      assert css =~ ".ht-node.unread>.ht-row .ht-name){color:var(--fg)}"
+      assert css =~ "[data-theme=light] #at-chart .b0{stop-color:#ffffff}"
+      js = File.read!("priv/static/attention.js")
+      assert js =~ "var TCOL_L = ["
+      assert js =~ ~s(dataset.theme === "light" ? TCOL_L : TCOL)
+      assert js =~ ~s(class="b0")
+    end
+  end
 end

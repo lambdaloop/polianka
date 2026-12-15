@@ -5,6 +5,8 @@
 (function () {
   "use strict";
   var TCOL = ["#7db8ff", "#ff9d86", "#8fe0b0", "#f3c969", "#c9a2ff", "#ff9ecb", "#7fdcdc", "#c8d37a", "#f0a070", "#a8b4ff"];
+  // the same hues, dark enough to read on the light theme's white chart
+  var TCOL_L = ["#1f6fd1", "#c8462c", "#1f8a52", "#9a6b00", "#7a45d6", "#c2307e", "#13827f", "#6b7a12", "#b85a1c", "#4656d6"];
   var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   var RHYTHM_DAYS = 60, HEAT_DAYS = 21;
@@ -28,7 +30,8 @@
     var topics = {}, tlist = [];
     A.s.forEach(function (x) { if (!(x[0] in topics)) { topics[x[0]] = 0; tlist.push(x[0]); } });
     tlist.sort();
-    tlist.forEach(function (t, i) { topics[t] = TCOL[i % TCOL.length]; });
+    tlist.forEach(function (t, i) { topics[t] = i; });
+    var tcol = function (t) { return (document.documentElement.dataset.theme === "light" ? TCOL_L : TCOL)[topics[t] % TCOL.length]; };
     var byDay = {};
     A.v.forEach(function (v) { (byDay[dkey(v[0])] = byDay[dkey(v[0])] || []).push(v); });
     var today = dkey(now);
@@ -75,7 +78,7 @@
       var t0 = st.zoom ? st.zoom[0] : D0, t1 = st.zoom ? st.zoom[1] : D1, pps = PW / (t1 - t0);
       var X = function (t) { return L + (t - t0) * pps; };
       var s = '<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Paths on ' + esc(dname(st.day)) + '">';
-      s += '<defs><linearGradient id="at-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2d1420"/><stop offset="1" stop-color="#1d0e15"/></linearGradient>' +
+      s += '<defs><linearGradient id="at-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2d1420" class="b0"/><stop offset="1" stop-color="#1d0e15" class="b1"/></linearGradient>' +
         '<clipPath id="at-clip"><rect x="' + L + '" y="' + TOP + '" width="' + PW + '" height="' + (H - TOP) + '"/></clipPath></defs>';
       s += '<rect width="' + W + '" height="' + H + '" rx="18" fill="url(#at-bg)"/>';
       s += '<text class="pt" x="18" y="34">' + esc(dname(st.day)) + "</text>";
@@ -91,8 +94,8 @@
     }
 
     function row(r, i, yy, L, X, pps, W) {
-      var c = topics[r.t], s = "";
-      if (i > 0) s += '<line x1="12" x2="' + (W - 12) + '" y1="' + (yy - 2) + '" y2="' + (yy - 2) + '" stroke="#fff" stroke-opacity=".07"/>';
+      var c = tcol(r.t), s = "";
+      if (i > 0) s += '<line x1="12" x2="' + (W - 12) + '" y1="' + (yy - 2) + '" y2="' + (yy - 2) + '" class="rl" stroke="#fff" stroke-opacity=".07"/>';
       s += '<text class="pl" x="' + (L - 14) + '" y="' + (yy + 34) + '" text-anchor="end" fill="' + c + '">' + esc(clip(r.t, Math.floor((L - 18) / 8.4))) + "</text>";
       s += '<text class="pa" x="' + (L - 14) + '" y="' + (yy + 50) + '" text-anchor="end">' + fd(r.sec) + "</text>";
       s += '<g clip-path="url(#at-clip)">';
