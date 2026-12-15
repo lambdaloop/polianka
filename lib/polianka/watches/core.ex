@@ -4,6 +4,7 @@ defmodule Polianka.Watches.Core do
   side-effect classification, progress + ETA, digests and wake texts. No processes, no clock: `now` is in ms.
   """
 
+  alias Polianka.Watches.Eta
   alias Polianka.Watches.Templates
 
   @type result :: %{
@@ -840,25 +841,20 @@ defmodule Polianka.Watches.Core do
     win = Enum.filter(samples, fn [t, _] -> now - (parse_iso(t) || 0) <= 6 * 3_600_000 end)
 
     if length(win) >= 3 do
-      xs = Enum.map(win, fn [t, _] -> ((parse_iso(t) || 0) - now) / 3_600_000 end)
-      ys = Enum.map(win, fn [_, y] -> y end)
-      mx = Enum.sum(xs) / length(xs)
-      my = Enum.sum(ys) / length(ys)
-
-      {num, den} =
-        Enum.zip(xs, ys)
-        |> Enum.reduce({0, 0}, fn {x, y}, {a, b} -> {a + (x - mx) * (y - my), b + (x - mx) * (x - mx)} end)
-
-      slope = if den != 0, do: num / den, else: 0
+      points = Enum.map(win, fn [t, y] -> {parse_iso(t) || 0, y} end)
+      slope = Eta.slope_per_hour(points, now)
 
       Map.merge(p, %{
         "rate_per_h" => if(slope > 0, do: intish(Float.round(slope * 1.0, 1))),
-        "eta" => if(slope > 0, do: iso(now + round((100 - pct) / slope * 3_600_000)))
+        "eta" => eta_text(Eta.instant(now, pct, slope))
       })
     else
       p
     end
   end
+
+  defp eta_text(nil), do: nil
+  defp eta_text(ms), do: iso(ms)
 
   # ------------------------------------------------------------------ digest / wake
   # the texts live in Polianka.Watches.Digest

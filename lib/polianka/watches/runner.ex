@@ -97,39 +97,67 @@ defmodule Polianka.Watches.Runner do
 
   @doc "Returns `%{exit, stdout, stderr, ms, error}`. Never raises."
   def run(cmd, cwd, timeout_ms, env, opts \\ []) do
+    if missing_cwd?(cwd),
+      do: %{
+        exit: nil,
+        stdout: "",
+        stderr: "working dir does not exist: #{cwd}, so the check did not run\n",
+        ms: 0,
+        error: true
+      },
+      else: run_check(cmd, cwd, timeout_ms, env, opts)
+  end
+
+  # A named working dir that is gone fails the check with its path: it must not run from HOME instead.
+  defp missing_cwd?(cwd), do: is_binary(cwd) and cwd != "" and not File.dir?(cwd)
+
+  defp run_check(cmd, cwd, timeout_ms, env, opts) do
     # GNU timeout puts the check in its own process group and SIGKILLs the whole group at the deadline, so
     # backgrounded children (`a & b`) die too; MuonTrap's own (later) timeout is the backstop.
     secs = :erlang.float_to_binary(max(1, timeout_ms) / 1000, decimals: 3)
     [exe | args] = [Keyword.get(opts, :timeout_bin, "timeout"), "-s", "KILL", secs | check_argv(cmd, cwd, opts)]
     t0 = System.monotonic_time(:millisecond)
     dir = if is_binary(cwd) and File.dir?(cwd), do: cwd, else: System.user_home!()
+    res = spawn_check(exe, args, dir, env, timeout_ms)
+    result(res, System.monotonic_time(:millisecond) - t0, timeout_ms)
+  end
 
-    res =
-      try do
-        MuonTrap.cmd(exe, args,
-          cd: dir,
-          env: Enum.map(env, fn {k, v} -> {to_string(k), to_string(v)} end),
-          stderr_to_stdout: true,
-          timeout: max(1, round(timeout_ms)) + 2_000
-        )
-      rescue
-        e -> {:spawn_error, Exception.message(e)}
-      end
+  defp spawn_check(exe, args, dir, env, timeout_ms) do
+    MuonTrap.cmd(exe, args,
+      cd: dir,
+      env: Enum.map(env, fn {k, v} -> {to_string(k), to_string(v)} end),
+      stderr_to_stdout: true,
+      timeout: max(1, round(timeout_ms)) + 2_000
+    )
+  rescue
+    e -> {:spawn_error, spawn_error_text(Exception.message(e), exe, dir)}
+  end
 
-    ms = System.monotonic_time(:millisecond) - t0
+  defp result({:spawn_error, msg}, ms, _timeout_ms), do: %{exit: nil, stdout: "", stderr: msg, ms: ms, error: true}
 
-    case res do
-      {:spawn_error, msg} ->
-        %{exit: nil, stdout: "", stderr: msg, ms: ms, error: true}
+  defp result({out, :timeout}, ms, timeout_ms), do: timed_out(out, ms, timeout_ms)
 
-      {out, :timeout} ->
-        %{exit: nil, stdout: tail(out), stderr: "timeout after #{round(timeout_ms)} ms\n", ms: ms, error: true}
+  defp result({out, 137}, ms, timeout_ms) when ms >= timeout_ms, do: timed_out(out, ms, timeout_ms)
 
-      {out, 137} when ms >= timeout_ms ->
-        %{exit: nil, stdout: tail(out), stderr: "timeout after #{round(timeout_ms)} ms\n", ms: ms, error: true}
+  defp result({out, code}, ms, _timeout_ms) when is_integer(code),
+    do: %{exit: code, stdout: tail(out), stderr: "", ms: ms, error: code in [126, 127, 255]}
 
-      {out, code} when is_integer(code) ->
-        %{exit: code, stdout: tail(out), stderr: "", ms: ms, error: code in [126, 127, 255]}
+  defp timed_out(out, ms, timeout_ms),
+    do: %{exit: nil, stdout: tail(out), stderr: "timeout after #{round(timeout_ms)} ms\n", ms: ms, error: true}
+
+  @doc false
+  # The text a failed spawn leaves in the check's stderr, naming the program and the working dir. A MuonTrap that cannot
+  # be opened means the node's release dir was pruned under it, which only a node restart fixes.
+  def spawn_error_text(msg, exe, dir) do
+    if String.contains?(msg, "enoent") do
+      hint =
+        if String.contains?(msg, "muontrap"),
+          do: " (MuonTrap is gone: its release dir was pruned, restart the node)",
+          else: ""
+
+      "watch check could not start: #{msg}; program #{exe}, working dir #{dir}#{hint}"
+    else
+      msg
     end
   end
 

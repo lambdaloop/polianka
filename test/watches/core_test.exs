@@ -47,4 +47,29 @@ defmodule Polianka.Watches.CoreTest do
     plain = Core.digest(w, "error", %{r | stderr: "boom"}, "check failed to run 3 times: boom", now, "s1")
     refute plain =~ "Hint:"
   end
+
+  test "a near-flat progress fit leaves the ETA out instead of raising on a date past year 9999" do
+    now = System.system_time(:millisecond)
+
+    flat = [
+      [Core.iso(now - 180_000), 33.3],
+      [Core.iso(now - 120_000), 33.3],
+      [Core.iso(now - 60_000), 33.3 + 1.0e-12]
+    ]
+
+    w = %{
+      "name" => "flat-fit",
+      "id" => "w_flat",
+      "created_at" => Core.iso(now - 600_000),
+      "progress" => %{"samples" => flat},
+      "checks" => %{"count" => 4},
+      "spec" => %{"progress" => %{"regex" => "(?<pct>[0-9.]+)%"}}
+    }
+
+    r = %{exit: 0, stdout: "33.3%\n", stderr: "", ms: 0, error: false}
+    {w, _} = Core.update_progress(w, r, now)
+
+    assert w["progress"]["pct"] == 33.3
+    assert w["progress"]["eta"] == nil
+  end
 end
