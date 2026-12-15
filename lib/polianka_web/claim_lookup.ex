@@ -35,7 +35,7 @@ defmodule PoliankaWeb.ClaimLookup do
           )
 
         atts = if ids == [], do: [], else: rows(read, tid, "attachments", where: [{"post", ids}])
-        items = Feed.chat_items(posts, results, atts, only: node)
+        items = Feed.chat_items(posts, results, atts, only: node, versions: true)
         Enum.find(items, &(&1.id == id)) || older(items, id)
 
       _ ->
@@ -43,7 +43,7 @@ defmodule PoliankaWeb.ClaimLookup do
     end
   end
 
-  # an earlier version of a claim opens its newest version
+  # a version not in the chat (a superseded head) opens its newest version
   defp older(items, id), do: Enum.find(items, fn it -> Enum.any?(it[:older_items] || [], &(&1.id == id)) end)
 
   defp node_of(read, tid, id) do

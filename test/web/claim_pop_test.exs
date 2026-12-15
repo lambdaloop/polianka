@@ -86,10 +86,10 @@ defmodule PoliankaWeb.ClaimPopTest do
 
   defp read(:table, [tid, t, opts]), do: Stub.table(tid, t, opts)
 
-  test "a claim is found by its id, its narrowed line or an older version, and bad ids find nothing" do
+  test "a claim is found by its id, its narrowed line or an older version (at that version), and bad ids find nothing" do
     assert %{id: "r2"} = ClaimLookup.item("r2", "t1", &read/2)
     assert %{id: "r2"} = ClaimLookup.item("r2-change", "t1", &read/2)
-    assert %{id: "r2"} = ClaimLookup.item("r1", "t1", &read/2)
+    assert %{id: "r1", cl: %{posted: 1, v: 2}} = ClaimLookup.item("r1", "t1", &read/2)
     assert ClaimLookup.item("nope", "t1", &read/2) == nil
     assert ClaimLookup.item("r2", "t2", &read/2) == nil
     assert ClaimLookup.item("r2 or 1=1", "t1", &read/2) == nil

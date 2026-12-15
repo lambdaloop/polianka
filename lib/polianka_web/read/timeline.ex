@@ -298,11 +298,11 @@ defmodule PoliankaWeb.Read.Timeline do
   # the manager chat shows every session's claims, notes and key results at their time; a session's own
   # page shows each of its posts and results as a card at its time
   defp chat_items(tab, nid, true) do
-    cached_items(tab, nid, all: true, notes: true)
+    cached_items(tab, nid, all: true, notes: true, versions: true)
   end
 
   defp chat_items(tab, nid, _root?) do
-    cached_items(tab, nid, only: nid)
+    cached_items(tab, nid, only: nid, versions: true)
   end
 
   @doc false

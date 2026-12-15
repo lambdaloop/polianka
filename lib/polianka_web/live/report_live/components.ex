@@ -396,7 +396,7 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   defp ci_head(assigns) do
     ~H"""
-    <div class="ci-h f-k"><span :if={@l != ""} class={"lv #{lc(@it)}"}>{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span :if={@it[:confidence]} class="f-conf">confidence {@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
+    <div class="ci-h f-k"><span :if={newer(@it)} class="cl-v" title="Open to browse its versions">{newer(@it)}</span><span :if={@l != ""} class={"lv #{lc(@it)}"}>{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span :if={@it[:confidence]} class="f-conf">confidence {@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
     """
   end
 
@@ -443,6 +443,7 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   attr :it, :map, required: true
   attr :rows, :boolean, default: false
+  attr :here, :string, default: nil, doc: "id of the chat card the popup opened from"
 
   @doc "The full card shown in the popup viewer (port of reports.py popup_card)."
   def popcard(assigns) do
@@ -451,14 +452,14 @@ defmodule PoliankaWeb.ReportLive.Components do
     <div class="p-k"><span :if={lvl(@it) != "" and !@it[:cl]} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status && @it.status != "accepted"} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><span :if={@it[:rep] && @it.rep.dur} class="chip">⏱ {@it.rep.dur}</span><span :if={@it[:rep] && @it.rep.cost} class="chip">{@it.rep.cost}</span><a :if={@it[:node] && @it.kind != "result"} class="chip" href={"/n/#{@it.node}/report"}>{(@it[:rep] && @it.rep.name) || "report"} ›</a><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
     <div class={["p-take", @it[:cl] && "p-cltitle"]}>{if @it[:cl], do: @it.cl.title, else: @it.takeaway}</div>
     <p :if={@it[:revision]} class="small muted">{@it.revision.label} an earlier claim: {@it.revision.claim || "(no text)"}</p>
-    <.claim_pop :if={@it[:cl]} c={@it.cl} part="top" />
+    <.claim_pop :if={@it[:cl]} c={@it.cl} part="top" rid={@it.id} here={@here} />
     <.carousel :if={@it.imgs != [] or @it.vids != []} it={@it} />
     <.claim_pop :if={@it[:cl]} c={@it.cl} part="mid" />
     <div :if={@it.kind == "report"} class="p-txt p-rep"><PoliankaWeb.ReportCard.body v={@it.rep} /></div>
     <div :if={@it.kind != "report" and @it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>
     <div :for={{tb, i} <- Enum.with_index(@it.tables)} class="p-tabw"><PoliankaWeb.Ptable.ptable t={tb} id={"pt-#{@it.id}-#{i}"} limit={if @rows, do: 0, else: 12} /></div>
     <.mets it={@it} /><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} key={"pop-#{@it.id}"} solo={solo_doc?(@it)} /></div>
-    <.claim_pop :if={@it[:cl]} c={@it.cl} part="end" rid={@it.id} />
+    <.claim_pop :if={@it[:cl]} c={@it.cl} part="end" />
     <details :if={@it.older_items != [] and !@it[:cl]} class="rp-old" open><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
     <p :if={@it.kind == "result"} class="small"><a href={"/r/#{@it.id}"}>result page →</a></p>
     </div>
@@ -650,13 +651,15 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   attr :c, :map, required: true
   attr :part, :string, default: "all"
-  attr :rid, :string, default: nil, doc: "the claim's result id: its Revisions get a Pick button per version"
+  attr :rid, :string, default: nil, doc: "the shown version's result id: the version line gets Pick"
+  attr :here, :string, default: nil, doc: "id of the chat card the popup opened from: its version pill reads \"here\""
 
   @doc """
   The claim part of the popup, in spec order around the media: `top` (meta, ruled-out
   line, summary) before the figures, `mid` (limitations) before the free text, `end`
   (method, ruled out, revisions, used by) last. `all` renders every part.
-  With `rid`, each version in Revisions has a Pick button (`pick_version`); the picked one reads "you picked".
+  A claim with versions shows one pill per version ("latest", and "here" for the chat card's version) and a line for the
+  shown version: `vN · time · changed: why`, Pick (`pick_version`, with `rid`) or "you picked this", and Latest ›.
   """
   def claim_pop(assigns) do
     assigns = assign(assigns, p: fn x -> assigns.part in ["all", x] end)
@@ -664,6 +667,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     ~H"""
     <div class={"p-cl p-cl-#{@part}"}>
     <%= if @p.("top") do %>
+    <.versions :if={@c.v > 1} c={@c} rid={@rid} here={@here} />
     <p :if={meta_line(@c) != ""} class="p-clmeta small muted">{meta_line(@c)}</p>
     <p :if={@c.state == "ruled_out" && @c.reason} class="p-clout">Ruled out: {@c.reason}</p>
     <div :if={@c.summary not in [nil, ""]} class="p-cls"><div class="rp-k">Summary</div><div class="md">{Md.html(@c.summary)}</div></div>
@@ -672,17 +676,38 @@ defmodule PoliankaWeb.ReportLive.Components do
     <%= if @p.("end") do %>
     <div :if={@c.method not in [nil, ""]} class="p-cls"><div class="rp-k">Method</div><div class="md">{Md.html(@c.method)}</div></div>
     <div :if={@c.ruled_out != []} class="p-cls"><div class="rp-k">Ruled out</div><ul class="rp-list"><li :for={x <- @c.ruled_out}>{x}</li></ul></div>
-    <div :if={@c.v > 1} class="p-cls p-revw"><div class="rp-k">Revisions</div><ul class="rp-list p-revs small"><li :for={x <- Enum.reverse(@c.versions)} class={@c[:picked] == x.v && "picked"}><b>v{x.v}</b> <time datetime={x.at}>{hm(x.at)}</time>{if x.kind, do: " · #{x.kind}"}{if shown_reason(x.reason), do: ": #{x.reason}"} <span class="muted">· {x.claim}</span><b :if={@c[:picked] == x.v} class="p-picked"> · you picked</b><button :if={@rid && @c[:picked] != x.v} type="button" class="btn small p-pick" phx-click="pick_version" phx-value-id={@rid} phx-value-v={x.v} id={"pick-#{@rid}-#{x.v}"}>Pick</button></li></ul></div>
     <div :if={(@c[:used_by] || []) != []} class="p-cls p-used muted small" id="p-used">Used by: {Enum.join(@c[:used_by], " · ")}</div>
     <% end %>
     </div>
     """
   end
 
+  attr :c, :map, required: true
+  attr :rid, :string, default: nil
+  attr :here, :string, default: nil
+
+  defp versions(assigns) do
+    c = assigns.c
+    at = c[:posted] || c.v
+    assigns = assign(assigns, at: at, x: Enum.find(c.versions, &(&1.v == at)), last: List.last(c.versions))
+
+    ~H"""
+    <div class="p-vs" role="group" aria-label="Versions"><span class="p-vk">Versions</span><button :for={y <- @c.versions} type="button" class={["p-v", y.v == @at && "on", @c[:picked] == y.v && "pk"]} phx-click="pop" phx-value-id={y.id} phx-value-vp="1" aria-pressed={to_string(y.v == @at)} title={hm(y.at)}>v{y.v}<small :if={y.v == @c.v}> latest</small><small :if={@here && y.id == @here && y.v != @c.v}> here</small></button></div>
+    <div :if={@x} class={["p-vnote", @at < @c.v && "old"]}><span><b>v{@x.v}</b> · <time datetime={@x.at}>{md_hm(@x.at)}</time> · {if @x.v > 1, do: "changed: #{(shown_reason(@x.reason) && @x.reason) || @x.kind}", else: "first version"}</span><b :if={@c[:picked] == @at} class="p-picked">you picked this</b><button :if={@rid && @c[:picked] != @at} type="button" class="btn small p-pick" phx-click="pick_version" phx-value-id={@rid} phx-value-v={@at} id={"pick-#{@rid}-#{@at}"}>Pick</button><button :if={@at < @c.v} type="button" class="btn small ghost p-back" phx-click="pop" phx-value-id={@last.id} phx-value-vp="1">Latest ›</button></div>
+    """
+  end
+
+  @doc "The tag of a chat claim posted at an earlier version than its newest: `v1 · newer v5` (nil otherwise)."
+  def newer(%{cl: %{posted: p, v: v}}) when is_integer(p) and p < v, do: "v#{p} · newer v#{v}"
+  def newer(_), do: nil
+
   defp meta_line(c),
     do:
       Enum.join(
-        Enum.reject([c.label, c.state == "ruled_out" && "ruled out", c.v > 1 && "v#{c.v}"], &(&1 in [nil, false, ""])),
+        Enum.reject(
+          [c.label, c.state == "ruled_out" && "ruled out"],
+          &(&1 in [nil, false, ""])
+        ),
         " · "
       )
 

@@ -147,4 +147,65 @@ defmodule PoliankaWeb.ChatRedesignTest do
       assert css =~ ".session-grid .needs .card.ask{border-left:3px solid var(--amber)"
     end
   end
+
+  describe "claim versions" do
+    @posts [
+      %{"id" => "p1", "node" => "s1", "takeaway" => "first", "level" => "fyi", "created_at" => "2026-12-01T10:00:00Z"},
+      %{"id" => "p2", "node" => "s1", "takeaway" => "second", "level" => "fyi", "created_at" => "2026-12-01T11:00:00Z"}
+    ]
+    @results [
+      %{
+        "id" => "r1",
+        "post" => "p1",
+        "node" => "s1",
+        "claim" => "halves error",
+        "status" => "accepted",
+        "created_at" => "2026-12-01T10:00:00Z"
+      },
+      %{
+        "id" => "r2",
+        "post" => "p2",
+        "node" => "s1",
+        "claim" => "only on held-out flies",
+        "status" => "accepted",
+        "supersedes" => "r1",
+        "detail" => %{"version_kind" => "narrowed", "reason" => "train flies leak"},
+        "created_at" => "2026-12-01T11:00:00Z"
+      }
+    ]
+
+    defp versioned, do: PoliankaWeb.ReportLive.Model.Feed.chat_items(@posts, @results, [], only: "s1", versions: true)
+
+    test "each version joins the chat at its own time; the older card stays at its version and says a newer one exists" do
+      items = versioned() |> Enum.filter(&(&1[:cl] != nil))
+      assert [%{id: "r1", at: "2026-12-01T10:00:00Z"} = v1, %{id: "r2"} = v2] = Enum.sort_by(items, & &1.at)
+      assert v1.cl.posted == 1 and v1.cl.v == 2
+      assert v2.cl.posted == 2
+      assert PoliankaWeb.ReportLive.Components.newer(v1) == "v1 · newer v2"
+      assert PoliankaWeb.ReportLive.Components.newer(v2) == nil
+      # without the option there is one card per claim, at its newest version
+      assert [%{id: "r2"}] =
+               PoliankaWeb.ReportLive.Model.Feed.chat_items(@posts, @results, [], only: "s1")
+               |> Enum.filter(&(&1[:cl] != nil))
+    end
+
+    test "the popup steps versions with up and down and keeps the chat card it opened from" do
+      items = versioned()
+
+      s = %Phoenix.LiveView.Socket{
+        assigns: %{__changed__: %{}, cards: [], card_extra: items, card_pop: nil, card_here: nil}
+      }
+
+      {:halt, s} = PoliankaWeb.CardPop.event("pop", %{"id" => "r2"}, s)
+      assert s.assigns.card_here == "r2"
+      {:halt, s} = PoliankaWeb.CardPop.event("popkey", %{"key" => "ArrowDown"}, s)
+      assert s.assigns.card_pop == "r1"
+      assert s.assigns.card_here == "r2"
+      {:halt, s} = PoliankaWeb.CardPop.event("popkey", %{"key" => "ArrowDown"}, s)
+      assert s.assigns.card_pop == "r1"
+      {:halt, s} = PoliankaWeb.CardPop.event("popkey", %{"key" => "ArrowUp"}, s)
+      assert s.assigns.card_pop == "r2"
+      assert File.read!("priv/static/pop.js") =~ "ArrowUp"
+    end
+  end
 end

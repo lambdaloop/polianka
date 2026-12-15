@@ -174,7 +174,7 @@ defmodule PoliankaWeb.SessionLive do
         </div>
       </div>
       <PoliankaWeb.JobSheet.sheet nid={@nid} job={@job_sheet} />
-      <PoliankaWeb.CardPop.popup cards={@cards} pop={@card_pop} extra={@card_extra} />
+      <PoliankaWeb.CardPop.popup cards={@cards} pop={@card_pop} extra={@card_extra} here={@card_here} />
     </PoliankaWeb.Layouts.app>
     """
   end

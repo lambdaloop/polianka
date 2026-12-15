@@ -58,18 +58,26 @@ defmodule PoliankaWeb.ClaimPickTest do
     assert {:ok, :already} = Sessions.pick_version("r_v2", 1, topic: c.topic)
   end
 
-  test "the popup's Revisions has a Pick per version, the picked one reads you picked; one version has none" do
+  test "the popup shows a pill per version and Pick on the shown version; the picked one reads you picked; one version has none" do
     two = %{"id" => "r2", "claim" => "b", "older" => [%{"id" => "r1", "claim" => "a"}], "picked" => %{"v" => 1}}
-    html = render_component(&C.claim_pop/1, c: Feed.claim_of(two), part: "end", rid: "r2")
+    html = render_component(&C.claim_pop/1, c: Feed.claim_of(two), part: "top", rid: "r2")
+    assert html =~ ~s(phx-value-id="r1")
+    assert html =~ "latest"
     assert html =~ ~s(id="pick-r2-2")
-    refute html =~ ~s(id="pick-r2-1")
-    assert html =~ "you picked"
     assert html =~ ~s(phx-click="pick_version")
 
-    one = render_component(&C.claim_pop/1, c: Feed.claim_of(%{"id" => "r3", "claim" => "c"}), part: "end", rid: "r3")
+    # the chat card's own (older, picked) version: you picked this, Latest ›
+    old = Map.put(Feed.claim_of(two), :posted, 1)
+    html = render_component(&C.claim_pop/1, c: old, part: "top", rid: "r2", here: "r1")
+    refute html =~ ~s(id="pick-r2-1")
+    assert html =~ "you picked this"
+    assert html =~ "Latest ›"
+    assert html =~ "here"
+
+    one = render_component(&C.claim_pop/1, c: Feed.claim_of(%{"id" => "r3", "claim" => "c"}), part: "top", rid: "r3")
     refute one =~ "Pick"
     # without the result id (an old caller) there is no button
-    refute render_component(&C.claim_pop/1, c: Feed.claim_of(two), part: "end") =~ "pick_version"
+    refute render_component(&C.claim_pop/1, c: Feed.claim_of(two), part: "top") =~ "pick_version"
   end
 
   test "an event for a claim that is not there is ignored" do

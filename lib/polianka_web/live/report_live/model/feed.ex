@@ -97,12 +97,24 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     }
   end
 
+  # The claim of a chat row at the version it was posted: an earlier version carries its head's versions,
+  # count and pick, and `posted` (its own number); the head is posted at its latest version.
+  defp posted_claim(%{"head_row" => head, "posted_v" => v} = r) do
+    h = claim_of(head)
+    r |> claim_of() |> Map.merge(%{v: h.v, versions: h.versions, picked: h.picked, posted: v})
+  end
+
+  defp posted_claim(r) do
+    c = claim_of(r)
+    Map.put(c, :posted, c.v)
+  end
+
   defp versions(chain) do
     for {x, v} <- Enum.with_index(chain, 1) do
       xd = if is_map(x["detail"]), do: Polianka.ContextRef.strip_deep(x["detail"]), else: %{}
       kind = if v > 1, do: xd["version_kind"] || "revised"
       reason = if v > 1, do: xd["reason"] || "migrated"
-      %{v: v, at: x["created_at"], kind: kind, reason: reason, claim: Util.one(x["claim"])}
+      %{id: x["id"], v: v, at: x["created_at"], kind: kind, reason: reason, claim: Util.one(x["claim"])}
     end
   end
 
@@ -338,8 +350,24 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
     for r <- heads(allres),
         r["status"] not in ["superseded", "rejected"],
         only != nil or opts[:all] == true or r["key"] in [true, 1],
-        do: r
+        row <- if(opts[:versions] == true, do: posted_versions(r), else: [r]),
+        do: row
   end
+
+  # A chat keeps each version of a claim where it was posted: the earlier versions of a head join the
+  # chat as their own rows, each knowing the head (for the newer versions) and its own number.
+  defp posted_versions(%{"older" => [_ | _] = older} = head) do
+    chain = Enum.reverse(older)
+
+    earlier =
+      for {o, i} <- Enum.with_index(chain, 1) do
+        Map.merge(o, %{"older" => chain |> Enum.take(i - 1) |> Enum.reverse(), "head_row" => head, "posted_v" => i})
+      end
+
+    earlier ++ [head]
+  end
+
+  defp posted_versions(head), do: [head]
 
   defp chat_posts(posts_all, res_posts, att_by, only, opts) do
     for p <- posts_all,
@@ -444,7 +472,7 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
       confidence: @conf[r["confidence"]],
       supersedes: length(r["older"]),
       older_items: Enum.map(r["older"], &%{id: &1["id"], claim: Util.one(&1["claim"]), status: &1["word"]}),
-      cl: claim_of(r),
+      cl: posted_claim(r),
       revision: revision_of(r)
     }
   end

@@ -30,7 +30,8 @@
         if (!d.open || lbOpenNow() || e.ctrlKey || e.metaKey || e.altKey) return;
         var t = e.target;
         if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
-        if (["ArrowLeft", "ArrowRight", "j", "k"].indexOf(e.key) >= 0) {
+        var vs = (e.key === "ArrowUp" || e.key === "ArrowDown") && d.querySelector(".p-vs");
+        if (vs || ["ArrowLeft", "ArrowRight", "j", "k"].indexOf(e.key) >= 0) {
           e.preventDefault(); e.stopPropagation(); self.pushEvent("popkey", {key: e.key});
         }
       };

@@ -3453,7 +3453,6 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 /* the info popover hangs below the title row, so the title row must not clip it (the title itself ellipsizes) */
 .main .phd>.shead>.sh-main,.phd>.shead .sh-main,.shead-wrap .shead .sh-main{overflow:visible}
 /* claim versions: Lili picks one in the popup Revisions */
-.p-revs li{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px}.p-revs li.picked{color:var(--fg)}.p-revs .p-picked{color:var(--accent)}.p-revs .p-pick{margin-left:auto;min-height:32px;padding:2px 12px}
 
 /* v37 transcript: quiet times, day hairlines, one step pill, quiet rows, one-line task, ask bar */
 .session-grid .tx .entry.user[data-hm]::after,.session-grid .tx .entry.rcards[data-hm]::after{content:none}
@@ -3487,3 +3486,18 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .session-grid .tx .tcard .tc-tap{font-size:12px;margin-left:auto;flex:none}
 .session-grid .tx .tcard:not([open]) .tc-goal,.session-grid .tx .tcard:not([open]) .tc-dw,.session-grid .tx .tcard:not([open]) .tc-acc{display:none}
 .session-grid .tx .tcard .tc-meta{color:var(--muted);font-size:12px;margin-bottom:6px}
+
+/* v37 claim versions: chat tag, popup pills and the shown version's line */
+.cl-v{display:inline-block;font-size:11.5px;line-height:1;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);margin-right:6px}
+.p-vs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 8px}
+.p-vk{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-right:4px}
+.p-v{font:inherit;font-size:12.5px;padding:4px 10px;min-height:30px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+.p-v:hover{color:var(--fg);border-color:var(--muted)}
+.p-v small{font-size:10.5px;opacity:.8}
+.p-v.on{background:var(--accent-soft);border-color:var(--accent-soft);color:var(--fg)}
+.p-v.pk{box-shadow:inset 0 0 0 1px var(--accent)}
+.p-vnote{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:12.5px;color:var(--muted);padding:8px 10px;margin:0 0 12px;border-radius:8px;background:rgba(255,255,255,.03)}
+.p-vnote>span{flex:1 1 auto;min-width:0}
+.p-vnote.old{background:rgba(234,153,85,.08);color:#d9b99a}
+.p-vnote .p-picked{color:var(--accent)}
+.p-vnote .btn{min-height:30px;padding:2px 12px;margin:0}
