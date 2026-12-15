@@ -197,6 +197,6 @@ defmodule PoliankaWeb.UnreadTest do
     html = render_component(&Sidebar.side/1, side: [], cur_topic: nil)
     refute html =~ "side-watch"
     refute html =~ "side-active"
-    assert html =~ ~s(id="side-strip")
+    refute html =~ ~s(id="side-strip")
   end
 end

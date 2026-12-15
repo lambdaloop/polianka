@@ -187,34 +187,18 @@ defmodule PoliankaWeb.SidebarNewTest do
     end
   end
 
-  describe "topic picture strip" do
-    test "one button per topic under the search box, in list order, with a pip when a session needs you" do
-      t2 =
-        topic([n(%{id: "b", status: "needs_you"})], %{
-          key: "t:t2",
-          id: "t2",
-          name: "Topic two",
-          need: 1,
-          status: "needs_you"
-        })
-
-      html = render([topic([n(%{id: "a"})]), t2])
-      [strip] = Regex.run(~r/<div class="sb-strip".*?<div class="sb-pills"/s, html)
-      assert :binary.match(strip, ~s(data-jt="t:t1")) < :binary.match(strip, ~s(data-jt="t:t2"))
-      assert length(Regex.scan(~r/class="pip"/, strip)) == 1
-      assert strip =~ "Topic two · 2 need you"
-      assert strip =~ ~s(data-tip="Topic two · 2 need you")
-      refute strip =~ ~s( title=)
-      assert html =~ ~s(id="side-strip")
-      assert :binary.match(html, "side-search") < :binary.match(html, "side-strip")
-    end
-
-    test "the topic you are in is outlined and Alt+Up / Alt+Down step through topics" do
-      html = render_component(&Sidebar.side/1, side: [topic([])], cur_topic: "t1")
-      assert html =~ ~r/class="sj on"/
-      assert html =~ ~r/<a href="\/t\/[^"]+" class="sj/
+  describe "page links and fold-all" do
+    test "the page links sit under the search box with the open page lit, and no picture strip" do
+      html = render_component(&Sidebar.side/1, side: [topic([n(%{id: "a"})])], cur_topic: "t1", tab: :activity)
+      refute html =~ ~s(id="side-strip")
+      refute html =~ "sb-strip"
+      assert :binary.match(html, "side-search") < :binary.match(html, ~s(id="side-nav"))
+      assert :binary.match(html, ~s(id="side-nav")) < :binary.match(html, ~s(id="side-tree"))
+      assert html =~ ~r/<a href="\/activity" class="on"[^>]*aria-current="page"/
+      for href <- ~w(/ /activity /table), do: assert(html =~ ~s(href="#{href}"))
+      assert html =~ ~s(id="sbfold")
       js = PoliankaWeb.Layouts.shell_js()
-      assert js =~ "stepTopic" and js =~ "ArrowDown" and js =~ "jumpTopic"
+      assert js =~ "stepTopic" and js =~ "ArrowDown" and js =~ "jumpTopic" and js =~ "sbfold"
     end
 
     test "the Watching box and the violet eye are gone" do
@@ -445,9 +429,8 @@ defmodule PoliankaWeb.SidebarNewTest do
       css = File.read!("priv/static/sidebar.css")
       assert css =~ ".ldot.hollow"
       assert css =~ ".ldot.blank"
-      assert css =~ ".sb-strip"
-      assert css =~ ".sj-tip"
-      assert File.read!("lib/polianka_web/components/layouts.ex") =~ "addEventListener('focusin',stipAt)"
+      assert css =~ ".side-nav"
+      refute css =~ ".sb-strip"
       assert css =~ "f-jobs"
       assert css =~ ".sj-pop"
       assert File.read!("priv/static/jobs.js") =~ "side-jobs-pop"

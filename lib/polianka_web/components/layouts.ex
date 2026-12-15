@@ -39,23 +39,19 @@ defmodule PoliankaWeb.Layouts do
   attr :mainclass, :string, default: ""
   attr :side, :list, default: nil, doc: "PoliankaWeb.Sidebar model (assigned by its on_mount)"
   attr :cur_topic, :string, default: nil
-  attr :tab, :atom, default: :sessions, doc: "which top tab is lit (Nav.tabs/0 ids; nil = none)"
-  attr :needs, :integer, default: nil, doc: "count on the Needs you tab; nil reads the cached one"
+  attr :tab, :atom, default: :sessions, doc: "which sidebar page link is lit (Nav.tabs/0 ids; nil = none)"
   slot :inner_block, required: true
 
   def app(assigns) do
-    assigns = assign(assigns, :needs, assigns.needs || PoliankaWeb.Attention.Needs.count())
-
     ~H"""
     <div class="app">
       <aside class="side" id="side" aria-label="Topics and sessions">
-        <PoliankaWeb.Sidebar.side side={@side} cur_topic={@cur_topic} />
+        <PoliankaWeb.Sidebar.side side={@side} cur_topic={@cur_topic} tab={@tab} />
       </aside>
       <div class="side-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="200" aria-valuemax="480" aria-valuenow="280" tabindex="0" title="Drag to resize the sidebar. Double-click to reset."></div>
       <div class="scrim" data-drawer-close aria-hidden="true"></div>
       <div class="mainwrap">
         <div class="topstack">
-          <PoliankaWeb.Attention.Nav.bar active={@tab} needs={@needs} />
           <header class="mtop">
             <button type="button" id="drawer-btn" class="btn ghost icon-btn" aria-label="Open menu"><PoliankaWeb.Sidebar.icon name="menu" /></button>
             <span class="crumbs">{render_slot(@crumbs)}</span>
@@ -90,18 +86,9 @@ defmodule PoliankaWeb.Layouts do
       n.querySelectorAll('[data-done-toggle]').forEach(function(b){b.textContent=b.textContent.replace(/^(show|hide)/,on?'hide':'show')})});
     t.querySelectorAll('.sel').forEach(function(r){r.classList.remove('sel')});t.querySelectorAll('.sel-path').forEach(function(r){r.classList.remove('sel-path')});
     var b=cur(t);if(b){b.setAttribute('aria-current','page');b.closest('.sb-row').classList.add('sel');var g=nodeOf(b.parentElement);while(g){g.classList.add('sel-path');g=nodeOf(g.parentElement)}}
-    var st=document.getElementById('side-strip'),ct=t.querySelector('.sb-topic.sel-path');if(st)st.querySelectorAll('.sj').forEach(function(j){j.classList.toggle('on',!!ct&&j.dataset.jt===ct.dataset.key)})}
-  // the strip's topic name: a tip that shows at once on hover or keyboard focus (a native title waits about a second)
-  var stTip=null,STRIP='#side-strip .sj[data-tip]';
-  function stipShow(j){if(!stTip){stTip=document.createElement('div');stTip.className='sj-tip';stTip.setAttribute('role','tooltip');document.body.appendChild(stTip)}
-    stTip.textContent=j.dataset.tip;stTip.hidden=false;var r=j.getBoundingClientRect(),w=stTip.offsetWidth;stTip.style.left=Math.max(4,Math.min(r.left+r.width/2-w/2,window.innerWidth-w-4))+'px';stTip.style.top=(r.bottom+4)+'px'}
-  function stipHide(){if(stTip)stTip.hidden=true}
-  function stipAt(e){var j=e.target&&e.target.closest?e.target.closest(STRIP):null;if(j)stipShow(j);else stipHide()}
-  document.addEventListener('mouseover',stipAt);document.addEventListener('focusin',stipAt);
-  document.addEventListener('mouseout',function(e){if(!e.relatedTarget)stipHide()});
-  document.addEventListener('scroll',stipHide,true);
-  // the picture strip: scroll the list to a topic and open it (a filter that hides it goes back to All)
-  var hitK=null,hitT=0; // the topic a strip tap just jumped to: re-marked by every list patch for a moment
+    var fb=document.getElementById('sbfold');if(fb){var tk=t.querySelectorAll('.sb-topic.has-kids'),open=Array.prototype.some.call(tk,function(n){return !n.classList.contains('collapsed')});document.body.classList.toggle('sbshut',tk.length>0&&!open);fb.title=open||!tk.length?'Collapse all':'Expand all';fb.setAttribute('aria-label',fb.title)}}
+  // scroll the list to a topic and open it (a filter that hides it goes back to All)
+  var hitK=null,hitT=0; // the topic a jump just reached: re-marked by every list patch for a moment
   function topicNode(k){var r=null;document.querySelectorAll('#side-tree .sb-topic').forEach(function(n){if(n.dataset.key===k)r=n});return r}
   function jumpTopic(k){var t=document.getElementById('side-tree'),n=topicNode(k);if(!t||!n)return;var c=J(KC,[]),i=c.indexOf(k);if(i>=0){c.splice(i,1);S(KC,c)}
     if(J(KP,'')&&!n.offsetHeight)S(KP,'');hitK=k;hitT=Date.now();applySide();setTimeout(applySide,1650);var pin=t.querySelector('.sb-pin'),box=t.getBoundingClientRect();t.scrollTop+=n.getBoundingClientRect().top-box.top-(pin?pin.offsetHeight:0)-4}
@@ -124,7 +111,7 @@ defmodule PoliankaWeb.Layouts do
   document.addEventListener('DOMContentLoaded',function(){applySide();applyHome();var s=document.querySelector('#side .sel');if(s&&s.scrollIntoView)s.scrollIntoView({block:'nearest'})});
   document.addEventListener('click',function(e){var x=e.target.closest?e.target:null;if(!x)return;var el;
     if(el=x.closest('#side .tw')){e.preventDefault();var n=nodeOf(el),c=J(KC,[]),i=c.indexOf(n.dataset.key);if(i>=0)c.splice(i,1);else c.push(n.dataset.key);S(KC,c);applySide();return}
-    if(el=x.closest('#side-strip .sj')){jumpTopic(el.dataset.jt);if(el.classList.contains('on')||!el.dataset.phxLink)e.preventDefault();return}
+    if(el=x.closest('#sbfold')){e.preventDefault();var tn=document.querySelectorAll('#side-tree .sb-topic.has-kids'),ks=Array.prototype.map.call(tn,function(n){return n.dataset.key}),op=Array.prototype.some.call(tn,function(n){return !n.classList.contains('collapsed')}),cc=J(KC,[]).filter(function(k){return ks.indexOf(k)<0});S(KC,op?cc.concat(ks):cc);applySide();return}
     if(el=x.closest('.pill[data-filter]')){var fv=el.dataset.filter;S(KP,J(KP,'')===fv?'':fv);applySide();return}
     if(el=x.closest('.tpic[data-tpic]')){e.preventDefault();openPick(el);return}
     if(el=x.closest('#side-pick .pk-tab')){var pk=document.getElementById('side-pick');pk.querySelectorAll('.pk-tab').forEach(function(b){b.classList.toggle('on',b===el)});pk.querySelectorAll('.pk-grid').forEach(function(g){g.hidden=g.dataset.set!==el.dataset.set;if(!g.hidden)fillPick(g)});return}
@@ -164,6 +151,7 @@ defmodule PoliankaWeb.Layouts do
 
   defp styles(assigns) do
     ~H"""
+    <link rel="preload" href="/static/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("core.css")} />
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("lv.css")} />
     <link rel="stylesheet" href={PoliankaWeb.Assets.url("shell.css")} />

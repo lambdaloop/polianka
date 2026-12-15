@@ -403,7 +403,12 @@ defmodule PoliankaWeb.Sidebar do
       ~s(<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>),
     "job" => ~s(<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>),
     "pause" => ~s(<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>),
-    "star" => ~s(<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>)
+    "star" => ~s(<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>),
+    "sessions" => ~s(<path d="M4 6h16M4 12h16M4 18h10"/>),
+    "activity" => ~s(<path d="M3 12h4l3-7 4 14 3-7h4"/>),
+    "table" =>
+      ~s(<rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="5" rx="1.5"/><rect x="3" y="15" width="7" height="5" rx="1.5"/><rect x="14" y="13" width="7" height="7" rx="1.5"/>),
+    "fold" => ~s(<path class="up" d="m7 15 5-5 5 5"/><path class="dn" d="m7 9 5 5 5-5"/>)
   }
 
   defp icon_body(n), do: Phoenix.HTML.raw(Map.get(@icon_paths, n, ""))
@@ -422,6 +427,7 @@ defmodule PoliankaWeb.Sidebar do
 
   attr :side, :list, default: nil
   attr :cur_topic, :string, default: nil
+  attr :tab, :atom, default: nil, doc: "the lit page link (PoliankaWeb.Attention.Nav.tabs/0 ids)"
 
   @doc "The <aside id=side> contents."
   def side(assigns) do
@@ -459,9 +465,9 @@ defmodule PoliankaWeb.Sidebar do
       <.icon name="search" />
       <input id="topq" name="q" type="search" placeholder="Search" autocomplete="off" aria-label="Search" />
     </form>
+    <.side_nav tab={@tab} />
     <div id="side-tree" class="sb-tree" role="tree" aria-label="Topics and sessions" phx-hook="SideTree">
       <div class="sb-pin">
-        <.topic_strip tree={@tree} prefs={@prefs} cur_topic={@cur_topic} />
         <.filters view={@view} />
       </div>
       <p class="sb-fempty" data-f="need">Nothing waiting. Enjoy the quiet.</p>
@@ -475,33 +481,19 @@ defmodule PoliankaWeb.Sidebar do
     """
   end
 
-  attr :tree, :list, required: true
-  attr :prefs, :map, required: true
-  attr :cur_topic, :string, default: nil
+  attr :tab, :atom, default: nil
 
-  # One small picture per topic, in the list's order (it wraps to a second line when it must).
-  # Tap: the list scrolls to that topic and opens it. Orange pip: a session of that topic needs you.
-  # The outline of the topic you are in is drawn by the page script from the selected row.
-  # Each picture is a link to the topic's own page, so a tap still does something on a page whose
-  # script predates the strip (the script turns the tap into the jump instead).
-  defp topic_strip(assigns) do
+  # The pages (Sessions, Activity, Table) in one row under the search, and one button that folds or opens
+  # every topic at once (the shell script keeps the folds in localStorage, like a single topic's chevron).
+  defp side_nav(assigns) do
+    assigns = assign(assigns, :tabs, PoliankaWeb.Attention.Nav.tabs())
+
     ~H"""
-    <div class="sb-strip" id="side-strip" role="group" aria-label="Jump to a topic">
-      <a :for={t <- @tree} href={t.alt || t.href} class={["sj", to_string(t.id) == to_string(@cur_topic) && "on"]} data-jt={t.key} data-tip={strip_title(t)} {nav(t.alt || t.href)} aria-label={strip_title(t)}>
-        <img :if={PoliankaWeb.SidebarPrefs.topic_view(@prefs, t.id).pic} src={PoliankaWeb.SidebarPrefs.topic_view(@prefs, t.id).pic} alt="" width="20" height="20" />
-        <span :if={strip_need(t) > 0} class="pip" aria-hidden="true"></span>
-      </a>
-    </div>
+    <nav class="side-nav" id="side-nav" aria-label="Pages">
+      <a :for={{id, href, label} <- @tabs} href={href} class={id == @tab && "on"} aria-current={id == @tab && "page"} data-tab={id}><.icon name={to_string(id)} />{label}</a>
+      <button type="button" class="sb-fold" id="sbfold" title="Collapse all" aria-label="Collapse all"><.icon name="fold" /></button>
+    </nav>
     """
-  end
-
-  defp strip_need(t), do: t.need + if(t.status in ["needs_you", "errored"], do: 1, else: 0)
-
-  defp strip_title(t) do
-    case strip_need(t) do
-      0 -> t.name
-      n -> "#{t.name} · #{n} need you"
-    end
   end
 
   attr :view, :map, required: true

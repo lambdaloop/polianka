@@ -1,32 +1,15 @@
 defmodule PoliankaWeb.Attention.Nav do
   @moduledoc """
-  The tab row at the top of the attention pages: Sessions, Needs you (with its count), Activity and
-  Table (the table view). Each tab is its own URL. Styles in `priv/static/attention.css`; one row at every
-  width.
+  The page links at the top of the sidebar: Sessions, Activity and Table (the table view). Each is its own
+  URL; `PoliankaWeb.Sidebar` renders them in one row (`.side-nav`, styles in `priv/static/sidebar.css`).
+  Needs you is the sidebar's "Needs you" pill, not a page link (its old `/needs` URL still works).
   """
-  use Phoenix.Component
 
   @tabs [
     {:sessions, "/", "Sessions"},
-    {:needs, "/needs", "Needs you"},
     {:activity, "/activity", "Activity"},
     {:table, "/table", "Table"}
   ]
 
   def tabs, do: @tabs
-
-  attr :active, :atom, required: true
-  attr :needs, :integer, default: nil
-
-  def bar(assigns) do
-    assigns = assign(assigns, :tabs, @tabs)
-
-    ~H"""
-    <nav class="attn-tabs" id="attn-tabs" aria-label="Pages">
-      <a :for={{id, href, label} <- @tabs} href={href} class={if id == @active, do: "on"} data-tab={id}>
-        {label}<i :if={id == :needs and is_integer(@needs) and @needs > 0}>{@needs}</i>
-      </a>
-    </nav>
-    """
-  end
 end

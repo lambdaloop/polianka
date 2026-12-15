@@ -60,20 +60,9 @@ defmodule PoliankaWeb.AttentionPagesTest do
     end
   end
 
-  describe "Nav.bar/1" do
-    test "four tabs (Table last, no Findings or Loose ends), the active one marked, a count only on Needs you" do
-      html = Phoenix.LiveViewTest.rendered_to_string(Nav.bar(%{active: :activity, needs: 4, __changed__: nil}))
-
-      assert Enum.map(Nav.tabs(), &elem(&1, 2)) == [
-               "Sessions",
-               "Needs you",
-               "Activity",
-               "Table"
-             ]
-
-      assert html =~ ~r/class="on"[^>]*data-tab="activity"/
-      assert html =~ "<i>4</i>"
-      refute Phoenix.LiveViewTest.rendered_to_string(Nav.bar(%{active: :activity, needs: 0, __changed__: nil})) =~ "<i>"
+  describe "Nav.tabs/0" do
+    test "three page links (Needs you is the sidebar pill), Table last" do
+      assert Enum.map(Nav.tabs(), &elem(&1, 2)) == ["Sessions", "Activity", "Table"]
     end
   end
 end

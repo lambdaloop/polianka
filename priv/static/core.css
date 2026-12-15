@@ -1,3 +1,6 @@
+/* Inter for every text (bundled subsets, Latin and punctuation); the system font shows until it loads */
+@font-face{font-family:Inter;font-style:normal;font-weight:400;font-display:swap;src:url(fonts/inter-400.woff2) format("woff2")}
+@font-face{font-family:Inter;font-style:normal;font-weight:600 700;font-display:swap;src:url(fonts/inter-600.woff2) format("woff2")}
 /* Port of the Python hub's core.css bundle (web/assets.py): app.css + ptable.css + postcollapse.css + perf.css + quiet.css + feed.css + subagents.css + waiting.css + jobs.css + chrome.css ; plus lv.css at the end. */
 /* polianka design system — tokens, layout, components. Server-rendered HTMX; no framework.
    D40/ef-cherie: dark ef-cherie (Protesilaos ef-themes; palette + AA notes in dev/reports/ux_decisions.md, test_dark_theme_tokens.py) is the default; [data-theme=light] keeps the neutral light surfaces and text of before; only the accents, link, focus, selection, hover and borders (which were blue) are rose (ef-summer's pink entries; same test). */
@@ -26,9 +29,9 @@
   --shadow:0 1px 2px rgba(0,0,0,.35);
   --shadow-lg:0 10px 30px rgba(0,0,0,.55);
   --top-h:0px;--side-w:280px;--side-eff:min(var(--side-w),max(200px,calc(100vw - 520px)));
-  --font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --font:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  --serif:"Source Serif 4","Source Serif Pro",Charter,"Iowan Old Style",Georgia,"Noto Serif",serif;--sans:Inter,var(--font);
+  --serif:var(--font);--sans:var(--font);
   /* D-type: one type scale (typography-tokens). Sizes: xs caps labels/kbd · sm meta, times, minor rows, chips · ui UI, sidebar,
      tool summaries, card text · md messages, card takeaways · lg headings, session title, report lede · xl report/page title */
   --fs-xs:11.5px;--fs-sm:12.5px;--fs-ui:13.5px;--fs-md:15px;--fs-lg:17px;--fs-xl:22px;

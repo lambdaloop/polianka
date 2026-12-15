@@ -80,7 +80,7 @@ defmodule PoliankaWeb.NeedsLive do
     assigns = assign(assigns, :cur, current(assigns.decide, assigns.i))
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main" tab={:needs} needs={length(@decide) + length(@approve)}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic} mainclass="attn-main" tab={:needs}>
       <div class="attn" id="attn-needs">
         <p :if={@error} class="banner small" id="load-error">{@error}</p>
         <p :if={@msg} class="attn-msg" id="flash-msg">{@msg}</p>

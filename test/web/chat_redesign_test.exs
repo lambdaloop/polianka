@@ -1,0 +1,41 @@
+defmodule PoliankaWeb.ChatRedesignTest do
+  @moduledoc "The session chat page redesign (mockup v37), one describe per slice."
+  use ExUnit.Case, async: true
+  import Phoenix.LiveViewTest
+
+  describe "frame and font" do
+    test "Inter ships with the app, loads with swap and is the font of every text" do
+      for w <- ~w(400 600) do
+        bin = File.read!("priv/static/fonts/inter-#{w}.woff2")
+        assert <<"wOF2", _::binary>> = bin
+        assert byte_size(bin) < 60_000
+      end
+
+      css = File.read!("priv/static/core.css")
+      assert css =~ ~r/@font-face\{font-family:Inter;[^}]*font-display:swap;src:url\(fonts\/inter-400\.woff2\)/
+      assert css =~ "--font:Inter,"
+      assert css =~ "--serif:var(--font)"
+    end
+
+    test "no tab bar on top: the page links live in the sidebar, Needs you only as its pill" do
+      html =
+        rendered_to_string(
+          PoliankaWeb.Layouts.app(%{
+            side: [],
+            cur_topic: nil,
+            tab: :table,
+            mainclass: "",
+            crumbs: [],
+            inner_block: [%{__slot__: :inner_block, inner_block: fn _, _ -> "body" end}],
+            __changed__: nil
+          })
+        )
+
+      refute html =~ "attn-tabs"
+      refute html =~ ~s(id="side-strip")
+      assert html =~ ~s(id="drawer-btn")
+      assert html =~ ~r/<a href="\/table" class="on"/
+      assert html =~ ~s(id="sbfold")
+    end
+  end
+end
