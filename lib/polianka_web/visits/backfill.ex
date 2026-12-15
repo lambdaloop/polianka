@@ -16,7 +16,9 @@ defmodule PoliankaWeb.Visits.Backfill do
 
   Run on the live node (every source is read only):
 
-      var/releases/current/bin/polianka rpc 'PoliankaWeb.Visits.Backfill.run()'
+      var/releases/current/bin/polianka rpc 'PoliankaWeb.Visits.Backfill.run(hub_db: "/path/to/hub.db")'
+
+  The old TS hub's `hub.db` comes from `hub_db:` or `POLIANKA_HUB_DB`; without either it is skipped.
   """
 
   alias Exqlite.Sqlite3
@@ -30,7 +32,6 @@ defmodule PoliankaWeb.Visits.Backfill do
   @store_types ~w(input.received ask.answered command.created user session.spawned session.completed
     session.resumed session.reopened session.archived session.stopped session.paused session.access_changed
     topic.hello)
-  @hub_default "/nvme1/karashchukl/polianka-hub/hub.db"
   @hub_sessions "SELECT s.id, s.name, s.title, s.depth, t.name FROM sessions s LEFT JOIN topics t ON t.id = s.topic"
   @hub_transcript "SELECT node, ts, body FROM transcript_entries WHERE role = 'user' ORDER BY ts, rowid"
   @delegated "Begin your task"
@@ -253,8 +254,14 @@ defmodule PoliankaWeb.Visits.Backfill do
   end
 
   defp hub_rows(path) do
-    path = path || System.get_env("POLIANKA_HUB_DB") || @hub_default
+    case path || System.get_env("POLIANKA_HUB_DB") do
+      # no old TS hub to read: nothing from it
+      p when p in [nil, ""] -> {:ok, [], []}
+      p -> hub_rows_at(p)
+    end
+  end
 
+  defp hub_rows_at(path) do
     with_db(path, fn db ->
       with {:ok, tr} <- Sql.all(db, @hub_transcript),
            {:ok, ss} <- Sql.all(db, @hub_sessions),

@@ -14,7 +14,8 @@ ROOT=$PWD
 check=0
 if [ "${1:-}" = --check ]; then check=1; shift; fi
 NEW=$(readlink -f "${1:?usage: scripts/node-hot-load.sh [--check] NEW_RELEASE_DIR}")
-TOPICS=${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}
+. "$ROOT/bin/polianka-paths.sh"
+TOPICS=$(polianka_default_topics_dir)
 HR_LOG=${HOT_RELOAD_LOG:-$ROOT/var/hot-reload.log}
 log() { echo "[hot-reload $(date -u +%H:%M:%SZ)] $*" | tee -a "$HR_LOG"; }
 . "$ROOT/scripts/release-diff.sh"

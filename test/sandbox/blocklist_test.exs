@@ -65,7 +65,8 @@ defmodule Polianka.Sandbox.BlocklistTest do
   test "default list names the live data dir, systemd units, shared-server and ports; login files stay writable for token refresh" do
     Polianka.Config.delete_test(:blocklist)
     assert Blocklist.deny() == [], "live data is readable (read_only), not masked"
-    assert "/nvme1/karashchukl/polianka-data" in Blocklist.read_only()
+    Polianka.Config.put_test(:live_data_dir, "/data/u/live/polianka-data")
+    assert "/data/u/live/polianka-data" in Blocklist.read_only()
     assert Path.expand(Polianka.Config.get(:data_dir)) in Blocklist.read_only()
     ro = Blocklist.read_only(user_home: "/h")
     for p <- ~w(/h/.config/systemd/user /h/.jcode/builds/shared-server), do: assert(p in ro)

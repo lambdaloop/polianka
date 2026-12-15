@@ -17,7 +17,8 @@ if [[ "${1:-}" == --version ]]; then echo "pjcode 2"; exit 0; fi
 
 # the picker's rows: every topic of the node registry (bin/polianka-index rows: this folder's topic first), then the
 # live node's topics of this folder whose name the registry does not have (moved topics are not in its list)
-TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
+. "$here/polianka-paths.sh"
+TOPICS="$(polianka_default_topics_dir)"
 listing() {
   local live reg=""
   live="$("$POLIANKA" topic list)" || return 1

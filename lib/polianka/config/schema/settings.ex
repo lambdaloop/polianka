@@ -33,13 +33,13 @@ defmodule Polianka.Config.Schema.Settings do
     {:egress, :bool, false, :features, [:global, :user], "let sandboxed sessions reach the network"},
     {:export_dir, :path, nil, :paths, [:global, :user], "directory the static export view writes to (off when nil)"},
     {:inbox_human_path, :path, nil, :paths, [:global, :user], "file the human inbox reads its messages from"},
-    {:live_data_dir, :path, "/nvme1/karashchukl/polianka-data", :paths, [:global, :user],
-     "data directory of the live hub, used to resolve project roots"},
     {:launch_bind_check, :bool, true, :features, [:global, :user],
      "refuse to launch a session whose sandbox does not bind writable a folder its access record grants for writing"},
     {:erofs_alert, :bool, true, :features, [:global, :user],
      "report a write inside a session's recorded write access that the sandbox refused (read-only file system)"},
     {:parity_dir, :path, "var/parity", :paths, [:global, :test], "command log parity directory"},
+    {:project_root_suggestions, :map, %{}, :paths, [:global, :user],
+     "project roots suggested in a topic's settings until approved, keyed by topic name: name to a list of paths"},
     {:prompts_dir, :path, nil, :paths, [:global, :user],
      "directory of the role prompt files (built-in text when missing)"},
     {:require_child_sandbox, :bool, false, :features, [:global, :user],
@@ -121,6 +121,14 @@ defmodule Polianka.Config.Schema.Settings do
         "root of the node's data (core.db, backups, settings)"
       ),
       Key.new(
+        :live_data_dir,
+        :path,
+        fn -> present(System.get_env("POLIANKA_DATA")) || Polianka.Config.get(:data_dir) end,
+        :paths,
+        [:global, :user],
+        "data directory of the live hub, used to resolve project roots (default $POLIANKA_DATA, else data_dir)"
+      ),
+      Key.new(
         :backup_dir,
         :path,
         fn -> Path.join(Polianka.Config.get(:data_dir), "backups") end,
@@ -137,4 +145,7 @@ defmodule Polianka.Config.Schema.Settings do
         "directory of the sealed event segments kept for backup (default <backup_dir>/segments)"
       )
     ]
+
+  defp present(v) when is_binary(v) and v != "", do: v
+  defp present(_), do: nil
 end

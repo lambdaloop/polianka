@@ -18,7 +18,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 id=${1:?usage: scripts/node-follow.sh TOPIC_ID}
-TOPICS=${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}
+. "$ROOT/bin/polianka-paths.sh"
+TOPICS=$(polianka_default_topics_dir)
 HR_LOG=${HOT_RELOAD_LOG:-$ROOT/var/hot-reload.log}
 DIR=$TOPICS/$id SOCK=$TOPICS/$id/cli.sock FOLLOW=$TOPICS/$id/follow.json MARK=$TOPICS/$id/release
 POLL=${POLIANKA_FOLLOW_POLL:-10} STOP_WAIT=${POLIANKA_FOLLOW_STOP_WAIT:-60} BOOT_WAIT=${POLIANKA_FOLLOW_BOOT_WAIT:-90}

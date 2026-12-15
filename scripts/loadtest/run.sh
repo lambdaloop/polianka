@@ -9,7 +9,7 @@
 # and the release's `start` needs them for its rpc tooling. The code path is identical (prod env).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-PE=${PE_MAIN:-/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir}
+PE=${PE_MAIN:-$ROOT}
 CMD="${1:?up|down|status}"; RUN="${2:?run dir}"
 case "$RUN" in /*) ;; *) RUN="$PWD/$RUN" ;; esac
 JCODE=$(readlink -f "$HOME/.local/bin/jcode")

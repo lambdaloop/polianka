@@ -135,7 +135,8 @@ end
 # Its data dir is the topic's own directory under POLIANKA_TOPICS_DIR (local disk, never NFS); the
 # runtime, event store and cli.sock live there (Polianka.TopicNode). POLIANKA_TOPIC_MODE=smoke boots read-only.
 if "topic" in roles and config_env() != :test do
-  topics_dir = System.get_env("POLIANKA_TOPICS_DIR", "/nvme1/karashchukl/polianka-data/topics")
+  # nil: Polianka.TopicNode.Boot.config/1 fills in Polianka.Paths.default_topics_dir/0 (bin/polianka-paths.sh)
+  topics_dir = System.get_env("POLIANKA_TOPICS_DIR")
   topic_id = System.get_env("POLIANKA_TOPIC_ID")
 
   config :polianka, :topic_node,

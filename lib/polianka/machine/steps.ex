@@ -130,11 +130,8 @@ defmodule Polianka.Machine.Steps.Shell do
     end
   end
 
-  # Same default as bin/polianka-node.
-  defp topics_dir do
-    System.get_env("POLIANKA_TOPICS_DIR") ||
-      Path.join(["/nvme1", System.get_env("USER") || "polianka", "polianka-data/topics"])
-  end
+  # Same default as bin/polianka-node (bin/polianka-paths.sh).
+  defp topics_dir, do: Polianka.Paths.default_topics_dir()
 
   # `live` of the node's status JSON (sessions with a live turn). Unreadable status of an up node counts as busy.
   defp busy?(out) do

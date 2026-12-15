@@ -11,15 +11,15 @@ defmodule Polianka.Sandbox.Blocklist do
     * `:deny` (never readable or writable inside a sandbox, refused by the
       broker): empty by default (config `deny:`/`extra_deny:`);
     * `:read_only` (readable, never writable): the live data dir
-      (`/nvme1/karashchukl/polianka-data`, `$POLIANKA_DATA`, `:data_dir`; it
-      holds core.db) and the backup dir (`:backup_dir`,
+      (config `:live_data_dir`, `$POLIANKA_DATA`, `:data_dir`; it holds
+      core.db) and the backup dir (`:backup_dir`,
       `$POLIANKA_BACKUP_DIR`), model logins (jcode
       `auth.json`, `openai-auth.json`, `~/.claude/.credentials.json`), the
       systemd user units (`~/.config/systemd/user`) and the
       `~/.jcode/builds/shared-server` symlink.
 
-  Ports: none by default. Sessions may read the live hub website (8442, the
-  tailnet URL, 8452) for UI checks (Lili, 05:29). The node itself needs its
+  Ports: none by default. Sessions may read the live hub website (its port
+  and any tailnet URL) for UI checks. The node itself needs its
   cookie, which stays masked.
   `ports: [...]` in the config turns a port block back on.
 
@@ -29,7 +29,6 @@ defmodule Polianka.Sandbox.Blocklist do
   `:user_home` (opts) or `$HOME`. Everything is computed per call: no state.
   """
 
-  @live_data "/nvme1/karashchukl/polianka-data"
   @ports []
 
   @doc "Paths that are masked and refused (`:deny`)."
@@ -57,7 +56,7 @@ defmodule Polianka.Sandbox.Blocklist do
   # block the hub writer; Lili 17:20 11-23) but never write them.
   defp live_data do
     [
-      @live_data,
+      Polianka.Config.get(:live_data_dir),
       System.get_env("POLIANKA_DATA"),
       Polianka.Config.get(:data_dir),
       Polianka.Config.get(:backup_dir),

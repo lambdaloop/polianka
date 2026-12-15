@@ -2,9 +2,9 @@
 """Ask census: count Lili-facing cards and dry-run them under the fewer-asks rules.
 
 Reads a core.db COPY read-only (sqlite `mode=ro`). Never point it at the live
-/nvme1/karashchukl/polianka-data/core.db: copy a backup snapshot first, e.g.
+$POLIANKA_DATA/core.db: copy a backup snapshot first, e.g.
 
-    cp /nvme1/karashchukl/polianka-data/backups/<latest>.db var/census.db
+    cp "$POLIANKA_DATA"/backups/<latest>.db var/census.db
     python3 scripts/ask_census.py var/census.db --topic t_01... --hours 24
 
 Default db: var/l1a_import/core.db (seed copy). The window ends at the newest

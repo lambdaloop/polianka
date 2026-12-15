@@ -14,13 +14,14 @@
 #           set the registry slug to the new name.
 #   call <id> '<json>'  one raw request.   lease <id>  exit 0 while a TUI of the topic is attached (fresh presence).
 # Exit codes: 0 ok, 1 did not come up / down, 2 usage, 3 the topic lives on another machine (S5, C2).
-# Environment: POLIANKA_TOPICS_DIR (default /nvme1/$USER/polianka-data/topics, never NFS), POLIANKA_RELEASE (the
+# Environment: POLIANKA_TOPICS_DIR (default: bin/polianka-paths.sh, keep it off NFS), POLIANKA_RELEASE (the
 # release's bin/polianka), POLIANKA_NODE_HOST (this machine's name, default `hostname`), POLIANKA_NODE_WAIT (seconds
 # to wait for cli.sock, default 5).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
-TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
+. "$ROOT/bin/polianka-paths.sh"
+TOPICS="$(polianka_default_topics_dir)"
 
 # $TOPICS/node.env (written once by `polianka-migrate node-setup`): KEY=VALUE lines for the few settings a node needs
 # (hub link, jcode home and binary, worktrees). Read as data, never sourced; a variable already in the environment wins.

@@ -3,6 +3,7 @@ defmodule Polianka.ProjectRootsTest do
   alias Polianka.ProjectRoots, as: PR
 
   @r "/groups/x/projects/pi"
+  @live "/data/u/live/polianka-data"
 
   test "validate: absolute, deep enough, no wildcards or .., never live state" do
     assert PR.validate(@r <> "/jcode/") == {:ok, @r <> "/jcode"}
@@ -10,8 +11,9 @@ defmodule Polianka.ProjectRootsTest do
     assert {:error, _} = PR.validate("/a/b")
     assert {:error, _} = PR.validate(@r <> "/../x/y/z")
     assert {:error, _} = PR.validate(@r <> "/*")
-    assert {:error, _} = PR.validate("/nvme1/karashchukl/polianka-data/x")
-    assert {:error, _} = PR.validate("/nvme1/karashchukl")
+    Polianka.Config.put_test(:live_data_dir, @live)
+    assert {:error, _} = PR.validate(@live <> "/x")
+    assert {:error, _} = PR.validate("/data/u/live")
     assert {:error, _} = PR.validate(nil)
   end
 
@@ -46,12 +48,14 @@ defmodule Polianka.ProjectRootsTest do
     assert PR.inside?(@r <> "/jcode/a", [@r <> "/jcode"])
     refute PR.inside?(@r <> "/jcodex", [@r <> "/jcode"])
     refute PR.inside?(@r <> "/jcode/core.db", [@r <> "/jcode"])
-    assert PR.blocked?("/nvme1/karashchukl/polianka-data/core.db")
+    Polianka.Config.put_test(:live_data_dir, @live)
+    assert PR.blocked?(@live <> "/core.db")
     assert PR.blocked?(nil)
   end
 
-  test "suggestion seeds the jcode topic" do
-    assert length(PR.suggestion("jcode")) == 3
+  test "suggestion: the configured roots of the topic's name" do
+    Polianka.Config.put_test(:project_root_suggestions, %{"jcode" => [@r <> "/jcode", @r <> "/polianka"]})
+    assert PR.suggestion("jcode") == [@r <> "/jcode", @r <> "/polianka"]
     assert PR.suggestion("other") == []
     # the topic's own folder is proposed for every topic
     assert PR.suggestion("other", "/groups/x/home/y/projects/foo") == ["/groups/x/home/y/projects/foo"]

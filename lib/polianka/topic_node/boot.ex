@@ -23,7 +23,6 @@ defmodule Polianka.TopicNode.Boot do
   alias Polianka.TopicNode.Paths
 
   @exit_status 78
-  @default_topics_dir "/nvme1/karashchukl/polianka-data/topics"
 
   @doc "The node's settings: the `:topic_node` app env, overridden by `opts`, with defaults filled in."
   @spec config(keyword()) :: keyword()
@@ -31,7 +30,7 @@ defmodule Polianka.TopicNode.Boot do
     :polianka
     |> Application.get_env(:topic_node, [])
     |> Keyword.merge(opts)
-    |> Keyword.put_new(:topics_dir, @default_topics_dir)
+    |> Keyword.update(:topics_dir, Polianka.Paths.default_topics_dir(), &(&1 || Polianka.Paths.default_topics_dir()))
     |> Keyword.put_new(:mode, :normal)
     |> Keyword.put_new(:halt, false)
   end

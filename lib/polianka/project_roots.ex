@@ -25,11 +25,13 @@ defmodule Polianka.ProjectRoots do
   @auto_by "auto (project root)"
   def auto_by, do: @auto_by
 
-  @doc "Suggested roots for a topic (shown in settings until approved)."
-  def suggestion("jcode"),
-    do: Enum.map(~w(jcode polianka polianka-elixir), &("/groups/karashchuk/home/karashchukl/projects/pi/" <> &1))
-
-  def suggestion(_), do: []
+  @doc "Suggested roots for a topic (shown in settings until approved): config `project_root_suggestions` (name => paths)."
+  def suggestion(name) do
+    case Polianka.Config.get(:project_root_suggestions) do
+      %{} = m -> m |> Map.get(name, []) |> List.wrap() |> Enum.filter(&is_binary/1)
+      _ -> []
+    end
+  end
 
   @doc "Suggested roots: the topic's own folder (always, when valid) plus the name's known repos."
   def suggestion(name, folder) do

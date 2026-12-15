@@ -11,7 +11,7 @@ The ITF traces are ~1 MB each, so they are deleted chunk by chunk. Model actions
 """
 import json, os, subprocess, sys, tempfile
 
-Q = "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/quint-models"
+Q = os.environ.get("QUINT_MODELS") or sys.exit("set QUINT_MODELS to the quint-models folder (tools/quinthome, tools/node_modules)")
 ENV = dict(os.environ, QUINT_HOME=Q + "/tools/quinthome",
            PATH=os.path.expanduser("~/.nvm/versions/node/v25.9.0/bin") + ":" + Q + "/tools/node_modules/.bin:" + os.environ["PATH"])
 FIELDS = ["taskSt", "schedSt", "memFired", "childWant", "child", "ending", "closed"]

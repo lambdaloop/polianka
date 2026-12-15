@@ -13,6 +13,8 @@ Environment=POLIANKA_BIND=0.0.0.0
 # the hub side of the topic-node link stays on across a restart (docs/topic-node.md)
 Environment=POLIANKA_TOPIC_LINK=1
 Environment=POLIANKA_DATA=/nvme1/karashchukl/polianka-data
+# the old TS hub, read by the activity backfill (PoliankaWeb.Visits.Backfill)
+Environment=POLIANKA_HUB_DB=/nvme1/karashchukl/polianka-hub/hub.db
 # jcode for native topic sessions (systemd's PATH lacks ~/.local/bin)
 Environment=POLIANKA_JCODE_BIN=/home/karashchukl@hhmi.org/.local/bin/jcode
 # The release cookie is read by env.sh from $POLIANKA_DATA/cookie (0600); distribution

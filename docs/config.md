@@ -163,9 +163,10 @@ Read values with `Polianka.Config.get/2`.
 | `data_dir` | path | `(computed)` | global, user | root of the node's data (core.db, backups, settings) |
 | `export_dir` | path | `nil` | global, user | directory the static export view writes to (off when nil) |
 | `inbox_human_path` | path | `nil` | global, user | file the human inbox reads its messages from |
-| `live_data_dir` | path | `"/nvme1/karashchukl/polianka-data"` | global, user | data directory of the live hub, used to resolve project roots |
+| `live_data_dir` | path | `(computed)` | global, user | data directory of the live hub, used to resolve project roots (default $POLIANKA_DATA, else data_dir) |
 | `machine_topics_dir` | any | `nil` | global, user | topics dir the machine pages scan for homed topics (default POLIANKA_TOPICS_DIR, else the topic node's) |
 | `parity_dir` | path | `"var/parity"` | global, test | command log parity directory |
+| `project_root_suggestions` | map | `%{}` | global, user | project roots suggested in a topic's settings until approved, keyed by topic name: name to a list of paths |
 | `prompts_dir` | path | `nil` | global, user | directory of the role prompt files (built-in text when missing) |
 | `runtime_dir` | path | `nil` | global, user | socket dir of the local adapters |
 | `sandbox_config_dir` | path | `nil` | global, user | config directory masked inside the sandbox (holds tokens) |

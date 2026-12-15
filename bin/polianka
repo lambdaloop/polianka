@@ -106,7 +106,8 @@ mkdir -p "$(dirname "$(opening_marker)")" 2>/dev/null && : >"$(opening_marker)" 
 # machine's registry (index.json, written by the migration) names for this folder, so it works with the hub down.
 # Without that file, and for any other topic, nothing here runs and the live node answers as before. A new name that
 # the live node does not hold either (`topic owner` says none) is created on a node (polianka-node create).
-TOPICS="${POLIANKA_TOPICS_DIR:-/nvme1/${USER:-$(id -un)}/polianka-data/topics}"
+. "$ROOT/bin/polianka-paths.sh"
+TOPICS="$(polianka_default_topics_dir)"
 node_route() {
   [[ ${1:-} == topic && -s "$TOPICS/index.json" && "$(tr -d ' \t\r\n' <"$TOPICS/index.json")" != '{}' ]] || return 1
   local verb="${2:-}" slug="${3:-}" id="" own="" out rc=0 hit tcwd=""
