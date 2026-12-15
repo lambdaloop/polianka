@@ -95,7 +95,7 @@ defmodule Polianka.Session.Server.Gate do
   end
 
   def unknown_tool(d, cid, name) do
-    H.tool_result(d, cid, "", "unknown custom tool #{name}")
+    H.tool_result(d, cid, "", Polianka.Tools.Defs.retired(name) || "unknown custom tool #{name}")
 
     {:keep_state, d}
   end
@@ -108,49 +108,6 @@ defmodule Polianka.Session.Server.Gate do
   end
 
   def gate_info(_), do: %{}
-
-  # C29 (TS children.ts tool_execution_start -> studiort.begin): a studio session's first
-  # bash/write/edit of a turn checkpoints the working tree before the tool runs
-  @doc """
-  `studio_checkpoint/1` in its own task with a time cap: the gated tool call waits for it, so a hung snapshot
-  or a runtime that does not answer must not hold the call (and the turn) forever. Gives up with a warning.
-  """
-  def bounded_checkpoint(id, ms \\ 60_000, fun \\ &studio_checkpoint/1) do
-    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> fun.(id) end)
-
-    case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, open} ->
-        open
-
-      other ->
-        Logger.warning(
-          "session #{id}: studio checkpoint gave up (#{inspect(other, limit: 3)}); the tool runs without one"
-        )
-
-        nil
-    end
-  end
-
-  @doc false
-  def studio_checkpoint(id, runtime \\ Polianka.Edge.Runtime) do
-    case Polianka.Edge.Runtime.studio_checkpoint(runtime, id) do
-      {:snap, cwd} ->
-        open =
-          try do
-            Polianka.Studio.Turns.begin(cwd)
-          rescue
-            e ->
-              Logger.warning("session #{id}: studio checkpoint: #{Exception.message(e)}")
-              nil
-          end
-
-        Polianka.Edge.Runtime.studio_opened(runtime, id, open)
-        open
-
-      _ ->
-        nil
-    end
-  end
 
   @doc false
   # X7 (TS guardrt emitDecision / root holdOrReadOnly): a blocked gate call as a guard_decision link event

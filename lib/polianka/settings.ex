@@ -68,15 +68,15 @@ defmodule Polianka.Settings do
   def preset_of(_), do: nil
 
   @doc """
-  The prompt family of settings (which role texts and child-role rules apply): Pace together is
-  `studio`, else `code` in Access is `build`, else `jobs` or `data` is `ops`, else `research`. For
-  the four presets it equals the preset name. Internal (file layout, templates), never shown to Lili.
+  The prompt family of settings (which role texts and child-role rules apply): `code` in Access is
+  `build`, else `jobs` or `data` is `ops`, else `research`. Pace never changes it (the `studio`
+  preset is code, together, plan off, so its family is `build`). Internal (file layout, templates),
+  never shown to Lili.
   """
   def family(%{} = s) do
     s = normalize(s)
 
     cond do
-      s["pace"] == "together" -> "studio"
       "code" in s["access"] -> "build"
       Enum.any?(s["access"], &(&1 in ["jobs", "data"])) -> "ops"
       true -> "research"

@@ -3809,6 +3809,29 @@
       ],
       "additionalProperties": true
     },
+    "ClaimPickedPayload": {
+      "type": "object",
+      "description": "claim popup: Lili picked one version of a claim",
+      "properties": {
+        "result": {
+          "type": "string"
+        },
+        "v": {
+          "type": "integer"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "result",
+        "v"
+      ],
+      "additionalProperties": true
+    },
     "CardRelatedSetPayload": {
       "type": "object",
       "description": "table card: sessions this one works with",
@@ -4368,6 +4391,11 @@
       "class": "behavior",
       "takeaway_required": false,
       "payload": "CardChoicePickedPayload"
+    },
+    "claim.picked": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "ClaimPickedPayload"
     },
     "card.related_set": {
       "class": "behavior",

@@ -70,6 +70,15 @@ defmodule Polianka.Projection.Cards do
     end)
   end
 
+  @doc "Lili picked one version of a claim: the claim's newest version keeps the pick (`results.picked`)."
+  def claim_picked(st, %{"payload" => %{"result" => rid, "v" => v} = p} = ev) when is_binary(rid) and is_integer(v) do
+    if Db.exists?(st, "results", rid),
+      do: Db.update(st, "results", rid, %{"picked" => %{"v" => v, "by" => p["by"] || "lili", "at" => ev["ts"]}}),
+      else: st
+  end
+
+  def claim_picked(st, _ev), do: st
+
   def related_set(st, ev) do
     with_row(st, ev, fn row, p ->
       %{row | "related" => p["related"] |> List.wrap() |> Enum.filter(&is_binary/1) |> Enum.uniq()}

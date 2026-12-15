@@ -73,19 +73,10 @@ defmodule Polianka.Edge.TopicEdge.Casts do
     end
   end
 
-  # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
   defp do_cast_2({:turn_ended, sid}, st) do
     st = Answers.handoff_step(st, sid, &Handoff.settled/1)
     st = if row(st, sid), do: st |> update(sid, %{"in_turn" => false}) |> Notes.drain_notes(sid), else: st
-    studio_turn_ended(sid, st)
-  end
-
-  # the snapshot of a checkpoint asked for at the first edit; dropped when that turn already ended
-  defp do_cast_2({:studio_opened, sid, open}, st) do
-    case row(st, sid) do
-      %{"studio_open" => "pending"} -> {:noreply, update(st, sid, %{"studio_open" => open})}
-      _ -> {:noreply, st}
-    end
+    {:noreply, st}
   end
 
   # C39 (TS children.refreshWork): what lives only in the host (running jobs / sub-agents), kept in the registry
@@ -149,27 +140,4 @@ defmodule Polianka.Edge.TopicEdge.Casts do
     do: {:noreply, if(row(st, sid), do: update(st, sid, %{"last_seq" => seq, "daemon_epoch" => epoch}), else: st)}
 
   defp do_cast_3(_m, st), do: {:noreply, st}
-
-  defp studio_turn_ended(sid, st) do
-    me = self()
-
-    case row(st, sid) do
-      %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
-        background(fn -> finish_studio_turn(me, sid, s["name"] || sid, cwd, open) end)
-        {:noreply, update(st, sid, %{"studio_open" => nil})}
-
-      %{"studio_open" => "pending"} ->
-        {:noreply, update(st, sid, %{"studio_open" => nil})}
-
-      _ ->
-        {:noreply, st}
-    end
-  end
-
-  defp finish_studio_turn(parent, sid, name, cwd, open) do
-    case Polianka.Safe.run(:studio_turn_finish, fn -> Polianka.Studio.Turns.finish(cwd, sid, open) end, nil) do
-      %{} = t -> send(parent, {:studio_turn, sid, name, t})
-      _ -> :ok
-    end
-  end
 end

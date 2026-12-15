@@ -9,7 +9,7 @@ defmodule Polianka.Root.PromptKinds do
   @moduledoc """
   Families, roles and formats (port of ext/src/prompts/kinds.ts). Pure.
 
-  A *family* (`research`, `ops`, `build`, `studio`) is the internal grouping that `Polianka.Settings.family/1`
+  A *family* (`research`, `ops`, `build`) is the internal grouping that `Polianka.Settings.family/1`
   derives from a session's Access / Pace / Plan settings. It only picks the role text files
   (`priv/prompts/<family>/<role>.md`), the default and allowed child roles and the access template. It is
   never a stored choice or a UI label; the old `mode` field of a session row is a legacy value read through
@@ -36,24 +36,19 @@ defmodule Polianka.Root.PromptKinds do
       format: "gated",
       default_child_role: "builder",
       meaning: "code access: a small fix (diagnosis + diff) or, with plan first, a full spec behind a gate"
-    },
-    %{
-      mode: "studio",
-      format: "live",
-      default_child_role: "studio",
-      meaning: "Pace together: live work with Lili: figures, viewers, curation, design, Q&A, writing"
     }
   ]
   @mode_names Enum.map(@modes, & &1.mode)
-  @roles ~w(manager thread operator builder worker reviewer studio treevee_init)
+  @roles ~w(manager thread operator builder worker reviewer treevee_init)
 
   def modes, do: @modes
   def roles, do: @roles
   def mode?(m), do: m in @mode_names
 
-  @doc "Validate a mode (case/space-insensitive); raises `unknown_mode`."
+  @doc "Validate a mode (case/space-insensitive); raises `unknown_mode`. The retired `studio` family reads as `build`."
   def normalize_mode!(m) do
     v = m |> to_s() |> String.trim() |> String.downcase()
+    v = if v == "studio", do: "build", else: v
 
     if mode?(v),
       do: v,
@@ -89,7 +84,6 @@ defmodule Polianka.Root.PromptKinds do
       "research" -> ["thread", "reviewer", "treevee_init"]
       "ops" -> ["operator", "reviewer"]
       "build" -> ["builder", "worker", "reviewer"]
-      _ -> ["studio", "reviewer"]
     end
   end
 

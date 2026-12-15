@@ -72,6 +72,7 @@ defmodule Polianka.Projection do
     "card.picture_set" => [{Cards, :picture_set}],
     "card.choice_added" => [{Cards, :choice_added}],
     "card.choice_picked" => [{Cards, :choice_picked}],
+    "claim.picked" => [{Cards, :claim_picked}],
     "card.related_set" => [{Cards, :related_set}],
     "presence.changed" => [{Core, :presence_changed}],
     "post.created" => [{Core, :post_created}, {StudioBuild, :after_post_created}],

@@ -9,6 +9,7 @@ defmodule PoliankaWeb.Actions.Sessions do
   alias PoliankaWeb.Actions.Cmd
   alias PoliankaWeb.Read
   alias PoliankaWeb.Read.Select
+  alias PoliankaWeb.ReportLive.Model.Feed
 
   @archivable ~w(complete stopped)
 
@@ -390,6 +391,69 @@ defmodule PoliankaWeb.Actions.Sessions do
   end
 
   def pick_choice(_, _, _, _), do: {:error, {:bad_arg, "choice and option are text"}}
+
+  @doc """
+  Lili picks one version of a claim (the Pick button in the claim popup's Revisions): `claim.picked`
+  on the claim's newest version and one message to its session to redo what depended on it (one per
+  claim and version). `rid` is any version's result id; `opts[:topic]` (or `opts[:node]`) names the topic.
+  """
+  @spec pick_version(String.t(), pos_integer, keyword) :: {:ok, term} | {:error, term}
+  def pick_version(rid, v, opts \\ [])
+
+  def pick_version(rid, v, opts) when is_binary(rid) and is_integer(v) and v > 0 do
+    with {:ok, tid} <- pick_topic(opts) do
+      opts = Keyword.put(opts, :topic, tid)
+
+      case machine_topic(opts) do
+        nil -> pick_version_here(rid, v, opts)
+        mt -> unwrap(MachinePages.call(mt, {:pick_version, rid, v, Keyword.drop(opts, [:topic, :node])}))
+      end
+    end
+  end
+
+  def pick_version(_, _, _), do: {:error, {:bad_arg, "a claim id and a version number"}}
+
+  defp pick_topic(opts) do
+    cond do
+      is_binary(opts[:topic]) -> {:ok, opts[:topic]}
+      is_binary(opts[:node]) -> Read.topic_of(opts[:node], Read.timeout(opts))
+      true -> {:error, {:bad_arg, "the claim's topic or session"}}
+    end
+  end
+
+  @doc false
+  def pick_version_here(rid, v, opts) do
+    t = Read.timeout(opts)
+    tid = opts[:topic]
+
+    with {:ok, rows} <- Read.table(tid, "results", opts),
+         {:ok, head} <- claim_head(rows, rid),
+         :ok <- if(v <= length(head["older"]) + 1, do: :ok, else: {:error, {:bad_arg, "no such version"}}) do
+      if get_in(head, ["picked", "v"]) == v, do: {:ok, :already}, else: version_picked(tid, head, v, opts, t)
+    end
+  end
+
+  defp claim_head(rows, rid) do
+    rows
+    |> Feed.heads()
+    |> Enum.find(fn h -> h["id"] == rid or Enum.any?(h["older"], &(&1["id"] == rid)) end)
+    |> case do
+      nil -> {:error, :not_found}
+      h -> {:ok, h}
+    end
+  end
+
+  defp version_picked(tid, head, v, opts, t) do
+    nid = head["node"]
+    payload = %{"result" => head["id"], "v" => v, "by" => "lili"}
+
+    with {:ok, _} <- card_event(tid, nid, "claim.picked", payload, t, "control") do
+      msg =
+        ~s(Lili picked v#{v} of your claim "#{Feed.claim_of(head).title}". Use that version and redo what depended on it.)
+
+      send(nid, msg, Keyword.merge(opts, mode: :follow_up, idem_key: "pick:#{head["id"]}:#{v}"))
+    end
+  end
 
   @doc "Lili edits a session's brief on its table card (kept in the brief history, by lili)."
   @spec edit_brief(String.t(), String.t(), keyword) :: {:ok, map} | {:error, term}

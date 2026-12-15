@@ -318,8 +318,6 @@
         "edit_doc",
         "presence_ping",
         "grant",
-        "studio_pick",
-        "studio_undo",
         "topic_settings",
         "relaunch_root",
         "relaunch_stale",
@@ -1472,17 +1470,6 @@
       "q": true,
       "d": true,
       "h": true
-    },
-    "studio_pick": {
-      "q": false,
-      "d": false,
-      "h": true
-    },
-    "studio_undo": {
-      "q": false,
-      "d": false,
-      "h": true,
-      "note": "D48: restore the files of a studio session's last turn"
     },
     "topic_settings": {
       "q": true,

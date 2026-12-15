@@ -335,8 +335,6 @@ defmodule Polianka.Session.Server do
   defdelegate settle_signals(a, b), to: Polianka.Session.Server.Turns
   defdelegate short_reason(a), to: Polianka.Session.Server.Retry
   defdelegate status_for(a, b), to: Polianka.Session.Server.Fanout
-  defdelegate studio_checkpoint(a), to: Polianka.Session.Server.Gate
-  defdelegate studio_checkpoint(a, b), to: Polianka.Session.Server.Gate
   defdelegate tools(a), to: Polianka.Session.Server.ToolSetup
   defdelegate tools(a, b), to: Polianka.Session.Server.ToolSetup
   defdelegate tools(a, b, c), to: Polianka.Session.Server.ToolSetup

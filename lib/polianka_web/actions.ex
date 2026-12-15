@@ -13,6 +13,7 @@ defmodule PoliankaWeb.Actions do
   defdelegate abort(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate answer_ask(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate pick_choice(a1, a2, a3, a4 \\ []), to: PoliankaWeb.Actions.Sessions
+  defdelegate pick_version(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate edit_brief(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate rename_session(a1, a2, a3 \\ []), to: PoliankaWeb.Actions.Sessions
   defdelegate undo_session_rename(a1, a2 \\ []), to: PoliankaWeb.Actions.Sessions

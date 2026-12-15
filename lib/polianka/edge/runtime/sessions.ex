@@ -350,40 +350,10 @@ defmodule Polianka.Edge.Runtime.Sessions do
     Router.cast(server, {:sid, sid}, {:work, sid, rt})
   end
 
-  @doc "Turn-end signal from Session.Server (C29): closes an open studio turn."
+  @doc "Turn-end signal from Session.Server: the turn's notes drain, a handoff step settles."
   def turn_ended(server \\ Runtime, sid) do
     Router.cast(server, {:sid, sid}, {:turn_ended, sid})
   end
-
-  @doc """
-  C29 (TS studiort.ts begin, children.ts tool_execution_start): before a studio session's first
-  bash/write/edit of a turn. Returns `{:snap, cwd}` once per turn (the caller snapshots with
-  `Polianka.Studio.Turns.begin/1` and reports it via `studio_opened/3` before the tool runs), else `:none`.
-  """
-  def studio_checkpoint(server \\ Runtime, sid) do
-    Router.call(server, {:sid, sid}, {:studio_checkpoint, sid}, 5_000)
-  catch
-    :exit, _ -> :none
-  end
-
-  @doc "The checkpoint snapshot taken for `studio_checkpoint/2`."
-  def studio_opened(server \\ Runtime, sid, open) do
-    Router.cast(server, {:sid, sid}, {:studio_opened, sid, open})
-  end
-
-  @doc false
-  def studio_cwd(st, sid) do
-    case row(st, sid) do
-      %{"cwd" => cwd, "role" => r} = s when is_binary(cwd) and r not in ["root", "manager"] ->
-        if studio?(s) and s["studio_open"] == nil and st.o[:studio] != false, do: cwd
-
-      _ ->
-        nil
-    end
-  end
-
-  @doc false
-  def studio?(s), do: Polianka.Settings.launch_family(s) == "studio"
 
   @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
   def turn_started(server \\ Runtime, sid) do

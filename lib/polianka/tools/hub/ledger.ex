@@ -129,9 +129,9 @@ defmodule Polianka.Tools.Hub.Ledger do
     errs = suggest_errors(a, title)
 
     cond do
-      not root?(ctx) and mode not in ["research", "studio"] ->
+      not root?(ctx) and mode != "research" and not Polianka.Settings.together?(me) ->
         {:error,
-         "hub_suggest: wrong_kind: hub_suggest is for research and studio sessions (you are #{mode}); build sessions change code through their spec"}
+         "hub_suggest: wrong_kind: hub_suggest is for research and Pace together sessions (you are #{mode}); build sessions change code through their spec"}
 
       errs != [] ->
         {:error, "hub_suggest: invalid: #{Enum.join(errs, "; ")}"}

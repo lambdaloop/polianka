@@ -12,7 +12,6 @@ defmodule Polianka.Session.Server.Frames do
   @ask_tools ~w(polianka_ask ask_user)
   @hold_gate "On hold, waiting for your manager or Lili to resume this session. This call did not run. Continue other work. The outcome arrives as a message."
   @hold_tool "On hold. Wait for the manager to resume this session."
-  @studio_edit_tools ~w(bash write edit multiedit apply_patch patch ipython)
   # a too-big jcode history is not read again for this long
   @hist_big_ms 600_000
   # the tools whose gate reads Lili's latest words (last_human): run after a history read
@@ -87,30 +86,20 @@ defmodule Polianka.Session.Server.Frames do
   defp gate_call(%{"call_id" => cid, "input" => inp}, _st, d) do
     t0 = System.monotonic_time(:microsecond)
     {policy, cwd} = {d.policy, d.cwd}
-    studio? = inp["tool"] in @studio_edit_tools and Process.whereis(Polianka.Edge.Runtime) != nil
 
     case Gate.safe_decide(fn -> Guard.decide(policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || cwd) end, true) do
       {:block, _} = dec ->
         {:keep_state, Gate.gate_reply(d, cid, t0, dec, :plain, Gate.gate_info(inp))}
 
-      dec when dec == :allow and not studio? ->
-        {:keep_state, Gate.gate_reply(d, cid, t0, dec, :plain, Gate.gate_info(inp))}
+      :allow ->
+        {:keep_state, Gate.gate_reply(d, cid, t0, :allow, :plain, Gate.gate_info(inp))}
 
-      dec ->
+      {:check_tracked, path} ->
         me = self()
-        {git, id} = {d.git, d.id}
+        git = d.git
 
         Task.Supervisor.start_child(Polianka.Tasks, fn ->
-          dec =
-            case dec do
-              {:check_tracked, path} ->
-                Gate.safe_decide(fn -> Guard.decide_tracked(policy, path, Gate.git_tracked(git, path)) end)
-
-              x ->
-                x
-            end
-
-          if dec == :allow and studio?, do: Gate.bounded_checkpoint(id)
+          dec = Gate.safe_decide(fn -> Guard.decide_tracked(policy, path, Gate.git_tracked(git, path)) end)
           send(me, {:gate_done, cid, t0, dec, Gate.gate_info(inp)})
         end)
 

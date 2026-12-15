@@ -179,21 +179,12 @@ defmodule Polianka.Tools.FilesTest do
     assert st.lines == 2
   end
 
-  test "hub_studio version copies the artifact and posts; discard marks it", %{ctx: ctx, dir: dir} do
-    File.write!(Path.join(dir, "draft.md"), "hello\n")
-    assert {:ok, %{"details" => %{"v" => 1}}} = Files.call(ctx, "hub_studio", %{"set" => "intro", "path" => "draft.md"})
-    es = evs()
-    assert Enum.any?(es, fn {t, _} -> t == "post.created" end)
-    assert Enum.any?(es, fn {t, _} -> t == "studio.version" end)
-
-    assert {:ok, %{"details" => %{"discarded" => true}}} =
-             Files.call(ctx, "hub_studio", %{"op" => "discard", "set" => "intro", "v" => 1})
-
-    assert {:error, "refused: bad_name" <> _} =
-             Files.call(ctx, "hub_studio", %{"set" => "Bad Name", "path" => "draft.md"})
+  test "hub_studio is gone: studio versions are claims now" do
+    refute "hub_studio" in Polianka.Tools.Defs.names_for("thread")
+    assert Polianka.Tools.Defs.retired("hub_studio") =~ "post each version as a hub_claim"
   end
 
-  test "H2: hub_studio, hub_fix diff_path and register_tasks path stay inside the session's folders", %{
+  test "H2: hub_fix diff_path and register_tasks path stay inside the session's folders", %{
     ctx: ctx,
     dir: dir
   } do
@@ -206,19 +197,9 @@ defmodule Polianka.Tools.FilesTest do
     File.ln_s!(out, Path.join(dir, "linkdir"))
 
     for p <- [secret, "../" <> Path.relative_to(secret, Path.dirname(dir)), "link.md", "linkdir/id_rsa"] do
-      assert {:error, "refused: outside" <> _} = Files.call(ctx, "hub_studio", %{"set" => "s", "path" => p}), p
       assert {:error, "refused: outside" <> _} = Files.call(ctx, "hub_fix", %{"root_cause" => "x", "diff_path" => p}), p
     end
 
-    File.write!(Path.join(dir, "ok.md"), "hi\n")
-
-    assert {:error, "refused: outside" <> _} =
-             Files.call(ctx, "hub_studio", %{"set" => "s", "path" => "ok.md", "files" => ["link.md"]})
-
-    # a params file next to the artifact that is a symlink out is refused too
-    File.ln_s!(secret, Path.join(dir, "ok.params.json"))
-    assert {:error, "refused: outside" <> _} = Files.call(ctx, "hub_studio", %{"set" => "s", "path" => "ok.md"})
-    refute File.exists?(Path.join([dir, "dev", "sessions", "s1", "studio", "s", "v1.params.json"]))
     File.mkdir_p!(Path.join(dir, ".git"))
     File.write!(Path.join(dir, ".git/config"), "x")
 
@@ -236,11 +217,6 @@ defmodule Polianka.Tools.FilesTest do
     assert_raise Polianka.Tools.Files.BuildError, ~r/outside/, fn ->
       Files.register_tasks(ctx, %{spec_path: rel, path: Path.join(out, "tasks.json"), node: "s1"})
     end
-  end
-
-  test "studio discard rejects a traversing set name", %{ctx: ctx} do
-    assert {:error, "refused: bad_name" <> _} =
-             Files.call(ctx, "hub_studio", %{"op" => "discard", "set" => "../../x", "v" => 1})
   end
 
   test "H3: an amend note never widens gate files of an approved spec", %{ctx: ctx, dir: dir} do

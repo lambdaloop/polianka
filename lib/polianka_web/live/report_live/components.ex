@@ -458,7 +458,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <div :if={@it.kind != "report" and @it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>
     <div :for={{tb, i} <- Enum.with_index(@it.tables)} class="p-tabw"><PoliankaWeb.Ptable.ptable t={tb} id={"pt-#{@it.id}-#{i}"} limit={if @rows, do: 0, else: 12} /></div>
     <.mets it={@it} /><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} key={"pop-#{@it.id}"} solo={solo_doc?(@it)} /></div>
-    <.claim_pop :if={@it[:cl]} c={@it.cl} part="end" />
+    <.claim_pop :if={@it[:cl]} c={@it.cl} part="end" rid={@it.id} />
     <details :if={@it.older_items != [] and !@it[:cl]} class="rp-old" open><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
     <p :if={@it.kind == "result"} class="small"><a href={"/r/#{@it.id}"}>result page →</a></p>
     </div>
@@ -650,11 +650,13 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   attr :c, :map, required: true
   attr :part, :string, default: "all"
+  attr :rid, :string, default: nil, doc: "the claim's result id: its Revisions get a Pick button per version"
 
   @doc """
   The claim part of the popup, in spec order around the media: `top` (meta, ruled-out
   line, summary) before the figures, `mid` (limitations) before the free text, `end`
   (method, ruled out, revisions, used by) last. `all` renders every part.
+  With `rid`, each version in Revisions has a Pick button (`pick_version`); the picked one reads "you picked".
   """
   def claim_pop(assigns) do
     assigns = assign(assigns, p: fn x -> assigns.part in ["all", x] end)
@@ -670,7 +672,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <%= if @p.("end") do %>
     <div :if={@c.method not in [nil, ""]} class="p-cls"><div class="rp-k">Method</div><div class="md">{Md.html(@c.method)}</div></div>
     <div :if={@c.ruled_out != []} class="p-cls"><div class="rp-k">Ruled out</div><ul class="rp-list"><li :for={x <- @c.ruled_out}>{x}</li></ul></div>
-    <div :if={@c.v > 1} class="p-cls p-revw"><div class="rp-k">Revisions</div><ul class="rp-list p-revs small"><li :for={x <- Enum.reverse(@c.versions)}><b>v{x.v}</b> <time datetime={x.at}>{hm(x.at)}</time>{if x.kind, do: " · #{x.kind}"}{if shown_reason(x.reason), do: ": #{x.reason}"} <span class="muted">· {x.claim}</span></li></ul></div>
+    <div :if={@c.v > 1} class="p-cls p-revw"><div class="rp-k">Revisions</div><ul class="rp-list p-revs small"><li :for={x <- Enum.reverse(@c.versions)} class={@c[:picked] == x.v && "picked"}><b>v{x.v}</b> <time datetime={x.at}>{hm(x.at)}</time>{if x.kind, do: " · #{x.kind}"}{if shown_reason(x.reason), do: ": #{x.reason}"} <span class="muted">· {x.claim}</span><b :if={@c[:picked] == x.v} class="p-picked"> · you picked</b><button :if={@rid && @c[:picked] != x.v} type="button" class="btn small p-pick" phx-click="pick_version" phx-value-id={@rid} phx-value-v={x.v} id={"pick-#{@rid}-#{x.v}"}>Pick</button></li></ul></div>
     <div :if={(@c[:used_by] || []) != []} class="p-cls p-used muted small" id="p-used">Used by: {Enum.join(@c[:used_by], " · ")}</div>
     <% end %>
     </div>

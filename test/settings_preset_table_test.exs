@@ -9,7 +9,7 @@ defmodule Polianka.SettingsPresetTableTest do
     {"build", true, false, "on", "build", "gated"},
     {"research", false, false, "on", "research", "async"},
     {"ops", false, true, "on", "ops", "async"},
-    {"studio", true, false, "hub-only", "studio", "live"}
+    {"studio", true, false, "hub-only", "build", "live"}
   ]
 
   for {preset, commit, jobs, net, family, format} <- @table do

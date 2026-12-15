@@ -33,6 +33,14 @@ defmodule Polianka.Tools.Defs do
   """
   def names_for(_role), do: @order
 
+  @doc "What replaced a retired tool, for its refusal text; nil for any other name."
+  def retired("hub_studio"),
+    do:
+      "hub_studio is gone: post each version as a hub_claim with its files as media; " <>
+        "the next version of the same thing is hub_claim with revises (the first claim id), change and reason"
+
+  def retired(_), do: nil
+
   @doc "jcode custom tool specs: name, description, JSON Schema parameters."
   def specs(role \\ nil) do
     for n <- names_for(role),

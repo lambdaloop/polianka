@@ -276,10 +276,6 @@ defmodule Polianka.Edge.Runtime do
   defdelegate root_extra(a0, a1, a2, a3, a4), to: Polianka.Edge.Runtime.Roots
   defdelegate routing_children(a0, a1), to: Polianka.Edge.Runtime.Answers
   defdelegate shared_run?(a0, a1), to: Polianka.Edge.Runtime.Restarts
-  defdelegate studio_checkpoint(a0), to: Polianka.Edge.Runtime.Sessions
-  defdelegate studio_checkpoint(a0, a1), to: Polianka.Edge.Runtime.Sessions
-  defdelegate studio_opened(a0, a1), to: Polianka.Edge.Runtime.Sessions
-  defdelegate studio_opened(a0, a1, a2), to: Polianka.Edge.Runtime.Sessions
   defdelegate switch_reply_ms(), to: Polianka.Edge.Runtime.Rpc
   defdelegate turn_ended(a0), to: Polianka.Edge.Runtime.Sessions
   defdelegate turn_ended(a0, a1), to: Polianka.Edge.Runtime.Sessions

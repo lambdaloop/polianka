@@ -21,6 +21,7 @@ defmodule Polianka.Machine.Pages.Node do
     * `{:send_on, nid, opts}`, `{:send, nid, text, opts}`: a page send (`Polianka.Pages.Send`); the node writes
     * `{:answer, aid, answer, opts}`: a page answer to an ask of this topic (`PoliankaWeb.Actions.Sessions`), read and
       recorded here, so a start card answered on a machine starts its session
+    * `{:pick_version, rid, v, opts}`: Lili's pick of one version of a claim, recorded here
     * `{:archive_topic, stop, actor, via}`, `{:unarchive_topic, actor, via}`: archive or unarchive this topic
       (`PoliankaWeb.ExtHttp.Ops`), written here because the machine cannot write `topic.db`
   """
@@ -94,10 +95,14 @@ defmodule Polianka.Machine.Pages.Node do
   def run({:send, nid, text, opts}, id, st) when is_binary(nid) and is_binary(text) and is_list(opts),
     do: Send.send(nid, text, Keyword.merge(clean(opts), topic: id, store: st))
 
-  def run(op, id, st) when elem(op, 0) in [:answer, :archive_topic, :unarchive_topic], do: write(op, id, st)
+  def run(op, id, st) when elem(op, 0) in [:answer, :pick_version, :archive_topic, :unarchive_topic],
+    do: write(op, id, st)
 
   defp write({:answer, aid, answer, opts}, id, st) when is_binary(aid),
     do: Sessions.answer_here(aid, answer, here(opts, id, st))
+
+  defp write({:pick_version, rid, v, opts}, id, st) when is_binary(rid) and is_integer(v),
+    do: Sessions.pick_version_here(rid, v, here(opts, id, st))
 
   defp write({:archive_topic, stop, actor, via}, id, _st) when stop in [true, false, nil],
     do: Ops.archive_here(id, stop, actor, via)

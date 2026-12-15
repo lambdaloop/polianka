@@ -44,8 +44,6 @@ defmodule Polianka.Test.RecEffects do
   @impl true
   def put_view(_st, root, view), do: ret({:put_view, root, view}, :ok)
   @impl true
-  def studio_undo(_st, cwd, sid, force?), do: ret({:studio_undo, cwd, sid, force?}, {:error, "not_found", "none"})
-  @impl true
   def release(_st, sid, run), do: ret({:release, sid, run}, :ok)
   @impl true
   def procs(_st, run), do: ret({:procs, run}, [])

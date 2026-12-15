@@ -16,7 +16,6 @@ defmodule Polianka.Edge.Commands.Docs do
   alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime.Notes
   alias Polianka.Edge.Runtime.Roots
-  alias Polianka.Edge.Runtime.Sessions
 
   @doc "The session a doc command addresses: args.node, else the command's session."
   @spec session_id(map, String.t() | nil) :: String.t() | nil
@@ -56,7 +55,6 @@ defmodule Polianka.Edge.Commands.Docs do
       "intent_resolve",
       "transcript_pull",
       "subagent_pull",
-      "studio_undo",
       "ledger",
       "presence",
       "presence_ping"
@@ -72,8 +70,6 @@ defmodule Polianka.Edge.Commands.Docs do
   def apply(%{"op" => op} = c, st)
       when op in ["edit_doc", "doc_get", "revert_commit", "intent_resolve", "transcript_pull", "subagent_pull"],
       do: do_edit_doc(op, c, st)
-
-  def apply(%{"op" => "studio_undo"} = c, st), do: do_studio_undo("studio_undo", c, st)
 
   # R42 R44 R45 R49: edit_doc / doc_get, revert_commit, watch_ctl, intent_resolve, transcript_pull, subagent_pull
   defp do_edit_doc(op, c, st)
@@ -124,68 +120,6 @@ defmodule Polianka.Edge.Commands.Docs do
       _ ->
         {err("watch_ctl: no watches for this topic"), st}
     end
-  end
-
-  # C29 (TS root.ts studio_undo / studiort.ts undo): Lili undoes a studio session's last turn
-  defp do_studio_undo("studio_undo", c, st) do
-    a = c["args"] || %{}
-    sid = a["node"] || sid(c)
-
-    case row(st, sid) do
-      %{"cwd" => cwd} = s when is_binary(cwd) ->
-        cond do
-          not Sessions.studio?(s) ->
-            {err("refused: not a studio session"), st}
-
-          s["studio_open"] != nil ->
-            {err("refused: busy: the session is mid-turn; undo once the turn ends"), st}
-
-          true ->
-            studio_undo_turn(c, st, s, sid, cwd, a)
-        end
-
-      _ ->
-        {err("studio_undo: unknown session #{inspect(sid)}"), st}
-    end
-  end
-
-  defp studio_undo_turn(c, st, s, sid, cwd, a) do
-    case Effects.studio_undo(st, cwd, sid, a["force"] == true) do
-      {:error, code, msg} ->
-        {err("#{if code == "not_found", do: "invalid_args", else: "refused"}: #{code}: #{msg}"), st}
-
-      {:ok, r} ->
-        studio_undone(c, st, s, sid, r)
-    end
-  end
-
-  defp studio_undone(c, st, s, sid, r) do
-    by = c["actor"] || "human"
-    name = s["name"] || sid
-    nf = length(r["restored"])
-
-    Effects.publish(st, s, "studio.turn", %{
-      "op" => "undone",
-      "node" => sid,
-      "n" => r["n"],
-      "files" => r["files"],
-      "restored" => r["restored"],
-      "commits_kept" => r["commits_kept"],
-      "by" => by,
-      "via" => c["via"],
-      "takeaway" => "#{name}: turn #{r["n"]} undone (#{nf} file(s))"
-    })
-
-    msg =
-      "[polianka.studio_undo] Lili undid your turn #{r["n"]}: #{Enum.join(r["restored"], ", ")} #{if nf == 1, do: "is", else: "are"} back to the text before it." <>
-        if(r["commits_kept"],
-          do:
-            " Your commit from that turn stays in history; the checkout now has the earlier text as uncommitted edits.",
-          else: ""
-        ) <> " Re-read before editing again."
-
-    if Roots.live?(st, sid), do: Effects.deliver_message(st, sid, msg)
-    {ok(Map.take(r, ["n", "commits_kept", "notes"]) |> Map.put("files", r["restored"])), st}
   end
 
   # R8: web ledger edits (append / supersede / revert) become ledger.appended on the topic

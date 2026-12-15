@@ -109,13 +109,6 @@ defmodule Polianka.Edge.Effects.Live do
   end
 
   @impl true
-  def studio_undo(_st, cwd, sid, force?) do
-    Polianka.Studio.Turns.undo(cwd, sid, force: force?)
-  rescue
-    e -> {:error, "git_failed", Exception.message(e)}
-  end
-
-  @impl true
   def release(st, sid, run), do: Runtime.release_fun(st.o).(sid, run)
 
   @impl true

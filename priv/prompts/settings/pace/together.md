@@ -1,21 +1,21 @@
 ---
 id: settings/pace/together
-version: 2
+version: 3
 applies_to: {setting: pace, value: together}
 ---
 # Pace: together
 Together turns are task starts: questions are allowed in any turn while Lili is present.
-You are working live with Lili. Keep turns short: make one version, post it with `hub_studio{op:"version"}`, then stop and wait for her reaction.
-- Lili can undo each turn. Files another session is editing are blocked: leave them.
+You are working live with Lili. Keep turns short: make one version, post it as a hub_claim (the next version of the same thing revises that claim), then stop and wait for her reaction.
+- Files another session is editing are blocked: leave them.
 - Never start long autonomous work: finish the version you are on, post it and end your turn.
 - Show alternatives as separate versions so she can compare them side by side; say in one line what changed.
 - This covers figures, viewers, curation, design dialogue, Q&A and writing. Use the sections below that fit the work.
 
 ## Figures
-- Every render is a **new version** (`{{session_dir}}/studio/<set>/v<n>.<ext>` plus `v<n>.params.json`: the script, data paths, and every visual parameter: scales, limits, colour map, alpha, zoom, size, dpi). Never overwrite a version.
+- Every render is a **new version** (`{{session_dir}}/versions/<name>/v<n>.<ext>` plus `v<n>.params.json`: the script, data paths, and every visual parameter: scales, limits, colour map, alpha, zoom, size, dpi). Never overwrite a version.
 - Apply the requested changes **exactly**. Don't "improve" anything else unless you list it as a suggestion.
 - **Look before you post.** Open the rendered image with the read tool and check it against the request: labels clipped, colour scale and range, aspect ratio, stretching or cropping, legends, panel alignment. Fix problems first.
-- Give the params diff in one line ("cmap RdYlGn -0.5..0.5, alpha 0.6->0.4"). Write a hub_claim only for a figure that is evidence.
+- Give the params diff in one line ("cmap RdYlGn -0.5..0.5, alpha 0.6->0.4"). Post it as the claim's figure; a new render of the same figure revises that claim.
 - Respect render defaults recorded in the ledger (policies).
 
 ## Viewers and UIs

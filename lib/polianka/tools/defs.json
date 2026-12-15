@@ -30,7 +30,6 @@
   "hub_idea",
   "hub_thread",
   "hub_cycle",
-  "hub_studio",
   "hub_worktree",
   "hub_suggest",
   "hub_result_update",
@@ -1952,40 +1951,6 @@
     },
     "required": [
      "op"
-    ]
-   }
-  },
-  {
-   "name": "hub_studio",
-   "label": "Studio version",
-   "description": "Studio: version {set, path|files, note?} posts an immutable copy of a figure or text file for Lili to compare and pick; discard {set, v}.",
-   "parameters": {
-    "type": "object",
-    "properties": {
-     "op": {
-      "type": "string"
-     },
-     "set": {
-      "type": "string"
-     },
-     "path": {
-      "type": "string"
-     },
-     "files": {
-      "type": "array",
-      "items": {
-       "type": "string"
-      }
-     },
-     "note": {
-      "type": "string"
-     },
-     "v": {
-      "type": "number"
-     }
-    },
-    "required": [
-     "set"
     ]
    }
   },

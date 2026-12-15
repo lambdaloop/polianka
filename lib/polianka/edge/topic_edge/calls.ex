@@ -28,13 +28,6 @@ defmodule Polianka.Edge.TopicEdge.Calls do
 
   defp do_call({:start_view, sid}, _f, st), do: {:reply, {mod(st), get_in(row(st, sid), ["status"])}, st}
 
-  defp do_call({:studio_checkpoint, sid}, _f, st) do
-    case Sessions.studio_cwd(st, sid) do
-      cwd when is_binary(cwd) -> {:reply, {:snap, cwd}, update(st, sid, %{"studio_open" => "pending"})}
-      _ -> {:reply, :none, st}
-    end
-  end
-
   # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask. Records lane B:
   # a model / thinking switch is a pick record, run as a command (no direct send): `{:record, session}` names the
   # session to check a model against first

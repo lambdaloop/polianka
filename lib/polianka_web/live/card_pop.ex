@@ -8,6 +8,8 @@ defmodule PoliankaWeb.CardPop do
   Any other claim or post id (outside the loaded window, a muted "claim narrowed" or update line, a
   page with no inline cards) is read by `PoliankaWeb.ClaimLookup` in the page's topic (`@tid`, or
   `phx-value-t`) and joins the sequence.
+  A version Pick in a claim's Revisions (`pick_version`) is Lili's pick (`Actions.pick_version`); the popup
+  shows it at once.
   A report that is a transcript entry (manager chat `polianka.report`) is found by its session and
   time (`phx-value-s`, `phx-value-at`) and shown on its own.
   """
@@ -26,7 +28,7 @@ defmodule PoliankaWeb.CardPop do
     items =
       for c <- List.wrap(cards), it = item(c), it != nil, do: it
 
-    (items ++ List.wrap(extra)) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(&{&1.at, &1.id})
+    (List.wrap(extra) ++ items) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(&{&1.at, &1.id})
   end
 
   defp item(%{_card: :item, row: it}) when is_map(it), do: it
@@ -49,6 +51,20 @@ defmodule PoliankaWeb.CardPop do
 
       true ->
         {:halt, s}
+    end
+  end
+
+  def event("pick_version", %{"id" => rid, "v" => v}, s) do
+    a = s.assigns
+    it = Enum.find(seq(a[:cards], a[:card_extra]), &(&1.id == rid))
+
+    with {v, ""} <- Integer.parse(to_string(v)),
+         %{cl: cl} <- it,
+         opts = if(a[:tid], do: [topic: a[:tid]], else: [node: it[:node]]),
+         {:ok, _} <- PoliankaWeb.HomeLive.Pages.action(:pick_version, [rid, v, opts]) do
+      {:halt, assign(s, card_extra: extra(%{it | cl: Map.put(cl, :picked, v)}, a[:card_extra]))}
+    else
+      _ -> {:halt, s}
     end
   end
 

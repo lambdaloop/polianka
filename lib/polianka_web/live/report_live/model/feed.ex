@@ -99,9 +99,13 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
       state: if(out?, do: "ruled_out", else: "current"),
       reason: if(out?, do: d["reason"]),
       v: length(chain),
-      versions: versions
+      versions: versions,
+      picked: picked_v(r)
     }
   end
+
+  defp picked_v(%{"picked" => %{"v" => v}}) when is_integer(v), do: v
+  defp picked_v(_), do: nil
 
   def heads(results) do
     results = infer_chains(results)

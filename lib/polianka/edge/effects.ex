@@ -34,7 +34,6 @@ defmodule Polianka.Edge.Effects do
   @callback create_grant(st, map, String.t()) :: term
   @callback revoke_grant(st, String.t(), String.t() | nil, String.t() | nil, String.t()) :: term
   @callback put_view(st, pid, map) :: :ok
-  @callback studio_undo(st, String.t(), String.t(), boolean) :: {:ok, map} | {:error, String.t(), String.t()}
   @callback release(st, String.t(), String.t()) :: term
   @callback procs(st, String.t()) :: [term]
 
@@ -68,8 +67,6 @@ defmodule Polianka.Edge.Effects do
   def revoke_grant(st, gid, sid, topic, path), do: impl(st).revoke_grant(st, gid, sid, topic, path)
   @doc "Merge `view` into the prompt view of topic root `root`."
   def put_view(st, root, view), do: impl(st).put_view(st, root, view)
-  @doc "Undo the last studio turn of `sid` in `cwd`."
-  def studio_undo(st, cwd, sid, force?), do: impl(st).studio_undo(st, cwd, sid, force?)
   @doc "Release the run of session `sid`."
   def release(st, sid, run), do: impl(st).release(st, sid, run)
   @doc "Processes still running in `run`."

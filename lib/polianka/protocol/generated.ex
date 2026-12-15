@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "ccf6b9c4489964bf"
+  def schema_hash, do: "e2c31e214d8eb219"
 
   def events do
     %{
@@ -67,6 +67,11 @@ defmodule Polianka.Protocol.Generated do
       "card.related_set" => %{
         class: "behavior",
         payload: "CardRelatedSetPayload",
+        takeaway_required: false
+      },
+      "claim.picked" => %{
+        class: "control",
+        payload: "ClaimPickedPayload",
         takeaway_required: false
       },
       "command.created" => %{
@@ -421,8 +426,6 @@ defmodule Polianka.Protocol.Generated do
       "set_mode" => %{q: true, d: false, h: true},
       "set_settings" => %{q: true, d: false, h: true},
       "spawn" => %{q: false, d: false, h: false},
-      "studio_pick" => %{q: false, d: false, h: true},
-      "studio_undo" => %{q: false, d: false, h: true},
       "subagent_pull" => %{q: false, d: false, h: false},
       "topic_attach" => %{q: false, d: false, h: false},
       "topic_settings" => %{q: true, d: false, h: true},
@@ -469,6 +472,7 @@ defmodule Polianka.Protocol.Generated do
       "CardChoicePickedPayload",
       "CardPictureSetPayload",
       "CardRelatedSetPayload",
+      "ClaimPickedPayload",
       "CmdError",
       "CmdFrame",
       "CmdReqFrame",

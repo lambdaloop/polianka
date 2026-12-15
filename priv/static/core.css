@@ -3430,3 +3430,5 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .fd-marks{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
 /* the info popover hangs below the title row, so the title row must not clip it (the title itself ellipsizes) */
 .main .phd>.shead>.sh-main,.phd>.shead .sh-main,.shead-wrap .shead .sh-main{overflow:visible}
+/* claim versions: Lili picks one in the popup Revisions */
+.p-revs li{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px}.p-revs li.picked{color:var(--fg)}.p-revs .p-picked{color:var(--accent)}.p-revs .p-pick{margin-left:auto;min-height:32px;padding:2px 12px}

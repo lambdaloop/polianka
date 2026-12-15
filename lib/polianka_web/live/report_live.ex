@@ -145,7 +145,7 @@ defmodule PoliankaWeb.ReportLive do
   def handle_async(:fresh, _, socket), do: {:noreply, socket}
 
   @ui ~w(more view tab filter cap allcards drawer ev exp figsall rows popclose popnav popkey pop)
-  @act ~w(diff undiff hist answer review send complete)
+  @act ~w(diff undiff hist answer review send complete pick_version)
 
   @impl true
   def handle_event(e, p, s) when e in @ui, do: {:noreply, ui(e, p, s)}
@@ -196,7 +196,34 @@ defmodule PoliankaWeb.ReportLive do
   defp act("review", %{"rid" => rid, "st" => st}, s) when st in ["accepted", "rejected"], do: review(s, rid, st)
   defp act("send", %{"text" => text}, s), do: send_text(s, text)
   defp act("complete", %{"node" => nid}, s) when is_binary(nid), do: assign(s, completing: complete_node(s, nid))
+
+  defp act("pick_version", %{"id" => rid, "v" => v}, s) when is_binary(rid),
+    do: pick_version(s, rid, Integer.parse(to_string(v)))
+
   defp act(_, _, s), do: s
+
+  # Lili picks one version of a claim in its popup: recorded, and the popup shows it at once
+  defp pick_version(%{assigns: %{m: %{} = m}} = s, rid, {v, ""}) do
+    opts = if s.assigns.tid, do: [topic: s.assigns.tid], else: [node: s.assigns.nid]
+
+    case Pages.action(:pick_version, [rid, v, opts]) do
+      {:ok, _} ->
+        mark = fn l ->
+          Enum.map(l, &if(&1.id == rid and is_map(&1[:cl]), do: put_in(&1, [:cl, :picked], v), else: &1))
+        end
+
+        m = m |> Map.update(:cl, [], mark) |> Map.update(:pinned, [], mark) |> Map.update(:feed, [], mark)
+        assign(s, m: m, pop_extra: mark.(List.wrap(s.assigns[:pop_extra])))
+
+      {:error, r} ->
+        err(s, "Pick not saved (#{fmt_err(r)}).")
+
+      _ ->
+        s
+    end
+  end
+
+  defp pick_version(s, _, _), do: s
 
   # the diff popup of a Development row: the repo comes from the model, never from the client
   defp show_diff(s, sha) do

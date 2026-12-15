@@ -12,21 +12,6 @@ defmodule Polianka.Edge.TopicEdge.Infos do
   @doc false
   def info(msg, st), do: do_info(msg, st)
 
-  defp do_info({:studio_turn, sid, name, t}, st) do
-    if s = row(st, sid) do
-      n = length(t["files"])
-
-      publish(
-        st,
-        s,
-        "studio.turn",
-        Map.put(t, "takeaway", "#{name}: #{n} file(s) changed +#{t["added"]} −#{t["deleted"]}")
-      )
-    end
-
-    {:noreply, st}
-  end
-
   # credo:disable-for-next-line
   defp do_info({:spawned, sid, attrs}, st) do
     # paused/stopped while it was starting: that wins over the late "live"

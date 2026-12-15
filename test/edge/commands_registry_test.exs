@@ -11,7 +11,7 @@ defmodule Polianka.Edge.CommandsRegistryTest do
     Polianka.Edge.Commands.Review => ~w(request_review review_result),
     Polianka.Edge.Commands.Autonomy => ~w(pause_all set_autonomy set_mode),
     Polianka.Edge.Commands.Docs =>
-      ~w(edit_doc doc_get revert_commit watch_ctl intent_resolve transcript_pull subagent_pull studio_undo ledger presence presence_ping),
+      ~w(edit_doc doc_get revert_commit watch_ctl intent_resolve transcript_pull subagent_pull ledger presence presence_ping),
     Polianka.Edge.Commands.Lifecycle =>
       ~w(spawn complete_session kill resume pause close_topic topic_attach topic_watches reopen_session handoff handoff_note release delegate relaunch_root relaunch_stale)
   }

@@ -1,17 +1,17 @@
 defmodule Polianka.Tools.Files do
   @moduledoc """
-  Edge-side file tools: `hub_spec`, `hub_fix`, `hub_studio`, ported from the TS runtime
-  (`ext/src/runtime/root.ts:4907-4994`, `build/spec.ts`, `build/fix.ts`, `build/studio.ts`).
+  Edge-side file tools: `hub_spec`, `hub_fix`, ported from the TS runtime
+  (`ext/src/runtime/root.ts:4907-4994`, `build/spec.ts`, `build/fix.ts`). Studio versions are claims now
+  (`hub_claim` with `revises`); old studio sets keep rendering from their events.
 
       Polianka.Tools.Files.call(ctx, "hub_spec", %{"op" => "draft", "title" => "x"})
       #=> {:ok, %{"text" => ..., "details" => ...}} | {:error, "refused: code: msg"}
 
   State lives in the topic folder (`ctx[:repo] || ctx.cwd`):
   `dev/specs/<task>.md`, `dev/topics/<topic>/build/{build,tasks}.json`, `build/snapshots/`,
-  `dev/topics/<topic>/fix/F<n>.json`, `dev/topics/<topic>/studio/<set>.json`,
-  `dev/sessions/<name>/studio/<set>/v<n>.<ext>`.
+  `dev/topics/<topic>/fix/F<n>.json`.
 
-  Events (`build.gate`, `build.task`, `studio.version`, `post.created`, `ask.created`,
+  Events (`build.gate`, `build.task`, `post.created`, `ask.created`,
   `ask.cancelled`) go through `ctx[:emit]` (`fn type, node, payload, takeaway`), default
   `Polianka.Edge.Runtime.HostDeps.emit/4`, so the cards appear like the broker's.
   Ask ids are minted here (`a` <> ULID). Optional ctx: `:present` (`() -> bool`, Lili present;
@@ -23,7 +23,6 @@ defmodule Polianka.Tools.Files do
 
   alias Polianka.Tools.Files.Fix
   alias Polianka.Tools.Files.SpecOps
-  alias Polianka.Tools.Files.Studio
 
   defmodule BuildError do
     defexception [:code, :message]
@@ -38,13 +37,10 @@ defmodule Polianka.Tools.Files do
       else: run(ctx, tool, args)
   end
 
-  def call(ctx, tool, args), do: run(ctx, tool, args)
-
   defp run(ctx, tool, args) do
     case tool do
       "hub_spec" -> SpecOps.spec(ctx, args)
       "hub_fix" -> Fix.fix(ctx, args)
-      "hub_studio" -> Studio.studio(ctx, args)
     end
   rescue
     e in BuildError -> {:error, "refused: #{e.code}: #{e.message}"}

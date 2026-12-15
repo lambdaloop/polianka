@@ -27,7 +27,7 @@ defmodule Polianka.Tools.Hub do
     WatchIntent
   }
 
-  @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
+  @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_treevee hub_cycle
     hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
 
   @doc "Builds the events and reply of one hub tool call (the family modules under `Polianka.Tools.Hub`)."

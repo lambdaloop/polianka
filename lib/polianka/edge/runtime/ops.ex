@@ -48,7 +48,6 @@ defmodule Polianka.Edge.Runtime.Ops do
     case Polianka.Settings.launch_family(c) do
       "build" -> "builder"
       "ops" -> "operator"
-      "studio" -> "studio"
       _ -> "thread"
     end
   end

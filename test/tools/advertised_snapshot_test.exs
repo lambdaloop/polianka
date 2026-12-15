@@ -27,7 +27,7 @@ defmodule Polianka.Tools.AdvertisedSnapshotTest do
 
   test "every role is offered the same tools, the whole list" do
     for {_role, names} <- current(), do: assert(names == Enum.sort(Defs.names()))
-    assert length(Defs.names()) == 42
+    assert length(Defs.names()) == 41
   end
 
   test "nobody sees an alias or a pruned tool" do

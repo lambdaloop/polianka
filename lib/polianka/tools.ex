@@ -60,7 +60,7 @@ defmodule Polianka.Tools do
   @lifecycle ~w(hub_kill hub_session hub_handoff hub_delegate hub_approve hub_suggest hub_view_cookie hub_access)
   # core refuses these (edge-only) and this edge has no route for them unless a clause above
   # matched: queueing would answer "queued" and do nothing, so write/2 refuses instead
-  # (hub_spec/hub_fix/hub_studio are routed by their own lane)
+  # (hub_spec/hub_fix are routed by their own lane)
   @unrouted ~w(hub_worktree hub_git hub_treevee hub_cycle
     hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
 
@@ -270,7 +270,7 @@ defmodule Polianka.Tools do
 
   defp route(ctx, "hub_run_approved", args, _req), do: route_run_approved(ctx, args)
   defp route(ctx, "hub_ask", %{"blocking" => true}, req), do: core(ctx, req)
-  defp route(ctx, name, args, _req) when name in ["hub_spec", "hub_fix", "hub_studio"], do: route_files(ctx, name, args)
+  defp route(ctx, name, args, _req) when name in ["hub_spec", "hub_fix"], do: route_files(ctx, name, args)
   defp route(ctx, name, _args, req) when name in @sync_or_queue, do: route_sync_or_queue(ctx, req)
   defp route(ctx, name, _args, req) when name in @lifecycle, do: route_lifecycle(ctx, name, req)
   defp route(ctx, name, _args, req), do: route_default(ctx, name, req)
@@ -639,7 +639,7 @@ defmodule Polianka.Tools do
 
   defp fetch(name) do
     case Defs.get(name) do
-      nil -> {:error, "unknown tool #{name}"}
+      nil -> {:error, Defs.retired(name) || "unknown tool #{name}"}
       d -> {:ok, d}
     end
   end
