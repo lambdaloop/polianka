@@ -198,7 +198,7 @@ vendor CLIs and SDKs in 45% of trials without a single Discovery call.
 ### Matched before/after on Claude
 
 Same model, same eight cases, three trials each, 24 scored trials per arm with
-zero invalid. Preserved in `docs/discovery-baselines/claude-fable-5-{before,after}.json`.
+zero invalid. Preserved in `docs/internals/discovery-baselines/claude-fable-5-{before,after}.json`.
 
 | metric | before | after |
 | --- | --- | --- |
@@ -250,7 +250,7 @@ the harness reports such trials as `invalid` rather than scoring them, so the
 attempted comparisons produced no usable signal.
 
 The one usable pre-change arm is preserved in the repo at
-`docs/discovery-baselines/flash-lite-before.json` (gemini-2.5-flash-lite, 9
+`docs/internals/discovery-baselines/flash-lite-before.json` (gemini-2.5-flash-lite, 9
 scored trials, 44% browse recall, 0% select; per-trial transcripts trimmed). Because that arm is already measured,
 finishing the comparison only needs the post-change arm, which halves the quota
 cost:

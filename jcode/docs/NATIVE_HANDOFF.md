@@ -225,7 +225,7 @@ Unsigned artifact `12791990457` and signed artifact `12791493145` remain Actions
 artifacts only. The signed binary and notarized ZIP were downloaded for local
 digest verification against `signing-provenance.json`. Public receipt, exact
 hashes, artifact IDs, and scope are preserved in
-[`evidence/native-handoff-macos-signing-40628778548.json`](evidence/native-handoff-macos-signing-40628778548.json).
+[`internals/evidence/native-handoff-macos-signing-40628778548.json`](internals/evidence/native-handoff-macos-signing-40628778548.json).
 No private credential material is committed. No release was tagged or published,
 no existing Apple certificate/key was revoked, and required-reviewer/master-only
 environment protection remains enabled. Intel macOS, Windows signing, full

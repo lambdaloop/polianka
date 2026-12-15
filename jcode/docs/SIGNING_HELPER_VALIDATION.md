@@ -92,7 +92,7 @@ validation fixtures also passed in the real macOS job.
 Public receipt artifact `12791579782` (`signing-helper-receipt-1`) has archive
 SHA256 `2d0b731719b256c408aa6d41554dfa1602260e1f4b9f25105aaaa38709507958`.
 Its downloaded JSON is preserved exactly in
-[`evidence/signing-helper-validation-40632462506.json`](evidence/signing-helper-validation-40632462506.json).
+[`internals/evidence/signing-helper-validation-40632462506.json`](internals/evidence/signing-helper-validation-40632462506.json).
 Only the receipt was uploaded, not the fixture executable or credential material.
 This proves native execution of the standalone helper, not an additional Jcode
 release build, notarization, Windows signing, or end-to-end native Rust CLI binary

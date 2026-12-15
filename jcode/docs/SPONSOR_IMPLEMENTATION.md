@@ -17,7 +17,7 @@ contract its product must support, a coding-agent prompt, and live validation.
 
 ## Tailored implementations
 
-- [AgentCard CLI attribution](sponsors/agentcard.md)
+- [AgentCard CLI attribution](internals/sponsors/agentcard.md)
 
 ## Acceptance gate
 

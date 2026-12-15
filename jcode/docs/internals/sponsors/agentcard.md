@@ -92,5 +92,5 @@ AgentCard receives and persists it. Both are required.
 
 Before implementing this in AgentCard, the same contract can be exercised
 locally with `python scripts/test_mock_sponsor_service.py`; see
-[`SPONSOR_IMPLEMENTATION.md`](../SPONSOR_IMPLEMENTATION.md) for the modeled
+[`SPONSOR_IMPLEMENTATION.md`](.../SPONSOR_IMPLEMENTATION.md) for the modeled
 service boundary and covered failure cases.
