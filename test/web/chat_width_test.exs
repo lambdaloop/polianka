@@ -1,7 +1,7 @@
 defmodule PoliankaWeb.ChatWidthTest do
   use ExUnit.Case, async: true
 
-  # The topic manager chat uses the same column width as a session chat (720px, chat redesign v37): no wider 1100px override
+  # The topic manager chat uses the same column width as a session chat (720px): no wider 1100px override
   test "manager chat shares the session chat width (no 1100px topic override)" do
     css = File.read!(Path.join(:code.priv_dir(:polianka), "static/core.css"))
 
