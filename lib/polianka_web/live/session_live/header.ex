@@ -28,7 +28,7 @@ defmodule PoliankaWeb.SessionLive.Header do
     <PoliankaWeb.Components.PageHead.head row_id={"status-#{@nid}"} tabs_id={"sess-tabs-#{@nid}"} status={@status} status_label={@slabel} title={@title} pic_tid={@tid}
       topic={!@root && @tid && %{name: @tname || "Topic", href: "/t/#{@tid}"}} tabs={@tabs || sess_tabs(@root, @tid, @nid, true, :chat)}>
       <:main>
-          <.live_component :if={@mode || @s["role"] || @root} module={PoliankaWeb.Controls.SettingsChips} id={"settings-#{@nid}"} node={Map.put(@s, "id", @nid)} root={@root}
+          <.live_component :if={@mode || @s["role"]} module={PoliankaWeb.Controls.SettingsChips} id={"settings-#{@nid}"} node={Map.put(@s, "id", @nid)} root={@root}
             online={@online} access_pending={@access_pending} harness={@harness} facts={@facts} />
           <.archived_chips s={@s} root={@root} topic={assigns[:topic_row]} />
           <span :if={!@root && renamed(@s)} class="small muted srenamed" id={"renamed-#{@nid}"}>renamed {renamed(@s)["from"]} to {renamed(@s)["to"]}</span>
