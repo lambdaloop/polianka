@@ -47,22 +47,3 @@
   if (document.readyState !== 'loading') sync(); else document.addEventListener('DOMContentLoaded', sync);
 })();
 
-// Firefox phone header (core.css): the header is fixed there, so the page's top padding follows its height.
-(function () {
-  if (window.__plkPhdH) return;
-  window.__plkPhdH = true;
-  var ro = window.ResizeObserver && new ResizeObserver(set), seen = null;
-  function set() {
-    var h = document.querySelector('.main .shead-wrap.phd');
-    if (!h || getComputedStyle(h).position !== 'fixed') return;
-    document.documentElement.style.setProperty('--phd-h', Math.ceil(h.getBoundingClientRect().height) + 'px');
-  }
-  function watch() {
-    var h = document.querySelector('.main .shead-wrap.phd');
-    if (h && h !== seen && ro) { if (seen) ro.unobserve(seen); ro.observe(h); seen = h; }
-    set();
-  }
-  window.addEventListener('phx:page-loading-stop', watch);
-  window.addEventListener('resize', set);
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
-})();

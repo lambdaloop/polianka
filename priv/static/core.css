@@ -3328,13 +3328,14 @@ html:is(.co,.dc):has(#lvl) .tx .entry.day.day-empty{display:none!important}
   .main .phd>.rp-tabs{overflow-x:auto;scrollbar-width:none;gap:16px}
   .main .phd>.rp-tabs::-webkit-scrollbar{display:none}
 }
-/* Firefox on Android moves sticky boxes with its sliding address bar, which left the title row off screen and a
-   dark band above the tabs; a fixed header stays put there, and chat_ui.js keeps the page's top padding equal to it */
-@supports (-moz-appearance:none){@media (max-width:700px){
-  .main .shead-wrap.phd{position:fixed;top:0;left:0;right:0;z-index:25;width:auto;margin:0;padding:10px 12px 0}
-  .main:has(.shead-wrap.phd){padding-top:var(--phd-h,86px)}
-  html:has(.main .shead-wrap.phd){scroll-padding-top:var(--phd-h,86px)}
-}}
+/* Firefox on Android (html.ffa, set in the layout's head script) slides its address bar with the page's own
+   scrolling and moves sticky boxes with it: a dark band where the title row was, tabs cut off. There the chat
+   page scrolls inside .main instead, so the address bar stays still and the sticky header and composer stay put. */
+@media (max-width:700px){
+  html.ffa:has(.main>.phd),html.ffa:has(.main>.phd) body{height:100%;overflow:hidden}
+  html.ffa .mainwrap>.main:has(>.phd){flex:none;height:100vh;height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box}
+  html.ffa .mainwrap>.main:has(>.phd)>*{flex-shrink:0}
+}
 
 /* header box is the same on every tab regardless of the page's own main padding (--mpx = that padding) */
 .main{--mpx:var(--s6)}

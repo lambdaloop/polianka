@@ -296,13 +296,20 @@ defmodule PoliankaWeb.ChatRedesignTest do
   end
 
   describe "firefox phone header" do
-    test "the phone header is fixed in Firefox, and the page padding follows its height" do
+    test "the chat page scrolls inside the main column in Firefox on phones, not the document" do
       css = File.read!("priv/static/core.css")
       js = File.read!("priv/static/chat_ui.js")
-      assert css =~ "@supports (-moz-appearance:none){@media (max-width:700px){"
-      assert css =~ ".main .shead-wrap.phd{position:fixed;top:0;left:0;right:0;"
-      assert css =~ ".main:has(.shead-wrap.phd){padding-top:var(--phd-h,86px)}"
-      assert js =~ "setProperty('--phd-h'"
+      layout = File.read!("lib/polianka_web/components/layouts.ex")
+      assert layout =~ "/Android/.test(navigator.userAgent)&&/Firefox\\//.test(navigator.userAgent)"
+      assert layout =~ "classList.add('ffa')"
+      assert css =~ "html.ffa:has(.main>.phd) body{height:100%;overflow:hidden}"
+
+      assert css =~
+               "html.ffa .mainwrap>.main:has(>.phd){flex:none;height:100vh;height:100dvh;min-height:0;overflow-y:auto;"
+
+      assert css =~ "html.ffa .mainwrap>.main:has(>.phd)>*{flex-shrink:0}"
+      refute css =~ ".main .shead-wrap.phd{position:fixed"
+      refute js =~ "--phd-h"
     end
   end
 end
