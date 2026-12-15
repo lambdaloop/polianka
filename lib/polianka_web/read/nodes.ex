@@ -14,14 +14,26 @@ defmodule PoliankaWeb.Read.Nodes do
 
   @doc "Session row of `nid` (model, thinking, status, cost_usd, mode, parent, topic, ...)."
   @spec node(PoliankaWeb.Read.nid(), PoliankaWeb.Read.opts()) :: PoliankaWeb.Read.result(PoliankaWeb.Read.row())
-  def node(nid, opts \\ []) do
-    t = Read.timeout(opts)
+  def node(nid, opts \\ []), do: session_row(nid, Read.timeout(opts), true)
 
-    with {:ok, tid} <- Topics.topic_of(nid, t),
-         {:ok, s} <- Read.row(tid, "sessions", nid, t) do
-      if is_map(s), do: {:ok, s}, else: {:error, :not_found}
+  # A cached topic that no longer holds the session row is forgotten, and the node is resolved once more.
+  defp session_row(nid, t, again?) do
+    with {:ok, tid} <- Topics.topic_of(nid, t) do
+      case Read.row(tid, "sessions", nid, t) do
+        {:ok, %{} = s} -> {:ok, s}
+        {:ok, nil} -> missing(nid, t, again?)
+        {:error, :not_found} -> missing(nid, t, again?)
+        other -> other
+      end
     end
   end
+
+  defp missing(nid, t, true) do
+    Topics.forget_node(nid)
+    session_row(nid, t, false)
+  end
+
+  defp missing(_nid, _t, false), do: {:error, :not_found}
 
   @doc """
   A page of the transcript of `nid`, oldest first. `before:` an ord cursor (exclusive; nil = newest page),

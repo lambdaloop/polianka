@@ -158,26 +158,43 @@ defmodule PoliankaWeb.Read.Topics do
     end
   end
 
-  @doc "Topic id of a node (cached; falls back to the store's events)."
+  @doc "Topic id of a node (cached; on a miss, the topic that spawned it, else the topic of its first event)."
   @spec topic_of(PoliankaWeb.Read.nid(), timeout) :: PoliankaWeb.Read.result(PoliankaWeb.Read.tid())
   def topic_of(nid, t \\ @timeout) when is_binary(nid) do
     case cached_topic(nid) do
-      nil ->
-        case Read.q("SELECT topic FROM events WHERE node = ?1 LIMIT 1", [nid], t) do
-          {:ok, [[tid]]} ->
-            remember_node(nid, tid)
-            {:ok, tid}
-
-          {:ok, []} ->
-            {:error, :not_found}
-
-          e ->
-            e
-        end
-
-      tid ->
-        {:ok, tid}
+      nil -> resolve_topic(nid, t)
+      tid -> {:ok, tid}
     end
+  end
+
+  # The spawn topic is the node's session.spawned event; a node with none falls back to its first event.
+  defp resolve_topic(nid, t) do
+    case Read.q("SELECT topic FROM events WHERE node = ?1 AND type = 'session.spawned' LIMIT 1", [nid], t) do
+      {:ok, [[tid]]} -> found(nid, tid)
+      {:ok, []} -> first_event_topic(nid, t)
+      e -> e
+    end
+  end
+
+  defp first_event_topic(nid, t) do
+    case Read.q("SELECT topic FROM events WHERE node = ?1 LIMIT 1", [nid], t) do
+      {:ok, [[tid]]} -> found(nid, tid)
+      {:ok, []} -> {:error, :not_found}
+      e -> e
+    end
+  end
+
+  defp found(nid, tid) do
+    remember_node(nid, tid)
+    {:ok, tid}
+  end
+
+  @doc false
+  def forget_node(nid) do
+    :ets.delete(@node_cache, nid)
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   @doc false
