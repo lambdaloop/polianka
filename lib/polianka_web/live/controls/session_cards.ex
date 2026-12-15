@@ -228,27 +228,7 @@ defmodule PoliankaWeb.Controls.SessionCards do
     ~H"""
     <div id="sx" class="sx">
       <div :if={@msg} class="sx-msg small muted" role="status">{@msg}</div>
-      <div :if={@ass != []} class="sx-bar" id="sx-bar">
-        <span class="sx-bar-t"><span class="sx-dia" aria-hidden="true">◆</span> {length(@ass)} {if length(@ass) == 1, do: "answer", else: "answers"} I assumed<span class="sx-away"> while you were away</span></span>
-        <button type="button" class="btn ghost tiny sx-rev" id="sx-review" phx-click="review" phx-target={@myself} aria-expanded={to_string(@review)}>{if @review, do: "Hide", else: "Review"}</button>
-        <button type="button" class="btn ghost tiny sx-all" id="sx-allfine" phx-click="all_fine" phx-target={@myself} title="Keep every assumed answer">All fine ✓</button>
-      </div>
-      <div :if={@review and @ass != []} class="sx-rows" id="sx-rows">
-        <div :for={a <- @ass} class="sx-as" id={"sx-as-#{g(a, :id)}"}>
-          <div class="sx-as-h">
-            <button type="button" class="sx-as-q" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself} title="Open the question">{question(a)}</button>
-            <span :if={a["from"]} class="sx-from small muted">from {a["from"]}</span>
-            <span :if={g(a, :ts)} class="small muted sx-ts">{g(a, :ts)}</span>
-          </div>
-          <div class="sx-chips">
-            <button :for={o <- options(a)} type="button" class={["sx-chip", chosen?(a, o) && "on"]}
-              phx-click={if chosen?(a, o), do: "keep", else: "override"} phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself}
-              title={if chosen?(a, o), do: "Keep the assumed answer", else: "Switch to this answer"}>{g(o, :label) || g(o, :id)}</button>
-            <button :if={free_text?(a)} type="button" class="sx-chip" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself}>Something else…</button>
-            <button type="button" class="btn ghost tiny sx-ok" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself} title="That's fine: keep it as my answer" aria-label="Fine, keep it">✓</button>
-          </div>
-        </div>
-      </div>
+      <.assumed ass={@ass} review={@review} myself={@myself} />
       <.pop_dialog :if={p = Enum.find(@ass, &(to_string(g(&1, :id)) == @pop))} p={p} myself={@myself} />
       <div :for={i <- @ints} class="card pcx sx-in" id={"sx-in-#{g(i, :id)}"}>
         <div class="meta pc-head"><span class="level">Did it happen?</span><span class="tiny muted">{g(i, :outcome)}</span></div>
@@ -256,6 +236,37 @@ defmodule PoliankaWeb.Controls.SessionCards do
         <div class="opts row">
           <button :for={{v, l} <- [{"happened", "Happened"}, {"did_not_happen", "Didn't happen"}, {"unknown", "Unknown"}]} type="button" class="btn"
             phx-click="intent" phx-value-id={g(i, :id)} phx-value-verdict={v} phx-target={@myself}>{l}</button>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :ass, :list, required: true
+  attr :review, :boolean, default: false
+  attr :myself, :any, required: true
+
+  # the assumed answers: one bar (count, Review, All fine ✓) and, on Review, one row per answer
+  defp assumed(assigns) do
+    ~H"""
+    <div :if={@ass != []} class="sx-bar" id="sx-bar">
+      <span class="sx-bar-t"><span class="sx-dia" aria-hidden="true">◆</span> {length(@ass)} {if length(@ass) == 1, do: "answer", else: "answers"} I assumed<span class="sx-away"> while you were away</span></span>
+      <button type="button" class="btn ghost tiny sx-rev" id="sx-review" phx-click="review" phx-target={@myself} aria-expanded={to_string(@review)}>{if @review, do: "Hide", else: "Review"}</button>
+      <button type="button" class="btn ghost tiny sx-all" id="sx-allfine" phx-click="all_fine" phx-target={@myself} title="Keep every assumed answer">All fine ✓</button>
+    </div>
+    <div :if={@review and @ass != []} class="sx-rows" id="sx-rows">
+      <div :for={a <- @ass} class="sx-as" id={"sx-as-#{g(a, :id)}"}>
+        <div class="sx-as-h">
+          <button type="button" class="sx-as-q" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself} title="Open the question">{question(a)}</button>
+          <span :if={a["from"]} class="sx-from small muted">from {a["from"]}</span>
+          <span :if={g(a, :ts)} class="small muted sx-ts">{g(a, :ts)}</span>
+        </div>
+        <div class="sx-chips">
+          <button :for={o <- options(a)} type="button" class={["sx-chip", chosen?(a, o) && "on"]}
+            phx-click={if chosen?(a, o), do: "keep", else: "override"} phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself}
+            title={if chosen?(a, o), do: "Keep the assumed answer", else: "Switch to this answer"}>{g(o, :label) || g(o, :id)}</button>
+          <button :if={free_text?(a)} type="button" class="sx-chip" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself}>Something else…</button>
+          <button type="button" class="btn ghost tiny sx-ok" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself} title="That's fine: keep it as my answer" aria-label="Fine, keep it">✓</button>
         </div>
       </div>
     </div>
