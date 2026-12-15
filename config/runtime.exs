@@ -155,7 +155,13 @@ if "topic" in roles and config_env() != :test do
     hub_url: System.get_env("POLIANKA_HUB_URL"),
     hub_token: System.get_env("POLIANKA_HUB_TOKEN")
 
-  config :polianka, data_dir: Path.join(topics_dir, topic_id || "_unset")
+  config :polianka,
+    data_dir:
+      Path.join(
+        topics_dir || raise("POLIANKA_TOPICS_DIR is unset: start topic nodes with bin/polianka-node"),
+        topic_id || "_unset"
+      )
+
   if bin = System.get_env("POLIANKA_JCODE_BIN"), do: config(:polianka, jcode_bin: bin)
 
   prompts = System.get_env("POLIANKA_PROMPTS_DIR") || Application.app_dir(:polianka, "priv/prompts")

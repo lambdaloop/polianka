@@ -13,6 +13,7 @@ defmodule Polianka.Migrate.NodeSetupTest do
         url: "ws://127.0.0.1:8442/ws/topic",
         runtime: [edge: "m1", home: "/jhome", worktrees_dir: "/wt", repo: nil],
         jcode_bin: "/bin/jcode",
+        hub_data: "/d/hub",
         token_ok_fun: fn _, _ -> :error end,
         mint_fun: fn host, host -> "tok-new" end,
         enable_fun: fn -> :ok end
@@ -47,7 +48,8 @@ defmodule Polianka.Migrate.NodeSetupTest do
              "POLIANKA_EDGE" => "m1",
              "POLIANKA_JCODE_HOME" => "/jhome",
              "POLIANKA_JCODE_BIN" => "/bin/jcode",
-             "POLIANKA_WORKTREES" => "/wt"
+             "POLIANKA_WORKTREES" => "/wt",
+             "POLIANKA_HUB_DATA" => "/d/hub"
            } = env
 
     refute Map.has_key?(env, "POLIANKA_REPO")
@@ -88,5 +90,19 @@ defmodule Polianka.Migrate.NodeSetupTest do
   test "a setting with a line break is refused", %{tmp_dir: dir} do
     assert {[text], 1} = NodeSetup.run(opts(dir, runtime: [edge: "m1", home: "/a\nb", worktrees_dir: "/wt"]))
     assert text =~ "line break"
+  end
+
+  test "the hub names its data dir in an existing node.env and leaves the rest", %{tmp_dir: dir} do
+    topics = Path.join(dir, "topics")
+    assert NodeSetup.record_hub_data(topics, "/d/hub") == :ok
+    refute File.exists?(NodeSetup.path(topics))
+
+    {_, 0} = NodeSetup.run(opts(dir, hub_data: "/d/old"))
+    before = NodeSetup.read(topics)
+    assert NodeSetup.record_hub_data(topics, "/d/hub") == :ok
+    assert NodeSetup.read(topics) == Map.put(before, "POLIANKA_HUB_DATA", "/d/hub")
+    import Bitwise
+    assert (File.stat!(NodeSetup.path(topics)).mode &&& 0o777) == 0o600
+    assert NodeSetup.record_hub_data(topics, "/d/a\nb") == {:error, :line_break}
   end
 end

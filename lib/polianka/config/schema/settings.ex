@@ -123,10 +123,10 @@ defmodule Polianka.Config.Schema.Settings do
       Key.new(
         :live_data_dir,
         :path,
-        fn -> present(System.get_env("POLIANKA_DATA")) || Polianka.Config.get(:data_dir) end,
+        &Polianka.Paths.live_data_dir/0,
         :paths,
         [:global, :user],
-        "data directory of the live hub, used to resolve project roots (default $POLIANKA_DATA, else data_dir)"
+        "data directory of the live hub, kept read-only in sandboxes (default $POLIANKA_DATA, else $POLIANKA_HUB_DATA, else on a topic node the parent of its topics dir, else data_dir)"
       ),
       Key.new(
         :backup_dir,
@@ -145,7 +145,4 @@ defmodule Polianka.Config.Schema.Settings do
         "directory of the sealed event segments kept for backup (default <backup_dir>/segments)"
       )
     ]
-
-  defp present(v) when is_binary(v) and v != "", do: v
-  defp present(_), do: nil
 end

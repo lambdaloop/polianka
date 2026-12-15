@@ -36,6 +36,21 @@ defmodule Polianka.Paths do
     end
   end
 
+  @doc """
+  The live hub's data dir, which sandboxes keep read-only and the broker protects: `POLIANKA_DATA` on the hub, else
+  `POLIANKA_HUB_DATA` (a topic node gets it from `node.env`), else on a topic node the parent of its topics dir (the
+  default layout `<hub data>/topics`, so a node without the value still protects it), else the node's `data_dir`.
+  """
+  @spec live_data_dir(%{optional(String.t()) => String.t()}, [String.t()], String.t() | nil) :: String.t()
+  def live_data_dir(env \\ System.get_env(), roles \\ Polianka.Config.get(:roles) || [], topics_dir \\ nil) do
+    present(env["POLIANKA_DATA"]) || present(env["POLIANKA_HUB_DATA"]) || topic_parent(roles, topics_dir) ||
+      Polianka.Config.get(:data_dir)
+  end
+
+  defp topic_parent(roles, topics_dir) do
+    if "topic" in roles, do: Path.dirname(topics_dir || Polianka.TopicNode.Boot.config()[:topics_dir])
+  end
+
   defp fast_or_xdg(env) do
     fast =
       present(env["POLIANKA_FAST_DISK"]) ||

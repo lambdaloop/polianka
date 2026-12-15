@@ -56,4 +56,26 @@ defmodule Polianka.PathsTest do
   test "POLIANKA_TOPICS_DIR is returned unchanged", %{tmp_dir: home} do
     assert both(env(home, %{"POLIANKA_TOPICS_DIR" => "/x/topics"})) == {"/x/topics", "/x/topics"}
   end
+
+  describe "live_data_dir" do
+    test "the hub names its own data dir" do
+      assert Paths.live_data_dir(%{"POLIANKA_DATA" => "/d/hub"}, ["core", "edge"]) == "/d/hub"
+    end
+
+    test "a topic node uses the hub data dir from node.env" do
+      env = %{"POLIANKA_HUB_DATA" => "/d/hub"}
+      assert Paths.live_data_dir(env, ["topic"], "/fast/u/polianka-data/topics") == "/d/hub"
+    end
+
+    test "a topic node without it still protects the parent of its topics dir" do
+      assert Paths.live_data_dir(%{}, ["topic"], "/fast/u/polianka-data/topics") == "/fast/u/polianka-data"
+
+      assert Paths.live_data_dir(%{"POLIANKA_HUB_DATA" => ""}, ["topic"]) ==
+               Path.dirname(Polianka.TopicNode.Boot.config()[:topics_dir])
+    end
+
+    test "without either it is the node's data dir" do
+      assert Paths.live_data_dir(%{}, []) == Polianka.Config.get(:data_dir)
+    end
+  end
 end

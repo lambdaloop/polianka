@@ -129,7 +129,19 @@ defmodule Polianka.Application do
     # lands that died with the last VM end now, so their rows leave the Jobs list (their records name the dead boot)
     Polianka.Bg.start("land jobs boot sweep", {Polianka.Tools.Worktree.LandJobs, :sweep_boot, []})
     if "core" in roles, do: Polianka.Bg.start("first account setup token", &setup_token_notice/0)
+    if "core" in roles, do: Polianka.Bg.start("hub data dir in node.env", &record_hub_data/0)
     result
+  end
+
+  # topic nodes set up before node.env named the hub's data dir learn it at their next boot
+  @doc false
+  def record_hub_data do
+    topics = Polianka.TopicNode.Boot.config()[:topics_dir]
+
+    case Polianka.Migrate.NodeSetup.record_hub_data(topics, Polianka.Config.get(:live_data_dir)) do
+      :ok -> :ok
+      err -> Logger.warning("could not name the hub data dir in #{topics}/node.env: #{inspect(err)}")
+    end
   end
 
   # a fresh hub has no account: write the one-time token of the first-account form and say where it is
