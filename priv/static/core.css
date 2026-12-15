@@ -3585,3 +3585,5 @@ code,kbd{font-size:max(.9em,var(--fs-1))}
 [data-theme=light] #at-chart .wr{fill:var(--fg);opacity:.14}
 [data-theme=light] #at-chart .wb.on .wr{fill:var(--amber);opacity:1}
 [data-theme=light] #at-chart .rl{stroke:var(--fg)}
+/* Lili 12-15: command text and thoughts a bit bigger in the chat (13 -> 14px, their 12px parts -> 13px) */
+.session-grid>.tx :is(.entry.tool,.entry.thinking){--fs-1:.8125rem;--fs-2:.875rem}

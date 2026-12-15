@@ -326,4 +326,11 @@ defmodule PoliankaWeb.ChatRedesignTest do
       assert js =~ ~s(class="b0")
     end
   end
+
+  describe "bigger steps" do
+    test "command text and thoughts read a step bigger than other quiet rows in the chat" do
+      css = File.read!("priv/static/core.css")
+      assert css =~ ".session-grid>.tx :is(.entry.tool,.entry.thinking){--fs-1:.8125rem;--fs-2:.875rem}"
+    end
+  end
 end
