@@ -2,9 +2,10 @@ defmodule Polianka.Topic.AnswerSweep do
   @moduledoc """
   The answer sweep. An answer to an ask card that is still waiting (queued or sent) with no receipt after the stall mark
   (`:answer_stall_ms`, 30 s) is flagged once as `ask.answer_stalled`, so the card and the log show it is waiting and
-  not lost. The sweep never sends: a sent answer is re-sent by `CommandLog.send_open` on every command tick, and an
-  answer the queue gives up on ends dead or expired, which `CommandLog.finish` records as undelivered with the asking
-  session's notice.
+  not lost. An answer still waiting at that mark is also driven again (`redrive_due/2`, then every second mark): the queue
+  drops what it holds for the id (a send that hangs, a lane that is blocked) and sends the command afresh, with the same
+  command id, which the edge dedupes. An answer the queue gives up on ends dead or expired, which `CommandLog.finish`
+  records as undelivered with the asking session's notice.
   """
   alias Polianka.Config
   alias Polianka.Topic.NativeAnswer
@@ -16,6 +17,21 @@ defmodule Polianka.Topic.AnswerSweep do
     Enum.flat_map(commands, fn {_, c} ->
       waited = waited_ms(c, now_ms)
       if waiting_answer?(c) and waited >= limit, do: [{c, waited}], else: []
+    end)
+  end
+
+  @doc "Waiting answers past the stall mark whose last re-drive is a stall interval old (or none yet), as `{command, waited_ms}`."
+  def redrive_due(commands, now_ms) do
+    limit = Config.get(:answer_stall_ms)
+
+    Enum.flat_map(commands, fn {_, c} ->
+      waited = waited_ms(c, now_ms)
+      last = c["redriven_ms"] || 0
+
+      if c["status"] in ["queued", "sent"] and NativeAnswer.answer?(c) and waited >= limit and
+           now_ms - last >= limit * 2,
+         do: [{c, waited}],
+         else: []
     end)
   end
 

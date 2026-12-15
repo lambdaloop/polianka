@@ -166,6 +166,15 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     refute_receive {:native, _, _, _, %{"op" => "answer_ask"}}, 50
   end
 
+  # drives resend the command: the newest send in the mailbox is the one still waiting for a reply
+  defp last_send(task) do
+    receive do
+      {:native, newer, "edge-a", _, %{"op" => "answer_ask"}} -> last_send(newer)
+    after
+      300 -> task
+    end
+  end
+
   test "an answer the edge took leaves exactly one receipt" do
     %{topic: t, manager: m} = create("receipt #{System.unique_integer([:positive])}")
     {:ok, _} = Topic.append(t, [hello(t, m)])
@@ -204,7 +213,31 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     send(Topic.whereis(t), :resume_open)
     assert events_of("ask.answer_stalled", 300) == []
 
-    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    # the stall mark is 0 here, so each resume also drives the answer again: the last send is the live one
+    send(last_send(task), {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 15_000)
+    assert Enum.count(event_types(500), &(&1 == "ask.answer_delivered")) == 1
+  end
+
+  test "an answer whose first send hangs is driven again after the stall mark and then delivered once" do
+    Application.put_env(:polianka, :answer_stall_ms, 0)
+    on_exit(fn -> Application.delete_env(:polianka, :answer_stall_ms) end)
+    %{topic: t, manager: m} = create("redrive #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, c} = plain_answer(t, m, "a_redrive")
+    assert_receive {:native, hung, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    ref = Process.monitor(hung)
+
+    send(Topic.whereis(t), :resume_open)
+    # the hung send is dropped and the same command goes out again at once
+    assert_receive {:DOWN, ^ref, :process, ^hung, _}, 5_000
+    assert_receive {:native, fresh, "edge-a", _, %{"op" => "answer_ask", "cmd_id" => id}}, 5_000
+    assert id == c["id"]
+    assert [%{"payload" => %{"redrive" => 1}}] = events_of("ask.answer_redriven", 500)
+
+    send(last_send(fresh), {:reply, {:ok, %{"accepted" => true}}})
     {:ok, _} = Topic.await_command(t, c["id"], 15_000)
     assert Enum.count(event_types(500), &(&1 == "ask.answer_delivered")) == 1
   end

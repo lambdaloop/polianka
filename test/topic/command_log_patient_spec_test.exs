@@ -51,7 +51,8 @@ defmodule Polianka.Topic.CommandLogPatientSpecTest do
   end
 
   test "an answer to an ask carries a patient 24 h queue option; other commands do not" do
-    assert %{patient: true, deadline_ms: 86_400_000, attempt_ms: 90_000} = CommandLog.queue_opts(spec_cmd("x"))
+    assert %{patient: true, deadline_ms: 86_400_000, attempt_ms: 90_000, lane: {:cmd, "x"}} =
+             CommandLog.queue_opts(spec_cmd("x"))
 
     assert %{patient: true, deadline_ms: 86_400_000} =
              CommandLog.queue_opts(%{"id" => "y", "op" => "answer_ask", "args" => %{"ask" => "a2", "option" => "yes"}})

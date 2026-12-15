@@ -74,6 +74,44 @@ defmodule Polianka.Commands.QueueTest do
     refute_receive {:try, "slow", _}, 500
   end
 
+  test "an answer on its own lane is sent while a hung message holds the node lane", %{topic: t} do
+    Queue.submit(t, item("msg", "s1"))
+    assert_receive {:try, "msg", _hung}, 2_000
+
+    Queue.submit(t, item("ans", "s1") |> Map.put(:lane, {:cmd, "ans"}))
+    assert_receive {:try, "ans", p}, 2_000
+    send(p, {:ans, {:ok, %{}}})
+    assert result("ans")["ok"]
+  end
+
+  test "without its own lane an answer waits behind the hung send of its node", %{topic: t} do
+    Queue.submit(t, item("msg", "s1"))
+    assert_receive {:try, "msg", _hung}, 2_000
+    Queue.submit(t, item("ans", "s1"))
+    refute_receive {:try, "ans", _}, 300
+  end
+
+  test "a redrive replaces the hung attempt of its id and kills the old task", %{topic: t} do
+    Queue.submit(t, item("ans", "s1") |> Map.put(:attempt_ms, 600_000))
+    assert_receive {:try, "ans", old}, 2_000
+    ref = Process.monitor(old)
+
+    Queue.submit(t, item("ans", "s1") |> Map.put(:attempt_ms, 600_000) |> Map.put(:redrive, true))
+    assert_receive {:DOWN, ^ref, :process, ^old, _}, 2_000
+    assert_receive {:try, "ans", fresh}, 2_000
+    refute fresh == old
+    send(fresh, {:ans, {:ok, %{}}})
+    assert result("ans")["ok"]
+    assert [] = Queue.snapshot(t)
+  end
+
+  test "a redrive of an id the queue does not hold is sent like a new item", %{topic: t} do
+    Queue.submit(t, item("ans", "s1") |> Map.put(:redrive, true))
+    assert_receive {:try, "ans", p}, 2_000
+    send(p, {:ans, {:ok, %{}}})
+    assert result("ans")["ok"]
+  end
+
   test "a hung send is killed after its attempt bound, says where it hung, and the retry goes out", %{topic: t} do
     Queue.submit(t, item("hung", "s1") |> Map.put(:attempt_ms, 150))
     assert_receive {:try, "hung", first}, 2_000

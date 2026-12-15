@@ -231,7 +231,7 @@ defmodule Polianka.Topic.CommandLog do
 
   # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable and async;
   # the topic's Commands.Queue sends and retries it, the answer comes back as the :cmd_result cast.
-  def send_native(st, c) do
+  def send_native(st, c, extra \\ %{}) do
     edge = st.native
     sender = Polianka.Config.get(:test_native_command_sender) || (&Native.command/3)
 
@@ -253,7 +253,7 @@ defmodule Polianka.Topic.CommandLog do
     # wall-clock stamp of the topic's submit, so the queue's timing lines up with the store's timestamps
     item = %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me, submitted_ms: System.os_time(:millisecond)}
 
-    case Queue.submit(st.topic, Map.merge(item, queue_opts(c))) do
+    case Queue.submit(st.topic, item |> Map.merge(queue_opts(c)) |> Map.merge(extra)) do
       :ok ->
         :ok
 
@@ -272,7 +272,12 @@ defmodule Polianka.Topic.CommandLog do
   @doc false
   def queue_opts(c) do
     if NativeAnswer.answer?(c) or NativeAnswer.notice?(c),
-      do: %{patient: true, deadline_ms: Retry.deadline_ms("message"), attempt_ms: @answer_attempt_ms},
+      do: %{
+        patient: true,
+        deadline_ms: Retry.deadline_ms("message"),
+        attempt_ms: @answer_attempt_ms,
+        lane: {:cmd, c["id"]}
+      },
       else: %{}
   end
 
@@ -290,6 +295,23 @@ defmodule Polianka.Topic.CommandLog do
     Enum.reduce(AnswerSweep.stalled(st.commands, now), st, fn {c, waited}, st ->
       st |> NativeAnswer.stalled(c, waited) |> put_cmd(Map.put(c, "stalled", true))
     end)
+    |> redrive_sweep(now)
+  end
+
+  # an answer still waiting after the stall mark goes out again, whatever the queue still holds for it (a hung send,
+  # a blocked lane); the command id is the same, so the edge dedupes. The first few are logged as events.
+  defp redrive_sweep(st, now) do
+    if st.native do
+      Enum.reduce(AnswerSweep.redrive_due(st.commands, now), st, fn {c, waited}, st ->
+        n = (c["redrives"] || 0) + 1
+        c = Map.merge(c, %{"redrives" => n, "redriven_ms" => now})
+        st = if n <= 3, do: NativeAnswer.redriven(st, c, waited, n), else: st
+        send_native(st, c, %{redrive: true})
+        put_cmd(st, c)
+      end)
+    else
+      st
+    end
   end
 
   # a command that waited past its `expires_at` for an edge ends "expired" (a command.result, which the projection

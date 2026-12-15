@@ -61,4 +61,19 @@ defmodule Polianka.Topic.AnswerSweepTest do
     Application.put_env(:polianka, :answer_stall_ms, 0)
     assert flagged([cmd("now", "answer_ask", "sent", 1_000)]) == ["now"]
   end
+
+  describe "redrive_due" do
+    defp due(list), do: AnswerSweep.redrive_due(Map.new(list, &{&1["id"], &1}), @now) |> Enum.map(&elem(&1, 0)["id"])
+
+    test "a waiting answer past the stall mark is due, again only a stall interval after its last drive" do
+      assert due([cmd("old", "answer_ask", "sent", 40_000), cmd("young", "answer_ask", "sent", 5_000)]) == ["old"]
+      assert due([cmd("d", "answer_ask", "sent", 90_000, %{"redriven_ms" => @now - 20_000})]) == []
+      assert due([cmd("d", "answer_ask", "sent", 90_000, %{"redriven_ms" => @now - 70_000})]) == ["d"]
+    end
+
+    test "it is due even when already flagged, and never for a settled answer or another op" do
+      assert due([cmd("f", "answer_ask", "sent", 40_000, %{"stalled" => true})]) == ["f"]
+      assert due([cmd("ok", "answer_ask", "ok", 40_000), cmd("rpc", "rpc", "sent", 40_000)]) == []
+    end
+  end
 end

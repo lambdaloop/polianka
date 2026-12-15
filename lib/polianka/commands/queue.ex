@@ -271,6 +271,7 @@ defmodule Polianka.Commands.Queue do
 
   defp submit_item(st, item) do
     cond do
+      item[:redrive] && is_nil(st.done[item.id]) -> redrive(st, item)
       known?(st, item.id) -> retarget(st, item)
       done = st.done[item.id] -> answer(st, item, elem(done, 1))
       true -> pump(%{st | items: st.items ++ [fresh(item)]})
@@ -279,6 +280,22 @@ defmodule Polianka.Commands.Queue do
 
   defp known?(st, id),
     do: Enum.any?(st.items, &(id in Held.ids(&1))) or Enum.any?(st.running, fn {_, {_, i}} -> id in Held.ids(i) end)
+
+  # the topic found the answer still waiting past its stall mark: whatever this queue holds for the id (a waiting
+  # item or a send that hangs) is dropped and the command goes out again at once. The edge dedupes by the id.
+  defp redrive(st, item) do
+    id = item.id
+    {mine, running} = Enum.split_with(st.running, fn {_, {_, i}} -> id in Held.ids(i) end)
+
+    for {_, {ref, i}} <- mine do
+      Process.demonitor(ref, [:flush])
+      if is_pid(i[:task]), do: Task.Supervisor.terminate_child(Polianka.Tasks, i.task)
+    end
+
+    items = Enum.reject(st.items, &(id in Held.ids(&1)))
+    Logger.warning("command queue: #{id} is sent again, its first send was still held (#{length(mine)} running)")
+    pump(%{st | items: items ++ [fresh(Map.delete(item, :redrive))], running: Map.new(running)})
+  end
 
   # a restarted topic server hands over the ids it still has open: the answer now goes to the new server
   defp retarget(st, %{id: id, reply_to: to}) do
@@ -358,7 +375,8 @@ defmodule Polianka.Commands.Queue do
   defp note_slow(_, _), do: :ok
   defp now, do: System.monotonic_time(:millisecond)
   defp wall, do: System.os_time(:millisecond)
-  defp node_of(i), do: i.cmd["node"] || :none
+  # an answer has its own `:lane`, so a hung send to its node cannot hold it back
+  defp node_of(i), do: Map.get(i, :lane) || i.cmd["node"] || :none
 
   # start the head command of every idle node whose time has come
   defp pump(st) do

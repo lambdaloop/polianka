@@ -629,8 +629,12 @@ defmodule Polianka.Topic.NativeAnswer do
     })
   end
 
-  # where the command is when it stalls: the queue process, whether it holds the command, and what it holds or runs,
-  # so the next wait before a send is explained by the event itself
+  def redriven(st, cmd, waited_ms, n) do
+    extra = %{"status" => cmd["status"], "waited_ms" => waited_ms, "redrive" => n}
+    receipt(st, cmd, "ask.answer_redriven", "e_redrive_#{cmd["id"]}_#{n}", extra)
+  end
+
+  # where the command is when it stalls: the queue process, whether it holds it, and what it holds or runs
   defp queue_state(topic, id) do
     items = Queue.snapshot(topic)
 
