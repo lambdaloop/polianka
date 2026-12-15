@@ -96,15 +96,18 @@ defmodule PoliankaWeb.CardsExtraTest do
 
   test "row 99/100: shows this session's active assumptions and intents in doubt only" do
     h = html(sock(%{nid: "n1", tid: "t1", root: false}))
-    # the options live in the popup (assumption_line_test), the line shows the assumed choice
-    assert h =~ "assumed: " and h =~ "Used 4 GPUs"
+    # one bar counts them (Review opens the rows, assumption_line_test); this session has one
+    assert h =~ "1 answer I assumed<span class=\"sx-away\"> while you were away"
     refute h =~ "sx-pop-opts"
     refute h =~ "Decided while you were away" or h =~ ">Keep<"
     refute h =~ "not mine" or h =~ "a fact"
     assert h =~ "sx-in-I1" and h =~ "Didn&#39;t happen"
     refute h =~ "sx-in-I2" or h =~ "sx-in-I3"
     # the manager page sees every session's
-    assert html(sock(%{nid: "r", tid: "t1", root: true})) =~ "not mine"
+    [n] =
+      Regex.run(~r/(\d+) answers? I assumed/, html(sock(%{nid: "r", tid: "t1", root: true})), capture: :all_but_first)
+
+    assert String.to_integer(n) > 1
   end
 
   test "row 99: keep / override by option / override with text call the actions and drop the card" do

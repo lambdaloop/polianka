@@ -2,8 +2,9 @@ defmodule PoliankaWeb.AssumptionLineTest do
   use ExUnit.Case, async: true
   alias PoliankaWeb.Controls.SessionCards
 
-  defp html(a, pop) do
+  defp html(a, pop, review \\ false) do
     SessionCards.render(%{
+      review: review,
       assumptions: [a],
       intents: [],
       done: MapSet.new(),
@@ -33,15 +34,25 @@ defmodule PoliankaWeb.AssumptionLineTest do
     }
   }
 
-  test "an assumption made while Lili was away is one muted line with ✓, never a card" do
+  test "assumptions made while Lili was away are one bar: count, Review, All fine ✓; never a card" do
     h = html(@a, nil)
-    refute h =~ "Decided while you were away"
     refute h =~ ~s(class="card)
-    assert h =~ "assumed: Opus — which model?"
-    assert h =~ ~s(phx-click="pop")
-    # one tap ✓: keep the assumed option as Lili's answer; the question pops only on tap
-    assert h =~ ~s(phx-click="keep") and h =~ "✓"
+    assert h =~ ~s(id="sx-bar") and h =~ "1 answer I assumed<span class=\"sx-away\"> while you were away"
+    assert h =~ ~s(phx-click="review") and h =~ "Review"
+    assert h =~ ~s(phx-click="all_fine") and h =~ "All fine ✓"
+    refute h =~ ~s(id="sx-rows")
     refute h =~ "<dialog"
+  end
+
+  test "Review opens one row per assumption: the assumed chip keeps it, another option switches, ✓ keeps" do
+    h = html(@a, nil, true)
+    [_, rows] = String.split(h, ~s(id="sx-rows"), parts: 2)
+    assert rows =~ "which model?" and rows =~ ~s(phx-click="pop")
+    assert rows =~ ~r/class="sx-chip on"[^>]*phx-click="keep"[^>]*phx-value-option="opus"/
+    assert rows =~ ~r/class="sx-chip ?"[^>]*phx-click="override"[^>]*phx-value-option="sonnet"/
+    assert rows =~ "Something else…"
+    assert rows =~ ~r/class="btn ghost tiny sx-ok"[^>]*phx-click="keep"/
+    assert html(Map.put(@a, "from", "child"), nil, true) =~ "from child"
   end
 
   test "tapping the line pops up the question: body, every option with consequence, the assumed one marked" do

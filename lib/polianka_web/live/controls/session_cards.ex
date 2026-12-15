@@ -22,7 +22,9 @@ defmodule PoliankaWeb.Controls.SessionCards do
 
   @impl true
   def mount(socket),
-    do: {:ok, assign(socket, assumptions: [], intents: [], msg: nil, other: nil, pop: nil, done: MapSet.new())}
+    do:
+      {:ok,
+       assign(socket, assumptions: [], intents: [], msg: nil, other: nil, pop: nil, review: false, done: MapSet.new())}
 
   @impl true
   def update(assigns, socket) do
@@ -183,12 +185,26 @@ defmodule PoliankaWeb.Controls.SessionCards do
         "Overridden."
       )
 
+  def handle_event("review", _, socket), do: {:noreply, assign(socket, review: !socket.assigns.review)}
+  def handle_event("all_fine", _, socket), do: {:noreply, all_fine(socket)}
+
   def handle_event("other", %{"id" => lid}, socket), do: {:noreply, assign(socket, other: lid)}
   def handle_event("pop", %{"id" => lid}, socket), do: {:noreply, assign(socket, pop: lid)}
   def handle_event("unpop", _, socket), do: {:noreply, assign(socket, pop: nil)}
 
   def handle_event("intent", %{"id" => iid, "verdict" => v}, socket),
     do: act(socket, :resolve_intent, [iid, v, [topic: socket.assigns.tid]], "in:" <> iid, "Settled.")
+
+  # keep every assumed answer still showing; one that fails stays with its error line
+  defp all_fine(socket) do
+    Enum.reduce(socket.assigns.assumptions, socket, fn a, s ->
+      id = to_string(g(a, :id))
+
+      if MapSet.member?(s.assigns.done, "as:" <> id),
+        do: s,
+        else: elem(act(s, :keep_assumption, [id, [topic: s.assigns.tid]], "as:" <> id, nil), 1)
+    end)
+  end
 
   defp topic(p, socket), do: [topic: (p["topic"] not in [nil, ""] && p["topic"]) || socket.assigns.tid]
 
@@ -212,9 +228,26 @@ defmodule PoliankaWeb.Controls.SessionCards do
     ~H"""
     <div id="sx" class="sx">
       <div :if={@msg} class="sx-msg small muted" role="status">{@msg}</div>
-      <div :for={a <- @ass} class="entry xcard status mnr sx-as" id={"sx-as-#{g(a, :id)}"}>
-        <button type="button" class="sx-as-q muted" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself} title="Open the question">assumed: {g(a, :text)}<span :if={a["from"]} class="sx-from"> · from {a["from"]}</span></button>
-        <button type="button" class="btn ghost tiny sx-ok" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself} title="That's fine: keep it as my answer" aria-label="Fine, keep it">✓</button>
+      <div :if={@ass != []} class="sx-bar" id="sx-bar">
+        <span class="sx-bar-t"><span class="sx-dia" aria-hidden="true">◆</span> {length(@ass)} {if length(@ass) == 1, do: "answer", else: "answers"} I assumed<span class="sx-away"> while you were away</span></span>
+        <button type="button" class="btn ghost tiny sx-rev" id="sx-review" phx-click="review" phx-target={@myself} aria-expanded={to_string(@review)}>{if @review, do: "Hide", else: "Review"}</button>
+        <button type="button" class="btn ghost tiny sx-all" id="sx-allfine" phx-click="all_fine" phx-target={@myself} title="Keep every assumed answer">All fine ✓</button>
+      </div>
+      <div :if={@review and @ass != []} class="sx-rows" id="sx-rows">
+        <div :for={a <- @ass} class="sx-as" id={"sx-as-#{g(a, :id)}"}>
+          <div class="sx-as-h">
+            <button type="button" class="sx-as-q" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself} title="Open the question">{question(a)}</button>
+            <span :if={a["from"]} class="sx-from small muted">from {a["from"]}</span>
+            <span :if={g(a, :ts)} class="small muted sx-ts">{g(a, :ts)}</span>
+          </div>
+          <div class="sx-chips">
+            <button :for={o <- options(a)} type="button" class={["sx-chip", chosen?(a, o) && "on"]}
+              phx-click={if chosen?(a, o), do: "keep", else: "override"} phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself}
+              title={if chosen?(a, o), do: "Keep the assumed answer", else: "Switch to this answer"}>{g(o, :label) || g(o, :id)}</button>
+            <button :if={free_text?(a)} type="button" class="sx-chip" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself}>Something else…</button>
+            <button type="button" class="btn ghost tiny sx-ok" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself} title="That's fine: keep it as my answer" aria-label="Fine, keep it">✓</button>
+          </div>
+        </div>
       </div>
       <.pop_dialog :if={p = Enum.find(@ass, &(to_string(g(&1, :id)) == @pop))} p={p} myself={@myself} />
       <div :for={i <- @ints} class="card pcx sx-in" id={"sx-in-#{g(i, :id)}"}>

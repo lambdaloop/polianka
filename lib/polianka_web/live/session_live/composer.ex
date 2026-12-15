@@ -21,6 +21,7 @@ defmodule PoliankaWeb.SessionLive.Composer do
   def event("restore_pending", %{"items" => items}, socket) when is_list(items), do: restore(items, socket)
   def event("restore_pending", _p, socket), do: socket
   def event("edit_queued", _p, socket), do: edit_queued(socket)
+  def event("send_now", _p, socket), do: send_now(socket)
   def event("abort", _p, socket), do: abort(socket)
 
   defp send_message(p, socket) do
@@ -129,6 +130,14 @@ defmodule PoliankaWeb.SessionLive.Composer do
     case Model.queued(socket.assigns[:pending]) do
       [] -> socket
       q -> clear_queue(socket, q)
+    end
+  end
+
+  # Send now on an After-turn bubble: end the running turn and deliver the queued messages at once
+  defp send_now(socket) do
+    case Data.act(:send_now, [socket.assigns.nid]) do
+      {:error, r} when r not in [:still_running, :timeout] -> Pending.err(socket, "Send now failed (#{Model.fmt(r)}).")
+      _ -> socket
     end
   end
 

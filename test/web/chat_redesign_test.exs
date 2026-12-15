@@ -203,4 +203,26 @@ defmodule PoliankaWeb.ChatRedesignTest do
       assert File.read!("priv/static/pop.js") =~ "ArrowUp"
     end
   end
+
+  describe "bottom and composer" do
+    test "the context usage shows numbers and a small bar, no percent" do
+      h =
+        render_component(&PoliankaWeb.SessionLive.Header.ctx_usage/1,
+          s: %{"context_tokens" => 212_000, "context_window" => 1_000_000},
+          nid: "n1"
+        )
+
+      assert h =~ ~s(class="ctxu-t">212k / 1M) and h =~ "ctxu-b"
+      refute h =~ "ctxu-p" or h =~ "21%</span>"
+    end
+
+    test "the assumed bar fades away far above the end of the chat and comes back near it" do
+      js = File.read!("priv/static/chat_ui.js")
+      assert js =~ "d < 60" and js =~ "d > 320" and js =~ "offbot"
+      css = File.read!("priv/static/core.css")
+      assert css =~ "body.offbot .sx-bar,body.offbot .sx-rows{opacity:0"
+      assert css =~ ".sx-rows{box-sizing:border-box;width:100%;max-width:720px;margin:0 auto 6px;max-height:42vh"
+      assert css =~ ".pend-after .bubble{opacity:1;background:transparent;border:1.5px dashed var(--accent)"
+    end
+  end
 end

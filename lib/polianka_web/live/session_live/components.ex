@@ -72,10 +72,18 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :text, :any, default: nil
 
   defp pend_bubble(assigns) do
+    assigns = assign(assigns, later: after_turn?(assigns.e))
+
     ~H"""
-    <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny"><span class="wn">Lili · </span><time class="muted pend-state">{Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+    <div class={["entry user pend", "pend-#{g(@e, :state)}", @later && "pend-after"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div :if={@later} class="pa-k tiny">⏭ After turn</div><div class="who tiny"><span class="wn">Lili · </span><time class="muted pend-state">{Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<div :if={@later} class="pa-line tiny muted">sends when this turn ends · <button type="button" class="linkb" phx-click="edit_queued" title="Take the queued message back into the box to edit it">Edit</button> · <button type="button" class="linkb" phx-click="send_now" title="Send it now, into the running turn">Send now</button></div><span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
     """
   end
+
+  # a follow-up still waiting for the turn to end (the composer's After turn chip moved here)
+  defp after_turn?(e),
+    do:
+      to_string(g(e, :mode)) == "follow_up" and
+        to_string(g(e, :state) || "sending") in ["sending", "queued", "delivered"]
 
   attr :tool, :any, default: nil
   attr :id, :any, default: nil
@@ -555,20 +563,15 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :queued, :list, default: [], doc: "follow-ups waiting for the turn to end (SessionLive.queued/1)"
 
   @doc """
-  Above the composer box: a status line only while the agent works ("Working · 3 min"; the minutes tick in `Hooks.Elapsed`) and the queued
-  After-turn messages as one chip whose Edit takes them back into the box.
+  Above the composer box: a status line only while the agent works ("Working · 3 min"; the minutes tick in `Hooks.Elapsed`).
+  Queued After-turn messages show as their own bubble at the end of the chat (Edit, Send now).
   """
   def composer_status(assigns) do
-    q = assigns.queued
-    assigns = assign(assigns, working: working?(assigns.s), q: List.first(q), qn: length(q), id: g(assigns.s, :id))
+    assigns = assign(assigns, working: working?(assigns.s), id: g(assigns.s, :id))
 
     ~H"""
     <div :if={@working} class="cstat" id={"cstat-#{@id}"} phx-hook="Elapsed" data-key={"turn:#{@id}"} role="status">
       <span class="cs-dot" aria-hidden="true"></span><b>Working</b><span class="cs-el" data-elapsed></span>
-    </div>
-    <div :if={@q} class="cqueue" id={"cqueue-#{@id}"}>
-      <span class="cq-k">After turn</span><span class="cq-t" title={@q.text}>{@q.text}</span><span :if={@qn > 1} class="cq-n">+{@qn - 1}</span>
-      <button type="button" class="btn ghost tiny" phx-click="edit_queued" title="Take the queued message back into the box to edit it">Edit</button>
     </div>
     """
   end

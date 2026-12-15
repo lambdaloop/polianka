@@ -71,7 +71,7 @@ defmodule PoliankaWeb.SessionLive do
   @doc false
   def shape_event(_ev, _params, socket), do: {:cont, Load.fill_shape(socket)}
 
-  @composer ~w(send cmd_resend resend discard_pending restore_pending edit_queued abort)
+  @composer ~w(send cmd_resend resend discard_pending restore_pending edit_queued send_now abort)
   @commands ~w(complete answer topic_op unsup_grant)
 
   @impl true

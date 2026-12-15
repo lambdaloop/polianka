@@ -143,6 +143,13 @@ defmodule PoliankaWeb.SessionLiveTest do
           {:ok, "c5"}
         )
 
+    def send_now(nid),
+      do:
+        (
+          send(:persistent_term.get(:sl_test_pid), {:act, :send_now, nid})
+          {:ok, "c6"}
+        )
+
     def allow_all_actions(tid, w, opts),
       do:
         (
@@ -797,7 +804,9 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute has_element?(lv, "[data-stop].stopping")
   end
 
-  test "working composer: status line without key hints, Steer + After turn, queued chip edits back", %{conn: conn} do
+  test "working composer: status line without key hints, Steer + After turn, queued bubble edits back or sends now", %{
+    conn: conn
+  } do
     :persistent_term.put({StubRead, :status}, "working")
     {:ok, lv, html} = live(conn, "/n/n1")
     assert html =~ ~s(id="cstat-n1") and html =~ "Working"
@@ -806,11 +815,15 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute html =~ "Follow-up" or html =~ "cachehit"
     lv |> form("#composer-n1", %{"text" => "later"}) |> render_submit(%{"as" => "follow_up", "idem" => "k-9"})
     assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem_key: "k-9"]}
-    assert has_element?(lv, "#cqueue-n1", "later")
-    lv |> element("#cqueue-n1 button") |> render_click()
+    # the queued message is an After turn bubble at the end of the chat (the composer chip is gone)
+    refute has_element?(lv, "#cqueue-n1")
+    assert has_element?(lv, ".pend-after .pa-k", "After turn") and has_element?(lv, ".pend-after", "later")
+    lv |> element(".pend-after button", "Send now") |> render_click()
+    assert_receive {:act, :send_now, "n1"}
+    lv |> element(".pend-after button", "Edit") |> render_click()
     assert_receive {:act, :clear_queue, "n1"}
     assert_push_event(lv, "edit_draft", %{nid: "n1", text: "later"})
-    refute has_element?(lv, "#cqueue-n1")
+    refute has_element?(lv, ".pend-after")
   end
 
   test "idle composer: no status line, one Send", %{conn: conn} do
