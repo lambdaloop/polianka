@@ -12,7 +12,10 @@ defmodule PoliankaWeb.ChatRedesignTest do
       end
 
       css = File.read!("priv/static/core.css")
-      assert css =~ ~r/@font-face\{font-family:"Noto Sans";[^}]*font-display:swap;src:url\(fonts\/noto-sans-400\.woff2\)/
+
+      assert css =~
+               ~r/@font-face\{font-family:"Noto Sans";[^}]*font-display:swap;src:url\(fonts\/noto-sans-400\.woff2\)/
+
       assert css =~ ~s(--font:"Noto Sans",system-ui,sans-serif;)
       refute css =~ "font-family:Inter"
       assert css =~ "--serif:var(--font)"
