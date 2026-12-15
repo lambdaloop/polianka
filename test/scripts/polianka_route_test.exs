@@ -15,6 +15,7 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
     File.cp!(@script, Path.join(base, "bin/polianka"))
     File.chmod!(Path.join(base, "bin/polianka"), 0o755)
     File.cp!(Path.expand("bin/polianka-index"), Path.join(base, "bin/polianka-index"))
+    File.cp!(Path.expand("bin/polianka-paths.sh"), Path.join(base, "bin/polianka-paths.sh"))
     log = Path.join(base, "calls.log")
     File.write!(log, "")
 

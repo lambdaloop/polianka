@@ -36,11 +36,14 @@ defmodule Polianka.PathsTest do
   end
 
   @tag :tmp_dir
-  test "a writable fast disk holds polianka-data/topics", %{tmp_dir: home} do
+  test "an existing fast disk holds polianka-data/topics, even read-only", %{tmp_dir: home} do
     fast = Path.join(home, "fast")
     File.mkdir_p!(fast)
     want = Path.join(fast, "polianka-data/topics")
     assert both(env(home, %{"POLIANKA_FAST_DISK" => fast})) == {want, want}
+    File.chmod!(fast, 0o555)
+    assert both(env(home, %{"POLIANKA_FAST_DISK" => fast})) == {want, want}
+    File.chmod!(fast, 0o755)
   end
 
   @tag :tmp_dir

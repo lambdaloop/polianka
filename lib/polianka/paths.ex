@@ -4,8 +4,9 @@ defmodule Polianka.Paths do
   holds the same topics dir rule for the launchers (`test/polianka/paths_test.exs` compares the two).
 
   Topics dir, used when `POLIANKA_TOPICS_DIR` is unset: `<fast disk>/polianka-data/topics` when the fast local disk
-  (`POLIANKA_FAST_DISK`, default `/nvme1/$USER`, `$USER` falling back to `$LOGNAME`) is a writable directory, else
-  `${XDG_DATA_HOME:-~/.local/share}/polianka/topics`.
+  (`POLIANKA_FAST_DISK`, default `/nvme1/$USER`, `$USER` falling back to `$LOGNAME`) is a directory, else
+  `${XDG_DATA_HOME:-~/.local/share}/polianka/topics`. Existence, not writability, decides: sandboxed sessions see the
+  disk read-only and must still resolve the same topics dir as the node.
   """
 
   @doc "The state dir: `POLIANKA_STATE_DIR`, else `~/.local/state/polianka`."
@@ -40,17 +41,13 @@ defmodule Polianka.Paths do
       present(env["POLIANKA_FAST_DISK"]) ||
         Path.join("/nvme1", present(env["USER"]) || present(env["LOGNAME"]) || "polianka")
 
-    if writable_dir?(fast),
+    if File.dir?(fast),
       do: Path.join(fast, "polianka-data/topics"),
       else: Path.join(xdg_data_home(env), "polianka/topics")
   end
 
   defp xdg_data_home(env),
     do: present(env["XDG_DATA_HOME"]) || Path.join(present(env["HOME"]) || System.user_home!(), ".local/share")
-
-  defp writable_dir?(dir) do
-    match?({:ok, %File.Stat{type: :directory, access: a}} when a in [:read_write, :write], File.stat(dir))
-  end
 
   defp present(v) when is_binary(v) and v != "", do: v
   defp present(_), do: nil

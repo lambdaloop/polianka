@@ -293,6 +293,12 @@ defmodule PoliankaWeb.PagesHubTest do
     assert v |> element("#roots-form") |> render_submit(%{"path" => "/tmp"}) =~ "too wide"
     refute_received {:roots, _, _}
 
+    pi = "/groups/karashchuk/home/karashchukl/projects/pi/"
+
+    Polianka.Config.put_test(:project_root_suggestions, %{
+      "jcode" => Enum.map(~w(jcode polianka polianka-elixir), &(pi <> &1))
+    })
+
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t2"})
     j = "/groups/karashchuk/home/karashchukl/projects/pi/jcode"
     assert html =~ j and html =~ "Approve /groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir"
