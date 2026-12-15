@@ -77,4 +77,67 @@ defmodule PoliankaWeb.ChatRedesignTest do
       assert File.read!("lib/polianka_web/components/layouts.ex") =~ ~s|Assets.url("chat_ui.js")|
     end
   end
+
+  describe "transcript" do
+    alias PoliankaWeb.SessionLive.Components, as: C
+
+    test "a user bubble has no name line: its time sits under the text, local and with the full date on hover" do
+      html =
+        rendered_to_string(
+          C.entry(%{
+            id: "e-1",
+            e: %{kind: "user", text: "hello there", ts: "2026-12-14T22:31:00Z", body: %{}},
+            q: false,
+            me: "s",
+            nid: "n_1",
+            __changed__: nil
+          })
+        )
+
+      assert html =~ ~s(<span class="wn">Lili · </span>)
+      assert html =~ ~s(<time class="muted lt" datetime="2026-12-14T22:31:00Z" data-f="hm">22:31</time>)
+      css = File.read!("priv/static/core.css")
+      assert css =~ ".session-grid .tx .entry.user .bubble>.who .wn{display:none}"
+      assert css =~ ".session-grid .tx .entry.assistant[data-hm]::after{content:attr(data-hm);position:static"
+      assert File.read!("priv/static/app.js") =~ ~S|querySelectorAll(".tx time.lt[datetime]:not([data-lt])")|
+    end
+
+    test "the task card is one line until tapped: Task, title, from Lili, when, Full task" do
+      html =
+        rendered_to_string(
+          C.task_card(%{
+            t: %{
+              "task" => "## Task\nBuild the chat page",
+              "title" => "chat",
+              "mode" => "build",
+              "at" => "2026-12-14T22:31:00Z"
+            },
+            nid: "n_1",
+            node: nil,
+            __changed__: nil
+          })
+        )
+
+      assert html =~
+               ~r/<div class="tc-h"><span class="tc-k">Task<\/span><b class="tc-ti">chat<\/b><span class="tc-from">from Lili<\/span><time class="tc-at lt"[^>]*data-f="wd">22:31<\/time><span class="tc-tap">Full task ▾<\/span><\/div>/
+
+      assert html =~ ~s(<div class="tc-meta">build · default model</div>)
+      assert File.read!("priv/static/core.css") =~ ".session-grid .tx .tcard:not([open]) .tc-goal"
+    end
+
+    test "days get a hairline label before their first row and the last day closes the chat" do
+      js = File.read!("priv/static/stepfold.js")
+      assert js =~ "function dayMarks(el)"
+      assert js =~ ~S|n.classList.contains("day")|
+      assert js =~ ~s("endday-")
+      assert File.read!("lib/polianka_web/live/session_live.ex") =~ ~s(class="entry day endday" phx-update="ignore")
+      css = File.read!("priv/static/core.css")
+
+      assert css =~
+               ".session-grid .tx .entry.day::before,.session-grid .tx .entry.day::after{content:\"\";flex:1;height:1px"
+
+      assert css =~ ".session-grid .tx .entry.sf-line{display:inline-flex"
+      assert css =~ ".session-grid .needs .card.ask{border-left:3px solid var(--amber)"
+    end
+  end
 end

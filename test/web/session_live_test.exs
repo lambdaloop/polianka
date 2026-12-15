@@ -258,11 +258,11 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv, html} = live(conn, "/n/n1")
     assert has_element?(lv, "details.tcard#tcard-n1:not([open])")
     sum = lv |> element("#tcard-n1 summary") |> render()
-    assert sum =~ "Parser port" and sum =~ "build" and sum =~ "port the parser to Rust."
+    assert sum =~ "Parser port" and sum =~ "from Lili" and sum =~ "port the parser to Rust."
     assert sum =~ "tests pass" and sum =~ "+1 more" and not (sum =~ "ci green")
     assert sum =~ "writes: repo/**" and sum =~ "commits"
     body = lv |> element("#tcard-n1 .tc-body") |> render()
-    assert body =~ "More detail here." and body =~ "ci green"
+    assert body =~ "More detail here." and body =~ "ci green" and body =~ "build"
     # above the transcript
     assert elem(:binary.match(html, "tcard-n1"), 0) < elem(:binary.match(html, "hello there"), 0)
     {:ok, lv2, _} = live(conn, "/n/n2")

@@ -299,6 +299,16 @@
       var sm = els[i].tagName === "DETAILS" && els[i].querySelector(":scope>summary");
       if (sm) sm.dataset.hm = hm;
     }
+    // local times in the chat: data-f="hm" 22:31, "wd" Mon 22:31; the full date on hover
+    var ts = (root || document).querySelectorAll(".tx time.lt[datetime]:not([data-lt])");
+    for (var j = 0; j < ts.length; j++) {
+      var t = new Date(ts[j].getAttribute("datetime"));
+      if (isNaN(t)) continue;
+      var h = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
+      ts[j].dataset.lt = "1";
+      ts[j].textContent = ts[j].dataset.f === "wd" ? t.toLocaleDateString(undefined, { weekday: "short" }) + " " + h : h;
+      ts[j].title = t.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
   }
   // one stamp pass per frame, and only when nodes were added (robustness 14)
   var stampQ = false;

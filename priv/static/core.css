@@ -3454,3 +3454,35 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .main .phd>.shead>.sh-main,.phd>.shead .sh-main,.shead-wrap .shead .sh-main{overflow:visible}
 /* claim versions: Lili picks one in the popup Revisions */
 .p-revs li{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px}.p-revs li.picked{color:var(--fg)}.p-revs .p-picked{color:var(--accent)}.p-revs .p-pick{margin-left:auto;min-height:32px;padding:2px 12px}
+
+/* v37 transcript: quiet times, day hairlines, one step pill, quiet rows, one-line task, ask bar */
+.session-grid .tx .entry.user[data-hm]::after,.session-grid .tx .entry.rcards[data-hm]::after{content:none}
+.session-grid .tx .entry.user .bubble{display:flex;flex-direction:column;min-width:0}
+.session-grid .tx .entry.user .bubble>.who{order:2;opacity:1;font-weight:400;text-align:right;margin:4px 0 0;font-size:11.5px;color:var(--muted)}
+.session-grid .tx .entry.user .bubble>.who .wn{display:none}
+.session-grid .tx .entry.user .bubble>.who time{font-weight:400}
+.session-grid .tx .entry.assistant[data-hm]::after{content:attr(data-hm);position:static;display:block;width:auto;left:auto;top:auto;font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.3}
+.session-grid .tx .entry.day{display:flex;align-items:center;gap:12px;margin:26px 0 12px;padding:0;border:0;background:none;pointer-events:none;position:static}
+.session-grid .tx .entry.day::before,.session-grid .tx .entry.day::after{content:"";flex:1;height:1px;background:var(--line);opacity:.45;position:static;width:auto}
+.session-grid .tx .entry.day span{font-size:11px;color:var(--muted);opacity:.8;letter-spacing:.01em;white-space:nowrap}
+.session-grid .tx .entry.day span b{font-weight:600}
+.session-grid .tx .entry.day.endday{justify-content:center;margin:18px 0 4px}
+.session-grid .tx .entry.day.endday::before,.session-grid .tx .entry.day.endday::after{display:none}
+.session-grid .tx .entry.day.endday span{opacity:.6}
+.session-grid .tx .entry.day.endday:empty{display:none}
+.session-grid .tx .entry.sf-line{display:inline-flex;align-items:center;gap:6px;width:auto;max-width:100%;margin:6px 0;padding:4px 12px;border:1px solid var(--line);border-radius:999px;font-size:12.5px;color:var(--muted);background:transparent}
+.session-grid .tx .entry.sf-line:hover{color:var(--fg)}
+.session-grid .tx .entry.sf-open.sf-open{border-left:2px solid var(--line);border-radius:0;margin-top:0;margin-bottom:0}
+.session-grid .tx .entry.tool,.session-grid .tx .entry.thinking,.session-grid .tx .entry.mnr:not(.sf-line),.session-grid .tx .entry.trace,.session-grid .tx .entry.ccard .cline,.session-grid .tx .entry.xcard:not(.rx){background:transparent;border-top:0;border-right:0;border-bottom:0;box-shadow:none;border-radius:8px;padding:3px 8px;font-size:13px;color:var(--muted)}
+.session-grid .tx .entry.tool:not(.sf-open),.session-grid .tx .entry.thinking:not(.sf-open),.session-grid .tx .entry.mnr:not(.sf-line):not(.sf-open),.session-grid .tx .entry.trace:not(.sf-open),.session-grid .tx .entry.xcard:not(.rx):not(.sf-open){border-left:0}
+.session-grid .tx .entry.tool>summary,.session-grid .tx .entry.thinking>summary,.session-grid .tx details.mnr>summary{padding:0;min-height:0;background:none;border:0;gap:8px}
+.session-grid .tx .entry.tool:hover,.session-grid .tx .entry.thinking:hover,.session-grid .tx details.mnr:hover{background:rgba(255,255,255,.035)}
+.session-grid .tx .entry.tool[open],.session-grid .tx .entry.thinking[open],.session-grid .tx details.mnr[open]{background:rgba(255,255,255,.035);padding:6px 8px 10px}
+.session-grid .needs .card.ask{border-left:3px solid var(--amber);border-radius:4px 14px 14px 4px;padding:14px 16px}
+.session-grid .tx .tcard{background:transparent;border:1px solid var(--line);border-radius:12px;padding:8px 14px;margin:14px 0 6px}
+.session-grid .tx .tcard>summary .tc-h{flex-wrap:wrap;row-gap:2px;white-space:nowrap}
+.session-grid .tx .tcard .tc-k{font-size:11px;letter-spacing:.06em}
+.session-grid .tx .tcard .tc-from,.session-grid .tx .tcard .tc-at{color:var(--muted);font-size:12px;flex:none}
+.session-grid .tx .tcard .tc-tap{font-size:12px;margin-left:auto;flex:none}
+.session-grid .tx .tcard:not([open]) .tc-goal,.session-grid .tx .tcard:not([open]) .tc-dw,.session-grid .tx .tcard:not([open]) .tc-acc{display:none}
+.session-grid .tx .tcard .tc-meta{color:var(--muted);font-size:12px;margin-bottom:6px}

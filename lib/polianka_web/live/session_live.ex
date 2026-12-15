@@ -163,6 +163,7 @@ defmodule PoliankaWeb.SessionLive do
           <div id={"pending-#{@nid}"} class="pending" role="status" aria-live="polite">
             <.pend_entry :for={p <- Pending.visible(@pending, @row_cmds)} p={p} />
           </div>
+          <div id={"endday-#{@nid}"} class="entry day endday" phx-update="ignore" aria-hidden="true"></div>
           <Panels.tail s={@s} nid={@nid} dead={assigns[:dead]} empty={@empty and not @more} />
           <Panels.partial nid={@nid} live={assigns[:live]} stalled={assigns[:live_stalled] || false} rows={assigns[:streams][:live] || []} />
           <Panels.cmdq nid={@nid} cmds={Model.open_cmds(@cmds)} />

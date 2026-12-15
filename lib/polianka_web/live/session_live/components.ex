@@ -24,11 +24,11 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
-        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted" datetime={@ts}> · {short_ts(@ts)}</time><span class="muted pend-state" title="the session's turn took this message"> · read</span></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
+        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny"><span class="wn">{who(@body)} · </span><time :if={@ts} class="muted lt" datetime={@ts} data-f="hm">{short_ts(@ts)}</time><span class="muted pend-state" title="the session's turn took this message"> · read</span></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
       <% @kind == "user" -> %>
         <div class="entry hnotes" id={@id} data-ts={@ts}>
           <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} me={@me} />
-          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted" datetime={@ts}> · {short_ts(@ts)}</time></div>{Md.html(elem(@hs, 1))}</div></div>
+          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble"><div class="who tiny"><span class="wn">{who(@body)} · </span><time :if={@ts} class="muted lt" datetime={@ts} data-f="hm">{short_ts(@ts)}</time></div>{Md.html(elem(@hs, 1))}</div></div>
         </div>
       <% @kind == "assistant_text" -> %>
         <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div>
@@ -73,7 +73,7 @@ defmodule PoliankaWeb.SessionLive.Components do
 
   defp pend_bubble(assigns) do
     ~H"""
-    <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+    <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny"><span class="wn">Lili · </span><time class="muted pend-state">{Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
     """
   end
 
@@ -669,13 +669,13 @@ defmodule PoliankaWeb.SessionLive.Components do
     ~H"""
     <details class="tcard" id={"tcard-#{@nid}"} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary>
-        <div class="tc-h"><span class="tc-k">Task</span><b class="tc-ti">{@title}</b><span class="tc-meta">{@meta}</span></div>
+        <div class="tc-h"><span class="tc-k">Task</span><b class="tc-ti">{@title}</b><span class="tc-from">from Lili</span><time :if={@at} class="tc-at lt" datetime={@at} data-f="wd">{short_ts(@at)}</time><span class="tc-tap">Full task ▾</span></div>
         <div :if={@goal} class="tc-goal">{@goal}</div>
         <ul :if={@dw_short != []} class="tc-dw"><li :for={d <- @dw_short}>☐ {d}</li><li :if={@dw_more > 0} class="tc-more">+{@dw_more} more</li></ul>
         <div :if={@acc} class="tc-acc">{@acc}</div>
-        <span class="tc-tap">Full task ▾</span>
       </summary>
       <div class="tc-body">
+        <div :if={@meta != ""} class="tc-meta">{@meta}</div>
         <div class="md">{Md.html(@t["task"])}</div>
         <div :if={@dw != []} class="tc-sub">Done when</div>
         <ul :if={@dw != []} class="tc-dw full"><li :for={d <- @dw}>☐ {d}</li></ul>
@@ -703,6 +703,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       title: f.("title") || g(n, :name),
       goal: goal_line(t["task"]),
       meta: meta,
+      at: t["at"],
       dw: dw,
       dw_short: Enum.take(dw, 3),
       dw_more: max(length(dw) - 3, 0),

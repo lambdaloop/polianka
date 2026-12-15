@@ -4,7 +4,7 @@
   // the end of the transcript (the live turn) stays open until a message follows it.
   var sfOpen = {};
   function sfKind(n) {
-    if (n.nodeType !== 1 || n.classList.contains("sf-line")) return "line";
+    if (n.nodeType !== 1 || n.classList.contains("sf-line") || n.classList.contains("day")) return "line";
     var c = n.classList;
     if (n.hidden || c.contains("folded") || c.contains("mnr-dup")) return "skip";
     if (c.contains("thinking")) return "think";
@@ -49,12 +49,48 @@
       if (line.textContent !== txt) line.textContent = txt;
       line.classList.toggle("sf-has-fail", r.fail > 0);
       line.setAttribute("aria-expanded", open ? "true" : "false");
-      r.nodes.concat(r.skip).forEach(function (n) { n.classList.toggle("sf-hide", !open); });
+      r.nodes.concat(r.skip).forEach(function (n) { n.classList.toggle("sf-hide", !open); n.classList.toggle("sf-open", open); });
     });
     // lines whose run is gone, and rows no longer in a folded run
     Array.prototype.forEach.call(el.querySelectorAll(":scope>.sf-line"), function (l) { if (!keep[l.id]) l.remove(); });
-    if (cur) cur.nodes.concat(cur.skip).forEach(function (n) { n.classList.remove("sf-hide"); });
-    kids.forEach(function (n) { if (n.classList && n.classList.contains("sf-hide") && sfKind(n) === null) n.classList.remove("sf-hide"); });
+    if (cur) cur.nodes.concat(cur.skip).forEach(function (n) { n.classList.remove("sf-hide", "sf-open"); });
+    kids.forEach(function (n) { if (n.classList && n.classList.contains("sf-hide") && sfKind(n) === null) n.classList.remove("sf-hide", "sf-open"); });
+    dayMarks(el);
+  }
+  // Day labels: a hairline "Today · Tue 15 Dec" before the first shown row of each local day, and the
+  // last day again as a caption under the chat (#endday-<nid>). A folded run counts from its step line.
+  function dayKey(d) { return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+  function dayHtml(d) {
+    var now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+    var full = d.toLocaleDateString(undefined, { weekday: "short" }) + " " + d.getDate() + " " +
+      d.toLocaleDateString(undefined, { month: "short" }) + (d.getFullYear() !== now.getFullYear() ? " " + d.getFullYear() : "");
+    var k = dayKey(d), b = k === dayKey(now) ? "Today" : k === dayKey(y) ? "Yesterday" : null;
+    return b ? "<span><b>" + b + "</b> · " + full + "</span>" : "<span>" + full + "</span>";
+  }
+  function rowTime(n) {
+    if (n.classList.contains("sf-line")) { var h = document.getElementById(n.dataset.run); n = h || n; }
+    var ts = n.dataset && n.dataset.ts, d = ts && new Date(ts);
+    return d && !isNaN(d) ? d : null;
+  }
+  function dayMarks(el) {
+    var last = null, keep = {}, lastHtml = null;
+    Array.prototype.slice.call(el.children).forEach(function (n) {
+      if (n.nodeType !== 1 || n.classList.contains("day") || n.hidden || n.classList.contains("sf-hide")) return;
+      var d = rowTime(n);
+      if (!d) return;
+      var k = dayKey(d);
+      if (k === last) return;
+      last = k;
+      var id = "day-" + el.id + "-" + k, m = document.getElementById(id);
+      if (!m) { m = document.createElement("div"); m.id = id; m.className = "entry day"; m.setAttribute("role", "separator"); }
+      var html = dayHtml(d);
+      if (m.innerHTML !== html) m.innerHTML = html;
+      if (n.previousElementSibling !== m) el.insertBefore(m, n);
+      keep[id] = 1; lastHtml = html;
+    });
+    Array.prototype.forEach.call(el.querySelectorAll(":scope>.entry.day"), function (m) { if (!keep[m.id]) m.remove(); });
+    var end = document.getElementById("endday-" + (el.id || "").replace(/^transcript-/, ""));
+    if (end && lastHtml !== null && end.innerHTML !== lastHtml) end.innerHTML = lastHtml;
   }
   window.plkStepFold = stepFold;
   window.plkSfOpen = sfOpen;
