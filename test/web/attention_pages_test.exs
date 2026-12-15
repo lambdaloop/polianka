@@ -2,7 +2,7 @@ defmodule PoliankaWeb.AttentionPagesTest do
   @moduledoc "The attention pages' models: needs split, activity payload, nav."
   use ExUnit.Case, async: true
 
-  alias PoliankaWeb.Attention.{Activity, Needs, Nav}
+  alias PoliankaWeb.Attention.{Activity, Nav, Needs}
 
   @now 1_800_000_000
 
