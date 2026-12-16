@@ -146,20 +146,25 @@ defmodule Polianka.Watches.Runner do
     do: %{exit: nil, stdout: tail(out), stderr: "timeout after #{round(timeout_ms)} ms\n", ms: ms, error: true}
 
   @doc false
-  # The text a failed spawn leaves in the check's stderr, naming the program and the working dir. A MuonTrap that cannot
-  # be opened means the node's release dir was pruned under it, which only a node restart fixes.
-  def spawn_error_text(msg, exe, dir) do
+  # The text a failed spawn leaves in the check's stderr, naming the program and the working dir. MuonTrap raises a bare
+  # :enoent both when the program is missing from PATH and when its own port binary (under the node's boot release)
+  # is gone because the release dir was pruned: the second case only a node restart fixes, so it is checked and named.
+  def spawn_error_text(msg, exe, dir, muontrap_bin \\ muontrap_bin()) do
     if String.contains?(msg, "enoent") do
       hint =
-        if String.contains?(msg, "muontrap"),
-          do: " (MuonTrap is gone: its release dir was pruned, restart the node)",
-          else: ""
+        cond do
+          String.contains?(msg, "muontrap") -> " (MuonTrap is gone: its release dir was pruned, restart the node)"
+          not File.exists?(muontrap_bin) -> " (MuonTrap is gone: #{muontrap_bin} is missing, restart the node)"
+          true -> ""
+        end
 
       "watch check could not start: #{msg}; program #{exe}, working dir #{dir}#{hint}"
     else
       msg
     end
   end
+
+  defp muontrap_bin, do: Application.app_dir(:muontrap, ["priv", "muontrap"])
 
   defp tail(out) do
     out = if String.valid?(out), do: out, else: :unicode.characters_to_binary(out, :latin1)

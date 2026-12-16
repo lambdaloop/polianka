@@ -26,10 +26,28 @@ defmodule Polianka.Watches.RunnerTest do
   end
 
   test "a bare enoent names the program and working dir, without claiming a restart" do
-    text = Runner.spawn_error_text("Erlang error: :enoent", "/usr/bin/timeout", "/home/u")
+    text = Runner.spawn_error_text("Erlang error: :enoent", "/usr/bin/timeout", "/home/u", System.find_executable("sh"))
 
     assert text ==
              "watch check could not start: Erlang error: :enoent; program /usr/bin/timeout, working dir /home/u"
+  end
+
+  test "a bare enoent with MuonTrap's own binary missing names that binary and asks for a restart" do
+    gone = Path.join(System.tmp_dir!(), "muontrap-gone-#{System.unique_integer([:positive])}/priv/muontrap")
+
+    text = Runner.spawn_error_text("Erlang error: :enoent", "timeout", "/home/u", gone)
+
+    assert text =~ "program timeout, working dir /home/u"
+    assert text =~ gone
+    assert text =~ "restart the node"
+  end
+
+  test "a bare enoent with MuonTrap's binary present does not blame the release" do
+    bin = Path.join(System.tmp_dir!(), "muontrap-here-#{System.unique_integer([:positive])}")
+    File.write!(bin, "")
+    on_exit(fn -> File.rm(bin) end)
+
+    refute Runner.spawn_error_text("Erlang error: :enoent", "timeout", "/home/u", bin) =~ "restart"
   end
 
   test "other spawn errors pass through unchanged" do

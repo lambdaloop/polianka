@@ -48,16 +48,14 @@ old="$ROOT/var/releases/current"
 # Local releases: keep the newest 8, the current and previous one, and the one the node booted from (it still serves priv/ files).
 prune_local() {
   [ -n "$PE_LOCAL" ] || return 0
-  local keep="" pid d n=0 run
+  local keep="" pid run
   pid=$(systemctl --user show polianka-elixir -p MainPID --value 2>/dev/null || echo 0)
   run=$(readlink -f "/proc/$pid/exe" 2>/dev/null | sed -n 's#^\(.*\)/erts-[^/]*/bin/.*$#\1#p' || true)
   keep="$run $(readlink -f "$old" 2>/dev/null || true) $(readlink -f "$old.prev" 2>/dev/null || true) $rel"
-  [ -n "$run" ] || n=-7   # booted release unknown: keep 7 more
-  while IFS= read -r d; do
-    d="${d%/}"; case " $keep " in *" $d "*) continue;; esac
-    n=$((n+1)); [ "$n" -le 8 ] && continue
-    rm -rf "$d" 2>/dev/null || true
-  done < <(ls -1dt "$PE_RELEASES"/*/ 2>/dev/null)
+  # Topic nodes boot from a release and read its priv files (MuonTrap) while they run: prune-releases.sh skips any
+  # release whose .in-use lock a node holds, and keeps symlink aliases with their targets.
+  local keep_n=8; [ -n "$run" ] || keep_n=15   # booted release unknown: keep 7 more
+  bash "$ROOT/scripts/prune-releases.sh" "$PE_RELEASES" "$keep_n" $keep
 }
 if [ "${PE_DEPLOY_MODE:-systemd}" = build ]; then echo "built: $rel"; exit 0; fi
 if [ "${PE_DEPLOY_MODE:-systemd}" = systemd ]; then
