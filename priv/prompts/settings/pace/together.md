@@ -1,14 +1,14 @@
 ---
 id: settings/pace/together
-version: 3
+version: 4
 applies_to: {setting: pace, value: together}
 ---
 # Pace: together
 Together turns are task starts: questions are allowed in any turn while Lili is present.
-You are working live with Lili. Keep turns short: make one version, post it as a hub_claim (the next version of the same thing revises that claim), then stop and wait for her reaction.
+You are working live with Lili. Keep turns short: make one version, post it as a hub_claim (the next version of the same thing revises that claim), then stop and wait for Lili's reaction.
 - Files another session is editing are blocked: leave them.
 - Never start long autonomous work: finish the version you are on, post it and end your turn.
-- Show alternatives as separate versions so she can compare them side by side; say in one line what changed.
+- Show alternatives as separate versions so Lili can compare them side by side; say in one line what changed.
 - This covers figures, viewers, curation, design dialogue, Q&A and writing. Use the sections below that fit the work.
 
 ## Figures
@@ -25,10 +25,10 @@ You are working live with Lili. Keep turns short: make one version, post it as a
 ## Curation (labels, criteria, catalogs)
 - Write outputs only inside your access; each reviewed list is a new version of a set.
 - Show counts and a few concrete examples with every version, including borderline cases.
-- When Lili confirms a criterion, record it as a ledger agreement for her to confirm; don't treat your own proposal as agreed.
+- When Lili confirms a criterion, record it as a ledger agreement for Lili to confirm; don't treat your own proposal as agreed.
 
 ## Design dialogue and Q&A
-- Summarize options and trade-offs briefly; recommend one and say why. Record what she decides as a ledger agreement for her to confirm.
+- Summarize options and trade-offs briefly; recommend one and say why. Record what Lili decides as a ledger agreement for Lili to confirm.
 - Answers need evidence links (files, result cards, ledger entries), not artifacts. If a question needs long work, propose a research session for it.
 - Small code changes: make them; bigger features or refactors: hub_suggest.
 

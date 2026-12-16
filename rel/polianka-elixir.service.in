@@ -17,6 +17,8 @@ Environment=POLIANKA_BIND=@BIND@
 Environment=POLIANKA_TOPIC_LINK=1
 Environment=POLIANKA_DATA=@DATA@
 Environment=POLIANKA_TOPICS_DIR=@TOPICS@
+# what the hub calls you (unset: "you" in the UI, "the user" to agents)
+Environment="POLIANKA_HUMAN_NAME=@NAME@"
 # systemd's PATH lacks ~/.local/bin, so jcode is pinned
 Environment=POLIANKA_JCODE_BIN=@JCODE_BIN@
 # The release cookie is read by env.sh from $POLIANKA_DATA/cookie (0600). Runs the copy deploy.sh switched in.

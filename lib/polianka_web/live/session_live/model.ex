@@ -184,7 +184,7 @@ defmodule PoliankaWeb.SessionLive.Model do
   def pend_landed?(p, text, ms) do
     # rows carry Lili's "[Lili · <date> <time>Z]" header (Session.Server.lili_mark): compare without it, and with
     # line ends normalised (a row can carry CRLF where the bubble has LF)
-    text = String.trim(String.replace(normal_lines(text), ~r/\A\[Lili · [^\]]*\]\s*/u, ""))
+    text = String.trim(String.replace(normal_lines(text), Polianka.Human.header_re(), ""))
     pt = String.trim(normal_lines(p[:text] || ""))
     # a row written before this send is an earlier message with the same text ("hello" twice), never this one
     # a bubble restored from the browser has no :at (it was not sent from this page) but keeps the send time

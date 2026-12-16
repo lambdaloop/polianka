@@ -104,8 +104,8 @@ defmodule PoliankaWeb.Controls.TopicOpsText do
       "and runs after approval. If it is declined, nothing moves."
   end
 
-  defp who(%{"route" => "manager"}), do: "your manager (it is inside Lili's topic access)"
-  defp who(_n), do: "Lili"
+  defp who(%{"route" => "manager"}), do: Polianka.Human.ui_sub("your manager (it is inside Lili's topic access)")
+  defp who(_n), do: Polianka.Human.ui()
 
   @doc "A path with the home folder shown as ~."
   def short(nil), do: ""

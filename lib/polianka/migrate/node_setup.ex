@@ -16,7 +16,7 @@ defmodule Polianka.Migrate.NodeSetup do
   alias PoliankaWeb.ExtHttp.HostStore
 
   @keys ~w(POLIANKA_HUB_URL POLIANKA_HUB_TOKEN POLIANKA_NODE_HOST POLIANKA_JCODE_HOME POLIANKA_JCODE_BIN
-           POLIANKA_WORKTREES POLIANKA_REPO POLIANKA_EDGE POLIANKA_HUB_DATA)
+           POLIANKA_WORKTREES POLIANKA_REPO POLIANKA_EDGE POLIANKA_HUB_DATA POLIANKA_HUMAN_NAME)
 
   @doc "The path of the node environment file."
   def path(topics_dir), do: Path.join(topics_dir, "node.env")
@@ -110,7 +110,8 @@ defmodule Polianka.Migrate.NodeSetup do
         {"POLIANKA_JCODE_BIN", bin},
         {"POLIANKA_WORKTREES", rt[:worktrees_dir]},
         {"POLIANKA_REPO", rt[:repo]},
-        {"POLIANKA_HUB_DATA", opts[:hub_data] || Polianka.Config.get(:live_data_dir)}
+        {"POLIANKA_HUB_DATA", opts[:hub_data] || Polianka.Config.get(:live_data_dir)},
+        {"POLIANKA_HUMAN_NAME", Polianka.Human.name()}
       ]
       |> Enum.filter(fn {_, v} -> is_binary(v) and v != "" end)
       |> Map.new()
@@ -156,13 +157,24 @@ defmodule Polianka.Migrate.NodeSetup do
   On the hub: name its data dir in an existing `node.env`, so topic nodes set up before the value existed protect it
   from their next boot on. `:ok` also when there is no `node.env` or it already names the dir.
   """
-  def record_hub_data(topics_dir, hub_data) do
+  def record_hub_data(topics_dir, hub_data), do: record_hub_env(topics_dir, %{"POLIANKA_HUB_DATA" => hub_data})
+
+  @doc """
+  On the hub: put the hub's own settings (`key => value`, a nil value drops the key) in an existing `node.env`, so
+  topic nodes pick them up at their next boot. `:ok` also when there is no `node.env` or nothing changes.
+  """
+  def record_hub_env(topics_dir, settings) do
     env = read(topics_dir)
 
+    new =
+      Enum.reduce(settings, env, fn {k, v}, acc ->
+        if v in [nil, ""], do: Map.delete(acc, k), else: Map.put(acc, k, v)
+      end)
+
     cond do
-      env == %{} or env["POLIANKA_HUB_DATA"] == hub_data -> :ok
-      String.contains?(hub_data, ["\n", "\r"]) -> {:error, :line_break}
-      true -> write(topics_dir, Map.put(env, "POLIANKA_HUB_DATA", hub_data))
+      env == %{} or new == env -> :ok
+      Enum.any?(Map.values(new), &String.contains?(&1, ["\n", "\r"])) -> {:error, :line_break}
+      true -> write(topics_dir, new)
     end
   end
 

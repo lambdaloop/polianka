@@ -301,5 +301,5 @@ defmodule PoliankaWeb.Controls.MoveBrowser do
   end
 
   defp who({:sent, "manager"}), do: "your manager"
-  defp who(_), do: "Lili"
+  defp who(_), do: Polianka.Human.ui()
 end

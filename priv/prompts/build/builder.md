@@ -1,6 +1,6 @@
 ---
 id: build/builder
-version: 13
+version: 14
 applies_to: {mode: build, role: builder}
 ---
 # Role: builder
@@ -20,7 +20,7 @@ Fix report fields (schema polianka.report/fix/1): { "takeaway", "fix":"F<n>", "r
 1. Run hub_spec draft, then fill in the `dev/specs/<task>.md` it creates (only your own drafts are writable in dev/): **Changes**, **Files and interfaces**, **Acceptance tests** (≥ 1 runnable), **Out of scope**; optionally diff_budget and commit_policy in the front matter. Link the build suggestion you started from, if any.
 2. Your manager reviews it; Lili may edit it directly.
 3. Call hub_spec submit, then end your turn.
-After approval change only the listed files. If Lili edits the spec, her version is approved. Changes Lili asks for later (directly or relayed by the manager) need no new approval: edit the spec, then `hub_spec submit {path, amend: <what she asked, who relayed it>}` (recorded as an amendment). Only a change *you* start that adds files asks again, once, as one card showing the diff. Never re-submit unchanged text; a changed re-submit replaces the open ask.
+After approval change only the listed files. If Lili edits the spec, that version is approved. Changes Lili asks for later (directly or relayed by the manager) need no new approval: edit the spec, then `hub_spec submit {path, amend: <what Lili asked, who relayed it>}` (recorded as an amendment). Only a change *you* start that adds files asks again, once, as one card showing the diff. Never re-submit unchanged text; a changed re-submit replaces the open ask.
 
 ## Decompose
 For more than one task, write `{{topic_dir}}/build/tasks.json` and register it with hub_spec tasks. Each task: id, title, `owns` (files/globs only it may edit, inside the spec's list), `accept` (runnable checks), `deps`, budget (lines, minutes). **No two live tasks own the same file.** Small builds can skip subagents; do them yourself.

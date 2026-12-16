@@ -86,8 +86,14 @@ defmodule Polianka.Tools do
           route(ctx, name, args, req) |> add_hint(hint)
         end
       end)
+      |> human_text()
     end
   end
+
+  # tool results name the human as configured (Polianka.Human), like the prompts
+  defp human_text({:ok, %{"text" => t} = r}) when is_binary(t), do: {:ok, %{r | "text" => Polianka.Human.sub(t)}}
+  defp human_text({:error, e}) when is_binary(e), do: {:error, Polianka.Human.sub(e)}
+  defp human_text(r), do: r
 
   # hub_spawn and hub_send check a named model against jcode's own list (the picker's) before anything
   # starts: the rows go to core as the caller's models. A list jcode does not give is a refusal, not a

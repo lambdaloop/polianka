@@ -3,6 +3,9 @@ config :logger, level: :warning
 
 config :polianka, spike_metrics: true
 
+# the suite was written with the human named Lili: tests of the unset name put "" (test/polianka/human_test.exs)
+config :polianka, human_name: "Lili"
+
 # The OS pid keeps the parallel BEAMs of `mix test` (scripts/test_partitioned.sh, several started in the same ms) apart.
 # Tests that start the core role never touch var/data (a live release may use it).
 config :polianka, data_dir: Path.join(System.tmp_dir!(), "pe-test-data-#{System.pid()}-#{System.os_time(:millisecond)}")

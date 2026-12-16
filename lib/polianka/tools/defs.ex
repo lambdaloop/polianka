@@ -3,6 +3,7 @@ defmodule Polianka.Tools.Defs do
   Tool definitions loaded at compile time from `defs.json` (the source of truth, edited
   in place; `gen_defs.mjs` is only an optional importer from a TS tool table), minus the tools pruned in spec §4.2, ordered by §4.1 use.
   """
+  alias Polianka.Human
   @path Path.join(__DIR__, "defs.json")
   @external_resource @path
   @raw @path |> File.read!() |> JSON.decode!()
@@ -45,6 +46,17 @@ defmodule Polianka.Tools.Defs do
   def specs(role \\ nil) do
     for n <- names_for(role),
         d = @by_name[n],
-        do: %{"name" => n, "description" => d["description"], "parameters" => d["parameters"]}
+        do: %{"name" => n, "description" => Human.sub(d["description"]), "parameters" => named(d["parameters"])}
   end
+
+  # parameter descriptions name the human as configured (Polianka.Human), like the tool descriptions
+  defp named(%{} = schema) do
+    Map.new(schema, fn
+      {"description", d} when is_binary(d) -> {"description", Human.sub(d)}
+      {k, v} -> {k, named(v)}
+    end)
+  end
+
+  defp named(list) when is_list(list), do: Enum.map(list, &named/1)
+  defp named(other), do: other
 end

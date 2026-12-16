@@ -508,7 +508,7 @@ defmodule PoliankaWeb.Components.StartCard do
 
     ~H"""
     <div class="eff-groups">
-      <div class="eff-group eff-writes"><div class="eff-h small">Writes <span class="muted">(set by Lili / the manager)</span></div>
+      <div class="eff-group eff-writes"><div class="eff-h small">Writes <span class="muted">(set by {Polianka.Human.ui()} / the manager)</span></div>
         <ul :if={(@l["writes"] || []) != []} class="eff-lines"><li :for={x <- @l["writes"]}>{x}</li></ul>
         <div :if={(@l["writes"] || []) == []} class="small muted">nothing (read-only)</div></div>
       <div class="eff-group eff-always"><div class="eff-h small">Always <span class="muted">(session's own)</span></div>

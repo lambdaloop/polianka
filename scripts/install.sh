@@ -6,6 +6,7 @@
 #   6 link bin/polianka, bin/pjcode, bin/polianka-node into ~/.local/bin   7 print the URL and the first-account step
 # Safe to run again: every step checks what is already there.
 # Flags: --no-systemd (run detached, no unit) --port N (8452) --bind ADDR (127.0.0.1) --data DIR (<repo>/var/data)
+#        --name NAME (what the hub calls you; unset = "you" in the UI, "the user" to agents)
 #        --force-unit (rewrite an existing unit) --dry-run (print the steps, change nothing)
 # With INSTALL_LIB=1 it only defines its functions (render_unit <template> <out>), for the tests.
 set -euo pipefail
@@ -16,18 +17,20 @@ UNIT_NAME=polianka-elixir
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 BIN_DIR="$HOME/.local/bin"
 
-# render_unit <template> <out>: fill @ROOT@ @PORT@ @BIND@ @DATA@ @TOPICS@ @JCODE_BIN@ from the variables of the same
-# names; a line whose value is empty is dropped (an empty POLIANKA_JCODE_BIN would pin no binary).
+# render_unit <template> <out>: fill @ROOT@ @PORT@ @BIND@ @DATA@ @TOPICS@ @JCODE_BIN@ @NAME@ from the variables of the
+# same names; a line whose value is empty is dropped (an empty POLIANKA_JCODE_BIN would pin no binary).
 render_unit() {
   local line out=""
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in *=@JCODE_BIN@) [ -n "$JCODE_BIN" ] || continue ;; esac
+    case "$line" in *@NAME@*) [ -n "${NAME:-}" ] || continue ;; esac
     line=${line//@ROOT@/$ROOT}
     line=${line//@PORT@/$PORT}
     line=${line//@BIND@/$BIND}
     line=${line//@DATA@/$DATA}
     line=${line//@TOPICS@/$TOPICS}
     line=${line//@JCODE_BIN@/$JCODE_BIN}
+    line=${line//@NAME@/${NAME:-}}
     out+="$line"$'\n'
   done <"$1"
   mkdir -p "$(dirname "$2")"
@@ -43,7 +46,7 @@ find_jcode() {
 
 [ "${INSTALL_LIB:-0}" = 1 ] && return 0 2>/dev/null
 
-NO_SYSTEMD=0 FORCE_UNIT=0 DRY=0
+NO_SYSTEMD=0 FORCE_UNIT=0 DRY=0 NAME="${POLIANKA_HUMAN_NAME:-}"
 PORT="${POLIANKA_PORT:-8452}" BIND="${POLIANKA_BIND:-127.0.0.1}" DATA="${POLIANKA_DATA:-$ROOT/var/data}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,17 +56,20 @@ while [ $# -gt 0 ]; do
     --port) PORT="${2:?--port needs a number}"; shift ;;
     --bind) BIND="${2:?--bind needs an address}"; shift ;;
     --data) DATA="${2:?--data needs a dir}"; shift ;;
-    -h | --help) sed -n '2,10p' "$0"; exit 0 ;;
+    --name) NAME="${2:?--name needs a name}"; shift ;;
+    -h | --help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "install.sh: unknown flag $1" >&2; exit 2 ;;
   esac
   shift
 done
 case "$PORT" in '' | *[!0-9]*) echo "install.sh: --port must be a number" >&2; exit 2 ;; esac
+case "$NAME" in *[\"\\%\$]* | *$'\n'*) echo "install.sh: --name cannot contain quotes, backslashes, % or \$" >&2; exit 2 ;; esac
 DATA="$(realpath -m "$DATA")"
 TOPICS="$(polianka_default_topics_dir)"
 JCODE_BIN="$(find_jcode || true)"
 UNIT="$UNIT_DIR/$UNIT_NAME.service"
 export POLIANKA_PORT="$PORT" POLIANKA_BIND="$BIND" POLIANKA_DATA="$DATA" POLIANKA_TOPICS_DIR="$TOPICS" POLIANKA_TOPIC_LINK=1
+[ -n "$NAME" ] && export POLIANKA_HUMAN_NAME="$NAME"
 [ -n "$JCODE_BIN" ] && export POLIANKA_JCODE_BIN="$JCODE_BIN"
 
 step() { echo "== $*"; }
@@ -91,7 +97,7 @@ else
   if [ -e "$UNIT" ] && [ "$FORCE_UNIT" = 0 ]; then
     echo "   keeping the existing unit (rewrite it with --force-unit)"
   elif [ "$DRY" = 1 ]; then
-    echo "   would write $UNIT (port $PORT, bind $BIND, data $DATA, topics $TOPICS, jcode ${JCODE_BIN:-none})"
+    echo "   would write $UNIT (port $PORT, bind $BIND, data $DATA, topics $TOPICS, jcode ${JCODE_BIN:-none}, name ${NAME:-unset})"
   else
     [ -L "$UNIT" ] && rm -f "$UNIT"   # --force-unit replaces a symlink with a file, never writes through it
     render_unit "$ROOT/rel/polianka-elixir.service.in" "$UNIT"

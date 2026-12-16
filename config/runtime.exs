@@ -18,6 +18,11 @@ roles =
 
 config :polianka, roles: roles
 
+# What the hub calls its human (prompts, tool text, UI); unset: "the user" for agents, "you" in the UI.
+if human = System.get_env("POLIANKA_HUMAN_NAME") do
+  config :polianka, human_name: human
+end
+
 if config_env() != :test or System.get_env("POLIANKA_DATA") do
   config :polianka, data_dir: System.get_env("POLIANKA_DATA", Path.expand("var/data"))
 end

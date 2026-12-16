@@ -67,18 +67,19 @@ defmodule Polianka.Session.Server.Msg do
   def msg_text(%{"text" => t}), do: t
   def msg_text(t), do: t
 
-  # What the agent receives: Lili's messages carry an explicit "[Lili · <time>]" header on every
-  # path (send, steer, queued, re-sent after restart); the durable transcript keeps msg_text.
+  # What the agent receives: the human's messages carry an explicit "[<name> · <time>]" header on every
+  # path (send, steer, queued, re-sent after restart); the durable transcript keeps msg_text. Hub and
+  # session text names the human as configured (Polianka.Human).
   def wire_text(%{"actor" => a} = m) when a in ["human", "lili"], do: lili_mark(msg_text(m), m["at"])
 
-  def wire_text(m), do: msg_text(m)
+  def wire_text(m), do: Polianka.Human.sub(msg_text(m))
 
-  @doc "Prefix `text` with Lili's header (idempotent)."
+  @doc "Prefix `text` with the human's header (idempotent: any `[<name> · <time>Z]` header counts)."
   def lili_mark(text, at \\ nil) do
-    if String.starts_with?(text, "[Lili · "), do: text, else: lili_header(at) <> "\n" <> text
+    if Polianka.Human.header?(text), do: text, else: lili_header(at) <> "\n" <> text
   end
 
-  @doc "`[Lili · 2026-11-23 21:49Z]`: the marker the agent sees on every message Lili sends."
+  @doc "`[Lili · 2026-11-23 21:49Z]`: the marker the agent sees on every message the human sends (name from Polianka.Human)."
   def lili_header(at \\ nil) do
     t =
       case at && DateTime.from_iso8601(at) do
@@ -86,7 +87,7 @@ defmodule Polianka.Session.Server.Msg do
         _ -> DateTime.utc_now()
       end
 
-    "[Lili · " <> Calendar.strftime(t, "%Y-%m-%d %H:%MZ") <> "]"
+    "[" <> Polianka.Human.header_name() <> " · " <> Calendar.strftime(t, "%Y-%m-%d %H:%MZ") <> "]"
   end
 
   def stamp_human(%{"actor" => a} = m) when a in ["human", "lili"],

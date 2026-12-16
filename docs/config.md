@@ -197,6 +197,7 @@ Read values with `Polianka.Config.get/2`.
 | `dev_autocommit` | bool | `true` | global, user | commit a native topic's dev worktree changes automatically |
 | `egress` | bool | `false` | global, user | let sandboxed sessions reach the network |
 | `erofs_alert` | bool | `true` | global, user | report a write inside a session's recorded write access that the sandbox refused (read-only file system) |
+| `human_name` | string | `""` | global, user | what the hub calls its human in prompts, tool text and the UI (unset: "the user" for agents, "you" in the UI) |
 | `latency_probe` | bool | `true` | global, user | stamp each event's trip through the pipeline for the latency probe |
 | `launch_bind_check` | bool | `true` | global, user | refuse to launch a session whose sandbox does not bind writable a folder its access record grants for writing |
 | `machine_agent` | bool | `false` | global, user | start the machine agent (releases, sandboxes) under the edge supervisor (never on a POLIANKA_ROLE=topic node) |

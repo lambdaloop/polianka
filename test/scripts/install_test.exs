@@ -62,7 +62,14 @@ defmodule Polianka.Scripts.InstallTest do
   end
 
   defp install(home, args) do
-    env = [{"HOME", home}, {"XDG_CONFIG_HOME", nil}, {"POLIANKA_PORT", nil}, {"POLIANKA_BIND", nil}]
+    env = [
+      {"HOME", home},
+      {"XDG_CONFIG_HOME", nil},
+      {"POLIANKA_PORT", nil},
+      {"POLIANKA_BIND", nil},
+      {"POLIANKA_HUMAN_NAME", nil}
+    ]
+
     System.cmd(System.find_executable("bash"), [@install | args], env: env, stderr_to_stdout: true)
   end
 
@@ -77,6 +84,16 @@ defmodule Polianka.Scripts.InstallTest do
     assert out =~ "http://127.0.0.1:8999"
     assert File.ls!(home) == []
     refute File.exists?(data)
+  end
+
+  @tag :tmp_dir
+  test "install --name is shown in the unit step and a quoted name is refused", %{tmp_dir: dir} do
+    home = Path.join(dir, "home")
+    File.mkdir_p!(home)
+    {out, 0} = install(home, ["--dry-run", "--data", Path.join(dir, "data"), "--name", "Ann Lee"])
+    assert out =~ "name Ann Lee"
+    {out, 2} = install(home, ["--dry-run", "--name", ~s(Ann "x")])
+    assert out =~ "--name cannot contain"
   end
 
   @tag :tmp_dir
@@ -100,9 +117,9 @@ defmodule Polianka.Scripts.InstallTest do
 
     script = """
     INSTALL_LIB=1 . "$1"
-    ROOT=/srv/polianka PORT=8123 BIND=127.0.0.1 DATA=/srv/data TOPICS=/srv/topics JCODE_BIN=/usr/bin/jcode
+    ROOT=/srv/polianka PORT=8123 BIND=127.0.0.1 DATA=/srv/data TOPICS=/srv/topics JCODE_BIN=/usr/bin/jcode NAME="Ann Lee"
     render_unit "$2" "$3"
-    JCODE_BIN=
+    JCODE_BIN= NAME=
     render_unit "$2" "$3.nojcode"
     """
 
@@ -118,6 +135,8 @@ defmodule Polianka.Scripts.InstallTest do
     assert text =~ "Environment=POLIANKA_TOPICS_DIR=/srv/topics\n"
     assert text =~ "ExecStart=/srv/polianka/var/releases/current/bin/polianka start\n"
     assert text =~ "Environment=POLIANKA_JCODE_BIN=/usr/bin/jcode\n"
+    assert text =~ ~s(Environment="POLIANKA_HUMAN_NAME=Ann Lee"\n)
     refute File.read!(out <> ".nojcode") =~ "POLIANKA_JCODE_BIN"
+    refute File.read!(out <> ".nojcode") =~ "POLIANKA_HUMAN_NAME"
   end
 end

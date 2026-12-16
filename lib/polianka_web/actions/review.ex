@@ -204,7 +204,12 @@ defmodule PoliankaWeb.Actions.Review do
   @doc "Remove a watch (TS watches page Remove): `watch_ctl {watch, op: remove}` to its owner, else the root. Needs `topic:`."
   @spec remove_watch(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
   def remove_watch(wid, opts \\ []),
-    do: watch_ctl(wid, %{"op" => "remove", "reason" => Cmd.blank(opts[:reason]) || "removed by Lili"}, opts)
+    do:
+      watch_ctl(
+        wid,
+        %{"op" => "remove", "reason" => Cmd.blank(opts[:reason]) || "removed by #{Polianka.Human.agent()}"},
+        opts
+      )
 
   @doc "Edit a watch's schedule (TS watches page Edit): `watch_ctl {watch, op: edit, patch}`; patch keys every | timeout | max_runtime."
   @spec edit_watch(String.t(), map, keyword) :: PoliankaWeb.Actions.cmd_result()

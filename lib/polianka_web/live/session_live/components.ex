@@ -76,7 +76,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     assigns = assign(assigns, later: after_turn?(assigns.e))
 
     ~H"""
-    <div class={["entry user pend", "pend-#{g(@e, :state)}", @later && "pend-after"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div :if={@later} class="pa-k tiny">⏭ After turn</div><div class="who tiny"><span class="wn">Lili · </span><time class="muted pend-state">{Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<.atts list={g(@e, :atts)} /><div :if={@later} class="pa-line tiny muted">sends when this turn ends · <button type="button" class="linkb" phx-click="edit_queued" title="Take the queued message back into the box to edit it">Edit</button> · <button type="button" class="linkb" phx-click="send_now" title="Send it now, into the running turn">Send now</button></div><span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+    <div class={["entry user pend", "pend-#{g(@e, :state)}", @later && "pend-after"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div :if={@later} class="pa-k tiny">⏭ After turn</div><div class="who tiny"><span class="wn">{who(%{})} · </span><time class="muted pend-state">{Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<.atts list={g(@e, :atts)} /><div :if={@later} class="pa-line tiny muted">sends when this turn ends · <button type="button" class="linkb" phx-click="edit_queued" title="Take the queued message back into the box to edit it">Edit</button> · <button type="button" class="linkb" phx-click="send_now" title="Send it now, into the running turn">Send now</button></div><span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
     """
   end
 
@@ -146,7 +146,10 @@ defmodule PoliankaWeb.SessionLive.Components do
   end
 
   @doc false
-  def who(body), do: if(g(body, :via) == "tui", do: "Lili · TUI", else: "Lili")
+  def who(body) do
+    me = Polianka.Human.cap(Polianka.Human.ui())
+    if g(body, :via) == "tui", do: me <> " · TUI", else: me
+  end
 
   def short_ts(ts) do
     case DateTime.from_iso8601(to_string(ts)) do
@@ -673,7 +676,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     ~H"""
     <details class="tcard" id={"tcard-#{@nid}"} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary>
-        <div class="tc-h"><span class="tc-k">Task</span><b class="tc-ti">{@title}</b><span class="tc-from">from Lili</span><time :if={@at} class="tc-at lt" datetime={@at} data-f="wd">{short_ts(@at)}</time><span class="tc-tap">Full task ▾</span></div>
+        <div class="tc-h"><span class="tc-k">Task</span><b class="tc-ti">{@title}</b><span class="tc-from">from {Polianka.Human.ui()}</span><time :if={@at} class="tc-at lt" datetime={@at} data-f="wd">{short_ts(@at)}</time><span class="tc-tap">Full task ▾</span></div>
         <div :if={@goal} class="tc-goal">{@goal}</div>
         <ul :if={@dw_short != []} class="tc-dw"><li :for={d <- @dw_short}>☐ {d}</li><li :if={@dw_more > 0} class="tc-more">+{@dw_more} more</li></ul>
         <div :if={@acc} class="tc-acc">{@acc}</div>

@@ -137,7 +137,7 @@ defmodule Polianka.Actions.Cards do
 
   @doc "Who decides this card: the manager when it was routed there, else Lili."
   def decider(%{"route" => "manager"}), do: "your manager"
-  def decider(_ask), do: "Lili"
+  def decider(_ask), do: Polianka.Human.agent()
 
   defp card_request(sid, w, decl, values, summary, why) do
     %{
@@ -189,7 +189,12 @@ defmodule Polianka.Actions.Cards do
         "[polianka action] #{approver(by)} rejected #{req["summary"]}#{if ans["text"], do: ": \"#{ans["text"]}\""}. It did not run. Don't re-request it or work around it; report what is blocked."
       )
 
-      manager_line(st, sid, "[polianka action] #{approver(by)} rejected #{req["summary"]} for #{w.name}.")
+      manager_line(
+        st,
+        sid,
+        "[polianka action] #{approver(by)} rejected #{req["summary"]} for #{w.name}."
+      )
+
       st
     else
       approve(st, ask, req, opt, {sid, w, by})
@@ -236,7 +241,7 @@ defmodule Polianka.Actions.Cards do
   defp approval_how("manager", _opt, _wh), do: "manager"
 
   defp approval_how(_by, opt, wh) do
-    if opt == "approve_grant" or wh, do: "Lili (+grant)", else: "Lili"
+    if opt == "approve_grant" or wh, do: "#{Polianka.Human.agent()} (+grant)", else: Polianka.Human.agent()
   end
 
   # run now, join the live run of the same args, queue behind another run, or wait while the runner is held
@@ -272,7 +277,7 @@ defmodule Polianka.Actions.Cards do
 
   # who approved: the topic's manager under its delegation, or Lili
   defp approver("manager"), do: "the manager"
-  defp approver(_), do: "Lili"
+  defp approver(_), do: Polianka.Human.cap(Polianka.Human.agent())
 
   defp start_approved(st, {ask, req, sid, _w, how}, decl, values, {opt, wh, all?, grant_id}) do
     {run, st} = Runs.start(st, sid, decl, values, how, ask["id"], nil)

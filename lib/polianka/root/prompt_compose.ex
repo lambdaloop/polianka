@@ -200,6 +200,7 @@ defmodule Polianka.Root.PromptCompose do
     ids
     |> Enum.flat_map(fn id -> Enum.reject([lib.shipped[id], lib.folder[id]], &is_nil/1) end)
     |> Enum.map_join("\n\n", fn f -> String.trim_trailing(PromptFile.render!(f.body, vars, f.id)) end)
+    |> Polianka.Human.sub()
   end
 
   @doc "Compose sections and the PromptRecord. Raises PromptError."
@@ -223,7 +224,8 @@ defmodule Polianka.Root.PromptCompose do
       "polianka_presence" => ext[:polianka_presence]
     }
 
-    sections = for k <- @section_order, (v = all[k]) not in [nil, ""], do: {k, v}
+    # the human is named as configured (Polianka.Human): prompts are written with "Lili"
+    sections = for k <- @section_order, (v = all[k]) not in [nil, ""], do: {k, Polianka.Human.sub(v)}
 
     bytes = byte_size(base_text <> role_text <> (task || ""))
 
