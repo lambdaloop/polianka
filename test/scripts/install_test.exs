@@ -106,7 +106,12 @@ defmodule Polianka.Scripts.InstallTest do
     render_unit "$2" "$3.nojcode"
     """
 
-    {_, 0} = System.cmd("bash", ["-c", script, "x", @install, @template, out], stderr_to_stdout: true)
+    {_, 0} =
+      System.cmd("bash", ["-c", script, "x", @install, @template, out],
+        env: [{"POLIANKA_DATA", nil}],
+        stderr_to_stdout: true
+      )
+
     text = File.read!(out)
     refute text =~ "@"
     assert text =~ "Environment=POLIANKA_PORT=8123\n"
