@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# scripts/install.sh: install the hub on this machine in one command, from a clone of the repo.
+#   1 doctor (stops on FAIL)   2 toolchain + deps (pixi, mix deps.get)   3 build and switch a release (scripts/deploy.sh)
+#   4 systemd user unit from rel/polianka-elixir.service.in, enabled and started (an existing unit is kept)
+#   5 wait for the web UI, then prepare topic nodes (bin/polianka-migrate node-setup)
+#   6 link bin/polianka, bin/pjcode, bin/polianka-node into ~/.local/bin   7 print the URL and the first-account step
+# Safe to run again: every step checks what is already there.
+# Flags: --no-systemd (run detached, no unit) --port N (8452) --bind ADDR (127.0.0.1) --data DIR (<repo>/var/data)
+#        --force-unit (rewrite an existing unit) --dry-run (print the steps, change nothing)
+# With INSTALL_LIB=1 it only defines its functions (render_unit <template> <out>), for the tests.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+. "$ROOT/bin/polianka-paths.sh"
+
+UNIT_NAME=polianka-elixir
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+BIN_DIR="$HOME/.local/bin"
+
+# render_unit <template> <out>: fill @ROOT@ @PORT@ @BIND@ @DATA@ @TOPICS@ @JCODE_BIN@ from the variables of the same
+# names; a line whose value is empty is dropped (an empty POLIANKA_JCODE_BIN would pin no binary).
+render_unit() {
+  local line out=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *=@JCODE_BIN@) [ -n "$JCODE_BIN" ] || continue ;; esac
+    line=${line//@ROOT@/$ROOT}
+    line=${line//@PORT@/$PORT}
+    line=${line//@BIND@/$BIND}
+    line=${line//@DATA@/$DATA}
+    line=${line//@TOPICS@/$TOPICS}
+    line=${line//@JCODE_BIN@/$JCODE_BIN}
+    out+="$line"$'\n'
+  done <"$1"
+  mkdir -p "$(dirname "$2")"
+  printf '%s' "$out" >"$2.tmp.$$" && mv "$2.tmp.$$" "$2"
+}
+
+find_jcode() {
+  if [ -n "${POLIANKA_JCODE_BIN:-}" ] && [ -x "$POLIANKA_JCODE_BIN" ]; then echo "$POLIANKA_JCODE_BIN"
+  elif command -v jcode >/dev/null 2>&1; then readlink -f "$(command -v jcode)"
+  elif [ -x "$ROOT/jcode/target/release/jcode" ]; then echo "$ROOT/jcode/target/release/jcode"
+  fi
+}
+
+[ "${INSTALL_LIB:-0}" = 1 ] && return 0 2>/dev/null
+
+NO_SYSTEMD=0 FORCE_UNIT=0 DRY=0
+PORT="${POLIANKA_PORT:-8452}" BIND="${POLIANKA_BIND:-127.0.0.1}" DATA="${POLIANKA_DATA:-$ROOT/var/data}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-systemd) NO_SYSTEMD=1 ;;
+    --force-unit) FORCE_UNIT=1 ;;
+    --dry-run) DRY=1 ;;
+    --port) PORT="${2:?--port needs a number}"; shift ;;
+    --bind) BIND="${2:?--bind needs an address}"; shift ;;
+    --data) DATA="${2:?--data needs a dir}"; shift ;;
+    -h | --help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) echo "install.sh: unknown flag $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+case "$PORT" in '' | *[!0-9]*) echo "install.sh: --port must be a number" >&2; exit 2 ;; esac
+DATA="$(realpath -m "$DATA")"
+TOPICS="$(polianka_default_topics_dir)"
+JCODE_BIN="$(find_jcode || true)"
+UNIT="$UNIT_DIR/$UNIT_NAME.service"
+export POLIANKA_PORT="$PORT" POLIANKA_BIND="$BIND" POLIANKA_DATA="$DATA" POLIANKA_TOPICS_DIR="$TOPICS" POLIANKA_TOPIC_LINK=1
+[ -n "$JCODE_BIN" ] && export POLIANKA_JCODE_BIN="$JCODE_BIN"
+
+step() { echo "== $*"; }
+run() { if [ "$DRY" = 1 ]; then echo "   would run: $*"; else "$@"; fi; }
+
+step "1/7 check this machine (scripts/doctor.sh)"
+doctor_flags=()
+[ "$NO_SYSTEMD" = 1 ] && doctor_flags+=(--no-systemd)
+if ! "$ROOT/scripts/doctor.sh" --quiet "${doctor_flags[@]}"; then
+  if [ "$DRY" = 1 ]; then echo "   (dry run: an install would stop here)"
+  else echo "install.sh: fix the FAIL lines above, then run it again" >&2; exit 1; fi
+fi
+
+step "2/7 toolchain and dependencies (pixi install, mix deps.get)"
+run bash -c "cd '$ROOT' && pixi install && PATH='$ROOT/.pixi/envs/default/bin':\$PATH MIX_HOME='$ROOT/var/mix' HEX_HOME='$ROOT/var/hex' sh -c 'mix local.hex --force --if-missing && mix local.rebar --force --if-missing && mix deps.get'"
+
+step "3/7 build the release (scripts/deploy.sh)"
+if [ "$NO_SYSTEMD" = 1 ]; then run env PE_DEPLOY_MODE=direct "$ROOT/scripts/deploy.sh"
+else run env PE_DEPLOY_MODE=systemd "$ROOT/scripts/deploy.sh"; fi
+
+if [ "$NO_SYSTEMD" = 1 ]; then
+  step "4/7 systemd unit: skipped (--no-systemd; the hub was started detached and will not restart on its own)"
+else
+  step "4/7 systemd user unit $UNIT"
+  if [ -e "$UNIT" ] && [ "$FORCE_UNIT" = 0 ]; then
+    echo "   keeping the existing unit (rewrite it with --force-unit)"
+  elif [ "$DRY" = 1 ]; then
+    echo "   would write $UNIT (port $PORT, bind $BIND, data $DATA, topics $TOPICS, jcode ${JCODE_BIN:-none})"
+  else
+    [ -L "$UNIT" ] && rm -f "$UNIT"   # --force-unit replaces a symlink with a file, never writes through it
+    render_unit "$ROOT/rel/polianka-elixir.service.in" "$UNIT"
+  fi
+  run systemctl --user daemon-reload
+  run systemctl --user enable "$UNIT_NAME"
+  run systemctl --user restart "$UNIT_NAME"
+fi
+
+step "5/7 wait for http://127.0.0.1:$PORT/login, then prepare topic nodes"
+if [ "$DRY" = 1 ]; then
+  echo "   would wait up to 30 s, then run: bin/polianka-migrate node-setup"
+else
+  up=0
+  for _ in $(seq 1 60); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/login" 2>/dev/null && { up=1; break; }; sleep 0.5; done
+  if [ "$up" = 0 ]; then
+    echo "install.sh: the hub did not answer in 30 s; see: journalctl --user -u $UNIT_NAME" >&2; exit 1
+  fi
+  if [ -z "$JCODE_BIN" ]; then
+    echo "   no jcode yet: topic nodes are not prepared; build it, then run: POLIANKA_DATA=$DATA bin/polianka-migrate node-setup"
+  else
+    "$ROOT/bin/polianka-migrate" node-setup || echo "   node-setup failed: run it again later with POLIANKA_DATA=$DATA bin/polianka-migrate node-setup"
+  fi
+fi
+
+step "6/7 link the launchers into $BIN_DIR"
+[ -d "$BIN_DIR" ] || run mkdir -p "$BIN_DIR"
+for b in polianka pjcode polianka-node; do
+  dst="$BIN_DIR/$b"
+  if [ "$(readlink -f "$dst" 2>/dev/null)" = "$ROOT/bin/$b" ]; then echo "   $b: already linked"
+  elif [ -e "$dst" ] || [ -L "$dst" ]; then echo "   $b: $dst is something else, left alone"
+  else run ln -s "$ROOT/bin/$b" "$dst"; fi
+done
+case ":$PATH:" in *":$BIN_DIR:"*) ;; *) echo "   note: $BIN_DIR is not on your PATH; add it in your shell profile" ;; esac
+
+step "7/7 done"
+echo "   web UI:        http://127.0.0.1:$PORT  (listening on $BIND)"
+if [ -s "$DATA/setup_token" ]; then
+  echo "   first account: open http://127.0.0.1:$PORT/login and paste the token from $DATA/setup_token"
+else
+  echo "   first account: open http://127.0.0.1:$PORT/login (a setup token appears in $DATA/setup_token until one exists)"
+fi
+echo "   a topic:       cd <your project> && pjcode"
+echo "   check:         scripts/doctor.sh"

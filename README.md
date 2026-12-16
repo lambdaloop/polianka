@@ -17,6 +17,27 @@ session pane only.
 
 ![Session page on a 390 px phone](docs/readme/session-phone.png)
 
+## Install
+
+On a Linux x86_64 machine with a systemd user session, from a clone of this repo:
+
+```bash
+scripts/doctor.sh      # what is missing, and how to fix it (changes nothing)
+scripts/install.sh     # toolchain, release, systemd user unit, launchers in ~/.local/bin
+```
+
+The installer is safe to run again, and keeps an existing unit unless you pass `--force-unit`. It listens
+on `127.0.0.1:8452` and keeps data in `var/data`; change that with `--port N`, `--bind ADDR` (for example
+`0.0.0.0`, then put TLS or a proxy in front) and `--data DIR`. With no systemd, `--no-systemd` starts the hub
+detached instead. `--dry-run` prints the steps without doing them.
+
+When it is done, open `http://127.0.0.1:8452/login`. While there is no account yet, the page asks for a
+setup token: paste the one in `<data dir>/setup_token` and pick a username and password.
+
+Sessions need **jcode**, the fork in [`jcode/`](jcode/README.md). If `scripts/doctor.sh` warns that it is
+missing, build it (`cd jcode && cargo build --release -p jcode`), put `target/release/jcode` on your PATH,
+and run the installer again.
+
 ## Open a topic from a folder
 
 Run `pjcode` in the folder you want to work on. It opens (or creates) a topic on the hub and attaches the
@@ -40,7 +61,7 @@ See [Topics and sessions](docs/topics-and-sessions.md) for the full picture.
 
 ## What you see in the web UI
 
-The web UI is on port 8442 (tailnet HTTPS through `tailscale serve`). The home page lists sessions.
+The web UI is on port 8452 unless you picked another one at install. The home page lists sessions.
 `/needs` holds the decisions and quick approvals that wait for you. `/inbox` is the log of what happened,
 with the quiet lines muted. `/activity` shows where your time went, by day. Each topic has its own pages
 for results, the ledger, watches, cost, and settings; each session has a report page.

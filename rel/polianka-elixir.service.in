@@ -1,0 +1,32 @@
+[Unit]
+Description=Polianka hub (port @PORT@)
+After=network-online.target
+
+# Written by scripts/install.sh from rel/polianka-elixir.service.in; edit freely, the installer keeps an
+# existing unit unless run with --force-unit.
+
+[Service]
+Type=exec
+WorkingDirectory=@ROOT@
+# core serves the web UI, edge runs this machine's jcode sessions
+Environment=POLIANKA_ROLE=core,edge
+Environment=POLIANKA_PORT=@PORT@
+# 127.0.0.1 = this machine only; 0.0.0.0 = every address (put TLS or a proxy in front)
+Environment=POLIANKA_BIND=@BIND@
+# the hub side of the topic-node link stays on across a restart (docs/topic-node.md)
+Environment=POLIANKA_TOPIC_LINK=1
+Environment=POLIANKA_DATA=@DATA@
+Environment=POLIANKA_TOPICS_DIR=@TOPICS@
+# systemd's PATH lacks ~/.local/bin, so jcode is pinned
+Environment=POLIANKA_JCODE_BIN=@JCODE_BIN@
+# The release cookie is read by env.sh from $POLIANKA_DATA/cookie (0600). Runs the copy deploy.sh switched in.
+ExecStart=@ROOT@/var/releases/current/bin/polianka start
+# systemd sends SIGTERM to the beam, which stops gracefully (event store flushes, 30 s).
+TimeoutStopSec=45
+# jcode daemons are started with setsid and must outlive a hub restart: only the beam is killed.
+KillMode=process
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
