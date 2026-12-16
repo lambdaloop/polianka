@@ -38,7 +38,7 @@ defmodule Polianka.Human do
   def sub(text) when is_binary(text), do: replace(text, name(), agent(), agent() <> "'s")
   def sub(other), do: other
 
-  @doc "UI text with the written name replaced by `ui/0` (\"you\", \"your\")."
+  @doc ~s[UI text with the written name replaced by `ui/0`: "you", "your".]
   def ui_sub(text) when is_binary(text) do
     case name() do
       nil -> replace(text, nil, "you", "your")
