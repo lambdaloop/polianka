@@ -32,7 +32,7 @@ defmodule Polianka.Config.Schema.Settings do
     {:repos, :map, %{}, :repos, [:global, :user], "per-repo main_branch, land_check and env_links, keyed by repo path"},
     {:egress, :bool, false, :features, [:global, :user], "let sandboxed sessions reach the network"},
     {:export_dir, :path, nil, :paths, [:global, :user], "directory the static export view writes to (off when nil)"},
-    {:human_name, :string, "", :features, [:global, :user],
+    {:user_display_name, :string, "", :features, [:global, :user],
      "what the hub calls its human in prompts, tool text and the UI (unset: \"the user\" for agents, \"you\" in the UI; usually kept in the install file <hub data dir>/config.toml)"},
     {:inbox_human_path, :path, nil, :paths, [:global, :user], "file the human inbox reads its messages from"},
     {:launch_bind_check, :bool, true, :features, [:global, :user],

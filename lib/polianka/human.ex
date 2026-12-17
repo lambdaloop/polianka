@@ -1,6 +1,6 @@
 defmodule Polianka.Human do
   @moduledoc """
-  What the hub calls its human: the `human_name` config key (env `POLIANKA_HUMAN_NAME`).
+  What the hub calls its human: the `user_display_name` config key (env `POLIANKA_USER_DISPLAY_NAME`).
 
   Unset, the UI says "you" and text agents read says "the user" (the header of a message the human sent reads
   `[User · <time>Z]`). Hub text was written with the name "Lili" in it: `sub/1` and `ui_sub/1` put the configured
@@ -15,7 +15,7 @@ defmodule Polianka.Human do
 
   @doc "The configured name, or nil."
   def name do
-    case Polianka.Config.get(:human_name) do
+    case Polianka.Config.get(:user_display_name) do
       n when is_binary(n) -> if String.trim(n) == "", do: nil, else: String.trim(n)
       _ -> nil
     end

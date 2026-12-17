@@ -27,6 +27,9 @@ defmodule Polianka.Config do
   alias Polianka.EventStore.Fsync
 
   @layers [:project, :user, :install]
+  # keys renamed in a release: an old name in a file is ignored (never an error that rejects the whole layer) and
+  # `rename_install_keys/0` rewrites it in the install file at hub boot
+  @renamed %{"human_name" => "user_display_name"}
   @topic "_config"
 
   @doc "Effective value of `key`. `scope` is `:global` (default) or `topic: t`, which also sees the topic's overrides."
@@ -238,7 +241,9 @@ defmodule Polianka.Config do
   @spec validate(map) :: {:ok, map} | {:error, [String.t()]}
   def validate(raw) do
     {ok, errs} =
-      Enum.reduce(raw, {%{}, []}, fn {name, v}, {ok, errs} ->
+      raw
+      |> Map.drop(Map.keys(@renamed))
+      |> Enum.reduce({%{}, []}, fn {name, v}, {ok, errs} ->
         case check(name, v, [:global, :user]) do
           {:ok, key} -> {Map.put(ok, key, v), errs}
           {:error, msg} -> {ok, [msg | errs]}
@@ -427,6 +432,49 @@ defmodule Polianka.Config do
 
   defp seed_text({:ok, text}, _seed), do: write_install(text)
   defp seed_text({:error, reason}, seed), do: {:error, ["#{seed}: #{:file.format_error(reason)}"]}
+
+  @doc """
+  Hub boot: rewrite renamed keys (`human_name` is now `user_display_name`) in the install layer file, in place. Only
+  those `key =` lines change (an old line is dropped when the new key is already set); the result is validated whole
+  and written atomically, mode 0600, then the install layer is reloaded. `:none` when nothing needs renaming,
+  `{:ok, path, ["old -> new"]}`, or `{:error, [message]}` with the file left as it was.
+  """
+  @spec rename_install_keys(Path.t() | nil) :: :none | {:ok, Path.t(), [String.t()]} | {:error, [String.t()]}
+  def rename_install_keys(path \\ files()[:install]) do
+    with true <- is_binary(path) || :none,
+         {:ok, text} <- File.read(path),
+         {:ok, raw} <- toml(text, path),
+         [_ | _] = renames <- Enum.filter(@renamed, fn {old, _} -> Map.has_key?(raw, old) end) do
+      new_text =
+        Enum.reduce(renames, text, fn {old, new}, acc -> rename_line(acc, old, new, Map.has_key?(raw, new)) end)
+
+      write_renamed(path, new_text, Enum.map(renames, fn {old, new} -> "#{old} -> #{new}" end))
+    else
+      {:error, :enoent} -> :none
+      {:error, msgs} when is_list(msgs) -> {:error, msgs}
+      {:error, reason} -> {:error, ["#{path}: #{:file.format_error(reason)}"]}
+      _ -> :none
+    end
+  end
+
+  # the new key already set: drop the old line, else rename the key on its line (value and spacing kept)
+  defp rename_line(text, old, _new, true), do: Regex.replace(~r/^[ \t]*#{Regex.escape(old)}[ \t]*=.*(\n|\z)/m, text, "")
+
+  defp rename_line(text, old, new, false),
+    do: Regex.replace(~r/^([ \t]*)#{Regex.escape(old)}([ \t]*=)/m, text, "\\1#{new}\\2")
+
+  defp write_renamed(path, text, done) do
+    with {:ok, raw} <- toml(text, path),
+         {:ok, _} <- validate(raw),
+         :ok <- Fsync.write_atomic(path, text),
+         :ok <- File.chmod(path, 0o600),
+         :ok <- reload_install(path) do
+      {:ok, path, done}
+    else
+      {:error, msgs} when is_list(msgs) -> {:error, msgs}
+      other -> {:error, ["could not rewrite #{path}: #{inspect(other)}"]}
+    end
+  end
 
   defp reload_install(path) do
     case reload(install: path) do

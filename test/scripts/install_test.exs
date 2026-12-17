@@ -72,7 +72,7 @@ defmodule Polianka.Scripts.InstallTest do
       {"XDG_CONFIG_HOME", nil},
       {"POLIANKA_PORT", nil},
       {"POLIANKA_BIND", nil},
-      {"POLIANKA_HUMAN_NAME", nil}
+      {"POLIANKA_USER_DISPLAY_NAME", nil}
     ]
 
     System.cmd(System.find_executable("bash"), [@install | args], env: env, stderr_to_stdout: true)
@@ -98,7 +98,7 @@ defmodule Polianka.Scripts.InstallTest do
     File.mkdir_p!(home)
     {out, 0} = install(home, ["--dry-run", "--data", data, "--name", "Ann Lee"])
     real = Path.join(real_path(dir), "data")
-    assert out =~ ~s(would write human_name = "Ann Lee" to #{real}/config.toml)
+    assert out =~ ~s(would write user_display_name = "Ann Lee" to #{real}/config.toml)
     refute File.exists?(data)
     {out, 2} = install(home, ["--dry-run", "--name", ~s(Ann "x")])
     assert out =~ "--name cannot contain"
@@ -110,8 +110,8 @@ defmodule Polianka.Scripts.InstallTest do
 
     script = """
     INSTALL_LIB=1 . "$1"
-    write_settings "$2" human_name "Ann Lee"
-    write_settings "$2" human_name "Bob"
+    write_settings "$2" user_display_name "Ann Lee"
+    write_settings "$2" user_display_name "Bob"
     printf 'egress = true' >>"$2"
     write_settings "$2" other_key "x"
     """
@@ -119,9 +119,9 @@ defmodule Polianka.Scripts.InstallTest do
     {out, 0} =
       System.cmd("bash", ["-c", script, "x", @install, file], env: [{"POLIANKA_DATA", nil}], stderr_to_stdout: true)
 
-    assert out =~ "already sets human_name: kept"
-    assert File.read!(file) == ~s(human_name = "Ann Lee"\negress = true\nother_key = "x"\n)
-    assert {:ok, %{"human_name" => "Ann Lee", "egress" => true}} = Polianka.Config.Toml.parse(File.read!(file))
+    assert out =~ "already sets user_display_name: kept"
+    assert File.read!(file) == ~s(user_display_name = "Ann Lee"\negress = true\nother_key = "x"\n)
+    assert {:ok, %{"user_display_name" => "Ann Lee", "egress" => true}} = Polianka.Config.Toml.parse(File.read!(file))
     assert Bitwise.band(File.stat!(file).mode, 0o777) == 0o600
   end
 
@@ -164,7 +164,7 @@ defmodule Polianka.Scripts.InstallTest do
     assert text =~ "Environment=POLIANKA_TOPICS_DIR=/srv/topics\n"
     assert text =~ "ExecStart=/srv/polianka/var/releases/current/bin/polianka start\n"
     assert text =~ "Environment=POLIANKA_JCODE_BIN=/usr/bin/jcode\n"
-    refute text =~ "POLIANKA_HUMAN_NAME"
+    refute text =~ "POLIANKA_USER_DISPLAY_NAME"
     refute File.read!(out <> ".nojcode") =~ "POLIANKA_JCODE_BIN"
   end
 end

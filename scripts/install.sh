@@ -6,8 +6,8 @@
 #   6 link bin/polianka, bin/pjcode, bin/polianka-node into ~/.local/bin   7 print the URL and the first-account step
 # Safe to run again: every step checks what is already there.
 # Flags: --no-systemd (run detached, no unit) --port N (8452) --bind ADDR (127.0.0.1) --data DIR (<repo>/var/data)
-#        --name NAME (what the hub calls you, kept as human_name in <data>/config.toml; unset = "you" in the UI,
-#        "the user" to agents; an existing human_name in that file is kept)
+#        --name NAME (what the hub calls you, kept as user_display_name in <data>/config.toml; unset = "you" in the UI,
+#        "the user" to agents; an existing user_display_name in that file is kept)
 #        --force-unit (rewrite an existing unit) --dry-run (print the steps, change nothing)
 # With INSTALL_LIB=1 it only defines its functions (render_unit <template> <out>, write_settings <file> <key> <value>),
 # for the tests.
@@ -62,7 +62,7 @@ find_jcode() {
 
 [ "${INSTALL_LIB:-0}" = 1 ] && return 0 2>/dev/null
 
-NO_SYSTEMD=0 FORCE_UNIT=0 DRY=0 NAME="${POLIANKA_HUMAN_NAME:-}"
+NO_SYSTEMD=0 FORCE_UNIT=0 DRY=0 NAME="${POLIANKA_USER_DISPLAY_NAME:-}"
 PORT="${POLIANKA_PORT:-8452}" BIND="${POLIANKA_BIND:-127.0.0.1}" DATA="${POLIANKA_DATA:-$ROOT/var/data}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -85,7 +85,7 @@ TOPICS="$(polianka_default_topics_dir)"
 JCODE_BIN="$(find_jcode || true)"
 UNIT="$UNIT_DIR/$UNIT_NAME.service"
 export POLIANKA_PORT="$PORT" POLIANKA_BIND="$BIND" POLIANKA_DATA="$DATA" POLIANKA_TOPICS_DIR="$TOPICS" POLIANKA_TOPIC_LINK=1
-[ -n "$NAME" ] && export POLIANKA_HUMAN_NAME="$NAME"
+[ -n "$NAME" ] && export POLIANKA_USER_DISPLAY_NAME="$NAME"
 [ -n "$JCODE_BIN" ] && export POLIANKA_JCODE_BIN="$JCODE_BIN"
 
 step() { echo "== $*"; }
@@ -103,8 +103,8 @@ step "2/7 toolchain and dependencies (pixi install, mix deps.get)"
 run bash -c "cd '$ROOT' && pixi install && PATH='$ROOT/.pixi/envs/default/bin':\$PATH MIX_HOME='$ROOT/var/mix' HEX_HOME='$ROOT/var/hex' sh -c 'mix local.hex --force --if-missing && mix local.rebar --force --if-missing && mix deps.get'"
 
 if [ -n "$NAME" ]; then
-  if [ "$DRY" = 1 ]; then echo "   would write human_name = \"$NAME\" to $DATA/config.toml (unless it already sets one)"
-  else write_settings "$DATA/config.toml" human_name "$NAME"; fi
+  if [ "$DRY" = 1 ]; then echo "   would write user_display_name = \"$NAME\" to $DATA/config.toml (unless it already sets one)"
+  else write_settings "$DATA/config.toml" user_display_name "$NAME"; fi
 fi
 
 step "3/7 build the release (scripts/deploy.sh)"

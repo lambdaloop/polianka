@@ -19,8 +19,8 @@ roles =
 config :polianka, roles: roles
 
 # What the hub calls its human (prompts, tool text, UI); unset: "the user" for agents, "you" in the UI.
-if human = System.get_env("POLIANKA_HUMAN_NAME") do
-  config :polianka, human_name: human
+if human = System.get_env("POLIANKA_USER_DISPLAY_NAME") do
+  config :polianka, user_display_name: human
 end
 
 # A staged settings file the hub copies to <data>/config.toml at boot when that file is absent (never overwrites).

@@ -99,6 +99,21 @@ defmodule Polianka.Application do
     end
   end
 
+  defp install_config do
+    seed_install_config()
+    rename_install_keys()
+  end
+
+  # a key renamed in a release, rewritten in the install file (after the seed, so a staged old file is renamed too)
+  @doc false
+  def rename_install_keys do
+    case Polianka.Config.rename_install_keys() do
+      {:ok, path, done} -> Logger.info("install config keys renamed in #{path}: #{Enum.join(done, ", ")}")
+      {:error, msgs} -> Logger.warning("install config keys not renamed: " <> Enum.join(msgs, "; "))
+      :none -> :ok
+    end
+  end
+
   # an edge-only node has no core tree (where the Loader lives): it still reloads the files on change
   defp config_loader(roles), do: if("core" in roles, do: [], else: [Polianka.Config.Loader])
 
@@ -122,7 +137,7 @@ defmodule Polianka.Application do
     Task.start(fn -> Polianka.Actions.Runner.child_path() end)
     boot_config()
     roles = Polianka.Config.get(:roles)
-    if "core" in roles, do: seed_install_config()
+    if "core" in roles, do: install_config()
 
     children =
       [
@@ -153,7 +168,11 @@ defmodule Polianka.Application do
   @doc false
   def record_hub_data do
     topics = Polianka.TopicNode.Boot.config()[:topics_dir]
-    hub = %{"POLIANKA_HUB_DATA" => Polianka.Config.get(:live_data_dir), "POLIANKA_HUMAN_NAME" => Polianka.Human.name()}
+
+    hub = %{
+      "POLIANKA_HUB_DATA" => Polianka.Config.get(:live_data_dir),
+      "POLIANKA_USER_DISPLAY_NAME" => Polianka.Human.name()
+    }
 
     case Polianka.Migrate.NodeSetup.record_hub_env(topics, hub) do
       :ok -> :ok

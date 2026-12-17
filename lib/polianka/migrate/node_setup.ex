@@ -16,7 +16,7 @@ defmodule Polianka.Migrate.NodeSetup do
   alias PoliankaWeb.ExtHttp.HostStore
 
   @keys ~w(POLIANKA_HUB_URL POLIANKA_HUB_TOKEN POLIANKA_NODE_HOST POLIANKA_JCODE_HOME POLIANKA_JCODE_BIN
-           POLIANKA_WORKTREES POLIANKA_REPO POLIANKA_EDGE POLIANKA_HUB_DATA POLIANKA_HUMAN_NAME)
+           POLIANKA_WORKTREES POLIANKA_REPO POLIANKA_EDGE POLIANKA_HUB_DATA POLIANKA_USER_DISPLAY_NAME)
 
   @doc "The path of the node environment file."
   def path(topics_dir), do: Path.join(topics_dir, "node.env")
@@ -111,7 +111,7 @@ defmodule Polianka.Migrate.NodeSetup do
         {"POLIANKA_WORKTREES", rt[:worktrees_dir]},
         {"POLIANKA_REPO", rt[:repo]},
         {"POLIANKA_HUB_DATA", opts[:hub_data] || Polianka.Config.get(:live_data_dir)},
-        {"POLIANKA_HUMAN_NAME", Polianka.Human.name()}
+        {"POLIANKA_USER_DISPLAY_NAME", Polianka.Human.name()}
       ]
       |> Enum.filter(fn {_, v} -> is_binary(v) and v != "" end)
       |> Map.new()

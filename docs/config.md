@@ -201,7 +201,6 @@ First hit wins: a topic override, the project file `<cwd>/.polianka.toml`, the u
 | `dev_autocommit` | bool | `true` | global, user | commit a native topic's dev worktree changes automatically |
 | `egress` | bool | `false` | global, user | let sandboxed sessions reach the network |
 | `erofs_alert` | bool | `true` | global, user | report a write inside a session's recorded write access that the sandbox refused (read-only file system) |
-| `human_name` | string | `""` | global, user | what the hub calls its human in prompts, tool text and the UI (unset: "the user" for agents, "you" in the UI; usually kept in the install file <hub data dir>/config.toml) |
 | `latency_probe` | bool | `true` | global, user | stamp each event's trip through the pipeline for the latency probe |
 | `launch_bind_check` | bool | `true` | global, user | refuse to launch a session whose sandbox does not bind writable a folder its access record grants for writing |
 | `machine_agent` | bool | `false` | global, user | start the machine agent (releases, sandboxes) under the edge supervisor (never on a POLIANKA_ROLE=topic node) |
@@ -212,6 +211,7 @@ First hit wins: a topic override, the project file `<cwd>/.polianka.toml`, the u
 | `sandbox_selftest` | bool | `true` | global, user | run the sandbox self test before a sandboxed daemon is used |
 | `search` | bool | `true` | global, user | run the search index server |
 | `spike_metrics` | bool | `false` | global, user | record the spike (latency) metrics |
+| `user_display_name` | string | `""` | global, user | what the hub calls its human in prompts, tool text and the UI (unset: "the user" for agents, "you" in the UI; usually kept in the install file <hub data dir>/config.toml) |
 | `warm_topics` | bool | `true` | global, user | warm recently written topics at boot |
 
 ## seams

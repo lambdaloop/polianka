@@ -108,14 +108,14 @@ defmodule Polianka.Migrate.NodeSetupTest do
 
   test "the hub records the human's name in node.env and drops it when unset", %{tmp_dir: dir} do
     topics = Path.join(dir, "topics")
-    Polianka.Config.put_test(:human_name, "Ann")
+    Polianka.Config.put_test(:user_display_name, "Ann")
     {_, 0} = NodeSetup.run(opts(dir, hub_data: "/d/hub"))
-    assert NodeSetup.read(topics)["POLIANKA_HUMAN_NAME"] == "Ann"
+    assert NodeSetup.read(topics)["POLIANKA_USER_DISPLAY_NAME"] == "Ann"
 
-    assert NodeSetup.record_hub_env(topics, %{"POLIANKA_HUMAN_NAME" => "Bo"}) == :ok
-    assert NodeSetup.read(topics)["POLIANKA_HUMAN_NAME"] == "Bo"
-    assert NodeSetup.record_hub_env(topics, %{"POLIANKA_HUMAN_NAME" => nil}) == :ok
-    refute Map.has_key?(NodeSetup.read(topics), "POLIANKA_HUMAN_NAME")
+    assert NodeSetup.record_hub_env(topics, %{"POLIANKA_USER_DISPLAY_NAME" => "Bo"}) == :ok
+    assert NodeSetup.read(topics)["POLIANKA_USER_DISPLAY_NAME"] == "Bo"
+    assert NodeSetup.record_hub_env(topics, %{"POLIANKA_USER_DISPLAY_NAME" => nil}) == :ok
+    refute Map.has_key?(NodeSetup.read(topics), "POLIANKA_USER_DISPLAY_NAME")
     assert NodeSetup.read(topics)["POLIANKA_HUB_DATA"] == "/d/hub"
   end
 end
