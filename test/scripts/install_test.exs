@@ -87,13 +87,34 @@ defmodule Polianka.Scripts.InstallTest do
   end
 
   @tag :tmp_dir
-  test "install --name is shown in the unit step and a quoted name is refused", %{tmp_dir: dir} do
+  test "install --name goes to the config file (dry run writes nothing) and a quoted name is refused", %{tmp_dir: dir} do
     home = Path.join(dir, "home")
+    data = Path.join(dir, "data")
     File.mkdir_p!(home)
-    {out, 0} = install(home, ["--dry-run", "--data", Path.join(dir, "data"), "--name", "Ann Lee"])
-    assert out =~ "name Ann Lee"
+    {out, 0} = install(home, ["--dry-run", "--data", data, "--name", "Ann Lee"])
+    assert out =~ ~s(would write human_name = "Ann Lee" to #{data}/config.toml)
+    refute File.exists?(data)
     {out, 2} = install(home, ["--dry-run", "--name", ~s(Ann "x")])
     assert out =~ "--name cannot contain"
+  end
+
+  @tag :tmp_dir
+  test "write_settings creates the file, adds a missing key and keeps an existing one", %{tmp_dir: dir} do
+    file = Path.join(dir, "data/config.toml")
+
+    script = """
+    INSTALL_LIB=1 . "$1"
+    write_settings "$2" human_name "Ann Lee"
+    write_settings "$2" human_name "Bob"
+    printf 'egress = true' >>"$2"
+    write_settings "$2" other_key "x"
+    """
+
+    {out, 0} = System.cmd("bash", ["-c", script, "x", @install, file], stderr_to_stdout: true)
+    assert out =~ "already sets human_name: kept"
+    assert File.read!(file) == ~s(human_name = "Ann Lee"\negress = true\nother_key = "x"\n)
+    assert {:ok, %{"human_name" => "Ann Lee", "egress" => true}} = Polianka.Config.Toml.parse(File.read!(file))
+    assert Bitwise.band(File.stat!(file).mode, 0o777) == 0o600
   end
 
   @tag :tmp_dir
@@ -117,9 +138,9 @@ defmodule Polianka.Scripts.InstallTest do
 
     script = """
     INSTALL_LIB=1 . "$1"
-    ROOT=/srv/polianka PORT=8123 BIND=127.0.0.1 DATA=/srv/data TOPICS=/srv/topics JCODE_BIN=/usr/bin/jcode NAME="Ann Lee"
+    ROOT=/srv/polianka PORT=8123 BIND=127.0.0.1 DATA=/srv/data TOPICS=/srv/topics JCODE_BIN=/usr/bin/jcode
     render_unit "$2" "$3"
-    JCODE_BIN= NAME=
+    JCODE_BIN=
     render_unit "$2" "$3.nojcode"
     """
 
@@ -135,8 +156,7 @@ defmodule Polianka.Scripts.InstallTest do
     assert text =~ "Environment=POLIANKA_TOPICS_DIR=/srv/topics\n"
     assert text =~ "ExecStart=/srv/polianka/var/releases/current/bin/polianka start\n"
     assert text =~ "Environment=POLIANKA_JCODE_BIN=/usr/bin/jcode\n"
-    assert text =~ ~s(Environment="POLIANKA_HUMAN_NAME=Ann Lee"\n)
+    refute text =~ "POLIANKA_HUMAN_NAME"
     refute File.read!(out <> ".nojcode") =~ "POLIANKA_JCODE_BIN"
-    refute File.read!(out <> ".nojcode") =~ "POLIANKA_HUMAN_NAME"
   end
 end

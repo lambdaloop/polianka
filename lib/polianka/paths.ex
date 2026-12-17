@@ -47,6 +47,10 @@ defmodule Polianka.Paths do
       Polianka.Config.get(:data_dir)
   end
 
+  @doc "The install config file: `<live hub data dir>/config.toml` (see `live_data_dir/3`), a layer of `Polianka.Config`."
+  @spec install_config_file(%{optional(String.t()) => String.t()}) :: String.t()
+  def install_config_file(env \\ System.get_env()), do: Path.join(live_data_dir(env), "config.toml")
+
   defp topic_parent(roles, topics_dir) do
     if "topic" in roles, do: Path.dirname(topics_dir || Polianka.TopicNode.Boot.config()[:topics_dir])
   end

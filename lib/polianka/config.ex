@@ -9,21 +9,23 @@ defmodule Polianka.Config do
        topic folded into its projection (`set/3`, `Polianka.Projection.config/1`)
     3. project file `<cwd>/.polianka.toml`
     4. user file `~/.config/polianka/config.toml` (`write_user/2` is the only writer, used by /settings)
-    5. app env (`config/*.exs`, `runtime.exs`, `Application.put_env` in tests)
-    6. the default declared in `Polianka.Config.Schema`
+    5. install file `<hub data dir>/config.toml` (`Polianka.Paths.install_config_file/1`): settings an install
+       keeps with its data, written by `scripts/install.sh` or `bin/polianka-migrate config-install`
+    6. app env (`config/*.exs`, `runtime.exs`, `Application.put_env` in tests)
+    7. the default declared in `Polianka.Config.Schema`
 
-  The two files are TOML (`Polianka.Config.Toml`) with flat `key = value` lines. A file is validated whole
+  The files are TOML (`Polianka.Config.Toml`) with flat `key = value` lines. A file is validated whole
   against the schema (known key, `:user` scope, type, bounds): one bad line rejects the file, the last good
   layer stays, the errors are kept in `errors/0` and a `config.invalid` event is appended to the `_config`
   topic when the store is up. `Polianka.Config.Loader` reloads on a changed mtime (5 s poll, which also works
   on network file systems).
 
-  Layer 4 is the only place that reads the app env; every other module goes through here.
+  Layer 6 is the only place that reads the app env; every other module goes through here.
   """
   alias Polianka.Config.{Schema, Toml}
   alias Polianka.Config.Schema.Key
 
-  @layers [:project, :user]
+  @layers [:project, :user, :install]
   @topic "_config"
 
   @doc "Effective value of `key`. `scope` is `:global` (default) or `topic: t`, which also sees the topic's overrides."
@@ -33,7 +35,7 @@ defmodule Polianka.Config do
     value
   end
 
-  @doc "The layer that decides `key`: `:test`, `:topic`, `:project`, `:user`, `:app_env` or `:default`."
+  @doc "The layer that decides `key`: `:test`, `:topic`, `:project`, `:user`, `:install`, `:app_env` or `:default`."
   @spec source(atom, :global | keyword) :: atom
   def source(key, scope \\ :global), do: lookup(key, scope) |> elem(1)
 
@@ -165,12 +167,20 @@ defmodule Polianka.Config do
 
   # ---- files ----
 
-  @doc "Paths of the layer files, `[project: path | nil, user: path | nil]`."
+  @doc "Paths of the layer files, `[project: path | nil, user: path | nil, install: path | nil]`."
   def files do
     [
       project: Application.get_env(:polianka, :config_project_file, Path.expand(".polianka.toml")),
-      user: Application.get_env(:polianka, :config_user_file, Path.expand("~/.config/polianka/config.toml"))
+      user: Application.get_env(:polianka, :config_user_file, Path.expand("~/.config/polianka/config.toml")),
+      install: install_file()
     ]
+  end
+
+  defp install_file do
+    case Application.fetch_env(:polianka, :config_install_file) do
+      {:ok, path} -> path
+      :error -> Polianka.Paths.install_config_file()
+    end
   end
 
   @doc """
@@ -368,6 +378,40 @@ defmodule Polianka.Config do
         :ok -> reload_user()
         other -> {:error, "could not write #{path}: #{inspect(other)}"}
       end
+    end
+  end
+
+  @doc """
+  Write `text` as the install layer file (`files()[:install]`, `<hub data dir>/config.toml`), then reload. The text
+  is parsed and validated whole first; an existing file is kept unless `force: true`. Written atomically, mode 0600.
+  `{:ok, path, keys}` (the keys set, sorted) or `{:error, [message]}`; nothing is written on an error.
+  """
+  @spec write_install(String.t(), keyword) :: {:ok, Path.t(), [String.t()]} | {:error, [String.t()]}
+  def write_install(text, opts \\ []) when is_binary(text) do
+    path = files()[:install]
+
+    with true <- is_binary(path) or {:error, ["no install config file on this node"]},
+         {:ok, raw} <- toml(text, "config"),
+         {:ok, _} <- validate(raw),
+         true <-
+           opts[:force] == true or not File.exists?(path) or
+             {:error, ["#{path} exists: rerun with --force to replace it"]},
+         :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- Polianka.EventStore.Fsync.write_atomic(path, text),
+         :ok <- File.chmod(path, 0o600),
+         :ok <- reload_install(path) do
+      {:ok, path, raw |> Map.keys() |> Enum.sort()}
+    else
+      {:error, msgs} when is_list(msgs) -> {:error, msgs}
+      {:error, msg} when is_binary(msg) -> {:error, [msg]}
+      other -> {:error, ["could not write #{path}: #{inspect(other)}"]}
+    end
+  end
+
+  defp reload_install(path) do
+    case reload(install: path) do
+      :ok -> :ok
+      {:error, errs} -> {:error, errs |> Map.values() |> List.flatten()}
     end
   end
 

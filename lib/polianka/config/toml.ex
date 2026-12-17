@@ -1,7 +1,8 @@
 defmodule Polianka.Config.Toml do
   @moduledoc """
   The small TOML subset the config files use: `key = value` lines, `[table]` headers (ignored, keys are flat),
-  `#` comments, integers (with `_`), floats, booleans, basic and literal strings, and one-line arrays of those.
+  `#` comments, integers (with `_`), floats, booleans, basic and literal strings, and one-line arrays and inline
+  tables (`{ key = value, "quoted key" = value }`, read as a map with string keys) of those, nested freely.
   Anything else is a parse error naming the line.
   """
 
@@ -24,7 +25,7 @@ defmodule Polianka.Config.Toml do
 
   @doc """
   `text` with `key` set to `value` (replacing its line, or appended). Comments and other lines stay as they are.
-  `value` is an integer, boolean, string or a list of those.
+  `value` is an integer, boolean, string, or a list or map of those.
   """
   @spec put(String.t(), String.t(), term) :: String.t()
   def put(text, key, value) do
@@ -46,12 +47,20 @@ defmodule Polianka.Config.Toml do
 
   defp key_line?(line, key), do: Regex.match?(~r/^\s*#{Regex.escape(key)}\s*=/, line)
 
-  @doc "TOML text of a scalar or a one-line array of scalars."
+  @doc "TOML text of a scalar, or of a one-line array or inline table of values."
   @spec encode_value(term) :: String.t()
   def encode_value(v) when is_integer(v) or is_boolean(v), do: to_string(v)
   def encode_value(v) when is_float(v), do: Float.to_string(v)
   def encode_value(v) when is_binary(v), do: JSON.encode!(v)
   def encode_value(v) when is_list(v), do: "[" <> Enum.map_join(v, ", ", &encode_value/1) <> "]"
+  def encode_value(v) when v == %{}, do: "{}"
+
+  def encode_value(v) when is_map(v) do
+    "{ " <>
+      Enum.map_join(Enum.sort(v), ", ", fn {k, x} -> encode_key(to_string(k)) <> " = " <> encode_value(x) end) <> " }"
+  end
+
+  defp encode_key(k), do: if(Regex.match?(~r/^[A-Za-z0-9_-]+$/, k), do: k, else: JSON.encode!(k))
 
   defp strip_comment(line) do
     {out, _} =
@@ -95,6 +104,7 @@ defmodule Polianka.Config.Toml do
   defp value("\"" <> _ = s), do: quoted(s, ~r/^"((?:[^"\\]|\\.)*)"$/, &unescape/1)
   defp value("'" <> _ = s), do: quoted(s, ~r/^'([^']*)'$/, & &1)
   defp value("[" <> _ = s), do: array(s)
+  defp value("{" <> _ = s), do: table(s)
 
   defp value(s) do
     t = String.replace(s, "_", "")
@@ -140,6 +150,31 @@ defmodule Polianka.Config.Toml do
     end
   end
 
+  defp table(s) do
+    with true <- String.ends_with?(s, "}") || {:error, "unterminated inline table"} do
+      s
+      |> String.slice(1..-2//1)
+      |> split_items()
+      |> Enum.reduce_while({:ok, %{}}, fn item, {:ok, acc} ->
+        case pair(String.trim(item)) do
+          {:ok, k, v} -> {:cont, {:ok, Map.put(acc, k, v)}}
+          err -> {:halt, err}
+        end
+      end)
+    end
+  end
+
+  defp pair(item) do
+    case Regex.run(~r/^(?:"((?:[^"\\]|\\.)*)"|([A-Za-z0-9_-]+))\s*=\s*(.*)$/s, item) do
+      [_, quoted, bare, v] ->
+        key = if quoted != "", do: unescape(quoted), else: bare
+        with {:ok, val} <- value(String.trim(v)), do: {:ok, key, val}
+
+      _ ->
+        {:error, "bad inline table entry #{inspect(item)}"}
+    end
+  end
+
   defp items(list) do
     Enum.reduce_while(list, {:ok, []}, fn item, {:ok, acc} ->
       case value(String.trim(item)) do
@@ -153,14 +188,16 @@ defmodule Polianka.Config.Toml do
     end
   end
 
-  # split on commas outside quotes
+  # split on commas outside quotes and outside nested arrays and inline tables
   defp split_items(inner) do
-    {items, cur, _} =
+    {items, cur, _, _} =
       inner
       |> String.graphemes()
-      |> Enum.reduce({[], [], nil}, fn
-        ",", {items, cur, nil} -> {[cur |> Enum.reverse() |> Enum.join() | items], [], nil}
-        c, {items, cur, q} -> {items, [c | cur], quote_state(q, c)}
+      |> Enum.reduce({[], [], nil, 0}, fn
+        ",", {items, cur, nil, 0} -> {[cur |> Enum.reverse() |> Enum.join() | items], [], nil, 0}
+        c, {items, cur, nil, d} when c in ["[", "{"] -> {items, [c | cur], nil, d + 1}
+        c, {items, cur, nil, d} when c in ["]", "}"] -> {items, [c | cur], nil, d - 1}
+        c, {items, cur, q, d} -> {items, [c | cur], quote_state(q, c), d}
       end)
 
     [cur |> Enum.reverse() |> Enum.join() | items] |> Enum.reverse() |> Enum.reject(&(String.trim(&1) == ""))

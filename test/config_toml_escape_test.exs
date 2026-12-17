@@ -24,4 +24,22 @@ defmodule Polianka.ConfigTomlEscapeTest do
   test "arrays of strings with escaped quotes and commas split correctly" do
     assert {:ok, %{"k" => ["a\",b", "c"]}} = Toml.parse(~S(k = ["a\",b", "c"]))
   end
+
+  test "inline tables parse, nest arrays and tables, and keep ,{} inside quoted values" do
+    assert {:ok, %{"m" => %{"jcode" => ["/a", "/b"], "my topic" => [], "n" => %{"x" => 1}}}} =
+             Toml.parse(~S(m = { jcode = ["/a", "/b"], "my topic" = [], n = { x = 1 } }))
+
+    assert {:ok, %{"m" => %{"k" => "a,{b}=c", "q" => ~S(x"y)}}} = Toml.parse(~S(m = { k = "a,{b}=c", q = "x\"y" }))
+    assert {:ok, %{"m" => %{}}} = Toml.parse("m = {}")
+    assert {:ok, %{"a" => [[1, 2], [3]]}} = Toml.parse("a = [[1, 2], [3]]")
+    assert {:error, "line 1: unterminated inline table"} = Toml.parse("m = { a = 1")
+    assert {:error, "line 1: bad inline table entry" <> _} = Toml.parse("m = { a }")
+  end
+
+  test "maps encode as inline tables that parse back" do
+    m = %{"jcode" => ["/src/a", "/src/b"], "my topic" => ["/c"], "e" => %{}}
+    text = Toml.put("", "project_root_suggestions", m)
+    assert text =~ ~s(project_root_suggestions = { e = {}, jcode = ["/src/a", "/src/b"], "my topic" = ["/c"] })
+    assert {:ok, %{"project_root_suggestions" => ^m}} = Toml.parse(text)
+  end
 end

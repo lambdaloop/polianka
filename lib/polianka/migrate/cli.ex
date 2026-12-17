@@ -1,6 +1,6 @@
 defmodule Polianka.Migrate.CLI do
   @moduledoc """
-  `polianka migrate node-setup`, run in the live node through `bin/polianka-migrate`
+  `polianka migrate node-setup` and `polianka migrate config-install <file> [--force]`, run in the live node through `bin/polianka-migrate`
   (`rpc Polianka.Migrate.CLI.main(b64)`). `run/3` returns `{lines, code}` and never touches the terminal, so the
   tests call it directly; `main/1` prints the lines and a final `@@exit <code>` marker the script turns into the
   exit status.
@@ -12,19 +12,19 @@ defmodule Polianka.Migrate.CLI do
 
   @env_markers ~w(POLIANKA_TOPIC POLIANKA_SESSION POLIANKA_JCODE_MANAGER_TOPIC JCODE_SESSION_ID)
   @inside_text "polianka migrate: refused, run it from a plain shell, not from a topic"
-  @switches [dry_run: :boolean]
+  @switches [dry_run: :boolean, force: :boolean]
 
   @doc """
-  Entry of `bin/polianka-migrate`: `b64` is JSON `{argv, env, pid}`.
+  Entry of `bin/polianka-migrate`: `b64` is JSON `{argv, env, pid, cwd}`.
   """
   def main(b64) do
     %{"argv" => argv} = req = b64 |> Base.decode64!() |> JSON.decode!()
-    {lines, code} = run(argv, req["env"] || %{}, pid: req["pid"])
+    {lines, code} = run(argv, req["env"] || %{}, pid: req["pid"], cwd: req["cwd"])
     Enum.each(lines, &IO.puts/1)
     IO.puts("@@exit #{code}")
   end
 
-  @doc "Run one command. Options: `pid` (the caller's OS pid), `proc_root`, `node_setup` (options of `NodeSetup`)."
+  @doc "Run one command. Options: `pid` (the caller's OS pid), `cwd` (the caller's dir, for relative paths), `proc_root`, `node_setup` (options of `NodeSetup`)."
   @spec run([String.t()], map, keyword) :: {[String.t()], non_neg_integer}
   def run(argv, env, opts \\ []) do
     {o, rest, _} = OptionParser.parse(argv, strict: @switches)
@@ -35,8 +35,20 @@ defmodule Polianka.Migrate.CLI do
   defp command(["node-setup"], o, opts),
     do: NodeSetup.run(Keyword.put(opts[:node_setup] || [], :dry_run, o[:dry_run] == true))
 
+  defp command(["config-install", file], o, opts) do
+    path = Path.expand(file, opts[:cwd] || File.cwd!())
+
+    with {:ok, text} <- File.read(path),
+         {:ok, dest, keys} <- Polianka.Config.write_install(text, force: o[:force] == true) do
+      {["wrote #{dest}: #{Enum.join(keys, ", ")}"], 0}
+    else
+      {:error, msgs} when is_list(msgs) -> {["config-install: nothing written" | Enum.map(msgs, &("  " <> &1))], 1}
+      {:error, reason} -> {["config-install: cannot read #{path}: #{:file.format_error(reason)}"], 1}
+    end
+  end
+
   defp command(_, _o, _opts),
-    do: {["usage: polianka migrate node-setup [--dry-run]"], 2}
+    do: {["usage: polianka migrate node-setup [--dry-run] | config-install <file> [--force]"], 2}
 
   # -- refusal inside a topic
 

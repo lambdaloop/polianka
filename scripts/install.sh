@@ -6,9 +6,11 @@
 #   6 link bin/polianka, bin/pjcode, bin/polianka-node into ~/.local/bin   7 print the URL and the first-account step
 # Safe to run again: every step checks what is already there.
 # Flags: --no-systemd (run detached, no unit) --port N (8452) --bind ADDR (127.0.0.1) --data DIR (<repo>/var/data)
-#        --name NAME (what the hub calls you; unset = "you" in the UI, "the user" to agents)
+#        --name NAME (what the hub calls you, kept as human_name in <data>/config.toml; unset = "you" in the UI,
+#        "the user" to agents; an existing human_name in that file is kept)
 #        --force-unit (rewrite an existing unit) --dry-run (print the steps, change nothing)
-# With INSTALL_LIB=1 it only defines its functions (render_unit <template> <out>), for the tests.
+# With INSTALL_LIB=1 it only defines its functions (render_unit <template> <out>, write_settings <file> <key> <value>),
+# for the tests.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 . "$ROOT/bin/polianka-paths.sh"
@@ -17,24 +19,38 @@ UNIT_NAME=polianka-elixir
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 BIN_DIR="$HOME/.local/bin"
 
-# render_unit <template> <out>: fill @ROOT@ @PORT@ @BIND@ @DATA@ @TOPICS@ @JCODE_BIN@ @NAME@ from the variables of the
+# render_unit <template> <out>: fill @ROOT@ @PORT@ @BIND@ @DATA@ @TOPICS@ @JCODE_BIN@ from the variables of the
 # same names; a line whose value is empty is dropped (an empty POLIANKA_JCODE_BIN would pin no binary).
 render_unit() {
   local line out=""
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in *=@JCODE_BIN@) [ -n "$JCODE_BIN" ] || continue ;; esac
-    case "$line" in *@NAME@*) [ -n "${NAME:-}" ] || continue ;; esac
     line=${line//@ROOT@/$ROOT}
     line=${line//@PORT@/$PORT}
     line=${line//@BIND@/$BIND}
     line=${line//@DATA@/$DATA}
     line=${line//@TOPICS@/$TOPICS}
     line=${line//@JCODE_BIN@/$JCODE_BIN}
-    line=${line//@NAME@/${NAME:-}}
     out+="$line"$'\n'
   done <"$1"
   mkdir -p "$(dirname "$2")"
   printf '%s' "$out" >"$2.tmp.$$" && mv "$2.tmp.$$" "$2"
+}
+
+# write_settings <file> <key> <value>: add `key = "value"` to the install config file (the hub's <data>/config.toml,
+# a layer of Polianka.Config), creating it; a key already in the file keeps its value. The value must hold no quote
+# or backslash (the flags are checked before).
+write_settings() {
+  local file=$1 key=$2 value=$3
+  mkdir -p "$(dirname "$file")"
+  if [ -f "$file" ] && grep -Eq "^[[:space:]]*$key[[:space:]]*=" "$file"; then
+    echo "   $file already sets $key: kept"
+    return 0
+  fi
+  if [ -s "$file" ] && [ -n "$(tail -c1 "$file")" ]; then echo >>"$file"; fi
+  printf '%s = "%s"\n' "$key" "$value" >>"$file"
+  chmod 600 "$file"
+  echo "   wrote $key to $file"
 }
 
 find_jcode() {
@@ -86,6 +102,11 @@ fi
 step "2/7 toolchain and dependencies (pixi install, mix deps.get)"
 run bash -c "cd '$ROOT' && pixi install && PATH='$ROOT/.pixi/envs/default/bin':\$PATH MIX_HOME='$ROOT/var/mix' HEX_HOME='$ROOT/var/hex' sh -c 'mix local.hex --force --if-missing && mix local.rebar --force --if-missing && mix deps.get'"
 
+if [ -n "$NAME" ]; then
+  if [ "$DRY" = 1 ]; then echo "   would write human_name = \"$NAME\" to $DATA/config.toml (unless it already sets one)"
+  else write_settings "$DATA/config.toml" human_name "$NAME"; fi
+fi
+
 step "3/7 build the release (scripts/deploy.sh)"
 if [ "$NO_SYSTEMD" = 1 ]; then run env PE_DEPLOY_MODE=direct "$ROOT/scripts/deploy.sh"
 else run env PE_DEPLOY_MODE=systemd "$ROOT/scripts/deploy.sh"; fi
@@ -97,7 +118,7 @@ else
   if [ -e "$UNIT" ] && [ "$FORCE_UNIT" = 0 ]; then
     echo "   keeping the existing unit (rewrite it with --force-unit)"
   elif [ "$DRY" = 1 ]; then
-    echo "   would write $UNIT (port $PORT, bind $BIND, data $DATA, topics $TOPICS, jcode ${JCODE_BIN:-none}, name ${NAME:-unset})"
+    echo "   would write $UNIT (port $PORT, bind $BIND, data $DATA, topics $TOPICS, jcode ${JCODE_BIN:-none})"
   else
     [ -L "$UNIT" ] && rm -f "$UNIT"   # --force-unit replaces a symlink with a file, never writes through it
     render_unit "$ROOT/rel/polianka-elixir.service.in" "$UNIT"
