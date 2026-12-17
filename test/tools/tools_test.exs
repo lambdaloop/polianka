@@ -354,14 +354,33 @@ defmodule Polianka.ToolsTest do
       refute_received :catalog_called
     end
 
-    test "blocking ask waits for core; non-blocking ask is a write" do
+    test "blocking and non-blocking asks both answer from core; only without core is the ask queued" do
       c = ctx(%{core: fn %{"tool" => "hub_ask"}, _ -> {:ok, %{"ask" => "a_1"}} end})
 
       assert {:ok, %{"details" => %{"data" => %{"ask" => "a_1"}}}} =
                Tools.call(c, "hub_ask", %{"takeaway" => "q", "blocking" => true})
 
-      assert {:ok, %{"details" => %{"queued" => true}}} =
+      assert {:ok, %{"details" => %{"data" => %{"ask" => "a_1"}}}} =
                Tools.call(c, "hub_ask", %{"takeaway" => "q"})
+
+      refute_received {:outbox, _}
+
+      assert {:ok, %{"details" => %{"queued" => true}}} =
+               Tools.call(ctx(), "hub_ask", %{"takeaway" => "q"})
+    end
+
+    test "a refused non-blocking ask or cancel tells the agent why, it is not 'queued'" do
+      c = ctx(%{core: fn _, _ -> {:error, "hub_ask: questions[1].options: give 2-5 options"} end})
+
+      assert {:error, "hub_ask: questions[1].options: give 2-5 options"} =
+               Tools.call(c, "hub_ask", %{"takeaway" => "q"})
+
+      c2 = ctx(%{core: fn _, _ -> {:error, "no open ask"} end})
+
+      assert {:error, "hub_ask_cancel: no open ask"} =
+               Tools.call(c2, "hub_ask_cancel", %{"id" => "a_x", "reason" => "r"})
+
+      refute_received {:outbox, _}
     end
 
     test "hub_watch uses local Watches when present" do

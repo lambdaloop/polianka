@@ -622,9 +622,9 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   defp tool_res(f, id, st) do
-    # "retry": core could not run it (handler down); keep the durable row for the next resend
-    unless f["retry"], do: EdgeStore.tool_del(st.db, id)
     {waits, rest} = Map.pop(st.tool_waits, id, [])
+    # "retry": core could not run it (handler down); keep the durable row for the next resend
+    unless f["retry"], do: Polianka.EdgeLink.ToolRefused.drop(st.o, st.db, id, f, waits)
     for {_, from} <- waits, do: GenServer.reply(from, {:ok, f})
     %{st | tool_waits: rest}
   end

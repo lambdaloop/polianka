@@ -95,6 +95,12 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     :ok
   end
 
+  @doc "Tell `sid` a queued tool call was refused: steered into a running turn, a message when idle."
+  def refusal(sid, text) do
+    if pid = rt(sid), do: GenServer.cast(pid, {:host_note, sid, text, :steer})
+    :ok
+  end
+
   @doc "R46 (TS onLanded): a worktree landed on main; tell the topic's manager it is deployable."
   def landed(r) do
     text = landed_text(r)

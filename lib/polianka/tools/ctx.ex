@@ -84,13 +84,18 @@ defmodule Polianka.Tools.Ctx do
 
       core_local?() ->
         # no edge link (core-only): answer locally, off the caller
-        Polianka.Bg.start("core tool #{f["name"] || f["tool"]}", fn -> Dispatch.handle(f) end)
+        Polianka.Bg.start("core tool #{f["name"] || f["tool"]}", fn -> notify_refused(f, Dispatch.handle(f)) end)
         :ok
 
       true ->
         {:error, "no edge link"}
     end
   end
+
+  @doc false
+  # a queued write refused by core: nobody waits for the reply, so the session is told here
+  def notify_refused(f, %{"ok" => false} = res), do: Polianka.Tools.Refused.notify(f, res["text"] || "refused")
+  def notify_refused(_f, _res), do: :ok
 
   @doc false
   def core(f, t, client) do

@@ -1536,6 +1536,27 @@ defmodule Polianka.Edge.RuntimeTest do
     assert idle =~ "later"
   end
 
+  test "a refusal note steers a busy session and messages an idle one", c do
+    :persistent_term.put({FakeSession, :status}, :working)
+    on_exit(fn -> :persistent_term.put({FakeSession, :status}, :working) end)
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    Runtime.turn_started(rt, "m1")
+
+    HostDeps.refusal("m1", "hub_ask was not recorded: too long")
+    assert_receive {:fake, {:request, "m1", %{req: "soft_interrupt", content: busy}}}, 15_000
+    assert busy =~ "was not recorded"
+    refute_received {:fake, {:send_message, "m1", _}}
+
+    Runtime.turn_ended(rt, "m1")
+    :persistent_term.put({FakeSession, :status}, :idle)
+    HostDeps.refusal("m1", "hub_post was not recorded: nope")
+    assert_receive {:fake, {:send_message, "m1", idle}}, 15_000
+    assert idle =~ "hub_post was not recorded"
+  end
+
   test "B185: a host wake that reaches the edge after its caller's deadline is not applied", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))

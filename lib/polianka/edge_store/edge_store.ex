@@ -228,6 +228,14 @@ defmodule Polianka.EdgeStore do
          do: :ok
   end
 
+  @doc "One queued tool_req by id, or nil."
+  def tool_get(db, id) when is_binary(id) do
+    case Sql.all(db, "SELECT body FROM tool_outbox WHERE req_id = ?1", [id]) do
+      {:ok, [[b]]} -> JSON.decode!(b)
+      _ -> nil
+    end
+  end
+
   @doc "Drop a queued tool_req once core answered it."
   def tool_del(db, id) when is_binary(id) do
     with {:ok, _} <- Sql.all(db, "DELETE FROM tool_outbox WHERE req_id = ?1", [id]), do: :ok

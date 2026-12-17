@@ -69,6 +69,7 @@ defmodule Polianka.Edge.Supervisor do
     case Polianka.Config.get(:edge_link) do
       cfg when is_list(cfg) ->
         cfg = if runtime != [], do: Keyword.put_new(cfg, :command_handler, Runtime.handler()), else: cfg
+        cfg = Keyword.put_new(cfg, :tool_refused, &Polianka.Tools.Refused.notify/2)
         [{Client, cfg}]
 
       _ ->

@@ -65,6 +65,9 @@ defmodule Polianka.Edge.TopicEdge.Host do
     if Roots.live?(st, sid) and Lease.attached?(st) do
       run(st, fn ->
         cond do
+          wake? == :steer ->
+            custom_send(m, sid, Polianka.Notice.compact(text), true)
+
           wake? ->
             m.send_message(sid, Polianka.Notice.compact(text))
 

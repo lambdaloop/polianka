@@ -40,7 +40,7 @@ defmodule Polianka.EdgeLinkToolReqTest do
     Map.merge(ctx, %{core: core, port: port, web: web})
   end
 
-  defp client(ctx, port) do
+  defp client(ctx, port, extra \\ []) do
     name = :"cl_#{System.unique_integer([:positive])}"
 
     opts = [
@@ -55,7 +55,7 @@ defmodule Polianka.EdgeLinkToolReqTest do
       backoff_max_ms: 200
     ]
 
-    {:ok, pid} = Client.start_link(opts)
+    {:ok, pid} = Client.start_link(opts ++ extra)
     Process.unlink(pid)
     on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
     {name, pid}
@@ -131,6 +131,24 @@ defmodule Polianka.EdgeLinkToolReqTest do
     until(fn -> EdgeStore.tool_all(:sys.get_state(pid).db) == [] end)
     # both frames filed once, however often they were sent
     assert posts() == 2
+  end
+
+  test "a queued write core refuses is reported to the session through :tool_refused, once", ctx do
+    ctx = web(ctx)
+    me = self()
+    {cl, pid} = client(ctx, ctx.port, tool_refused: fn frame, text -> send(me, {:refused, frame, text}) end)
+    until(fn -> :sys.get_state(pid).up end)
+
+    bad = ToolHost.frame(7, "hub_ask", %{"takeaway" => String.duplicate("x", 200)}, @root, @topic)
+
+    capture_log(fn ->
+      assert :ok = Client.queue_tool(cl, bad)
+      assert_receive {:refused, %{"tool" => "hub_ask", "session_id" => @root}, text}, 5_000
+      assert text =~ "takeaway"
+    end)
+
+    until(fn -> EdgeStore.tool_all(:sys.get_state(pid).db) == [] end)
+    refute_receive {:refused, _, _}, 300
   end
 
   test "timeout: no tool_res within the deadline returns {:error, :timeout} and the waiter is dropped", ctx do

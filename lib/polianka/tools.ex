@@ -55,8 +55,9 @@ defmodule Polianka.Tools do
 
   @default_budget 10_000
 
-  # built on core (Polianka.Tools.Hub), answered synchronously
-  @sync_or_queue ~w(hub_send contact_parent hub_access_request hub_propose_roots hub_request_topic_access)
+  # built on core (Polianka.Tools.Hub), answered synchronously: a refused ask must reach the agent, not "queued"
+  @sync_or_queue ~w(hub_send contact_parent hub_access_request hub_propose_roots hub_request_topic_access
+    hub_ask hub_ask_cancel)
   @lifecycle ~w(hub_kill hub_session hub_handoff hub_delegate hub_approve hub_suggest hub_view_cookie hub_access)
   # core refuses these (edge-only) and this edge has no route for them unless a clause above
   # matched: queueing would answer "queued" and do nothing, so write/2 refuses instead
