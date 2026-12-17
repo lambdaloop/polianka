@@ -207,6 +207,20 @@ defmodule Polianka.Commands.QueueTest do
     assert timing["blocked_by"] == nil
   end
 
+  test "the snapshot of a command waiting to retry shows its last error as text", %{topic: t} do
+    Queue.submit(t, item("waiting", "n3"))
+    assert_receive {:try, "waiting", p1}
+    send(p1, {:ans, {:error, {:down, :noproc}}})
+    assert_receive {:try, "waiting", p2}, 2_000
+    send(p2, {:ans, {:error, {:down, :noproc}}})
+    Process.sleep(30)
+
+    # a term such as `{:down, :noproc}` cannot be written to an event: the snapshot carries it as text
+    assert [%{id: "waiting", last_error: err}] = Queue.snapshot(t)
+    assert is_binary(err) and err =~ "noproc"
+    assert is_binary(JSON.encode!(%{"e" => err}))
+  end
+
   test "a result stamps when its command was submitted, received by the queue and launched", %{topic: t} do
     submitted = System.os_time(:millisecond)
     Queue.submit(t, Map.put(item("stamped", "n3"), :submitted_ms, submitted))

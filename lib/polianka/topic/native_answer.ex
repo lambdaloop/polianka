@@ -631,6 +631,7 @@ defmodule Polianka.Topic.NativeAnswer do
 
   def redriven(st, cmd, waited_ms, n) do
     extra = %{"status" => cmd["status"], "waited_ms" => waited_ms, "redrive" => n}
+    extra = Map.put(extra, "queue", queue_state(st.topic, cmd["id"]))
     receipt(st, cmd, "ask.answer_redriven", "e_redrive_#{cmd["id"]}_#{n}", extra)
   end
 
@@ -670,8 +671,6 @@ defmodule Polianka.Topic.NativeAnswer do
     end
   end
 
-  # a second approve of a spec card whose answer is not receipted yet: the same answer command goes out again (the edge
-  # dedupes by its id), so its notice is not lost. Any other repeat is refused as already answered.
   # a second approve of a delegated spec answer re-sends the notice instead of refusing it. An answer still in flight
   # is re-sent under its own id (the edge dedupes by it); one that died, expired or failed, with no delivered answer for
   # the same option, is re-issued as a new answer command carrying the same args (the notice text included)

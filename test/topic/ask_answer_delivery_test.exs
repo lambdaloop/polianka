@@ -88,6 +88,14 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
   end
 
   # the events of one type the topic broadcast within `ms` (subscribe first)
+  defp all_events(ms, acc \\ []) do
+    receive do
+      {:events, evs} -> all_events(ms, acc ++ evs)
+    after
+      ms -> acc
+    end
+  end
+
   defp events_of(type, ms, acc \\ []) do
     receive do
       {:events, evs} -> events_of(type, ms, acc ++ Enum.filter(evs, &(&1["type"] == type)))
@@ -217,6 +225,34 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     send(last_send(task), {:reply, {:ok, %{"accepted" => true}}})
     {:ok, _} = Topic.await_command(t, c["id"], 15_000)
     assert Enum.count(event_types(500), &(&1 == "ask.answer_delivered")) == 1
+  end
+
+  test "a stall event is still recorded when the send keeps failing, and says why" do
+    Application.put_env(:polianka, :answer_stall_ms, 0)
+    on_exit(fn -> Application.delete_env(:polianka, :answer_stall_ms) end)
+    %{topic: t, manager: m} = create("failing #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, c} = plain_answer(t, m, "a_failing")
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    send(task, {:reply, {:error, {:down, :noproc}}})
+    assert_receive {:native, task2, "edge-a", _, _}, 2_000
+    send(task2, {:reply, {:error, {:down, :noproc}}})
+    Process.sleep(30)
+
+    send(Topic.whereis(t), :resume_open)
+    evs = all_events(500)
+    [stalled] = Enum.filter(evs, &(&1["type"] == "ask.answer_stalled"))
+    assert %{"last_error" => err} = stalled["payload"]["queue"]["mine"]
+    assert err =~ "noproc"
+
+    # every redrive says the same, so a command that keeps failing shows its reason each time
+    [redriven | _] = Enum.filter(evs, &(&1["type"] == "ask.answer_redriven"))
+    assert %{"holds_command" => true} = redriven["payload"]["queue"]
+    assert %{"last_error" => err2} = redriven["payload"]["queue"]["mine"]
+    assert err2 =~ "noproc"
+    assert c["id"] == redriven["payload"]["cmd"]
   end
 
   test "an answer whose first send hangs is driven again after the stall mark and then delivered once" do
