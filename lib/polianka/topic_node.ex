@@ -127,7 +127,7 @@ defmodule Polianka.TopicNode do
       release: cfg[:release_sha],
       window_epoch: export_epoch(cfg),
       token: cfg[:hub_token],
-      transport_opts: [url: url],
+      transport_opts: [url: url, tls_verify: cfg[:hub_tls_verify] != false],
       records_store: records_store(cfg),
       # spawn and handoff from the hub are written as requests first when their switch is "new"
       apply_fun: &Polianka.Records.Requests.Gate.handle(&1, fn c -> Runtime.handle(rt, c) end, topic: cfg[:id]),

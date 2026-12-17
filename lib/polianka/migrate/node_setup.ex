@@ -16,7 +16,11 @@ defmodule Polianka.Migrate.NodeSetup do
   alias PoliankaWeb.ExtHttp.HostStore
 
   @keys ~w(POLIANKA_HUB_URL POLIANKA_HUB_TOKEN POLIANKA_NODE_HOST POLIANKA_JCODE_HOME POLIANKA_JCODE_BIN
-           POLIANKA_WORKTREES POLIANKA_REPO POLIANKA_EDGE POLIANKA_HUB_DATA POLIANKA_USER_DISPLAY_NAME)
+           POLIANKA_WORKTREES POLIANKA_REPO POLIANKA_EDGE POLIANKA_HUB_DATA POLIANKA_USER_DISPLAY_NAME
+           POLIANKA_PROMPTS_DIR POLIANKA_HUB_TLS_VERIFY)
+
+  @doc "The keys a node.env may set (bin/polianka-node keeps the same list)."
+  def keys, do: @keys
 
   @doc "The path of the node environment file."
   def path(topics_dir), do: Path.join(topics_dir, "node.env")

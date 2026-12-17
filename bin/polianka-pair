@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# polianka-pair: join this machine to a polianka hub on another machine. It asks the hub for a pairing code,
+# waits until a signed-in user approves it at <hub>/pair/<code>, then writes the machine's token and the hub's
+# topic link URL into <topics dir>/node.env, so topic nodes here (bin/polianka-node) dial that hub.
+# Needs curl and jq; no release, cookie or local hub.
+#
+# usage: polianka-pair --hub URL [--alias NAME] [--replace] [--insecure] [--no-tls-verify] [--dry-run]
+#   --hub URL        the hub's web address, e.g. https://hub.example.ts.net (http:// only for a local or test hub)
+#   --alias NAME     this machine's name on the hub (default POLIANKA_NODE_HOST, else `hostname -s`)
+#   --replace        replace the token of a machine already paired under NAME (still needs the approval)
+#   --insecure       allow a plain http:// hub that is not on this machine (the token travels in clear text)
+#   --no-tls-verify  skip the certificate check of a wss:// hub (self-signed test hubs only)
+#   --dry-run        print what would happen and change nothing
+# exit: 0 paired, 1 hub or network error, 2 bad arguments, 3 denied, 4 expired, 5 alias already paired
+set -euo pipefail
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+. "$here/polianka-paths.sh"
+
+usage() { sed -n '7,13p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { echo "polianka pair: $2" >&2; exit "$1"; }
+
+HUB="" ALIAS="${POLIANKA_NODE_HOST:-}" REPLACE=false INSECURE=0 NOVERIFY=0 DRY=0
+while (($#)); do
+  case "$1" in
+    --hub) HUB="${2:-}"; shift 2 || die 2 "--hub needs a URL" ;;
+    --alias) ALIAS="${2:-}"; shift 2 || die 2 "--alias needs a name" ;;
+    --replace) REPLACE=true; shift ;;
+    --insecure) INSECURE=1; shift ;;
+    --no-tls-verify) NOVERIFY=1; shift ;;
+    --dry-run) DRY=1; shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; die 2 "unknown argument: $1" ;;
+  esac
+done
+
+[[ -n "$HUB" ]] || { usage >&2; die 2 "--hub is required"; }
+[[ -n "$ALIAS" ]] || ALIAS="$(hostname -s 2>/dev/null || hostname)"
+[[ "$ALIAS" =~ ^[A-Za-z0-9._-]{1,40}$ ]] || die 2 "the alias must be 1-40 of A-Z a-z 0-9 . _ - (got: $ALIAS)"
+
+# the topic link URL from the hub's web address: https -> wss, http -> ws, path dropped
+HUB="${HUB%/}"
+[[ "$HUB" =~ ^(https?)://([^/]+)(/.*)?$ ]] || die 2 "--hub must look like https://host[:port] (got: $HUB)"
+scheme="${BASH_REMATCH[1]}" hostport="${BASH_REMATCH[2]}"
+HUB="$scheme://$hostport"
+host="${hostport%:*}"
+[[ "$hostport" == \[*\]* ]] && host="${hostport%%]*}]"
+if [[ "$scheme" == https ]]; then
+  LINK="wss://$hostport/ws/topic"
+else
+  LINK="ws://$hostport/ws/topic"
+  case "$host" in
+    127.0.0.1 | localhost | "[::1]") ;;
+    *) ((INSECURE)) || die 2 "refusing a plain http:// hub on $host: the token would travel in clear text (use https, or --insecure)" ;;
+  esac
+fi
+
+TOPICS="$(polianka_default_topics_dir)"
+ENVF="$TOPICS/node.env"
+
+if ((DRY)); then
+  echo "would pair this machine as $ALIAS with $HUB"
+  echo "would write POLIANKA_HUB_URL=$LINK, POLIANKA_HUB_TOKEN and POLIANKA_NODE_HOST=$ALIAS to $ENVF"
+  exit 0
+fi
+
+command -v curl >/dev/null || die 1 "curl is required"
+command -v jq >/dev/null || die 1 "jq is required"
+
+# post JSON; prints "<http status> <body>"
+post() {
+  local out code
+  out=$(curl -sS --max-time 20 -w '\n%{http_code}' -H 'content-type: application/json' -d "$2" "$HUB$1") ||
+    die 1 "cannot reach $HUB ($1)"
+  code="${out##*$'\n'}"
+  printf '%s %s' "$code" "${out%$'\n'*}"
+}
+
+req=$(jq -cn --arg a "$ALIAS" --arg h "$(hostname -f 2>/dev/null || hostname)" --argjson r "$REPLACE" \
+  '{host_alias: $a, hostname: $h, replace: $r}')
+reply=$(post /api/pair/start "$req")
+code="${reply%% *}" body="${reply#* }"
+case "$code" in
+  200) ;;
+  409) die 5 "machine $ALIAS is already paired with this hub: pick another --alias, or pass --replace to replace its token" ;;
+  *) die 1 "the hub refused the pairing request ($code): $(jq -r '.detail // .error // .' <<<"$body" 2>/dev/null || echo "$body")" ;;
+esac
+
+pair_id=$(jq -r .pair_id <<<"$body") secret=$(jq -r .poll_secret <<<"$body")
+pcode=$(jq -r .code <<<"$body") url=$(jq -r '.approve_urls[-1] // .approve_url' <<<"$body")
+interval=$(jq -r '.interval_s // 2' <<<"$body")
+echo "Approve code $pcode at $url (expires in 10 min)"
+
+poll=$(jq -cn --arg p "$pair_id" --arg s "$secret" '{pair_id: $p, poll_secret: $s}')
+deadline=$((SECONDS + ${POLIANKA_PAIR_TIMEOUT:-660}))
+token=""
+while ((SECONDS < deadline)); do
+  sleep "$interval"
+  reply=$(post /api/pair/poll "$poll")
+  code="${reply%% *}" body="${reply#* }"
+  [[ "$code" == 404 ]] && die 4 "the pairing request expired: run polianka pair again"
+  [[ "$code" == 200 ]] || continue
+  case "$(jq -r .state <<<"$body")" in
+    claimed)
+      token=$(jq -r '.token // empty' <<<"$body")
+      [[ -n "$token" ]] || die 1 "the token of this pairing was already handed out: run polianka pair again"
+      break ;;
+    denied) die 3 "the pairing was denied on the hub" ;;
+    expired) die 4 "the pairing request expired: run polianka pair again" ;;
+  esac
+done
+[[ -n "$token" ]] || die 4 "nobody approved code $pcode in time: run polianka pair again"
+
+# node.env: our keys replaced, every other line kept; written 0600 and renamed into place
+mkdir -p "$TOPICS"
+tmp="$(mktemp "$TOPICS/.node.env.XXXXXX")"
+chmod 600 "$tmp"
+{
+  if [[ -r "$ENVF" ]]; then
+    grep -v -E '^(POLIANKA_HUB_URL|POLIANKA_HUB_TOKEN|POLIANKA_NODE_HOST|POLIANKA_HUB_TLS_VERIFY)=' "$ENVF" || true
+  fi
+  echo "POLIANKA_HUB_URL=$LINK"
+  echo "POLIANKA_HUB_TOKEN=$token"
+  echo "POLIANKA_NODE_HOST=$ALIAS"
+  if ((NOVERIFY)); then echo "POLIANKA_HUB_TLS_VERIFY=0"; fi
+  if ! grep -q '^POLIANKA_JCODE_BIN=' "$ENVF" 2>/dev/null && jc="$(command -v jcode)"; then
+    echo "POLIANKA_JCODE_BIN=$jc"
+  fi
+} >"$tmp"
+mv -f "$tmp" "$ENVF"
+
+echo "paired as $ALIAS: wrote $ENVF"
+echo "next: start a topic here with bin/polianka-node <slug>; it appears on the hub with home $ALIAS"

@@ -3,6 +3,8 @@
 # the topic: see presence_begin and bin/polianka-leave.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# `polianka pair` joins this machine to a hub elsewhere: it needs no release, cookie or local hub
+if [[ "${1:-}" == pair ]]; then shift; exec "$ROOT/bin/polianka-pair" "$@"; fi
 # The live release: deploy.sh and hot-reload.sh keep var/releases/current pointing at it (wherever releases are built).
 REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
 if [[ ! -x "$REL" && -x "$HOME/.polianka/release/bin/polianka" ]]; then REL="$HOME/.polianka/release/bin/polianka"; fi

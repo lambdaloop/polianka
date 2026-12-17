@@ -17,7 +17,9 @@ defmodule PoliankaWeb.HostApiController do
 
   def pair_start(conn, p) do
     r =
-      HostStore.start(to_string(p["host_alias"] || ""), str(p["hostname"]), client_ip(conn), header(conn, "user-agent"))
+      HostStore.start(to_string(p["host_alias"] || ""), str(p["hostname"]), client_ip(conn), header(conn, "user-agent"),
+        replace: p["replace"] in [true, "true", "1"]
+      )
 
     urls = approve_urls(conn, r["code"])
     json(conn, Map.merge(r, %{"approve_url" => hd(urls), "approve_urls" => urls, "cli" => "open #{hd(urls)}"}))

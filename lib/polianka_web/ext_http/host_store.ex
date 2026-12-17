@@ -110,10 +110,15 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
 
   # ---------------------------------------------------------------- pairing (pairing.py)
 
-  def start(host_alias, hostname, client_ip, user_agent \\ nil) do
+  @doc """
+  Open a pairing request for `host_alias`. An alias that is already paired is refused (409 `alias_taken`)
+  unless `replace: true`: approving it would replace that machine's token.
+  """
+  def start(host_alias, hostname, client_ip, user_agent \\ nil, opts \\ []) do
     alias = String.trim(host_alias || "")
 
     check_start!(alias, client_ip)
+    check_alias_free!(alias, opts[:replace] == true)
 
     code = fresh_code()
 
@@ -166,6 +171,18 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
 
     if n >= @max_pending,
       do: raise(PairError, code: "rate_limited", status: 429, detail: "too many pending pairing requests")
+  end
+
+  defp check_alias_free!(_alias, true), do: :ok
+
+  defp check_alias_free!(alias, false) do
+    if alias_live?(alias),
+      do:
+        raise(PairError,
+          code: "alias_taken",
+          status: 409,
+          detail: "machine #{alias} is already paired: pick another alias, or pass replace to replace its token"
+        )
   end
 
   # a free pairing code `ABCD-2345` (the last try is returned even if taken)
