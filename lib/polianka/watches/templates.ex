@@ -47,8 +47,13 @@ defmodule Polianka.Watches.Templates do
   @base ["job", "file", "timer", "check", nil, ""]
   @templates ~w(lsf_job cluster_job training_run outputs download_copy local_run service_up wait_session)
 
-  @doc "The template kinds (beyond the base kinds job, file, timer, check)."
-  def names, do: @templates
+  # the kinds that need a job scheduler; cluster_job is an alias of lsf_job, accepted but not advertised
+  @job_templates ~w(lsf_job cluster_job training_run)
+
+  @doc "The template kinds offered with the configured job scheduler (beyond the base kinds job, file, timer, check)."
+  def names do
+    if Polianka.Scheduler.enabled?(), do: @templates -- ["cluster_job"], else: @templates -- @job_templates
+  end
 
   @doc "Expand a template spec (string keys) into a base-kind spec; base kinds pass through. `bad` raises."
   def expand(%{"kind" => k} = s, _bad) when k in @base, do: s

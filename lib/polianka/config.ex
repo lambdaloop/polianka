@@ -279,6 +279,13 @@ defmodule Polianka.Config do
       not type_ok?(k.type, v) ->
         {:error, "#{name}: expected #{k.type}, got #{inspect(v)}"}
 
+      true ->
+        check_value(name, key, k, v)
+    end
+  end
+
+  defp check_value(name, key, k, v) do
+    cond do
       key == :job_scheduler and v not in Polianka.Scheduler.names() ->
         {:error, "#{name}: expected one of #{Enum.join(Polianka.Scheduler.names(), ", ")}, got #{inspect(v)}"}
 

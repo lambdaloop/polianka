@@ -30,7 +30,7 @@ defmodule Polianka.Scheduler do
   @doc "The accepted values of `job_scheduler`."
   def names, do: @names
 
-  @doc "The configured scheduler: `\"lsf\"` or `\"none\"` (anything else reads as none)."
+  @doc ~s[The configured scheduler: `"lsf"` or `"none"` (anything else reads as none).]
   def name do
     case Config.get(:job_scheduler) do
       n when n in @names -> n

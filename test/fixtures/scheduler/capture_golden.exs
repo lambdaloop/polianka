@@ -34,4 +34,4 @@ g = %{
 }
 
 File.write!("tmp/lsf_golden.term", :erlang.term_to_binary(g))
-IO.inspect(g, limit: :infinity, printable_limit: :infinity, width: 140)
+IO.puts(inspect(g, limit: :infinity, printable_limit: :infinity, width: 140))

@@ -22,7 +22,7 @@ defmodule Polianka.Root.PromptFile do
     repo dev session_dir cwd topic_dir commit_policy access run_name run_dir
     model thinking models identity_line plan_fyi_jobs plan_fyi_lines plan_fyi_hours plan_fyi_spawns
     entries context message
-    topic presence autonomy llm_ranking kinds card tz))
+    topic presence autonomy llm_ranking kinds card tz job_fact))
   @legacy_folder_vars MapSet.new(["project"])
   @var_re ~r/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/
 

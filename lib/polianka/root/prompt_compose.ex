@@ -309,6 +309,7 @@ defmodule Polianka.Root.PromptCompose do
       "cwd" => paths[:cwd] || paths.repo,
       "topic_dir" => "#{dev}/topics/#{tdir}",
       "commit_policy" => inp[:commit_policy] || "current_branch",
+      "job_fact" => Polianka.Scheduler.words().job_fact,
       "access" => inp[:access] || "read-only",
       "run_name" => run && run.name,
       "run_dir" => run && "#{dev}/treevee/#{run.name}",

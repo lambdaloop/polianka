@@ -25,7 +25,13 @@ defmodule Polianka.Tools.Defs do
   def pruned, do: @pruned
   def reads, do: @reads
   def names, do: @order
-  def get(name), do: if(name in @pruned, do: nil, else: @by_name[name])
+
+  def get(name) do
+    case if(name in @pruned, do: nil, else: @by_name[name]) do
+      nil -> nil
+      d -> %{d | "description" => text(d["description"]), "parameters" => named(d["parameters"])}
+    end
+  end
 
   @doc """
   The tool names a session is offered: every session gets every tool, whatever its role, mode or
