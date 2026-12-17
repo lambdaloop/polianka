@@ -110,7 +110,9 @@ defmodule Polianka.Scripts.InstallTest do
     write_settings "$2" other_key "x"
     """
 
-    {out, 0} = System.cmd("bash", ["-c", script, "x", @install, file], stderr_to_stdout: true)
+    {out, 0} =
+      System.cmd("bash", ["-c", script, "x", @install, file], env: [{"POLIANKA_DATA", nil}], stderr_to_stdout: true)
+
     assert out =~ "already sets human_name: kept"
     assert File.read!(file) == ~s(human_name = "Ann Lee"\negress = true\nother_key = "x"\n)
     assert {:ok, %{"human_name" => "Ann Lee", "egress" => true}} = Polianka.Config.Toml.parse(File.read!(file))

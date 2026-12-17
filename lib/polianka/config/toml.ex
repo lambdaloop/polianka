@@ -193,13 +193,15 @@ defmodule Polianka.Config.Toml do
     {items, cur, _, _} =
       inner
       |> String.graphemes()
-      |> Enum.reduce({[], [], nil, 0}, fn
-        ",", {items, cur, nil, 0} -> {[cur |> Enum.reverse() |> Enum.join() | items], [], nil, 0}
-        c, {items, cur, nil, d} when c in ["[", "{"] -> {items, [c | cur], nil, d + 1}
-        c, {items, cur, nil, d} when c in ["]", "}"] -> {items, [c | cur], nil, d - 1}
-        c, {items, cur, q, d} -> {items, [c | cur], quote_state(q, c), d}
-      end)
+      |> Enum.reduce({[], [], nil, 0}, &split_step/2)
 
-    [cur |> Enum.reverse() |> Enum.join() | items] |> Enum.reverse() |> Enum.reject(&(String.trim(&1) == ""))
+    [join_rev(cur) | items] |> Enum.reverse() |> Enum.reject(&(String.trim(&1) == ""))
   end
+
+  defp split_step(",", {items, cur, nil, 0}), do: {[join_rev(cur) | items], [], nil, 0}
+  defp split_step(c, {items, cur, nil, d}) when c in ["[", "{"], do: {items, [c | cur], nil, d + 1}
+  defp split_step(c, {items, cur, nil, d}) when c in ["]", "}"], do: {items, [c | cur], nil, d - 1}
+  defp split_step(c, {items, cur, q, d}), do: {items, [c | cur], quote_state(q, c), d}
+
+  defp join_rev(chars), do: chars |> Enum.reverse() |> Enum.join()
 end

@@ -24,6 +24,7 @@ defmodule Polianka.Config do
   """
   alias Polianka.Config.{Schema, Toml}
   alias Polianka.Config.Schema.Key
+  alias Polianka.EventStore.Fsync
 
   @layers [:project, :user, :install]
   @topic "_config"
@@ -374,7 +375,7 @@ defmodule Polianka.Config do
       text = if File.exists?(path), do: File.read!(path), else: ""
       new = if is_nil(value), do: Toml.delete(text, name), else: Toml.put(text, name, value)
 
-      case Polianka.EventStore.Fsync.write_atomic(path, new) do
+      case Fsync.write_atomic(path, new) do
         :ok -> reload_user()
         other -> {:error, "could not write #{path}: #{inspect(other)}"}
       end
@@ -397,7 +398,7 @@ defmodule Polianka.Config do
            opts[:force] == true or not File.exists?(path) or
              {:error, ["#{path} exists: rerun with --force to replace it"]},
          :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- Polianka.EventStore.Fsync.write_atomic(path, text),
+         :ok <- Fsync.write_atomic(path, text),
          :ok <- File.chmod(path, 0o600),
          :ok <- reload_install(path) do
       {:ok, path, raw |> Map.keys() |> Enum.sort()}
