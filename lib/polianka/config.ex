@@ -445,16 +445,18 @@ defmodule Polianka.Config do
          {:ok, text} <- File.read(path),
          {:ok, raw} <- toml(text, path),
          [_ | _] = renames <- Enum.filter(@renamed, fn {old, _} -> Map.has_key?(raw, old) end) do
-      new_text =
-        Enum.reduce(renames, text, fn {old, new}, acc -> rename_line(acc, old, new, Map.has_key?(raw, new)) end)
-
-      write_renamed(path, new_text, Enum.map(renames, fn {old, new} -> "#{old} -> #{new}" end))
+      rename_keys(path, text, raw, renames)
     else
       {:error, :enoent} -> :none
       {:error, msgs} when is_list(msgs) -> {:error, msgs}
       {:error, reason} -> {:error, ["#{path}: #{:file.format_error(reason)}"]}
       _ -> :none
     end
+  end
+
+  defp rename_keys(path, text, raw, renames) do
+    new_text = Enum.reduce(renames, text, fn {old, new}, acc -> rename_line(acc, old, new, Map.has_key?(raw, new)) end)
+    write_renamed(path, new_text, Enum.map(renames, fn {old, new} -> "#{old} -> #{new}" end))
   end
 
   # the new key already set: drop the old line, else rename the key on its line (value and spacing kept)
