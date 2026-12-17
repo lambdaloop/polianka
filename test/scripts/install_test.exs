@@ -61,6 +61,11 @@ defmodule Polianka.Scripts.InstallTest do
     assert out =~ "warn systemctl --user"
   end
 
+  defp real_path(dir) do
+    {out, 0} = System.cmd("realpath", ["-m", dir])
+    String.trim(out)
+  end
+
   defp install(home, args) do
     env = [
       {"HOME", home},
@@ -92,7 +97,8 @@ defmodule Polianka.Scripts.InstallTest do
     data = Path.join(dir, "data")
     File.mkdir_p!(home)
     {out, 0} = install(home, ["--dry-run", "--data", data, "--name", "Ann Lee"])
-    assert out =~ ~s(would write human_name = "Ann Lee" to #{data}/config.toml)
+    real = Path.join(real_path(dir), "data")
+    assert out =~ ~s(would write human_name = "Ann Lee" to #{real}/config.toml)
     refute File.exists?(data)
     {out, 2} = install(home, ["--dry-run", "--name", ~s(Ann "x")])
     assert out =~ "--name cannot contain"

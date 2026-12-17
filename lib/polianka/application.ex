@@ -88,9 +88,14 @@ defmodule Polianka.Application do
   @doc false
   def seed_install_config do
     case Polianka.Config.seed_install() do
-      {:ok, path, keys} -> Logger.info("install config written from the staged file: #{path} (#{Enum.join(keys, ", ")})")
-      {:error, msgs} -> Logger.warning("staged install config not written: " <> Enum.join(msgs, "; "))
-      _ -> :ok
+      {:ok, path, keys} ->
+        Logger.info("install config written from the staged file: #{path} (#{Enum.join(keys, ", ")})")
+
+      {:error, msgs} ->
+        Logger.warning("staged install config not written: " <> Enum.join(msgs, "; "))
+
+      _ ->
+        :ok
     end
   end
 
