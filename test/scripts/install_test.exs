@@ -62,7 +62,7 @@ defmodule Polianka.Scripts.InstallTest do
   end
 
   defp real_path(dir) do
-    {out, 0} = System.cmd("realpath", ["-m", dir])
+    {out, 0} = System.cmd("realpath", ["-m", dir], env: [{"POLIANKA_HUB_TOKEN", nil}])
     String.trim(out)
   end
 
