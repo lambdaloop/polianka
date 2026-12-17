@@ -225,13 +225,11 @@ defmodule Polianka.Broker do
       (glob_match?(pattern, key) or (not String.contains?(pattern, "*") and String.starts_with?(key, pattern <> "/")))
   end
 
-  @jobs_read ~w(bjobs bpeek bqueues bacct bhosts squeue)
-
   defp read_only?(r), do: GrantArgs.read_only?(r["argv"]) or jobs_read?(r["argv"])
 
   defp jobs_read?(argv) do
     {host, prog} = jobs_target(argv)
-    host != "" and prog in @jobs_read and RemoteCommand.safe?(argv)
+    host != "" and prog in Polianka.Scheduler.read() and RemoteCommand.safe?(argv)
   end
 
   @doc """
@@ -283,15 +281,16 @@ defmodule Polianka.Broker do
   # a jobs grant is "host: prog prog ..." (host or program `*` = any); "*" alone is everything.
   # Old topic24 patterns were a glob over the command line: still honoured. One scheduler family
   # per host: a grant naming any of it covers all of it. A shell or wrapper is never covered by a list.
-  @jobs_family ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod sbatch squeue scancel)
+  # (the family is the configured scheduler's, Polianka.Scheduler.family/0: none without one)
   @jobs_wrappers ~w(sh bash dash zsh ksh csh tcsh env nohup time exec xargs eval)
 
   defp prog_granted?(progs, prog) do
     listed = String.split(progs, ~r/\s+/, trim: true)
+    family = Polianka.Scheduler.family()
 
     progs == "*" or
       (prog not in @jobs_wrappers and
-         (prog in listed or (prog in @jobs_family and Enum.any?(listed, &(&1 in @jobs_family)))))
+         (prog in listed or (prog in family and Enum.any?(listed, &(&1 in family)))))
   end
 
   defp jobs_match?("*", _argv, _line), do: true
@@ -334,7 +333,7 @@ defmodule Polianka.Broker do
         "*"
 
       # a topic grant for one scheduler command covers the host's scheduler commands (bsub bjobs sbatch squeue ...)
-      prog in @jobs_family ->
+      prog in Polianka.Scheduler.family() ->
         hd(Polianka.Access.job_patterns(%{"job_hosts" => [host]}))
 
       true ->

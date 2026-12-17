@@ -8,6 +8,8 @@
 # Flags: --no-systemd (run detached, no unit) --port N (8452) --bind ADDR (127.0.0.1) --data DIR (<repo>/var/data)
 #        --name NAME (what the hub calls you, kept as user_display_name in <data>/config.toml; unset = "you" in the UI,
 #        "the user" to agents; an existing user_display_name in that file is kept)
+#        --scheduler lsf|none (cluster job scheduler, kept as job_scheduler in <data>/config.toml; default none,
+#        an existing job_scheduler in that file is kept)
 #        --force-unit (rewrite an existing unit) --dry-run (print the steps, change nothing)
 # With INSTALL_LIB=1 it only defines its functions (render_unit <template> <out>, write_settings <file> <key> <value>),
 # for the tests.
@@ -62,7 +64,7 @@ find_jcode() {
 
 [ "${INSTALL_LIB:-0}" = 1 ] && return 0 2>/dev/null
 
-NO_SYSTEMD=0 FORCE_UNIT=0 DRY=0 NAME="${POLIANKA_USER_DISPLAY_NAME:-}"
+NO_SYSTEMD=0 FORCE_UNIT=0 DRY=0 NAME="${POLIANKA_USER_DISPLAY_NAME:-}" SCHEDULER=none
 PORT="${POLIANKA_PORT:-8452}" BIND="${POLIANKA_BIND:-127.0.0.1}" DATA="${POLIANKA_DATA:-$ROOT/var/data}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -73,12 +75,14 @@ while [ $# -gt 0 ]; do
     --bind) BIND="${2:?--bind needs an address}"; shift ;;
     --data) DATA="${2:?--data needs a dir}"; shift ;;
     --name) NAME="${2:?--name needs a name}"; shift ;;
-    -h | --help) sed -n '2,11p' "$0"; exit 0 ;;
+    --scheduler) SCHEDULER="${2:?--scheduler needs lsf or none}"; shift ;;
+    -h | --help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "install.sh: unknown flag $1" >&2; exit 2 ;;
   esac
   shift
 done
 case "$PORT" in '' | *[!0-9]*) echo "install.sh: --port must be a number" >&2; exit 2 ;; esac
+case "$SCHEDULER" in lsf | none) ;; *) echo "install.sh: --scheduler must be lsf or none" >&2; exit 2 ;; esac
 case "$NAME" in *[\"\\%\$]* | *$'\n'*) echo "install.sh: --name cannot contain quotes, backslashes, % or \$" >&2; exit 2 ;; esac
 DATA="$(realpath -m "$DATA")"
 TOPICS="$(polianka_default_topics_dir)"
@@ -106,6 +110,9 @@ if [ -n "$NAME" ]; then
   if [ "$DRY" = 1 ]; then echo "   would write user_display_name = \"$NAME\" to $DATA/config.toml (unless it already sets one)"
   else write_settings "$DATA/config.toml" user_display_name "$NAME"; fi
 fi
+# always written, so the hub never takes this file for one from before the setting (it would pin lsf)
+if [ "$DRY" = 1 ]; then echo "   would write job_scheduler = \"$SCHEDULER\" to $DATA/config.toml (unless it already sets one)"
+else write_settings "$DATA/config.toml" job_scheduler "$SCHEDULER"; fi
 
 step "3/7 build the release (scripts/deploy.sh)"
 if [ "$NO_SYSTEMD" = 1 ]; then run env PE_DEPLOY_MODE=direct "$ROOT/scripts/deploy.sh"

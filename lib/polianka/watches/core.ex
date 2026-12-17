@@ -159,10 +159,6 @@ defmodule Polianka.Watches.Core do
   # A kind fills check/done_when/fail_when/progress from a few fields, so the common
   # watches (an LSF job, a timer) need no hand-written shell or regex. Explicit fields win.
 
-  @lsf_awk ~S"""
-  awk '$1 ~ /^[0-9]+(\[[0-9]+\])?$/ {n++; if ($2=="DONE" && $3 ~ /^[1-9]/) e++; else if ($2=="DONE") d++; else if ($2=="EXIT") e++; else a++; next} /is not found/ {n++; l++; next} {o=$0} END {if (n==0) {print "jobs unknown: " o; exit 255} printf "jobs %d/%d finished: active=%d done=%d exit=%d lost=%d\n", d+e+l, n, a, d, e, l}'
-  """
-
   defp expand_kind(%{"kind" => "job"} = s, bad), do: expand_job(s, bad)
   defp expand_kind(%{"kind" => "timer"} = s, bad), do: expand_timer(s, bad)
   defp expand_kind(%{"kind" => "file"} = s, bad), do: expand_file(s, bad)
@@ -190,6 +186,7 @@ defmodule Polianka.Watches.Core do
   defp valid_regex?(r), do: is_binary(r) and match?({:ok, _}, Regex.compile(r))
 
   defp expand_job(s, bad) do
+    unless Polianka.Scheduler.enabled?(), do: bad.("kind job: " <> Polianka.Scheduler.none_message())
     ids = s["jobs"] |> List.wrap() |> Enum.map(&to_string/1)
 
     unless ids != [] and Enum.all?(ids, &Regex.match?(~r/^\d+(\[[\d,-]+\])?$/, &1)),
@@ -206,9 +203,7 @@ defmodule Polianka.Watches.Core do
     # regex verdict, query and baseline unchanged
     typed = s["template"] != nil or outputs != []
     # exit_code: a DONE job with a nonzero exit (a wrapper that hides its status) counts as exited
-    fields = if typed, do: "jobid stat exit_code", else: "jobid stat"
-    q = "bjobs -a -noheader -o '#{fields}' #{Enum.join(ids, " ")} 2>&1"
-    q = if host, do: ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 #{host} "#{q}" 2>&1), else: q
+    {:ok, check} = Polianka.Scheduler.watch_check(ids, typed, host)
 
     Map.merge(
       %{
@@ -223,7 +218,7 @@ defmodule Polianka.Watches.Core do
     |> then(&if(typed, do: Map.merge(&1, %{"verdict" => "job", "outputs" => outputs}), else: &1))
     # the check is the hub's own fixed command (validated ids + host), run hub-side outside the
     # session's sandbox (Watch.run_cmd): never taken from the caller
-    |> Map.put("check", "#{q} | #{String.trim(@lsf_awk)}")
+    |> Map.put("check", check)
   end
 
   defp expand_timer(s, bad) do

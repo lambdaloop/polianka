@@ -46,17 +46,20 @@ defmodule Polianka.Tools.Defs do
   def specs(role \\ nil) do
     for n <- names_for(role),
         d = @by_name[n],
-        do: %{"name" => n, "description" => Human.sub(d["description"]), "parameters" => named(d["parameters"])}
+        do: %{"name" => n, "description" => text(d["description"]), "parameters" => named(d["parameters"])}
   end
 
-  # parameter descriptions name the human as configured (Polianka.Human), like the tool descriptions
+  # parameter descriptions are filled like the tool descriptions
   defp named(%{} = schema) do
     Map.new(schema, fn
-      {"description", d} when is_binary(d) -> {"description", Human.sub(d)}
+      {"description", d} when is_binary(d) -> {"description", text(d)}
       {k, v} -> {k, named(v)}
     end)
   end
 
   defp named(list) when is_list(list), do: Enum.map(list, &named/1)
   defp named(other), do: other
+
+  # the human's name (Polianka.Human) and the job scheduler's words (Polianka.Scheduler) as configured
+  defp text(d), do: d |> Polianka.Scheduler.sub() |> Human.sub()
 end

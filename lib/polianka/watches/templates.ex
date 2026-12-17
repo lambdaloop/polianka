@@ -6,7 +6,8 @@ defmodule Polianka.Watches.Templates do
 
   Every template has a deadline (`max_runtime`) and reports a broken check after 2 errors in a row (`error_after`).
 
-    * `lsf_job` (jobs, host?, outputs?, markers?): LSF jobs; done only when every job is DONE with exit 0 and every
+    * `lsf_job` or `cluster_job` (jobs, host?, outputs?, markers?): jobs of the configured scheduler
+      (`job_scheduler`, `Polianka.Scheduler`; refused without one); done only when every job is DONE with exit 0 and every
       output is free of failure markers (the job verdict). 3 d.
     * `training_run` (jobs, log, host?, step_regex?, outputs?): an LSF training job with a log: progress from the
       log with an ETA from the median step time, stalled when no new step comes for 3x the median step time (or the
@@ -44,7 +45,7 @@ defmodule Polianka.Watches.Templates do
   end
 
   @base ["job", "file", "timer", "check", nil, ""]
-  @templates ~w(lsf_job training_run outputs download_copy local_run service_up wait_session)
+  @templates ~w(lsf_job cluster_job training_run outputs download_copy local_run service_up wait_session)
 
   @doc "The template kinds (beyond the base kinds job, file, timer, check)."
   def names, do: @templates
@@ -55,7 +56,7 @@ defmodule Polianka.Watches.Templates do
   def expand(%{"kind" => k} = s, bad) when k in @templates, do: s |> fill(k, bad) |> Map.put("template", k)
   def expand(s, _bad), do: s
 
-  defp fill(s, "lsf_job", _bad), do: defaults(s, %{"kind" => "job", "max_runtime" => "3d"})
+  defp fill(s, k, _bad) when k in ["lsf_job", "cluster_job"], do: defaults(s, %{"kind" => "job", "max_runtime" => "3d"})
 
   defp fill(s, "training_run", bad) do
     log = s["log"]

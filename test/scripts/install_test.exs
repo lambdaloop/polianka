@@ -105,6 +105,21 @@ defmodule Polianka.Scripts.InstallTest do
   end
 
   @tag :tmp_dir
+  test "install --scheduler defaults to none, takes lsf, and refuses anything else", %{tmp_dir: dir} do
+    home = Path.join(dir, "home")
+    data = Path.join(dir, "data")
+    File.mkdir_p!(home)
+    real = Path.join(real_path(dir), "data")
+    {out, 0} = install(home, ["--dry-run", "--data", data])
+    assert out =~ ~s(would write job_scheduler = "none" to #{real}/config.toml)
+    {out, 0} = install(home, ["--dry-run", "--data", data, "--scheduler", "lsf"])
+    assert out =~ ~s(would write job_scheduler = "lsf" to #{real}/config.toml)
+    refute File.exists?(data)
+    {out, 2} = install(home, ["--dry-run", "--scheduler", "slurm"])
+    assert out =~ "--scheduler must be lsf or none"
+  end
+
+  @tag :tmp_dir
   test "write_settings creates the file, adds a missing key and keeps an existing one", %{tmp_dir: dir} do
     file = Path.join(dir, "data/config.toml")
 

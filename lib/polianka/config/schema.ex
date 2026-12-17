@@ -33,7 +33,8 @@ defmodule Polianka.Config.Schema do
     Polianka.Config.Schema.Settings,
     Polianka.Config.Schema.Misc,
     Polianka.Config.Schema.Pages,
-    Polianka.Config.Schema.Seams
+    Polianka.Config.Schema.Seams,
+    Polianka.Config.Schema.Scheduler
   ]
 
   @groups [:models, :timeouts, :intervals, :limits, :policy, :paths, :repos, :features, :seams, :misc]

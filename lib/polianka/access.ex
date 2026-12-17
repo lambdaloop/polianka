@@ -184,19 +184,24 @@ defmodule Polianka.Access do
     })
   end
 
-  @job_programs ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod)
-
   @doc """
   The job-route patterns a record's `job_hosts` stand for: `"host: prog prog"` (a host alone gets
-  the LSF commands `bsub bjobs bkill bpeek ...`; `"*"` allows any host and program). A jobs route
+  the job scheduler's commands, `bsub bjobs bkill bpeek ...` under LSF, nothing without a scheduler;
+  `"*"` allows any host and program). A jobs route
   runs at once through `hub_run_approved`, no card: the host list is the grant.
   """
   def job_patterns(r) do
-    for h <- List.wrap(r["job_hosts"]), is_binary(h), h = String.trim(h), h != "" do
+    progs = Polianka.Scheduler.programs()
+
+    for h <- List.wrap(r["job_hosts"]),
+        is_binary(h),
+        h = String.trim(h),
+        h != "",
+        h == "*" or String.contains?(h, ":") or progs != [] do
       cond do
         h == "*" -> "*"
         String.contains?(h, ":") -> h
-        true -> h <> ": " <> Enum.join(@job_programs, " ")
+        true -> h <> ": " <> Enum.join(progs, " ")
       end
     end
   end
@@ -487,21 +492,30 @@ defmodule Polianka.Access do
   """
   def routes(r) do
     hosts = r["job_hosts"] || []
+    w = Polianka.Scheduler.words()
 
     [
       %{
         "name" => "commands outside the sandbox",
-        "for" => "cluster jobs (bsub, bjobs, bkill), push, upload, deleting data you did not create",
+        "for" => w.route_for,
         "call" =>
           "Last resort. Run the command in your sandbox first, and ask for the write or credential you lack with hub_access_request. " <>
-            "Use hub_run_approved {argv: ['bsub', ...], cwd: '/abs/dir'} only for what cannot run in the sandbox; the kind of command is read from argv. " <>
+            "Use hub_run_approved {argv: #{w.argv_example}, cwd: '/abs/dir'} only for what cannot run in the sandbox; the kind of command is read from argv. " <>
             "Deploys and reloads go through hub_action by name, not here. " <>
             "A sh/bash run stops at its first failing step and reports that step's exit code. " <>
-            "Detached or background runs (setsid, nohup, trailing &) are refused: the run's process group is killed when its command returns, so use bsub for long work. " <>
+            "Detached or background runs (setsid, nohup, trailing &) are refused: the run's process group is killed when its command returns, so #{w.long_work}. " <>
             "An approved run sends a 'started' message when it begins, then one result message. " <>
             "Host commands see /tmp and the session folder as read-only: put logs and deps under the worktree's tmp/ folder (gitignored).",
         "allowed_hosts" => hosts
-      },
+      }
+      | job_watch_route(w)
+    ]
+  end
+
+  defp job_watch_route(%{watch_route?: false}), do: []
+
+  defp job_watch_route(_) do
+    [
       %{
         "name" => "job watch",
         "for" => "checking a running cluster job",

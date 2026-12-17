@@ -19,7 +19,7 @@ Return JSON only:
 
 Remember ONLY: corrections of the agent's understanding ("no, it's 4 mice in every video"), rules about
 how to work ("never run find /", "always use num_workers≥2", "just submit it, no need to validate"),
-facts about data/env/tools ("pair-r24m labels are unreliable", "check jobs with ssh login2 bjobs"),
+facts about data/env/tools ("pair-r24m labels are unreliable", "{{job_fact}}"),
 decisions ("we'll go with the sparse solver").
 Do NOT remember: one-off task instructions ("now render frame 200"), questions, status checks, thanks,
 emotional reactions without content, anything about this single turn only.

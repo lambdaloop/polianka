@@ -1,6 +1,7 @@
 defmodule Polianka.Broker.JobKill do
   @moduledoc """
-  Cluster jobs a session submitted through the broker (class `jobs`, `bsub`): their ids are read from
+  Cluster jobs a session submitted through the broker (class `jobs`, `bsub` under the `lsf` scheduler,
+  `Polianka.Scheduler`): their ids are read from
   the output (`Job <123> is submitted ...`) and kept on the request record, so they can be listed per
   session and counted against the per-topic caps (`Polianka.Broker.JobsCap`). A session's close does not
   kill them: they run on the cluster past it. Only `session_closed/2` (an explicit kill) runs `bkill`.
@@ -10,25 +11,29 @@ defmodule Polianka.Broker.JobKill do
   """
   alias Polianka.Broker
 
-  @doc "Job ids in a `bsub` output."
-  def job_ids(output) when is_binary(output),
-    do: ~r/Job <(\d+)> is submitted/ |> Regex.scan(output) |> Enum.map(&List.last/1)
+  alias Polianka.Scheduler
 
-  def job_ids(_), do: []
+  @doc "Job ids in a submit's output (`bsub`: `Job <123> is submitted`); none without a scheduler."
+  def job_ids(output), do: Scheduler.job_ids(output)
 
   @doc "The host a jobs command runs on (`ssh <host> ...`), nil for a local command."
   def host(["ssh" | rest]), do: Enum.find(rest, &(not String.starts_with?(&1, "-")))
   def host(_), do: nil
 
-  @doc "Does this argv submit a job (a program `bsub`, locally or after `ssh <host>`)?"
-  def submit?(argv), do: Enum.any?(List.wrap(argv), &(Path.basename(to_string(&1)) == "bsub"))
+  @doc "Does this argv submit a job (the scheduler's submit program, locally or after `ssh <host>`)?"
+  def submit?(argv), do: Scheduler.submit?(argv)
 
-  @doc "The command killing `ids` for a request submitted with `argv`."
-  def kill_argv(argv, ids), do: remote(host(argv), ["bkill" | ids])
+  @doc "The command killing `ids` for a request submitted with `argv` (nil without a scheduler)."
+  def kill_argv(argv, ids), do: remote(host(argv), Scheduler.kill_cmd(ids))
 
-  @doc "The command listing the state of `ids` (one `id state` line each)."
-  def status_argv(argv, ids), do: remote(host(argv), ["bjobs", "-noheader", "-o", "jobid stat"] ++ ids)
+  @doc "The command listing the state of `ids`, one `id state` line each (nil without a scheduler)."
+  def status_argv(argv, ids), do: remote(host(argv), Scheduler.status_cmd(ids))
 
+  @doc "Run `cmd` with `runner`; a nil command (no scheduler) does not run and fails."
+  def run_with(_runner, nil), do: {Scheduler.none_message(), 1}
+  def run_with(runner, cmd), do: runner.(cmd)
+
+  defp remote(_host, nil), do: nil
   defp remote(nil, cmd), do: cmd
   defp remote(host, cmd), do: ["ssh", host | cmd]
 
@@ -44,7 +49,7 @@ defmodule Polianka.Broker.JobKill do
 
     for %{"id" => id, "argv" => argv, "job_ids" => ids} <- open, reduce: [] do
       acc ->
-        case runner.(kill_argv(argv, ids)) do
+        case run_with(runner, kill_argv(argv, ids)) do
           {_, 0} ->
             Broker.jobs_ended(server, id)
             acc ++ ids

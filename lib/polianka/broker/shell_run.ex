@@ -13,7 +13,7 @@ defmodule Polianka.Broker.ShellRun do
 
   @detached_reason "detached or background runs are refused: the runner kills the process group when the " <>
                      "run's command returns, so the job dies or runs unseen. Run it in the foreground, join " <>
-                     "background jobs with wait, or use sbatch or bsub for long work"
+                     "background jobs with wait"
 
   @doc "True when argv runs a POSIX shell (`sh`, `bash` or `dash`, matched by basename)."
   def shell?([prog | _]) when is_binary(prog), do: Path.basename(prog) in @shells
@@ -41,7 +41,7 @@ defmodule Polianka.Broker.ShellRun do
   `wait`, or for `setsid`. Quoted text and `&&`, `>&`, `&>`, `2>&1` do not count.
   """
   def detached(argv, cwd) do
-    if launches_detached?(argv, cwd), do: @detached_reason
+    if launches_detached?(argv, cwd), do: @detached_reason <> Polianka.Scheduler.words().detached_tail
   end
 
   @doc """

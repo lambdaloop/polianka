@@ -44,7 +44,7 @@ defmodule Polianka.Broker.JobsCap do
     open = Enum.reject(rows, & &1["jobs_ended"])
 
     Enum.reduce(open, 0, fn %{"id" => id, "argv" => argv, "job_ids" => ids}, n ->
-      {out, code} = runner.(JobKill.status_argv(argv, ids))
+      {out, code} = JobKill.run_with(runner, JobKill.status_argv(argv, ids))
 
       states =
         for line <- String.split(out, "\n", trim: true), [_, st] <- [Regex.run(~r/^\s*\d+\s+(\S+)/, line)], do: st
@@ -60,7 +60,7 @@ defmodule Polianka.Broker.JobsCap do
   end
 
   defp count_open(states, id, server) do
-    open = Enum.count(states, &(&1 in ["PEND", "RUN", "PSUSP", "USUSP", "SSUSP", "WAIT"]))
+    open = Enum.count(states, &(&1 in Polianka.Scheduler.open_states()))
     if open == 0, do: Broker.jobs_ended(server, id)
     open
   end

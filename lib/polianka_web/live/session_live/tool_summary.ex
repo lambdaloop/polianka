@@ -246,12 +246,8 @@ defmodule PoliankaWeb.SessionLive.ToolSummary do
   defp fail_or_pass(nf, _np, []), do: "#{nf} failed"
   defp fail_or_pass(nf, _np, names), do: "#{nf} failed: " <> Enum.join(names, ", ")
 
-  defp bsub_outcome(t) do
-    case Regex.run(~r/Job <(\d+)> is submitted to (?:default )?queue <([^>]+)>/, t) do
-      [_, id, q] -> "job #{id} on #{q}"
-      _ -> nil
-    end
-  end
+  # the configured scheduler's submit line (`Job <1> is submitted to queue <short>` under lsf)
+  defp bsub_outcome(t), do: Polianka.Scheduler.summary(t)
 
   defp git_outcome(t) do
     with [_, sha] <- Regex.run(~r/^\[[^\]\s]+(?: \(root-commit\))? ([0-9a-f]{7,})\]/m, t) do

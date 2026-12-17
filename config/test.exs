@@ -5,6 +5,8 @@ config :polianka, spike_metrics: true
 
 # the suite was written with the human named Lili: tests of the unset name put "" (test/polianka/human_test.exs)
 config :polianka, user_display_name: "Lili"
+# the suite was written against LSF (Polianka.Scheduler); none-profile tests put job_scheduler: "none"
+config :polianka, job_scheduler: "lsf", job_host_example: "login1.int.janelia.org"
 
 # The OS pid keeps the parallel BEAMs of `mix test` (scripts/test_partitioned.sh, several started in the same ms) apart.
 # Tests that start the core role never touch var/data (a live release may use it).

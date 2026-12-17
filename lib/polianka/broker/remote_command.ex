@@ -42,19 +42,8 @@ defmodule Polianka.Broker.RemoteCommand do
     if trusted_dir?(Path.dirname(c)) or not String.contains?(c, "/"), do: Path.basename(c), else: c
   end
 
-  defp trusted_dir?(dir), do: dir in @system_dirs or lsf_bin?(dir)
-
-  # the cluster's LSF install (/misc/lsf/<version>/<arch>/bin) is trusted like a system dir; a dot segment
-  # could walk out of it (/misc/lsf/../../home/x/bin), so the dir must be spelt without one
-  defp lsf_bin?(dir) do
-    case Path.split(dir) do
-      ["/", "misc", "lsf" | rest] ->
-        rest != [] and List.last(rest) == "bin" and not Enum.any?(rest, &(&1 in [".", ".."]))
-
-      _ ->
-        false
-    end
-  end
+  # the scheduler's own install dir (LSF: /misc/lsf/<version>/<arch>/bin) is trusted like a system dir
+  defp trusted_dir?(dir), do: dir in @system_dirs or Polianka.Scheduler.bin_dir?(dir)
 
   @doc """
   Host names that name one machine: equal, or a short name (`login1`) and the full name it starts

@@ -201,6 +201,8 @@ First hit wins: a topic override, the project file `<cwd>/.polianka.toml`, the u
 | `dev_autocommit` | bool | `true` | global, user | commit a native topic's dev worktree changes automatically |
 | `egress` | bool | `false` | global, user | let sandboxed sessions reach the network |
 | `erofs_alert` | bool | `true` | global, user | report a write inside a session's recorded write access that the sandbox refused (read-only file system) |
+| `job_host_example` | string | `""` | global, user | login host the agent text gives as an example for job watches (empty: no example) |
+| `job_scheduler` | string | `"none"` | global, user | cluster job scheduler: lsf (bsub, bjobs, bkill; job grants, job watches, job caps) or none (no job commands); set it in the install file (<data dir>/config.toml) or the user file, never the project file |
 | `latency_probe` | bool | `true` | global, user | stamp each event's trip through the pipeline for the latency probe |
 | `launch_bind_check` | bool | `true` | global, user | refuse to launch a session whose sandbox does not bind writable a folder its access record grants for writing |
 | `machine_agent` | bool | `false` | global, user | start the machine agent (releases, sandboxes) under the edge supervisor (never on a POLIANKA_ROLE=topic node) |

@@ -197,7 +197,7 @@ defmodule Polianka.Config do
 
     {layers, errors} =
       Enum.reduce(files, {old, %{}}, fn {layer, path}, {acc, errs} ->
-        case load_file(path) do
+        case path |> load_file() |> machine_only(layer) do
           {:ok, map} -> {Map.put(acc, layer, map), errs}
           {:error, msgs} -> {acc, Map.put(errs, layer, msgs)}
         end
@@ -214,6 +214,18 @@ defmodule Polianka.Config do
 
   @doc "Validated `%{atom => value}` of one layer."
   def layer(name), do: :persistent_term.get({__MODULE__, :layers}, %{}) |> Map.get(name, %{})
+
+  # settings that change what runs on the machine (the job scheduler) never come from a repo's project file
+  @machine_only [:job_scheduler]
+
+  defp machine_only({:ok, map}, :project) do
+    case Enum.filter(@machine_only, &Map.has_key?(map, &1)) do
+      [] -> {:ok, map}
+      keys -> {:error, Enum.map(keys, &"#{&1}: not settable in the project file")}
+    end
+  end
+
+  defp machine_only(result, _layer), do: result
 
   defp load_file(nil), do: {:ok, %{}}
 
@@ -266,6 +278,9 @@ defmodule Polianka.Config do
 
       not type_ok?(k.type, v) ->
         {:error, "#{name}: expected #{k.type}, got #{inspect(v)}"}
+
+      key == :job_scheduler and v not in Polianka.Scheduler.names() ->
+        {:error, "#{name}: expected one of #{Enum.join(Polianka.Scheduler.names(), ", ")}, got #{inspect(v)}"}
 
       (is_number(v) and k.min) && v < k.min ->
         {:error, "#{name}: #{v} is below the minimum #{k.min}"}
@@ -451,6 +466,44 @@ defmodule Polianka.Config do
       {:error, msgs} when is_list(msgs) -> {:error, msgs}
       {:error, reason} -> {:error, ["#{path}: #{:file.format_error(reason)}"]}
       _ -> :none
+    end
+  end
+
+  # installs from before the job_scheduler setting ran LSF: their install file is pinned to it once
+  @pins [{"job_scheduler", "lsf"}, {"job_host_example", "login1.int.janelia.org"}]
+
+  @doc """
+  Hub boot: an install layer file written before `job_scheduler` existed keeps the LSF behaviour it had, by
+  appending `job_scheduler = "lsf"` (and the example login host, unless set) once. A file that sets
+  `job_scheduler`, or no file, is left alone (`:none`). Validated whole, written atomically, mode 0600, the install
+  layer reloaded: `{:ok, path, [key]}` or `{:error, [message]}` with the file left as it was.
+  """
+  @spec pin_install_keys(Path.t() | nil) :: :none | {:ok, Path.t(), [String.t()]} | {:error, [String.t()]}
+  def pin_install_keys(path \\ files()[:install]) do
+    with true <- is_binary(path) || :none,
+         {:ok, text} <- File.read(path),
+         {:ok, raw} <- toml(text, path),
+         true <- not Map.has_key?(raw, "job_scheduler") || :none do
+      pins = Enum.reject(@pins, fn {k, _} -> Map.has_key?(raw, k) end)
+      lines = Enum.map_join(pins, fn {k, v} -> "#{k} = #{Toml.encode_value(v)}\n" end)
+      write_renamed(path, insert_top_level(text, lines), Enum.map(pins, &elem(&1, 0)))
+    else
+      {:error, :enoent} -> :none
+      {:error, msgs} when is_list(msgs) -> {:error, msgs}
+      {:error, reason} -> {:error, ["#{path}: #{:file.format_error(reason)}"]}
+      _ -> :none
+    end
+  end
+
+  # top-level keys go before the first `[table]` header (after it they would belong to that table)
+  defp insert_top_level(text, lines) do
+    case Regex.run(~r/^[ \t]*\[/m, text, return: :index) do
+      [{at, _}] ->
+        binary_part(text, 0, at) <> lines <> binary_part(text, at, byte_size(text) - at)
+
+      nil ->
+        sep = if text == "" or String.ends_with?(text, "\n"), do: "", else: "\n"
+        text <> sep <> lines
     end
   end
 

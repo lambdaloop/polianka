@@ -15,8 +15,8 @@ defmodule Polianka.Capture.Classifier do
   @external_resource @template_path
   @template_raw File.read!(@template_path)
 
-  @doc "The capture@v5 template body (frontmatter stripped)."
-  def template, do: Regex.replace(~r/\A---\n.*?\n---\n/s, @template_raw, "")
+  @doc "The capture@v5 template body (frontmatter stripped), its job scheduler example filled (`Polianka.Scheduler`)."
+  def template, do: Regex.replace(~r/\A---\n.*?\n---\n/s, @template_raw, "") |> Polianka.Scheduler.sub()
   def kinds, do: @kinds
 
   @doc """

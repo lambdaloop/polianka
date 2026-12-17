@@ -102,6 +102,17 @@ defmodule Polianka.Application do
   defp install_config do
     seed_install_config()
     rename_install_keys()
+    pin_install_keys()
+  end
+
+  # an install file from before job_scheduler keeps LSF (after the rename, on the file as it now is)
+  @doc false
+  def pin_install_keys do
+    case Polianka.Config.pin_install_keys() do
+      {:ok, path, keys} -> Logger.info("install config keys pinned in #{path}: #{Enum.join(keys, ", ")}")
+      {:error, msgs} -> Logger.warning("install config keys not pinned: " <> Enum.join(msgs, "; "))
+      :none -> :ok
+    end
   end
 
   # a key renamed in a release, rewritten in the install file (after the seed, so a staged old file is renamed too)
