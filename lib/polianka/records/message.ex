@@ -40,6 +40,8 @@ defmodule Polianka.Records.Message do
   @rehand_ms 30_000
   # ops that reach a busy session at once (D1 answer Q3): they never wait behind older messages
   @urgent ~w(steer abort)
+  # a message handed this many times with no delivery event under its id is failed, not handed for ever
+  @max_hands 20
 
   @doc "The record kind."
   def kind, do: @kind
@@ -233,6 +235,7 @@ defmodule Polianka.Records.Message do
     hands = (d["hands"] || 0) + 1
     mark = %{"handed_ms" => now(st), "hands" => hands}
     control = control?(d)
+    cap = max_hands(st)
 
     case hand_fun(st).(r) do
       # a control op is applied (or dropped by a session that is not running) at its one hand
@@ -241,6 +244,11 @@ defmodule Polianka.Records.Message do
 
       {:ok, %{"queued" => true} = reply} ->
         {:advance, "running", "waiting: #{reply["reason"] || "session not running"}", mark}
+
+      # handed again and again, never confirmed: the loop guard (a hand that re-sends the text under another id
+      # would otherwise start a new turn every `rehand_ms`)
+      {:ok, _} when hands >= cap ->
+        {:advance, "failed", "handed #{hands} times, the session never confirmed it"}
 
       {:ok, _} ->
         {:advance, "running", "handed to the session", mark}
@@ -286,7 +294,14 @@ defmodule Polianka.Records.Message do
 
   # ops the session confirms with an `input.delivered` event; any other op (abort, get_state, ...) is control
   @delivers ~w(prompt follow_up steer)
-  defp control?(d), do: d["op"] not in @delivers
+  # a record whose command is not a message at all (reopen_session, ...) is control whatever its `op` says: its
+  # delivery event carries another id, so waiting for ours would re-hand it for ever
+  defp control?(d), do: d["op"] not in @delivers or not message_cmd?(d["cmd"])
+
+  defp message_cmd?(%{"op" => op}), do: op in ["rpc", "send"]
+  defp message_cmd?(_), do: true
+
+  defp max_hands(st), do: Map.get(st, :max_hands, @max_hands)
 
   defp expired?(%Record{deadline_ms: dl}, st), do: is_integer(dl) and dl < now(st)
 

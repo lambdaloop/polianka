@@ -259,6 +259,39 @@ defmodule Polianka.Records.MessageTest do
     assert D1Monitors.violations(s) == []
   end
 
+  # live t_01M71BV688Q0P3EZFPNF74AREY 2026-12-17: a reopen_session record (data op "prompt") never got an
+  # input.delivered event under its own id, so it was re-handed every 30 s and re-sent the text as a new turn
+  test "a reopen record is a control op: handed once, never re-handed", %{store: s, sess: sess} do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+    hand = fn _r -> Agent.update(counter, &(&1 + 1)) && {:ok, %{"accepted" => true}} end
+    cmd = %{"op" => "reopen_session", "args" => %{"node" => "n1", "text" => "where is it"}, "session" => "a"}
+    put_msg(s, "re1", %{"cmd" => cmd, "op" => "prompt", "sid" => "a"})
+    runner(s, sess, hand: hand, delivered?: fn _ -> false end)
+    assert %{reason: "applied"} = await_request_state(s, @k, "re1", "done")
+    Process.sleep(700)
+    assert Agent.get(counter, & &1) == 1
+    assert D1Monitors.violations(s) == []
+  end
+
+  test "a prompt handed max_hands times with no delivery event is failed, not handed on", %{store: s, sess: sess} do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+    hand = fn _r -> Agent.update(counter, &(&1 + 1)) && {:ok, %{"accepted" => true}} end
+    put_msg(s, "lp1")
+    runner(s, sess, hand: hand, delivered?: fn _ -> false end, max_hands: 3)
+    r = await_request_state(s, @k, "lp1", "failed")
+    assert r.reason =~ "handed 3 times"
+    assert Agent.get(counter, & &1) == 3
+  end
+
+  test "a queued hand does not count towards max_hands", %{store: s, sess: sess} do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+    hand = fn _r -> Agent.update(counter, &(&1 + 1)) && {:ok, %{"queued" => true, "reason" => "topic_not_running"}} end
+    put_msg(s, "lq1")
+    runner(s, sess, hand: hand, delivered?: fn _ -> false end, max_hands: 2)
+    assert eventually(fn -> Agent.get(counter, & &1) >= 4 end)
+    assert %{state: "running"} = Store.get(s, @k, "lq1", "request")
+  end
+
   defp await_reason(s, id, text, n \\ 200) do
     r = Store.get(s, @k, id, "request")
 

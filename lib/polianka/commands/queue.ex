@@ -252,25 +252,16 @@ defmodule Polianka.Commands.Queue do
 
   def handle_info(_, st), do: {:noreply, st}
 
+  # the last error is any term (`{:down, :noproc}`): shown as text, so the entry can go into an event
+  defp waiting_entry(i) do
+    e = Map.take(i, [:id, :attempts, :last_error, :held])
+
+    if is_nil(e[:last_error]) or is_binary(e[:last_error]),
+      do: e,
+      else: %{e | last_error: inspect(e.last_error, limit: 5)}
+  end
+
   # one running send as the snapshot shows it: how long it has run and where its task is now
-  # the last error is any term (`{:down, :noproc}`): shown as text, so the entry can go into an event
-  defp waiting_entry(i) do
-    e = Map.take(i, [:id, :attempts, :last_error, :held])
-
-    if is_nil(e[:last_error]) or is_binary(e[:last_error]),
-      do: e,
-      else: %{e | last_error: inspect(e.last_error, limit: 5)}
-  end
-
-  # the last error is any term (`{:down, :noproc}`): shown as text, so the entry can go into an event
-  defp waiting_entry(i) do
-    e = Map.take(i, [:id, :attempts, :last_error, :held])
-
-    if is_nil(e[:last_error]) or is_binary(e[:last_error]),
-      do: e,
-      else: %{e | last_error: inspect(e.last_error, limit: 5)}
-  end
-
   defp running_entry(i) do
     %{id: i.id, attempts: i.attempts, running: true, running_ms: now() - i.started, stack: where_stuck(i[:task])}
   end
