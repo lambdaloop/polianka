@@ -84,6 +84,16 @@ defmodule Polianka.Application do
     end
   end
 
+  # first boot of a hub with a staged settings file: write <data>/config.toml before anything reads the settings
+  @doc false
+  def seed_install_config do
+    case Polianka.Config.seed_install() do
+      {:ok, path, keys} -> Logger.info("install config written from the staged file: #{path} (#{Enum.join(keys, ", ")})")
+      {:error, msgs} -> Logger.warning("staged install config not written: " <> Enum.join(msgs, "; "))
+      _ -> :ok
+    end
+  end
+
   # an edge-only node has no core tree (where the Loader lives): it still reloads the files on change
   defp config_loader(roles), do: if("core" in roles, do: [], else: [Polianka.Config.Loader])
 
@@ -107,6 +117,7 @@ defmodule Polianka.Application do
     Task.start(fn -> Polianka.Actions.Runner.child_path() end)
     boot_config()
     roles = Polianka.Config.get(:roles)
+    if "core" in roles, do: seed_install_config()
 
     children =
       [

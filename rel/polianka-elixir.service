@@ -17,6 +17,8 @@ Environment=POLIANKA_DATA=/nvme1/karashchukl/polianka-data
 Environment=POLIANKA_HUB_DB=/nvme1/karashchukl/polianka-hub/hub.db
 # what the hub calls its human in the UI and in agent prompts (unset: "you" / "the user")
 Environment=POLIANKA_HUMAN_NAME=Lili
+# staged settings copied once to $POLIANKA_DATA/config.toml at boot when that file is absent (never overwrites)
+Environment=POLIANKA_CONFIG_SEED=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/dev/sessions/generalization/lili-install-config.toml
 # jcode for native topic sessions (systemd's PATH lacks ~/.local/bin)
 Environment=POLIANKA_JCODE_BIN=/home/karashchukl@hhmi.org/.local/bin/jcode
 # The release cookie is read by env.sh from $POLIANKA_DATA/cookie (0600); distribution

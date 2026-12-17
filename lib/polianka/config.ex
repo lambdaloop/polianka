@@ -409,6 +409,25 @@ defmodule Polianka.Config do
     end
   end
 
+  @doc """
+  First boot of a hub: copy the staged file `seed` (app env `:config_install_seed`, from `POLIANKA_CONFIG_SEED`) into
+  the install layer file through `write_install/2`, so it is validated whole and written atomically. Never
+  overwrites: `:kept` when the install file exists, `:none` without a seed, else what `write_install/2` returns.
+  """
+  @spec seed_install(Path.t() | nil) :: :none | :kept | {:ok, Path.t(), [String.t()]} | {:error, [String.t()]}
+  def seed_install(seed \\ Application.get_env(:polianka, :config_install_seed)) do
+    path = files()[:install]
+
+    cond do
+      seed in [nil, ""] -> :none
+      not is_binary(path) or File.exists?(path) -> :kept
+      true -> seed |> File.read() |> seed_text(seed)
+    end
+  end
+
+  defp seed_text({:ok, text}, _seed), do: write_install(text)
+  defp seed_text({:error, reason}, seed), do: {:error, ["#{seed}: #{:file.format_error(reason)}"]}
+
   defp reload_install(path) do
     case reload(install: path) do
       :ok -> :ok

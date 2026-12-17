@@ -23,6 +23,11 @@ if human = System.get_env("POLIANKA_HUMAN_NAME") do
   config :polianka, human_name: human
 end
 
+# A staged settings file the hub copies to <data>/config.toml at boot when that file is absent (never overwrites).
+if seed = System.get_env("POLIANKA_CONFIG_SEED") do
+  config :polianka, config_install_seed: seed
+end
+
 if config_env() != :test or System.get_env("POLIANKA_DATA") do
   config :polianka, data_dir: System.get_env("POLIANKA_DATA", Path.expand("var/data"))
 end

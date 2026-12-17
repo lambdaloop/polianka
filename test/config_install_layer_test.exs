@@ -109,4 +109,36 @@ defmodule Polianka.ConfigInstallLayerTest do
       assert {[_], 2} = CLI.run(["config-install", Path.join(d, "x")], %{"POLIANKA_TOPIC" => "t"}, [])
     end
   end
+
+  describe "seed_install (first boot with a staged file)" do
+    test "writes the staged file when the install file is absent", %{install: f, tmp_dir: d} do
+      seed = Path.join(d, "seed.toml")
+      put_file(seed, ~s(human_name = "Seeded"\n))
+      assert {:ok, ^f, ["human_name"]} = Config.seed_install(seed)
+      assert File.read!(f) == ~s(human_name = "Seeded"\n)
+      assert Bitwise.band(File.stat!(f).mode, 0o777) == 0o600
+      assert Config.get(:human_name) == "Seeded"
+    end
+
+    test "never overwrites an existing install file", %{install: f, tmp_dir: d} do
+      put_file(f, ~s(human_name = "Mine"\n))
+      seed = Path.join(d, "seed.toml")
+      put_file(seed, ~s(human_name = "Seeded"\n))
+      assert :kept = Config.seed_install(seed)
+      assert File.read!(f) == ~s(human_name = "Mine"\n)
+    end
+
+    test "an invalid or missing staged file writes nothing", %{install: f, tmp_dir: d} do
+      seed = Path.join(d, "seed.toml")
+      put_file(seed, ~s(no_such_key = 1\n))
+      assert {:error, [_ | _]} = Config.seed_install(seed)
+      assert {:error, [msg]} = Config.seed_install(Path.join(d, "absent.toml"))
+      assert msg =~ "absent.toml"
+      refute File.exists?(f)
+    end
+
+    test "no seed configured is a no-op" do
+      assert :none = Config.seed_install(nil)
+    end
+  end
 end
