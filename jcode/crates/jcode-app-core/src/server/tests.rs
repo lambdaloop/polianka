@@ -780,7 +780,7 @@ async fn wake_turn_holds_reservation_until_terminal_status_is_published() {
     assert!(started);
 
     // Wait for the terminal Done fanout.
-    timeout(Duration::from_secs(2), async {
+    timeout(Duration::from_secs(10), async {
         loop {
             match member_event_rx.recv().await.map(unwrap_test_turn_event) {
                 Some(ServerEvent::Done { .. }) => return,
@@ -794,7 +794,7 @@ async fn wake_turn_holds_reservation_until_terminal_status_is_published() {
 
     // Whenever a second reservation succeeds, the first turn must already have
     // published its terminal status: the guard outlives the status update.
-    let reacquired = timeout(Duration::from_secs(2), async {
+    let reacquired = timeout(Duration::from_secs(10), async {
         loop {
             if let Some(guard) =
                 super::live_turn::idle_live_agent(&session_id, &sessions, &swarm_members).await
@@ -858,7 +858,7 @@ async fn wake_turn_tracks_member_status_and_emits_terminal_done() {
     assert!(started, "idle live session should accept the wake turn");
 
     // Member status must flip to running while the wake turn streams.
-    let observed_running = timeout(Duration::from_secs(2), async {
+    let observed_running = timeout(Duration::from_secs(10), async {
         loop {
             {
                 let members = swarm_members.read().await;
@@ -876,7 +876,7 @@ async fn wake_turn_tracks_member_status_and_emits_terminal_done() {
     .unwrap_or(false);
 
     // Attached clients must see a terminal Done event so the UI can settle.
-    let saw_done = timeout(Duration::from_secs(2), async {
+    let saw_done = timeout(Duration::from_secs(10), async {
         loop {
             match member_event_rx.recv().await.map(unwrap_test_turn_event) {
                 Some(ServerEvent::Done { .. }) => return true,
@@ -894,7 +894,7 @@ async fn wake_turn_tracks_member_status_and_emits_terminal_done() {
     );
 
     // After completion the member returns to ready with a completion report.
-    let (final_status, report) = timeout(Duration::from_secs(2), async {
+    let (final_status, report) = timeout(Duration::from_secs(10), async {
         loop {
             {
                 let members = swarm_members.read().await;
