@@ -241,6 +241,21 @@ defmodule Polianka.Watches.ReconcilerTest do
       assert length(backstops.()) == 1
       refute_receive {:wake, _, _}, 100
     end
+
+    test "the same open watches get no second backstop until the repeat window; a new watch does", %{store: store} do
+      h = hub(store, fn _, _, _, _ -> r("RUNNING") end, %{tick_ms: 50, backstop_ms: 200, backstop_repeat_ms: 600_000})
+      runner(store, h)
+      {:ok, _, _} = Watches.register(h, @spec_, @caller)
+
+      backstops = fn -> Enum.filter(wakes(store), &String.starts_with?(&1.id, "watch:backstop:s1:")) end
+      assert eventually(fn -> length(backstops.()) == 1 end)
+      # several backstop windows pass with the same watch open: still one
+      Process.sleep(700)
+      assert length(backstops.()) == 1
+
+      {:ok, _, _} = Watches.register(h, %{@spec_ | name: "job2"}, @caller)
+      assert eventually(fn -> length(backstops.()) == 2 end)
+    end
   end
 
   describe "wait_session (c11 template)" do

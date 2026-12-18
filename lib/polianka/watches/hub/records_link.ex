@@ -18,6 +18,7 @@ defmodule Polianka.Watches.Hub.RecordsLink do
   alias Polianka.Watches.{Digest, Records}
 
   @backstop_ms 2 * 3_600_000
+  @backstop_repeat_ms 12 * 3_600_000
 
   defp link(st), do: Map.get(st, :records_link) || %{reports: %{}, runner: nil, adopted: MapSet.new(), wakes: %{}}
   defp put(st, l), do: Map.put(st, :records_link, l)
@@ -55,7 +56,14 @@ defmodule Polianka.Watches.Hub.RecordsLink do
 
   @doc "An owner got a wake (any channel): restarts its backstop clock."
   def woke(st, nil), do: st
-  def woke(st, owner), do: put(st, %{link(st) | wakes: Map.put(link(st).wakes, owner, now(st))})
+
+  def woke(st, owner) do
+    l = link(st)
+    put(st, Map.merge(l, %{wakes: Map.put(l.wakes, owner, now(st)), backstopped: Map.delete(backstopped(l), owner)}))
+  end
+
+  # owner => {open watch ids, at} of its last backstop wake (absent in links kept from before it existed)
+  defp backstopped(l), do: Map.get(l, :backstopped, %{})
 
   @doc "Hub tick: adopt watches with no wanted record, then the backstop."
   def tick(st) do
@@ -110,12 +118,25 @@ defmodule Polianka.Watches.Hub.RecordsLink do
     l = link(st)
     # an owner first seen with open watches starts its clock now; owners with none drop out
     wakes = Map.new(open, fn {o, _} -> {o, Map.get(l.wakes, o, t)} end)
-    st = put(st, %{l | wakes: wakes})
+    st = put(st, Map.merge(l, %{wakes: wakes, backstopped: Map.take(backstopped(l), Map.keys(open))}))
 
     Enum.reduce(open, st, fn {owner, ws}, st ->
-      if t - wakes[owner] >= every, do: backstop_wake(st, store, topic, owner, ws, t), else: st
+      if t - wakes[owner] >= every and backstop_due?(st, owner, ws, t),
+        do: backstop_wake(st, store, topic, owner, ws, t),
+        else: st
     end)
   end
+
+  # The same open watches with no wake in between get their backstop again only after 12 h: a backstop wake
+  # usually lands on an expired prompt cache, and repeating an unchanged list every 2 h cost a full turn each time.
+  defp backstop_due?(st, owner, ws, t) do
+    case backstopped(link(st))[owner] do
+      {ids, at} -> ids != watch_ids(ws) or t - at >= Map.get(st.cfg, :backstop_repeat_ms, @backstop_repeat_ms)
+      nil -> true
+    end
+  end
+
+  defp watch_ids(ws), do: ws |> Enum.map(& &1["id"]) |> Enum.sort()
 
   # one D2 wake request
   defp backstop_wake(st, store, topic, owner, ws, t) do
@@ -123,7 +144,9 @@ defmodule Polianka.Watches.Hub.RecordsLink do
     wid = "watch:backstop:#{owner}:#{t}"
     rep = %{"owner" => owner, "name" => "backstop", "state" => "backstop", "reason" => "no wake for 2 h"}
     Records.request_wake(store, topic, wid, "backstop", Map.merge(rep, %{"digest" => text, "note" => nil}))
-    woke(st, owner)
+    st = woke(st, owner)
+    l = link(st)
+    put(st, Map.put(l, :backstopped, Map.put(backstopped(l), owner, {watch_ids(ws), t})))
   end
 
   defp now(st), do: st.cfg.now.()
