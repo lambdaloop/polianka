@@ -285,7 +285,8 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     )
   end
 
-  defp node_apply(cmd) do
+  @doc false
+  def node_apply(cmd) do
     apply_fun = Polianka.Config.get(:test_node_apply) || (&Polianka.Edge.Runtime.handle/1)
 
     case Polianka.Records.Requests.Gate.handle(cmd, apply_fun, topic: Polianka.TopicNode.Boot.config()[:id]) do

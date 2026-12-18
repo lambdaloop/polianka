@@ -8,7 +8,7 @@ defmodule Polianka.Topic.CommandLog do
 
   alias Polianka.Backoff
   alias Polianka.Commands.{Native, Queue, Retry, Shadow, Tick}
-  alias Polianka.Topic.{AnswerSweep, NativeAnswer, Restore, Transcript, Write}
+  alias Polianka.Topic.{AnswerEscalation, AnswerSweep, NativeAnswer, Restore, Transcript, Write}
 
   @doc "`{:command, attrs}` call: record a command and hand it to the edge; replies with the stored command."
   def command(st, attrs) do
@@ -306,6 +306,8 @@ defmodule Polianka.Topic.CommandLog do
         n = (c["redrives"] || 0) + 1
         c = Map.merge(c, %{"redrives" => n, "redriven_ms" => now})
         st = if n <= 3, do: NativeAnswer.redriven(st, c, waited, n), else: st
+        # still no receipt after the second redrive: the answer's text goes to the session by its own node
+        st = if AnswerEscalation.due?(n), do: AnswerEscalation.escalate(st, c, waited), else: st
         send_native(st, c, %{redrive: true})
         put_cmd(st, c)
       end)

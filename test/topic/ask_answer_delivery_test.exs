@@ -322,4 +322,35 @@ defmodule Polianka.Topic.AskAnswerDeliveryTest do
     assert Enum.count(types, &(&1 == "ask.answer_delivered")) == 1
     refute "ask.answer_undelivered" in types
   end
+
+  test "an answer still without a receipt after two redrives is escalated to its session once" do
+    Application.put_env(:polianka, :answer_stall_ms, 0)
+    on_exit(fn -> Application.delete_env(:polianka, :answer_stall_ms) end)
+    %{topic: t, manager: m} = create("escalate #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [hello(t, m)])
+    {:ok, _} = Registry.register(Polianka.Registry, {:edge_rt_sid, m}, nil)
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+
+    {:ok, c} = plain_answer(t, m, "a_escalate")
+    assert_receive {:native, _hung, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+
+    send(Topic.whereis(t), :resume_open)
+    assert_receive {:native, _, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    assert events_of("ask.answer_escalated", 200) == []
+
+    send(Topic.whereis(t), :resume_open)
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask"}}, 5_000
+    assert_receive {:"$gen_cast", {:host_note, ^m, text, :steer}}, 2_000
+    assert text =~ "a_escalate"
+    assert text =~ "Treat this as her answer"
+    assert [_] = events_of("ask.answer_escalated", 500)
+
+    send(Topic.whereis(t), :resume_open)
+    assert events_of("ask.answer_escalated", 300) == []
+    refute_receive {:"$gen_cast", {:host_note, ^m, _, :steer}}, 100
+
+    send(last_send(task), {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 15_000)
+    assert Enum.count(event_types(500), &(&1 == "ask.answer_delivered")) == 1
+  end
 end

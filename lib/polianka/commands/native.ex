@@ -8,16 +8,27 @@ defmodule Polianka.Commands.Native do
 
   alias Polianka.Commands.Edge, as: EdgeQueue
   alias Polianka.Records.Message
+  alias Polianka.Tools.Hub.EdgeIo
   alias Polianka.TopicLink.{Hub, Owner}
 
   # Default native sender: queue on the owner and wait until applied/failed/expired (30 s).
   def command(edge, id, frame, timeout \\ 30_000) do
+    if own_runtime?(frame), do: own_runtime(frame), else: routed(edge, id, frame, timeout)
+  end
+
+  defp routed(edge, id, frame, timeout) do
     case Owner.route(frame["topic"] || "", edge: edge) do
       {:live, core} -> live(core, edge, id, frame, timeout)
       {:topic_node, hub} -> node(hub, frame["topic"], id, frame, timeout)
       {:error, text} -> down(frame["topic"], id, frame, timeout, text)
     end
   end
+
+  # A topic node runs no edge link core (a call to it was `noproc` every time, so an answer waited until the hub
+  # re-sent it): it hands an answer to the session to its own runtime, as it applies a command pushed by the hub.
+  defp own_runtime?(frame), do: frame["op"] == "answer_ask" and EdgeIo.topic_node?()
+
+  defp own_runtime(frame), do: EdgeIo.node_apply(frame)
 
   defp live(core, edge, id, frame, timeout) do
     case EdgeQueue.enqueue(edge, "topic:" <> id, frame, timeout, core) do
