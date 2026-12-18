@@ -11,6 +11,9 @@
 #        --scheduler lsf|none (cluster job scheduler, kept as job_scheduler in <data>/config.toml; default none,
 #        an existing job_scheduler in that file is kept)
 #        --force-unit (rewrite an existing unit) --dry-run (print the steps, change nothing)
+# Second machine (a topic node of a hub elsewhere, no hub here): --node [--hub URL] [--alias NAME] [--insecure]
+#        [--no-tls-verify]: 1 doctor --node  2 toolchain  3 build the release  4 link launchers  5 polianka pair
+#        (alias default: hostname -s); without --hub the pair step only prints the command to run later.
 # With INSTALL_LIB=1 it only defines its functions (render_unit <template> <out>, write_settings <file> <key> <value>),
 # for the tests.
 set -euo pipefail
@@ -65,8 +68,12 @@ find_jcode() {
 [ "${INSTALL_LIB:-0}" = 1 ] && return 0 2>/dev/null
 
 NO_SYSTEMD=0 FORCE_UNIT=0 DRY=0 NAME="${POLIANKA_USER_DISPLAY_NAME:-}" SCHEDULER=none
+NODE=0 HUB="" ALIAS="" PAIR_FLAGS=() HUB_FLAGS=() NODE_FLAGS=()
 PORT="${POLIANKA_PORT:-8452}" BIND="${POLIANKA_BIND:-127.0.0.1}" DATA="${POLIANKA_DATA:-$ROOT/var/data}"
 while [ $# -gt 0 ]; do
+  f=$1
+  case "$f" in --port | --bind | --data | --name | --scheduler | --force-unit | --no-systemd) HUB_FLAGS+=("$f") ;; esac
+  case "$f" in --hub | --alias | --insecure | --no-tls-verify) NODE_FLAGS+=("$f") ;; esac
   case "$1" in
     --no-systemd) NO_SYSTEMD=1 ;;
     --force-unit) FORCE_UNIT=1 ;;
@@ -76,11 +83,21 @@ while [ $# -gt 0 ]; do
     --data) DATA="${2:?--data needs a dir}"; shift ;;
     --name) NAME="${2:?--name needs a name}"; shift ;;
     --scheduler) SCHEDULER="${2:?--scheduler needs lsf or none}"; shift ;;
-    -h | --help) sed -n '2,13p' "$0"; exit 0 ;;
+    --node) NODE=1 ;;
+    --hub) HUB="${2:?--hub needs a URL}"; shift ;;
+    --alias) ALIAS="${2:?--alias needs a name}"; shift ;;
+    --insecure | --no-tls-verify) PAIR_FLAGS+=("$1") ;;
+    -h | --help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "install.sh: unknown flag $1" >&2; exit 2 ;;
   esac
   shift
 done
+if [ "$NODE" = 1 ] && [ ${#HUB_FLAGS[@]} -gt 0 ]; then
+  echo "install.sh: --node installs no hub, so ${HUB_FLAGS[*]} does not apply" >&2; exit 2
+fi
+if [ "$NODE" = 0 ] && [ ${#NODE_FLAGS[@]} -gt 0 ]; then
+  echo "install.sh: ${NODE_FLAGS[*]} needs --node" >&2; exit 2
+fi
 case "$PORT" in '' | *[!0-9]*) echo "install.sh: --port must be a number" >&2; exit 2 ;; esac
 case "$SCHEDULER" in lsf | none) ;; *) echo "install.sh: --scheduler must be lsf or none" >&2; exit 2 ;; esac
 case "$NAME" in *[\"\\%\$]* | *$'\n'*) echo "install.sh: --name cannot contain quotes, backslashes, % or \$" >&2; exit 2 ;; esac
@@ -94,6 +111,52 @@ export POLIANKA_PORT="$PORT" POLIANKA_BIND="$BIND" POLIANKA_DATA="$DATA" POLIANK
 
 step() { echo "== $*"; }
 run() { if [ "$DRY" = 1 ]; then echo "   would run: $*"; else "$@"; fi; }
+toolchain() {
+  run bash -c "cd '$ROOT' && pixi install && PATH='$ROOT/.pixi/envs/default/bin':\$PATH MIX_HOME='$ROOT/var/mix' HEX_HOME='$ROOT/var/hex' sh -c 'mix local.hex --force --if-missing && mix local.rebar --force --if-missing && mix deps.get'"
+}
+link_launchers() {
+  [ -d "$BIN_DIR" ] || run mkdir -p "$BIN_DIR"
+  for b in polianka pjcode polianka-node; do
+    dst="$BIN_DIR/$b"
+    if [ "$(readlink -f "$dst" 2>/dev/null)" = "$ROOT/bin/$b" ]; then echo "   $b: already linked"
+    elif [ -e "$dst" ] || [ -L "$dst" ]; then echo "   $b: $dst is something else, left alone"
+    else run ln -s "$ROOT/bin/$b" "$dst"; fi
+  done
+  case ":$PATH:" in *":$BIN_DIR:"*) ;; *) echo "   note: $BIN_DIR is not on your PATH; add it in your shell profile" ;; esac
+}
+
+# a second machine: a release and launchers for topic nodes, paired with the hub elsewhere; no unit, no hub here
+if [ "$NODE" = 1 ]; then
+  ALIAS="${ALIAS:-$(hostname -s)}"
+  step "1/5 check this machine (scripts/doctor.sh --node)"
+  doctor_flags=(--node)
+  [ -n "$HUB" ] && doctor_flags+=(--hub "$HUB")
+  if ! "$ROOT/scripts/doctor.sh" --quiet "${doctor_flags[@]}"; then
+    if [ "$DRY" = 1 ]; then echo "   (dry run: an install would stop here)"
+    else echo "install.sh: fix the FAIL lines above, then run it again" >&2; exit 1; fi
+  fi
+  step "2/5 toolchain and dependencies (pixi install, mix deps.get)"
+  toolchain
+  step "3/5 build the release (scripts/deploy.sh, release only: topic nodes start from it)"
+  if [ "$DRY" = 1 ]; then run env PE_DEPLOY_MODE=systemd "$ROOT/scripts/deploy.sh"
+  else env PE_DEPLOY_MODE=systemd "$ROOT/scripts/deploy.sh" | grep -v '^restart with:'; fi
+  step "4/5 link the launchers into $BIN_DIR"
+  link_launchers
+  pair=("$ROOT/bin/polianka-pair" --hub "$HUB" --alias "$ALIAS" "${PAIR_FLAGS[@]}")
+  if [ -z "$HUB" ]; then
+    step "5/5 pair with the hub: skipped (no --hub)"
+    echo "   run later: polianka pair --hub <hub URL> --alias $ALIAS ${PAIR_FLAGS[*]}"
+  else
+    step "5/5 pair with the hub $HUB as $ALIAS (approve the code on the hub)"
+    if [ "$DRY" = 1 ]; then pair+=(--dry-run); fi
+    echo "   running: ${pair[*]#"$ROOT/"}"
+    "${pair[@]}"
+  fi
+  echo "== done"
+  echo "   a topic:       cd <your project> && pjcode"
+  echo "   check:         scripts/doctor.sh --node"
+  exit 0
+fi
 
 step "1/7 check this machine (scripts/doctor.sh)"
 doctor_flags=()
@@ -104,7 +167,7 @@ if ! "$ROOT/scripts/doctor.sh" --quiet "${doctor_flags[@]}"; then
 fi
 
 step "2/7 toolchain and dependencies (pixi install, mix deps.get)"
-run bash -c "cd '$ROOT' && pixi install && PATH='$ROOT/.pixi/envs/default/bin':\$PATH MIX_HOME='$ROOT/var/mix' HEX_HOME='$ROOT/var/hex' sh -c 'mix local.hex --force --if-missing && mix local.rebar --force --if-missing && mix deps.get'"
+toolchain
 
 if [ -n "$NAME" ]; then
   if [ "$DRY" = 1 ]; then echo "   would write user_display_name = \"$NAME\" to $DATA/config.toml (unless it already sets one)"
@@ -152,14 +215,7 @@ else
 fi
 
 step "6/7 link the launchers into $BIN_DIR"
-[ -d "$BIN_DIR" ] || run mkdir -p "$BIN_DIR"
-for b in polianka pjcode polianka-node; do
-  dst="$BIN_DIR/$b"
-  if [ "$(readlink -f "$dst" 2>/dev/null)" = "$ROOT/bin/$b" ]; then echo "   $b: already linked"
-  elif [ -e "$dst" ] || [ -L "$dst" ]; then echo "   $b: $dst is something else, left alone"
-  else run ln -s "$ROOT/bin/$b" "$dst"; fi
-done
-case ":$PATH:" in *":$BIN_DIR:"*) ;; *) echo "   note: $BIN_DIR is not on your PATH; add it in your shell profile" ;; esac
+link_launchers
 
 step "7/7 done"
 echo "   web UI:        http://127.0.0.1:$PORT  (listening on $BIND)"

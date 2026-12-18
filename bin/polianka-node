@@ -16,7 +16,7 @@
 # Exit codes: 0 ok, 1 did not come up / down, 2 usage, 3 the topic lives on another machine (S5, C2).
 # Environment: POLIANKA_TOPICS_DIR (default: bin/polianka-paths.sh, keep it off NFS), POLIANKA_RELEASE (the
 # release's bin/polianka), POLIANKA_NODE_HOST (this machine's name, default `hostname`), POLIANKA_NODE_WAIT (seconds
-# to wait for cli.sock, default 5).
+# to wait for cli.sock, default 5), POLIANKA_ALLOW_NETWORK_TOPICS=1 (allow a topics dir on a network filesystem).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
@@ -40,6 +40,14 @@ HOST="${POLIANKA_NODE_HOST:-$(hostname)}"
 WAIT="${POLIANKA_NODE_WAIT:-5}"
 
 die() { echo "polianka-node: $1" >&2; exit "${2:-1}"; }
+
+# topic databases, locks and node.env must be on a local disk: on a shared network home two machines would share them
+local_topics() {
+  local t
+  [[ -z ${POLIANKA_ALLOW_NETWORK_TOPICS:-} ]] || return 0
+  t=$(polianka_network_fs "$TOPICS") || return 0
+  die "topics dir $TOPICS is on $t (a network filesystem): topic databases and node.env must be on a local disk. Set POLIANKA_TOPICS_DIR or POLIANKA_FAST_DISK to a local dir, or POLIANKA_ALLOW_NETWORK_TOPICS=1 if only this machine uses it." 2
+}
 
 cmd="${1:-}"
 id="${2:-}"
@@ -75,12 +83,13 @@ answers() { [[ -S "$SOCK" ]] && call '{"verb":"ping"}' | grep -q '"pong":true'; 
 scrub_env() {
   local v
   for v in $(compgen -e); do
-    case "$v" in POLIANKA_ROLE | POLIANKA_TOPIC_ID | POLIANKA_TOPICS_DIR | POLIANKA_JCODE_BIN | POLIANKA_JCODE_HOME | POLIANKA_REPO | POLIANKA_WORKTREES | POLIANKA_PROMPTS_DIR | POLIANKA_EDGE | POLIANKA_TOPIC_LOCKS | POLIANKA_HUB_URL | POLIANKA_HUB_TOKEN | POLIANKA_HUB_DATA | POLIANKA_USER_DISPLAY_NAME | POLIANKA_HUB_TLS_VERIFY | POLIANKA_NODE_*) ;; POLIANKA_* | RELEASE_*) unset "$v" ;; esac
+    case "$v" in POLIANKA_ROLE | POLIANKA_TOPIC_ID | POLIANKA_TOPICS_DIR | POLIANKA_JCODE_BIN | POLIANKA_JCODE_HOME | POLIANKA_REPO | POLIANKA_WORKTREES | POLIANKA_PROMPTS_DIR | POLIANKA_EDGE | POLIANKA_TOPIC_LOCKS | POLIANKA_HUB_URL | POLIANKA_HUB_TOKEN | POLIANKA_HUB_DATA | POLIANKA_USER_DISPLAY_NAME | POLIANKA_HUB_TLS_VERIFY | POLIANKA_ALLOW_NETWORK_TOPICS | POLIANKA_NODE_*) ;; POLIANKA_* | RELEASE_*) unset "$v" ;; esac
   done
 }
 
 start() {
   wrong_machine || true
+  local_topics
   [[ -x "$REL" ]] || die "no release at $REL (run scripts/deploy.sh)"
   mkdir -p "$DIR"
   chmod 700 "$DIR"
@@ -166,6 +175,7 @@ open_topic() {
 # create: the id of the registry entry for this slug and folder, minted and written when there is none
 register_topic() {
   local idx="$TOPICS/index.json" found
+  local_topics
   mkdir -p "$TOPICS"
   exec 8>>"$TOPICS/create.lock"
   flock -w 30 8 || die "create.lock busy"

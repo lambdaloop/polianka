@@ -38,6 +38,21 @@ Sessions need **jcode**, the fork in [`jcode/`](jcode/README.md). If `scripts/do
 missing, build it (`cd jcode && cargo build --release -p jcode`), put `target/release/jcode` on your PATH,
 and run the installer again.
 
+### Add a second machine
+
+Topics can run on other machines that report to the same hub. On the second machine, clone the repo,
+build jcode, and run:
+
+```bash
+scripts/install.sh --node --hub https://your-hub.example   # release, launchers, then pairing
+```
+
+It installs no hub and no unit: it checks the machine (`scripts/doctor.sh --node`), builds the release,
+links the launchers, and pairs with the hub (`polianka pair`, alias defaults to the short hostname). The
+hub shows a code to approve. Keep the topics dir on a local disk: the node refuses one on NFS or another
+network filesystem, since two machines must not share topic databases. Set `POLIANKA_TOPICS_DIR` to a
+local dir, or `POLIANKA_ALLOW_NETWORK_TOPICS=1` if only this machine uses it.
+
 ## Open a topic from a folder
 
 Run `pjcode` in the folder you want to work on. It opens (or creates) a topic on the hub and attaches the

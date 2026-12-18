@@ -12,4 +12,15 @@ polianka_default_topics_dir() {
     printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/polianka/topics"
   fi
 }
+# polianka_network_fs <dir>: prints the filesystem type and returns 0 when <dir> (or its nearest existing parent) is on
+# a network filesystem, where two machines could share one topics dir. Returns 1 when local or when stat cannot tell.
+polianka_network_fs() {
+  local d=$1 t
+  while [ ! -e "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done
+  t=$(stat -f -c %T "$d" 2>/dev/null) || return 1
+  case "$t" in
+    nfs | nfs4 | lustre | gpfs | ceph | cifs | smb2 | smbfs | fuse.sshfs | beegfs | afs | autofs) printf '%s\n' "$t" ;;
+    *) return 1 ;;
+  esac
+}
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then polianka_default_topics_dir; fi

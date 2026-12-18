@@ -182,4 +182,74 @@ defmodule Polianka.Scripts.InstallTest do
     refute text =~ "POLIANKA_USER_DISPLAY_NAME"
     refute File.read!(out <> ".nojcode") =~ "POLIANKA_JCODE_BIN"
   end
+
+  # doctor --node: stub tools plus a stub `stat` reporting `fs`; curl is the real one so the hub check reaches the
+  # network for real
+  defp doctor_node(dir, fs, tools, args) do
+    bin = stub_path(dir, tools)
+    stat = Path.join(bin, "stat")
+    File.write!(stat, "#!/bin/sh\necho #{fs}\n")
+    File.chmod!(stat, 0o755)
+    for t <- ~w(curl tail sed), real = System.find_executable(t), do: File.ln_s!(real, Path.join(bin, t))
+
+    env = [
+      {"PATH", bin},
+      {"HOME", dir},
+      {"POLIANKA_DATA", Path.join(dir, "data")},
+      {"POLIANKA_TOPICS_DIR", Path.join(dir, "topics")},
+      {"POLIANKA_JCODE_BIN", nil}
+    ]
+
+    System.cmd(System.find_executable("bash"), [@doctor, "--node" | args], env: env, stderr_to_stdout: true)
+  end
+
+  defmodule Health do
+    @moduledoc false
+    def init(o), do: o
+    def call(conn, _), do: Plug.Conn.send_resp(conn, 200, "ok")
+  end
+
+  @node_tools (@required -- ["curl"]) ++ @optional
+
+  @tag :tmp_dir
+  test "doctor --node: a topics dir on nfs FAILs, a local one passes, and no unit or port is checked",
+       %{tmp_dir: dir} do
+    {out, 1} = doctor_node(Path.join(dir, "a"), "nfs", @node_tools, [])
+    assert out =~ ~r/^FAIL topics dir .*on nfs/m
+    {out, 0} = doctor_node(Path.join(dir, "b"), "ext2/ext3", @node_tools, [])
+    assert out =~ ~r/^ok   topics dir/m
+    refute out =~ "systemctl"
+    refute out =~ ~r/^\S+ +port/m
+  end
+
+  @tag :tmp_dir
+  test "doctor --node --hub: a hub answering /health is ok, an unreachable one a warning", %{tmp_dir: dir} do
+    {:ok, web} = Bandit.start_link(plug: Health, port: 0, ip: :loopback, startup_log: false)
+    {:ok, {_, port}} = ThousandIsland.listener_info(web)
+    {out, 0} = doctor_node(Path.join(dir, "a"), "ext2/ext3", @node_tools, ["--hub", "http://127.0.0.1:#{port}"])
+    assert out =~ ~r/^ok   hub/m
+    {out, 0} = doctor_node(Path.join(dir, "b"), "ext2/ext3", @node_tools, ["--hub", "http://127.0.0.1:1"])
+    assert out =~ ~r/^warn hub/m
+  end
+
+  @tag :tmp_dir
+  test "doctor --node without jcode FAILs", %{tmp_dir: dir} do
+    {out, 1} = doctor_node(dir, "ext2/ext3", @node_tools -- ["jcode"], [])
+    assert out =~ ~r/^FAIL jcode/m
+  end
+
+  @tag :tmp_dir
+  test "install --node --dry-run prints five steps, no unit, the pair command, and writes nothing", %{tmp_dir: dir} do
+    home = Path.join(dir, "home")
+    File.mkdir_p!(home)
+    {out, 0} = install(home, ["--node", "--hub", "https://h.example", "--dry-run"])
+    for n <- 1..5, do: assert(out =~ "== #{n}/5")
+    refute out =~ "/7"
+    refute out =~ "systemctl"
+    refute out =~ "wait for"
+    assert out =~ ~r"running: bin/polianka-pair --hub https://h.example --alias \S+ --dry-run"
+    assert File.ls!(home) == []
+    {out, 2} = install(home, ["--node", "--port", "1"])
+    assert out =~ "--node installs no hub"
+  end
 end
