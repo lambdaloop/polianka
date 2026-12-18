@@ -167,8 +167,12 @@ impl CompactionManager {
             return Ok(());
         }
         let folds = &self.folding.folds;
-        let hidden =
-            folding::unfolded_chars(history, folds, start, end + 1).saturating_sub(summary_chars);
+        let unfolded = folding::unfolded_chars(history, folds, start, end + 1);
+        // Nothing unfolded to hide: let the core name the real refusal (already folded).
+        if unfolded == 0 {
+            return Ok(());
+        }
+        let hidden = unfolded.saturating_sub(summary_chars);
         let tail = folding::unfolded_chars(history, folds, end + 1, history.len());
         let recached = tail + summary_chars;
         if hidden as f32 >= recached as f32 * FOLD_MIN_PAYBACK {

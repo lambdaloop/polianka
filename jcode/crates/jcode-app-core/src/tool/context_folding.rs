@@ -356,7 +356,9 @@ mod tests {
             guard.set_mode(CompactionMode::ModelDriven);
             let messages: Vec<_> = (0..8)
                 .map(|i| {
-                    crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(400)))
+                    // Early messages are large so the first fold clears the payback guard.
+                    let size = if i < 4 { 2000 } else { 200 };
+                    crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(size)))
                 })
                 .collect();
             guard.prepare_context_folds(&messages);
@@ -412,7 +414,9 @@ mod tests {
             guard.set_mode(CompactionMode::ModelDriven);
             let messages: Vec<_> = (0..8)
                 .map(|i| {
-                    crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(400)))
+                    // Early messages are large so the first fold clears the payback guard.
+                    let size = if i < 4 { 2000 } else { 200 };
+                    crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(size)))
                 })
                 .collect();
             guard.prepare_context_folds(&messages);
@@ -473,7 +477,9 @@ mod tests {
             guard.set_mode(CompactionMode::ModelDriven);
             let messages: Vec<_> = (0..8)
                 .map(|i| {
-                    crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(400)))
+                    // Early messages are large so the first fold clears the payback guard.
+                    let size = if i < 4 { 2000 } else { 200 };
+                    crate::message::Message::user(&format!("old detail {i} {}", "x".repeat(size)))
                 })
                 .collect();
             guard.prepare_context_folds(&messages);
