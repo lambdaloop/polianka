@@ -72,7 +72,9 @@ defmodule Polianka.Broker.Glue do
   @doc false
   def cb_deliver(sid, r), do: wake(sid, result_text(r))
   @doc false
-  def cb_started(sid, info), do: wake(sid, started_text(info))
+  # The start of a run is shown on its card only: waking the session for it cost a full turn per run while its one
+  # result message follows anyway.
+  def cb_started(_sid, _info), do: :ok
 
   @doc "Options for `{Polianka.Broker, opts}` under the edge supervisor."
   def broker_opts(extra \\ []) do
@@ -397,7 +399,7 @@ defmodule Polianka.Broker.Glue do
 
     cond do
       r["denied"] -> "hub_run_approved #{r["id"]}: denied, not run."
-      is_binary(r["text"]) -> "hub_run_approved #{r["id"]}: exit #{inspect(r["exit"])}\n#{r["text"]}"
+      is_binary(r["text"]) -> "hub_run_approved #{r["id"]}: exit #{inspect(r["exit"])}\n#{clip(r["text"])}"
       true -> run_text(r)
     end
   end
@@ -406,10 +408,31 @@ defmodule Polianka.Broker.Glue do
 
   defp run_text(r) do
     out = r["output_tail"]
-    head = "hub_run_approved #{r["id"]}: exit #{inspect(r["exit"])}#{if r["ms"], do: " (#{r["ms"]} ms)"}\n#{out}"
+    head = "hub_run_approved #{r["id"]}: exit #{inspect(r["exit"])}#{if r["ms"], do: " (#{r["ms"]} ms)"}\n#{clip(out)}"
 
     if is_binary(out) and String.contains?(out, "Read-only file system"),
       do: head <> "\n" <> @read_only_hint,
       else: head
   end
+
+  # The result message enters the session's context for good: keep its first and last lines and drop the middle of a
+  # long output (the broker record keeps the whole tail).
+  @clip_head 1_500
+  @clip_tail 4_500
+
+  @doc false
+  def clip(out) when is_binary(out) do
+    n = String.length(out)
+
+    if n <= @clip_head + @clip_tail + 200 do
+      out
+    else
+      cut = n - @clip_head - @clip_tail
+
+      String.slice(out, 0, @clip_head) <>
+        "\n[… #{cut} chars of output cut …]\n" <> String.slice(out, n - @clip_tail, @clip_tail)
+    end
+  end
+
+  def clip(out), do: out
 end

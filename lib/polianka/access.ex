@@ -504,7 +504,7 @@ defmodule Polianka.Access do
             "Deploys and reloads go through hub_action by name, not here. " <>
             "A sh/bash run stops at its first failing step and reports that step's exit code. " <>
             "Detached or background runs (setsid, nohup, trailing &) are refused: the run's process group is killed when its command returns, so #{w.long_work}. " <>
-            "An approved run sends a 'started' message when it begins, then one result message. " <>
+            "An approved run sends you one result message when it ends (its start shows on its card only). " <>
             "Host commands see /tmp and the session folder as read-only: put logs and deps under the worktree's tmp/ folder (gitignored).",
         "allowed_hosts" => hosts
       }

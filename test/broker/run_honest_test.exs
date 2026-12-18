@@ -125,4 +125,17 @@ defmodule Polianka.Broker.RunHonestTest do
     assert text =~ "tmp/"
     assert text =~ "worktree"
   end
+
+  test "a long run output is clipped in the middle, short output is kept whole" do
+    long = String.duplicate("a", 2_000) <> String.duplicate("m", 20_000) <> String.duplicate("z", 5_000)
+    text = Glue.result_text(%{"id" => "brx3", "exit" => 0, "output_tail" => long, "ms" => 1})
+    assert text =~ "chars of output cut"
+    assert String.length(text) < 6_200
+    assert String.ends_with?(text, String.duplicate("z", 4_500))
+    assert Glue.result_text(%{"id" => "brx4", "exit" => 0, "output_tail" => "ok", "ms" => 1}) =~ ~r/\nok$/
+  end
+
+  test "the start of a run does not wake the session" do
+    assert Glue.cb_started("s1", %{"id" => "brx5"}) == :ok
+  end
 end
