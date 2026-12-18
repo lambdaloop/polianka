@@ -53,7 +53,45 @@ pub struct BackgroundTaskManager {
     /// under one. Status files carrying this id are finalized only by the
     /// supervisor's `deliver`, never by local pid polling.
     supervisor_id: std::sync::RwLock<Option<String>>,
+    /// Which task results the agent already holds or is about to receive
+    /// through a tool call (`bg wait`, `status`, `output`). A completion
+    /// notice for such a task would only repeat that result, so delivery
+    /// skips it.
+    result_delivery: Arc<std::sync::Mutex<ResultDelivery>>,
     output_dir: PathBuf,
+}
+
+/// Task ids whose results reached the agent through a tool call, and the
+/// count of tool calls currently blocked waiting on each task.
+#[derive(Default)]
+struct ResultDelivery {
+    observed: std::collections::HashSet<String>,
+    observed_order: std::collections::VecDeque<String>,
+    waiting: HashMap<String, usize>,
+}
+
+/// Remembered observed task ids; older ones are forgotten first.
+const OBSERVED_RESULTS_CAP: usize = 4096;
+
+/// Marks tasks as being waited on by a tool call until dropped.
+pub struct ResultWaitGuard {
+    delivery: Arc<std::sync::Mutex<ResultDelivery>>,
+    task_ids: Vec<String>,
+}
+
+impl Drop for ResultWaitGuard {
+    fn drop(&mut self) {
+        if let Ok(mut delivery) = self.delivery.lock() {
+            for task_id in &self.task_ids {
+                if let Some(count) = delivery.waiting.get_mut(task_id) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        delivery.waiting.remove(task_id);
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl BackgroundTaskManager {
@@ -73,8 +111,48 @@ impl BackgroundTaskManager {
             stall_watchdogs: Arc::new(RwLock::new(HashMap::new())),
             settled: Arc::new(Mutex::new(std::collections::HashSet::new())),
             supervisor_id: std::sync::RwLock::new(None),
+            result_delivery: Arc::new(std::sync::Mutex::new(ResultDelivery::default())),
             output_dir,
         }
+    }
+
+    /// Mark tasks as waited on by a tool call until the guard drops. Hold it
+    /// until the call has called [`Self::mark_result_observed`] for every
+    /// terminal task it returns, so a completion published meanwhile is
+    /// never delivered twice.
+    pub fn begin_result_wait(&self, task_ids: &[String]) -> ResultWaitGuard {
+        if let Ok(mut delivery) = self.result_delivery.lock() {
+            for task_id in task_ids {
+                *delivery.waiting.entry(task_id.clone()).or_default() += 1;
+            }
+        }
+        ResultWaitGuard {
+            delivery: Arc::clone(&self.result_delivery),
+            task_ids: task_ids.to_vec(),
+        }
+    }
+
+    /// Record that a tool call returned this task's terminal result to the agent.
+    pub fn mark_result_observed(&self, task_id: &str) {
+        if let Ok(mut delivery) = self.result_delivery.lock()
+            && delivery.observed.insert(task_id.to_string())
+        {
+            delivery.observed_order.push_back(task_id.to_string());
+            while delivery.observed_order.len() > OBSERVED_RESULTS_CAP {
+                if let Some(oldest) = delivery.observed_order.pop_front() {
+                    delivery.observed.remove(&oldest);
+                }
+            }
+        }
+    }
+
+    /// True when the agent already got this task's result from a tool call,
+    /// or a tool call is blocked waiting on it right now. A completion notice
+    /// would then repeat what the agent sees in that tool result.
+    pub fn result_reaches_agent_via_tool(&self, task_id: &str) -> bool {
+        self.result_delivery.lock().is_ok_and(|delivery| {
+            delivery.observed.contains(task_id) || delivery.waiting.contains_key(task_id)
+        })
     }
 
     /// Create a new background task manager
@@ -1227,6 +1305,22 @@ impl BackgroundTaskManager {
     /// detached tasks, missed broadcast messages, or crash/reload edges still return no
     /// later than `max_wait` and can notice completion without active polling by the agent.
     pub async fn wait(
+        &self,
+        task_id: &str,
+        max_wait: Duration,
+        return_on_progress: bool,
+    ) -> Option<BackgroundTaskWaitResult> {
+        let _waiting = self.begin_result_wait(&[task_id.to_string()]);
+        let result = self.wait_inner(task_id, max_wait, return_on_progress).await;
+        if let Some(result) = &result
+            && result.task.status != BackgroundTaskStatus::Running
+        {
+            self.mark_result_observed(task_id);
+        }
+        result
+    }
+
+    async fn wait_inner(
         &self,
         task_id: &str,
         max_wait: Duration,

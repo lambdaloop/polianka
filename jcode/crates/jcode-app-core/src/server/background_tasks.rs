@@ -115,7 +115,19 @@ pub(super) async fn dispatch_background_task_completion(
         ));
     }
 
+    // The agent already holds this result from a `bg` tool call, or a call
+    // blocked on it returns it right now: a notice would repeat it.
+    let result_already_delivered =
+        crate::background::global().result_reaches_agent_via_tool(&task.task_id);
+    if result_already_delivered {
+        crate::logging::info(&format!(
+            "Skipping background task completion notice for {} on session {}: result returned by a bg tool call",
+            task.task_id, task.session_id
+        ));
+    }
+
     if task.wake
+        && !result_already_delivered
         && !emit_external_wake(
             &task.session_id,
             "background_task_completed",

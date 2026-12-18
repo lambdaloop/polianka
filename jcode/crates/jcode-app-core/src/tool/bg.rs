@@ -526,6 +526,41 @@ async fn wait_many_polling(
     return_on_progress: bool,
     mode: &str,
 ) -> Result<(String, Vec<background::TaskStatusFile>)> {
+    let _waiting = manager.begin_result_wait(task_ids);
+    let result = wait_many_polling_inner(
+        manager,
+        session_id,
+        task_ids,
+        max_wait,
+        return_on_progress,
+        mode,
+    )
+    .await;
+    if let Ok((_, tasks)) = &result {
+        mark_terminal_results_observed(manager, tasks);
+    }
+    result
+}
+
+/// Record every terminal task a tool call shows the agent, so its completion
+/// notice is not delivered again as a separate message.
+fn mark_terminal_results_observed(
+    manager: &background::BackgroundTaskManager,
+    tasks: &[background::TaskStatusFile],
+) {
+    for task in tasks.iter().filter(|task| is_terminal(&task.status)) {
+        manager.mark_result_observed(&task.task_id);
+    }
+}
+
+async fn wait_many_polling_inner(
+    manager: &background::BackgroundTaskManager,
+    session_id: &str,
+    task_ids: &[String],
+    max_wait: Duration,
+    return_on_progress: bool,
+    mode: &str,
+) -> Result<(String, Vec<background::TaskStatusFile>)> {
     let deadline = Instant::now() + max_wait;
     let mut last_progress = std::collections::HashMap::new();
     let mut wait_guard = None;
@@ -722,6 +757,7 @@ impl Tool for BgTool {
                     }
                     tasks.push(task);
                 }
+                mark_terminal_results_observed(manager, &tasks);
                 Ok(ToolOutput::new(output).with_title("bg status").with_metadata(json!({
                     "tasks": tasks.iter().map(|task| task_metadata(manager, task)).collect::<Vec<_>>(),
                     "task": tasks.first().map(|task| task_metadata(manager, task)),
@@ -750,6 +786,9 @@ impl Tool for BgTool {
                 })?;
                 let (rendered, truncated) = output_preview(&output, tail);
                 let status = manager.status(&task_id).await;
+                if let Some(task) = &status {
+                    mark_terminal_results_observed(manager, std::slice::from_ref(task));
+                }
                 Ok(ToolOutput::new(rendered)
                     .with_title(format!("bg {} {}", action, task_id))
                     .with_metadata(json!({

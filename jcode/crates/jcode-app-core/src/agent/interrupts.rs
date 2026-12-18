@@ -46,6 +46,39 @@ fn soft_interrupt_protocol_display_role(source: SoftInterruptSource) -> Option<S
     }
 }
 
+/// The task id of a background task completion notice.
+fn background_notice_task_id(content: &str) -> Option<&str> {
+    let rest = content.strip_prefix("**Background task** `")?;
+    rest.split_once('`').map(|(task_id, _)| task_id)
+}
+
+/// Drop queued background task completion notices whose result the agent
+/// already got from a `bg` tool call (a wait, status or output) after the
+/// notice was queued: injecting them would repeat that tool result.
+fn drop_background_notices_already_returned(
+    messages: Vec<SoftInterruptMessage>,
+) -> Vec<SoftInterruptMessage> {
+    let manager = crate::background::global();
+    messages
+        .into_iter()
+        .filter(|message| {
+            if message.source != SoftInterruptSource::BackgroundTask {
+                return true;
+            }
+            let Some(task_id) = background_notice_task_id(&message.content) else {
+                return true;
+            };
+            let repeat = manager.result_reaches_agent_via_tool(task_id);
+            if repeat {
+                logging::info(&format!(
+                    "AGENT_SOFT_INTERRUPT_DROPPED_REPEAT background task {task_id}: result already returned by a bg tool call"
+                ));
+            }
+            !repeat
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct InjectedSoftInterrupt {
     pub(super) content: String,
@@ -420,6 +453,7 @@ impl Agent {
             ));
             queue.drain(..).collect()
         };
+        let messages = drop_background_notices_already_returned(messages);
 
         let mut injected = Vec::new();
         let mut current_source: Option<SoftInterruptSource> = None;
@@ -624,5 +658,53 @@ mod frozen_snapshot_memory_tests {
         );
         assert_eq!(profile["prompt_skills_snapshot_count"], 1);
         assert!(!profile.to_string().contains("private-"));
+    }
+}
+
+#[cfg(test)]
+mod repeated_background_notice_tests {
+    use super::{background_notice_task_id, drop_background_notices_already_returned};
+    use jcode_agent_runtime::{SoftInterruptMessage, SoftInterruptSource};
+
+    fn message(content: &str, source: SoftInterruptSource) -> SoftInterruptMessage {
+        SoftInterruptMessage {
+            content: content.to_string(),
+            images: Vec::new(),
+            urgent: false,
+            source,
+            client_id: None,
+        }
+    }
+
+    #[test]
+    fn notice_task_id_is_read_from_the_header() {
+        assert_eq!(
+            background_notice_task_id("**Background task** `abc123` · `bash` · ✓ completed"),
+            Some("abc123")
+        );
+        assert_eq!(background_notice_task_id("hello"), None);
+    }
+
+    #[test]
+    fn notices_for_results_already_returned_by_bg_are_dropped() {
+        crate::background::global().mark_result_observed("seen-notice-task");
+        let kept = drop_background_notices_already_returned(vec![
+            message(
+                "**Background task** `seen-notice-task` · `bash` · ✓ completed",
+                SoftInterruptSource::BackgroundTask,
+            ),
+            message(
+                "**Background task** `fresh-notice-task` · `bash` · ✓ completed",
+                SoftInterruptSource::BackgroundTask,
+            ),
+            message(
+                "**Background task** `seen-notice-task` typed by the user",
+                SoftInterruptSource::User,
+            ),
+        ]);
+        let contents: Vec<_> = kept.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(contents.len(), 2);
+        assert!(contents[0].contains("fresh-notice-task"));
+        assert_eq!(kept[1].source, SoftInterruptSource::User);
     }
 }

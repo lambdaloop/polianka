@@ -1317,3 +1317,60 @@ async fn finalize_supervised_cancel_does_not_wake() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn result_wait_guard_and_observed_results_track_tool_delivery() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    let ids = vec!["guarded-task".to_string()];
+
+    assert!(!manager.result_reaches_agent_via_tool("guarded-task"));
+    let first = manager.begin_result_wait(&ids);
+    let second = manager.begin_result_wait(&ids);
+    assert!(manager.result_reaches_agent_via_tool("guarded-task"));
+    drop(first);
+    assert!(manager.result_reaches_agent_via_tool("guarded-task"));
+    drop(second);
+    assert!(!manager.result_reaches_agent_via_tool("guarded-task"));
+
+    manager.mark_result_observed("guarded-task");
+    assert!(manager.result_reaches_agent_via_tool("guarded-task"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wait_marks_a_finished_result_observed_but_not_a_running_one() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let info = manager
+        .spawn_with_notify(
+            "bash",
+            Some("observed task".to_string()),
+            "session-observed",
+            true,
+            true,
+            |_output_path| async move {
+                let _ = release_rx.await;
+                Ok(TaskResult::completed(Some(0)))
+            },
+        )
+        .await;
+
+    let timed_out = manager
+        .wait(&info.task_id, Duration::from_millis(50), false)
+        .await
+        .ok_or_else(|| anyhow!("task should exist"))?;
+    assert_eq!(timed_out.reason, BackgroundTaskWaitReason::Timeout);
+    assert!(!manager.result_reaches_agent_via_tool(&info.task_id));
+
+    let _ = release_tx.send(());
+    let finished = manager
+        .wait(&info.task_id, Duration::from_secs(10), false)
+        .await
+        .ok_or_else(|| anyhow!("task should exist"))?;
+    assert_ne!(finished.task.status, BackgroundTaskStatus::Running);
+    assert!(manager.result_reaches_agent_via_tool(&info.task_id));
+    Ok(())
+}
