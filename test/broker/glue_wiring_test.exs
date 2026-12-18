@@ -61,8 +61,7 @@ defmodule Polianka.Broker.GlueWiringTest do
     assert_receive {:card, "ask.created", "s1", %{"id" => ^id, "topic" => "t1", "node" => "s1"}, _}, 2000
     assert {:ok, :running} = Glue.answer(ctx.b, id, "lili", "once")
     assert_receive {:exec, _}, 2000
-    assert_receive {:wake, "s1", "hub_run_approved " <> started}, 2000
-    assert started =~ "started at"
+    # no wake when the run starts: only its result wakes the session
     assert_receive {:wake, "s1", "hub_run_approved " <> result}, 2000
     assert result =~ "exit 0"
     assert_receive {:pub, "s1", "t1", %{"type" => "broker.approved", "payload" => %{"id" => ^id}}}, 2000
