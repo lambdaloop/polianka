@@ -10,6 +10,7 @@ GET /api/nodes/:nid/access_timeline
 GET /api/nodes/:nid/transcript
 GET /api/search
 GET /api/table/:sha
+GET /api/topic_owner
 GET /api/topics
 GET /api/topics/:tid
 GET /api/topics/:tid/asks
