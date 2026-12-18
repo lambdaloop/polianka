@@ -88,6 +88,7 @@ defmodule PoliankaWeb.Router do
     post "/api/pair/poll", HostApiController, :pair_poll
     get "/api/blob/:sha", HostApiController, :blob
     put "/api/evals/:run_id", HostApiController, :evals
+    get "/api/topic_owner", HostApiController, :topic_owner
   end
 
   scope "/", PoliankaWeb do

@@ -53,6 +53,11 @@ hub shows a code to approve. Keep the topics dir on a local disk: the node refus
 network filesystem, since two machines must not share topic databases. Set `POLIANKA_TOPICS_DIR` to a
 local dir, or `POLIANKA_ALLOW_NETWORK_TOPICS=1` if only this machine uses it.
 
+On a machine with a node but no hub, open topics by name: `pjcode <name>` asks the hub which machine
+holds that name. A new name is created on this machine; a topic held here opens here; a topic held by
+another machine is refused with its name (`ssh` there and run `pjcode` there). The picker and the other
+`polianka` commands need a hub on the machine, so they point you to the hub's web UI instead.
+
 ## Open a topic from a folder
 
 Run `pjcode` in the folder you want to work on. It opens (or creates) a topic on the hub and attaches the

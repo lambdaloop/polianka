@@ -8,7 +8,8 @@ if [[ "${1:-}" == pair ]]; then shift; exec "$ROOT/bin/polianka-pair" "$@"; fi
 # The live release: deploy.sh and hot-reload.sh keep var/releases/current pointing at it (wherever releases are built).
 REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
 if [[ ! -x "$REL" && -x "$HOME/.polianka/release/bin/polianka" ]]; then REL="$HOME/.polianka/release/bin/polianka"; fi
-[[ -x "$REL" ]] || { echo "polianka: no release at $REL (run scripts/deploy.sh)" >&2; exit 1; }
+. "$ROOT/bin/polianka-paths.sh"
+TOPICS="$(polianka_default_topics_dir)"
 
 # The node's cookie lives in the unit's data dir (drop-ins override the unit file). Read it here, so the
 # release's env.sh never makes a fresh cookie in a default dir the node does not use.
@@ -21,11 +22,26 @@ unit_env() {
   done
   echo "$out"
 }
+# a setting of $TOPICS/node.env (KEY=VALUE lines, read as data); the environment wins, as in bin/polianka-node
+node_env() {
+  local k=$1
+  if [[ -n "${!k:-}" ]]; then printf '%s' "${!k}"; return; fi
+  [[ -r "$TOPICS/node.env" ]] && sed -n "s/^$k=//p" "$TOPICS/node.env" | tail -1
+}
+# Node-only install (scripts/install.sh --node): no hub here, so no cookie, but node.env names the hub this machine
+# paired with. Only topics opened by name work then: the hub says over HTTP which node holds the name (hub_owner).
+NODE_ONLY=0
 if [[ -z "${RELEASE_COOKIE:-}" ]]; then
   data="${POLIANKA_DATA:-$(unit_env POLIANKA_DATA)}"
-  [[ -s "$data/cookie" ]] || { echo "polianka: no node cookie in ${data:-<unset>} (is the polianka-elixir unit set up?)" >&2; exit 1; }
-  export RELEASE_COOKIE="$(cat "$data/cookie")"
+  if [[ -s "$data/cookie" ]]; then
+    export RELEASE_COOKIE="$(cat "$data/cookie")"
+  elif [[ -n "$(node_env POLIANKA_HUB_URL)" && -n "$(node_env POLIANKA_HUB_TOKEN)" ]]; then
+    NODE_ONLY=1
+  else
+    echo "polianka: no node cookie in ${data:-<unset>} (is the polianka-elixir unit set up?)" >&2; exit 1
+  fi
 fi
+((NODE_ONLY)) || [[ -x "$REL" ]] || { echo "polianka: no release at $REL (run scripts/deploy.sh)" >&2; exit 1; }
 
 ask() {
   local b64
@@ -108,11 +124,35 @@ mkdir -p "$(dirname "$(opening_marker)")" 2>/dev/null && : >"$(opening_marker)" 
 # machine's registry (index.json, written by the migration) names for this folder, so it works with the hub down.
 # Without that file, and for any other topic, nothing here runs and the live node answers as before. A new name that
 # the live node does not hold either (`topic owner` says none) is created on a node (polianka-node create).
-. "$ROOT/bin/polianka-paths.sh"
-TOPICS="$(polianka_default_topics_dir)"
+# On a node-only machine (NODE_ONLY) the hub answers instead of the live node, and a topic whose node is another
+# machine is refused with where it lives.
+registry() { [[ -s "$TOPICS/index.json" && "$(tr -d ' \t\r\n' <"$TOPICS/index.json")" != '{}' ]]; }
+hub_base() {
+  local u
+  u="$(node_env POLIANKA_HUB_URL)"
+  u="${u/#ws:/http:}"; u="${u/#wss:/https:}"
+  printf '%s' "$u" | sed -E 's#^([a-z]+://[^/]+).*#\1#'
+}
+# hub_owner <slug>: "print\nnone", "print\ntopic_node\t<id>\t<home>", "several" or "error <why>"; fails when the hub
+# does not answer
+hub_owner() {
+  local k=() body
+  [[ "$(node_env POLIANKA_HUB_TLS_VERIFY)" == 0 ]] && k=(-k)
+  body="$(curl -sS --max-time 15 "${k[@]}" -G -H "Authorization: Bearer $(node_env POLIANKA_HUB_TOKEN)" \
+    --data-urlencode "slug=$1" --data-urlencode "cwd=$PWD" "$(hub_base)/api/topic_owner" 2>/dev/null)" || return 1
+  jq -r 'if .owner == "none" then "print\nnone"
+    elif .owner == "topic_node" then "print\ntopic_node\t\(.topic)\t\(.home)"
+    elif .error == "several" then "several"
+    else "error \(.error // "no answer")" end' <<<"$body" 2>/dev/null
+}
+no_hub_here() {
+  rm -f "$(opening_marker)"
+  printf 'polianka: this machine has no hub of its own (node-only install): %s\n' "$1" >&2
+  exit 1
+}
 node_route() {
-  [[ ${1:-} == topic && -s "$TOPICS/index.json" && "$(tr -d ' \t\r\n' <"$TOPICS/index.json")" != '{}' ]] || return 1
-  local verb="${2:-}" slug="${3:-}" id="" own="" out rc=0 hit tcwd=""
+  if ((NODE_ONLY)); then [[ ${1:-} == topic ]] || return 1; else [[ ${1:-} == topic ]] && registry || return 1; fi
+  local verb="${2:-}" slug="${3:-}" id="" own="" out rc=0 hit="" tcwd="" home=""
   case "$verb" in
     open | attach | close) ;;
     rename | undo | preview) topic_op_route "${@:2}"; return 1 ;;
@@ -122,7 +162,7 @@ node_route() {
   # the registry entry for this name here (bin/polianka-index route: the deepest folder holding $PWD, a unique name
   # anywhere, or slug@id from the picker)
   # exit 3: several registry topics have that name (topics may share a folder): refuse rather than guess or create
-  hit="$(python3 "$ROOT/bin/polianka-index" route "$TOPICS/index.json" "$slug" "$PWD" 2>/dev/null)" || rc=$?
+  if registry; then hit="$(python3 "$ROOT/bin/polianka-index" route "$TOPICS/index.json" "$slug" "$PWD" 2>/dev/null)" || rc=$?; fi
   if ((rc == 3)); then
     rm -f "$(opening_marker)"
     printf 'polianka: several topics are named %s; run pjcode with no name and pick one\n' "$slug" >&2
@@ -135,11 +175,27 @@ node_route() {
     # the registry has no entry for this name and folder (the picker shows the topic's display name, the registry
     # its slug): ask the live node. "topic_node <id> <home>" routes to that node; a name no node holds is new on a
     # node only when the live node says it holds none either (any other answer, or none, leaves it to the live path)
-    own="$(ask topic owner ${slug:+"$slug"} 2>/dev/null)" || own=""
+    if ((NODE_ONLY)); then
+      [[ -n $slug ]] || no_hub_here "open a topic by name (pjcode <name>), or use the hub at $(hub_base)"
+      own="$(hub_owner "$slug")" || own=""
+      [[ -n $own ]] || no_hub_here "the hub at $(hub_base) did not answer"
+      case "$own" in
+        several) rm -f "$(opening_marker)"; printf 'polianka: several topics are named %s; open it on the machine that holds it\n' "$slug" >&2; exit 2 ;;
+        "error "*) no_hub_here "the hub at $(hub_base) refused: ${own#error }" ;;
+      esac
+    else
+      own="$(ask topic owner ${slug:+"$slug"} 2>/dev/null)" || own=""
+    fi
     if [[ $own == $'print\ntopic_node\t'* ]]; then
       id="${own#$'print\ntopic_node\t'}"
+      home="${id#*$'\t'}"
       id="${id%%$'\t'*}"
     fi
+  fi
+  if ((NODE_ONLY)) && [[ -n $home && $home != "${POLIANKA_NODE_HOST:-$(node_env POLIANKA_NODE_HOST)}" && $home != "$(hostname)" ]]; then
+    rm -f "$(opening_marker)"
+    printf 'polianka: topic %s lives on %s: ssh %s and run pjcode there\n' "$slug" "$home" "$home" >&2
+    exit 3
   fi
   if [[ -z $id ]]; then
     [[ $verb == open && $slug =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || return 1
@@ -179,6 +235,7 @@ topic_op_route() {
   exit 0
 }
 node_route "$@" || true
+((NODE_ONLY)) && no_hub_here "open topics by name with pjcode <name>; everything else runs on the hub at $(hub_base)"
 
 reply="$(ask "$@")" || true
 act "$reply"

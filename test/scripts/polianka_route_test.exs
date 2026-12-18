@@ -295,4 +295,97 @@ defmodule Polianka.Scripts.PoliankaRouteTest do
       refute Enum.any?(calls(c), &String.starts_with?(&1, "NODE"))
     end
   end
+
+  defmodule OwnerHub do
+    # a hub's GET /api/topic_owner, as a node-only machine sees it
+    import Plug.Conn
+    def init(o), do: o
+
+    def call(conn, _) do
+      conn = fetch_query_params(conn)
+      send_resp(conn |> put_resp_content_type("application/json"), status(conn), JSON.encode!(body(conn)))
+    end
+
+    defp authed?(conn), do: get_req_header(conn, "authorization") == ["Bearer tok"]
+    defp status(conn), do: if(authed?(conn), do: if(conn.query_params["slug"] == "two", do: 409, else: 200), else: 401)
+
+    defp body(conn) do
+      case {authed?(conn), conn.query_params["slug"]} do
+        {false, _} -> %{"error" => "auth"}
+        {_, "here"} -> %{"owner" => "topic_node", "topic" => "t9", "home" => "m1", "slug" => "here"}
+        {_, "there"} -> %{"owner" => "topic_node", "topic" => "t8", "home" => "m2", "slug" => "there"}
+        {_, "two"} -> %{"error" => "several", "topics" => ["t1", "t2"]}
+        {_, _} -> %{"owner" => "none"}
+      end
+    end
+  end
+
+  describe "a node-only machine (no cookie, node.env names a hub)" do
+    defp node_only(c, url, token \\ "tok") do
+      File.write!(
+        Path.join(c.topics, "node.env"),
+        "POLIANKA_HUB_URL=#{url}/ws/topic\nPOLIANKA_HUB_TOKEN=#{token}\nPOLIANKA_NODE_HOST=m1\n"
+      )
+
+      env =
+        Enum.reject(c.env, fn {k, _} -> k == "RELEASE_COOKIE" end) ++
+          [{"RELEASE_COOKIE", nil}, {"POLIANKA_DATA", Path.join(c.base, "nodata")}, {"HOME", c.base}]
+
+      %{c | env: env}
+    end
+
+    defp hub do
+      {:ok, web} = Bandit.start_link(plug: OwnerHub, port: 0, ip: :loopback, startup_log: false)
+      {:ok, {_, port}} = ThousandIsland.listener_info(web)
+      "ws://127.0.0.1:#{port}"
+    end
+
+    test "a name no node holds is created here, and the live node is never asked", c do
+      c = node_only(c, hub())
+      assert {"from node\n", 0} = run(c, ["topic", "open", "proj"])
+      assert [line] = calls(c)
+      assert line =~ ~r/^NODE create proj --pid \d+ --cwd /
+    end
+
+    test "a topic this machine's node holds opens on it", c do
+      c = node_only(c, hub())
+      assert {"from node\n", 0} = run(c, ["topic", "open", "here"])
+      assert [line] = calls(c)
+      assert line =~ ~r/^NODE open t9 here --pid \d+ --cwd /
+    end
+
+    test "a topic another machine holds is refused with where it lives", c do
+      c = node_only(c, hub())
+      assert {out, 3} = run(c, ["topic", "open", "there"])
+      assert out =~ "topic there lives on m2: ssh m2 and run pjcode there"
+      assert calls(c) == []
+    end
+
+    test "a name several topics share, or a refused token, is not opened", c do
+      c = node_only(c, hub())
+      assert {out, 2} = run(c, ["topic", "open", "two"])
+      assert out =~ "several topics are named two"
+      c = node_only(c, hub(), "wrong")
+      assert {out, 1} = run(c, ["topic", "open", "proj"])
+      assert out =~ "no hub of its own" and out =~ "refused: auth"
+      assert calls(c) == []
+    end
+
+    test "a hub that does not answer, or any other command, says there is no hub here", c do
+      c = node_only(c, "ws://127.0.0.1:1")
+      assert {out, 1} = run(c, ["topic", "open", "proj"])
+      assert out =~ "no hub of its own" and out =~ "did not answer"
+      assert {out, 1} = run(c, ["topics"])
+      assert out =~ "no hub of its own" and out =~ "http://127.0.0.1:1"
+      assert calls(c) == []
+    end
+
+    test "without node.env a machine with no cookie still says the unit is not set up", c do
+      env = Enum.reject(c.env, fn {k, _} -> k == "RELEASE_COOKIE" end)
+      c = %{c | env: env ++ [{"RELEASE_COOKIE", nil}, {"POLIANKA_DATA", Path.join(c.base, "nodata")}, {"HOME", c.base}]}
+      assert {out, 1} = run(c, ["topic", "open", "proj"])
+      assert out =~ "no node cookie in"
+      assert calls(c) == []
+    end
+  end
 end

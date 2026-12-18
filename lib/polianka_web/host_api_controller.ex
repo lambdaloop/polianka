@@ -10,6 +10,7 @@ defmodule PoliankaWeb.HostApiController do
 
   use Phoenix.Controller, formats: []
   import Plug.Conn
+  alias Polianka.TopicLink.Owner
   alias PoliankaWeb.ExtHttp.HostStore
   alias PoliankaWeb.ExtHttp.HostStore.PairError
 
@@ -105,6 +106,42 @@ defmodule PoliankaWeb.HostApiController do
 
     %{"ok" => true, "path" => "evals/#{topic}/#{run_id}"}
   end
+
+  # ---------------------------------------------------------------- topic owner (host token)
+
+  @owner_slug ~r/\A[a-z0-9][a-z0-9-]{0,39}\z/
+
+  @doc """
+  `GET /api/topic_owner?slug=&cwd=`: which node holds the topic named `slug` (bin/polianka on a machine with no hub
+  of its own asks this before it creates a topic). The slug in that folder first, else the slug anywhere (a name
+  stays unique across machines): `{"owner": "topic_node", "topic", "home", "slug"}`, 409 `several`, or
+  `{"owner": "none"}`.
+  """
+  def topic_owner(conn, p) do
+    with {:ok, _} <- auth(conn) do
+      slug = p["slug"]
+      cwd = p["cwd"]
+
+      if is_binary(slug) and Regex.match?(@owner_slug, slug) and is_binary(cwd) and Path.type(cwd) == :absolute,
+        do: owner_reply(conn, owner_of(slug, cwd), slug),
+        else: err(conn, 400, invalid("slug/cwd"))
+    end
+  end
+
+  defp owner_of(slug, cwd) do
+    case Owner.moved(slug, cwd) do
+      :none -> Owner.moved(slug, nil)
+      found -> found
+    end
+  end
+
+  defp owner_reply(conn, {:ok, r}, slug),
+    do: json(conn, %{"owner" => "topic_node", "topic" => r["topic"], "home" => r["home"], "slug" => r["slug"] || slug})
+
+  defp owner_reply(conn, {:several, rows}, _slug),
+    do: err(conn, 409, %{"error" => "several", "topics" => Enum.map(rows, & &1["topic"])})
+
+  defp owner_reply(conn, _none, _slug), do: json(conn, %{"owner" => "none"})
 
   # ---------------------------------------------------------------- helpers
 
