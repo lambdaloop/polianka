@@ -8,7 +8,6 @@ defmodule Polianka.Topic.AnswerEscalation do
   """
   require Logger
 
-  alias Polianka.Edge.Runtime.HostDeps
   alias Polianka.Topic.Write
 
   # redrives of one answer (a minute apart) before it escalates: about 1.5 min after the click
@@ -23,8 +22,8 @@ defmodule Polianka.Topic.AnswerEscalation do
     sid = cmd["node"]
     text = session_text(ask, cmd)
 
-    if is_binary(sid), do: safely(fn -> HostDeps.refusal(sid, text) end)
-    if is_binary(sid), do: safely(fn -> HostDeps.manager_line(sid, manager_text(ask, sid, waited_ms)) end)
+    if is_binary(sid), do: safely(fn -> steer(sid, text) end)
+    if is_binary(sid), do: safely(fn -> tell_manager(st.topic, sid, manager_text(ask, sid, waited_ms)) end)
     Logger.error("topic #{st.topic}: answer #{cmd["id"]} to #{ask} unconfirmed after #{waited_ms} ms, escalated")
 
     ev =
@@ -60,6 +59,26 @@ defmodule Polianka.Topic.AnswerEscalation do
   defp manager_text(ask, sid, waited_ms) do
     "[polianka] The answer to ask #{ask} did not reach session #{sid} in #{div(waited_ms, 1000)} s; " <>
       "its text was steered in directly."
+  end
+
+  # the session's runtime takes a :steer note (steered into a running turn, a message when idle); found by its
+  # registry key, like HostDeps.refusal, so the topic layer names no edge module
+  defp steer(sid, text) do
+    case Registry.lookup(Polianka.Registry, {:edge_rt_sid, sid}) do
+      [{pid, _}] -> GenServer.cast(pid, {:host_note, sid, text, :steer})
+      _ -> :ok
+    end
+  end
+
+  defp tell_manager(topic, sid, text) do
+    key =
+      "answer-escalation:" <>
+        sid <> ":" <> (:crypto.hash(:sha, text) |> Base.encode16(case: :lower) |> binary_part(0, 8))
+
+    case Polianka.Locality.root_server(topic) do
+      pid when is_pid(pid) -> GenServer.call(pid, {:line, key, text, true}, 5_000)
+      _ -> :ok
+    end
   end
 
   defp safely(fun) do
