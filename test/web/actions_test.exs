@@ -559,6 +559,42 @@ defmodule PoliankaWeb.ActionsTest do
       assert {:ok, %{"folder" => ^cwd}} = PoliankaWeb.Actions.TopicMove.browse(c.topic, nil)
     end
 
+    test "a move onto a shared folder and its undo keep the topic registry in step", c do
+      dir = Path.join(System.tmp_dir!(), "topics-#{System.unique_integer([:positive])}")
+      work = Path.join(dir, "work")
+      shared = Path.join(dir, "shared")
+      File.mkdir_p!(work)
+      File.mkdir_p!(shared)
+      other = %{"slug" => "other", "home" => "h", "cwd" => shared}
+      reg = %{c.topic => %{"slug" => "web", "home" => "h", "cwd" => work}, "t_other" => other}
+      File.write!(Path.join(dir, "index.json"), JSON.encode!(reg))
+      Polianka.Config.put_test(:machine_topics_dir, dir)
+      on_exit(fn -> Polianka.Config.delete_test(:machine_topics_dir) end)
+      cwd = fn id -> Polianka.TopicNode.Registry.read(dir)[id]["cwd"] end
+
+      {:ok, %{"plan" => %{"op" => "use_folder", "blockers" => []}, "hash" => h}} =
+        Actions.topic_move_preview(c.topic, shared)
+
+      assert {:ok, %{"registry" => {:ok, :updated}}} = Actions.topic_move(c.topic, shared, h)
+      assert cwd.(c.topic) == shared
+      assert Polianka.TopicNode.Registry.read(dir)["t_other"] == other
+      assert Polianka.TopicNode.Registry.read(dir)[c.topic]["slug"] == "web"
+
+      assert {:ok, %{"registry" => {:ok, :updated}}} = Actions.topic_move_undo(c.topic)
+      assert cwd.(c.topic) == work
+      assert Polianka.TopicNode.Registry.read(dir)["t_other"] == other
+
+      # an entry an older move left behind is put right from the folder row
+      File.write!(Path.join(dir, "index.json"), JSON.encode!(Map.put(reg, c.topic, %{reg[c.topic] | "cwd" => "/old"})))
+      assert {:ok, :updated} = Actions.topic_registry_follow(c.topic)
+      assert cwd.(c.topic) == work
+      assert {:ok, :unchanged} = Actions.topic_registry_follow(c.topic)
+
+      File.write!(Path.join(dir, "index.json"), JSON.encode!(%{"t_other" => other}))
+      assert {:ok, :absent} = Actions.topic_registry_follow(c.topic)
+      assert Polianka.TopicNode.Registry.read(dir) == %{"t_other" => other}
+    end
+
     test "topic_merge and topic_move refuse a stale or blocked plan before touching anything", c do
       {:ok, %{"hash" => h}} = Actions.topic_merge_preview(c.topic, c.topic)
       assert {:error, :plan_changed} = Actions.topic_merge(c.topic, c.topic, "0000000000000000")

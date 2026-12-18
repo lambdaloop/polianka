@@ -25,6 +25,22 @@ defmodule Polianka.TopicNode.Registry do
     write(topics_dir, Map.put(read(topics_dir), id, entry))
   end
 
+  @doc """
+  Point topic `id`'s entry at `cwd` after its folder moved (pjcode lists topics by folder). Only an existing entry
+  changes: `{:ok, :updated | :unchanged | :absent}` or `{:error, reason}`.
+  """
+  def follow(topics_dir, id, cwd) when is_binary(cwd) and cwd != "" do
+    case read(topics_dir) do
+      %{^id => %{} = e} ->
+        if Path.expand(e["cwd"] || "") == Path.expand(cwd),
+          do: {:ok, :unchanged},
+          else: with(:ok <- put(topics_dir, id, Map.put(e, "cwd", cwd)), do: {:ok, :updated})
+
+      _ ->
+        {:ok, :absent}
+    end
+  end
+
   @doc "Forget topic `id` (a rollback)."
   def delete(topics_dir, id), do: write(topics_dir, Map.delete(read(topics_dir), id))
 

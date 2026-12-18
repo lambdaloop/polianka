@@ -435,7 +435,7 @@ defmodule PoliankaWeb.Actions.Admin do
     with {:ok, %{"plan" => plan, "hash" => now}} <- move_preview_here(tid, to, opts),
          :ok <- plan_ok(plan, now, hash),
          {:ok, res} <- move_or_use(tid, plan, ctx(opts)) do
-      {:ok, Map.put(res, "roots", follow_roots(tid, res, opts))}
+      {:ok, res |> Map.put("roots", follow_roots(tid, res, opts)) |> Map.put("registry", follow_registry(tid, res))}
     end
   end
 
@@ -449,9 +449,33 @@ defmodule PoliankaWeb.Actions.Admin do
 
   defp move_undo_here(tid, opts) do
     with {:ok, res} <- Move.undo(tid, ctx(opts)) do
-      {:ok, Map.put(res, "roots", follow_roots(tid, res, opts))}
+      {:ok, res |> Map.put("roots", follow_roots(tid, res, opts)) |> Map.put("registry", follow_registry(tid, res))}
     end
   end
+
+  @doc """
+  Point the machine's topic registry (index.json, what pjcode lists by folder) at the topic's folder row: what a move
+  and its undo do, and how an entry left behind by an older move is put right. `{:ok, :updated | :unchanged | :absent}`.
+  """
+  def topic_registry_follow(tid, opts \\ []),
+    do: in_node(tid, {:topic_registry_follow}, opts) || registry_follow_here(tid, opts)
+
+  defp registry_follow_here(tid, opts) do
+    case Read.table(tid, "topics", opts) do
+      {:ok, ts} -> follow_registry(tid, %{"to" => Enum.find_value(ts, &(&1["id"] == tid && &1["folder"]))})
+      err -> err
+    end
+  end
+
+  # the registry is only rewritten for a topic it already lists (a topic on a topic node)
+  defp follow_registry(tid, %{"to" => to}) when is_binary(to) and to != "" do
+    case MachinePages.topics_dir() do
+      dir when is_binary(dir) -> Polianka.TopicNode.Registry.follow(dir, tid, to)
+      _ -> {:ok, :absent}
+    end
+  end
+
+  defp follow_registry(_tid, _res), do: {:error, :no_folder}
 
   @doc false
   # On a machine serving the topic's pages this BEAM holds only a read copy: the move's checks, its event and its undo
