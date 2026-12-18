@@ -206,7 +206,7 @@ fn fold_resets_growth_and_nudge_pending() {
     manager
         .compress_context(
             "m00001",
-            "m00010",
+            "m00012",
             "Early setup and config reviewed in full.".into(),
         )
         .unwrap();
@@ -341,4 +341,35 @@ fn heeded_nudge_does_not_escalate() {
     let more = history(messages.len() + 30, 2_000);
     let text = nudge(&mut manager, &more).expect("nudge");
     assert!(text.contains("efficiency nudge"), "{text}");
+}
+
+#[test]
+fn fold_that_recaches_more_than_it_hides_is_refused_until_the_window_fills() {
+    let messages = history(60, 2_000);
+    let mut roomy = manager(1_000_000);
+    roomy.prepare_context_folds(&messages);
+    roomy.seed_restored_messages_with(&messages);
+    // 5 messages (10K) under a ~110K unfolded tail: the cache rewrite costs more.
+    let err = roomy
+        .compress_context("m00001", "m00005", "Early setup reviewed in full.".into())
+        .unwrap_err();
+    assert!(err.starts_with("Not folded"), "{err}");
+    assert!(err.contains("Extend the end toward"), "{err}");
+    assert!(roomy.folding.folds.is_empty());
+    // Covering most of the consumed history pays back.
+    roomy
+        .compress_context(
+            "m00001",
+            "m00040",
+            "Work through message forty done.".into(),
+        )
+        .unwrap();
+
+    // Near the window limit any fold is allowed.
+    let mut full = manager(150_000);
+    full.prepare_context_folds(&messages);
+    full.seed_restored_messages_with(&messages);
+    assert!(full.context_usage_with(&messages) >= 0.60);
+    full.compress_context("m00001", "m00005", "Early setup reviewed in full.".into())
+        .unwrap();
 }

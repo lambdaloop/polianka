@@ -45,6 +45,10 @@ const PRESSURE_MIN_TURNS: usize = 8;
 const AUTO_FOLD_MAX_RANGES: usize = 4;
 const AUTO_FOLD_RETRY_TURNS: usize = 3;
 const AUTO_FOLD_TARGET_USAGE: f32 = 0.60;
+/// A fold rewrites the prompt cache for everything after its start. Below
+/// `nudge_pressure`, a fold must hide at least this fraction of what it makes
+/// the provider re-cache (summary plus the unfolded messages after it).
+const FOLD_MIN_PAYBACK: f32 = 0.5;
 
 impl CompactionManager {
     pub(super) fn restore_context_folds(&mut self, state: &crate::session::StoredCompactionState) {
@@ -138,6 +142,7 @@ impl CompactionManager {
                 folding::message_ref(self.compacted_count)
             ));
         }
+        self.fold_pays_back(start, end, summary.len())?;
         let id = folding::compress(
             &mut self.folding.folds,
             &self.folding.history,
@@ -148,6 +153,34 @@ impl CompactionManager {
         )?;
         self.fold_changed("model_driven");
         Ok(id)
+    }
+
+    /// Refuses a fold that hides less than it forces the provider to re-cache,
+    /// unless the window is filling. Folding a small old slice under a large
+    /// unfolded tail cost more in cache writes than it saved in reads.
+    fn fold_pays_back(&self, start: usize, end: usize, summary_chars: usize) -> Result<(), String> {
+        let history = &self.folding.history;
+        if end < start
+            || end >= history.len()
+            || self.context_usage_with(history) >= self.compaction_config.nudge_pressure
+        {
+            return Ok(());
+        }
+        let folds = &self.folding.folds;
+        let hidden =
+            folding::unfolded_chars(history, folds, start, end + 1).saturating_sub(summary_chars);
+        let tail = folding::unfolded_chars(history, folds, end + 1, history.len());
+        let recached = tail + summary_chars;
+        if hidden as f32 >= recached as f32 * FOLD_MIN_PAYBACK {
+            return Ok(());
+        }
+        let last = self.foldable_end().saturating_sub(1).max(end);
+        Err(format!(
+            "Not folded: this saves ~{:.1}K tokens but re-caches the ~{:.1}K unfolded tokens after it, which costs more than it saves. Extend the end toward {} to cover more consumed history, or fold later.",
+            (hidden / CHARS_PER_TOKEN) as f32 / 1000.0,
+            (recached / CHARS_PER_TOKEN) as f32 / 1000.0,
+            folding::message_ref(last)
+        ))
     }
 
     /// Messages a stored fold replaces, after the core widened the range.
