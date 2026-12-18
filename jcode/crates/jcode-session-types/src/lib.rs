@@ -310,6 +310,17 @@ pub struct StoredTokenUsage {
     pub cache_creation_input_tokens: Option<u64>,
 }
 
+/// Tokens one compaction model call spent for a session. Kept apart from
+/// message token usage so message counts and cache ratios do not change.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredCompactionUsage {
+    /// Model that served the call.
+    #[serde(default)]
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StoredCompactionState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

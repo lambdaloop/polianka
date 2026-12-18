@@ -2,8 +2,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    EnvSnapshot, SessionImproveMode, SessionStatus, StoredCompactionState, StoredMemoryInjection,
-    StoredMessage, StoredReplayEvent,
+    EnvSnapshot, SessionImproveMode, SessionStatus, StoredCompactionState, StoredCompactionUsage,
+    StoredMemoryInjection, StoredMessage, StoredReplayEvent,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -23,6 +23,8 @@ pub(super) struct SessionJournalMeta {
     /// forced a full snapshot rewrite of large sessions every time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) compaction_unchanged: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) compaction_usage: Vec<StoredCompactionUsage>,
     pub(super) provider_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) model_usage_turn_id: Option<String>,

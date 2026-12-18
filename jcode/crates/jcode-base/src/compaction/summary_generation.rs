@@ -29,6 +29,7 @@ pub(super) async fn generate_compaction_artifact(
         }
     }
 
+    let mut usage_records = Vec::new();
     if let Ok(native) = provider
         .native_compact(
             &messages,
@@ -41,6 +42,10 @@ pub(super) async fn generate_compaction_artifact(
         )
         .await
     {
+        usage_records.extend(billed_compaction_usage(
+            provider.as_ref(),
+            native.usage.as_ref(),
+        ));
         if let Some(encrypted_content) = native.openai_encrypted_content.as_ref()
             && !openai_encrypted_content_is_sendable(encrypted_content)
         {
@@ -55,6 +60,7 @@ pub(super) async fn generate_compaction_artifact(
                 covers_up_to_turn: messages.len(),
                 duration_ms: start.elapsed().as_millis() as u64,
                 summarized_messages: messages.len(),
+                usage: usage_records,
             });
         }
     }
@@ -63,12 +69,16 @@ pub(super) async fn generate_compaction_artifact(
     let prompt = build_compaction_prompt(&messages, existing_summary.as_ref(), max_prompt_chars);
 
     // Generate summary using simple completion
-    let (summary, _usage) = provider
+    let (summary, fallback_usage) = provider
         .complete_simple_with_usage(
             &prompt,
             "You are a helpful assistant that summarizes conversations.",
         )
         .await?;
+    usage_records.extend(billed_compaction_usage(
+        provider.as_ref(),
+        Some(&fallback_usage),
+    ));
 
     Ok(CompactionResult {
         summary_text: validate_compaction_summary(summary)?,
@@ -76,6 +86,27 @@ pub(super) async fn generate_compaction_artifact(
         covers_up_to_turn: messages.len(),
         duration_ms: start.elapsed().as_millis() as u64,
         summarized_messages: messages.len(),
+        usage: usage_records,
+    })
+}
+
+/// Usage of one billed compaction call. The model is the one the response
+/// reports, else the provider's current model (asked once per billed call).
+fn billed_compaction_usage(
+    provider: &dyn Provider,
+    usage: Option<&jcode_provider_core::SimpleCompletionUsage>,
+) -> Option<StoredCompactionUsage> {
+    let usage = usage?;
+    if usage.input_tokens.is_none() && usage.output_tokens.is_none() {
+        return None;
+    }
+    Some(StoredCompactionUsage {
+        model: usage
+            .resolved_model
+            .clone()
+            .unwrap_or_else(|| provider.model()),
+        input_tokens: usage.input_tokens.unwrap_or(0),
+        output_tokens: usage.output_tokens.unwrap_or(0),
     })
 }
 

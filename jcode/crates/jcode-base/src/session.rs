@@ -35,7 +35,8 @@ pub use crash::{
 };
 pub use jcode_session_types::{
     EnvSnapshot, GitState, SessionImproveMode, SessionStatus, StoredCompactionState,
-    StoredDisplayRole, StoredMemoryInjection, StoredMessage, StoredTokenUsage,
+    StoredCompactionUsage, StoredDisplayRole, StoredMemoryInjection, StoredMessage,
+    StoredTokenUsage,
 };
 use journal::{PersistVectorMode, SessionJournalMeta, SessionPersistState};
 pub use maintenance::prune_old_session_backups;
@@ -89,6 +90,10 @@ pub struct Session {
     /// Shared with persistence metadata and session clones. Mutation must use
     /// Arc::make_mut so exported/redacted or forked views remain isolated.
     pub compaction: Option<std::sync::Arc<StoredCompactionState>>,
+    /// Tokens spent by compaction calls for this session. Stored apart from
+    /// message usage so message counts and cache ratios stay unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compaction_usage: Vec<StoredCompactionUsage>,
     /// Provider-specific session ID (e.g., Claude Code CLI session for resume)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_session_id: Option<String>,
@@ -531,6 +536,7 @@ impl Session {
             updated_at: self.updated_at,
             compaction: self.compaction.clone(),
             compaction_unchanged: false,
+            compaction_usage: self.compaction_usage.clone(),
             provider_session_id: self.provider_session_id.clone(),
             model_usage_turn_id: self.model_usage_turn_id.clone(),
             provider_key: self.provider_key.clone(),
@@ -738,6 +744,7 @@ impl Session {
         if !meta.compaction_unchanged {
             self.compaction = meta.compaction;
         }
+        self.compaction_usage = meta.compaction_usage;
         self.provider_session_id = meta.provider_session_id;
         self.model_usage_turn_id = meta.model_usage_turn_id;
         self.provider_key = meta.provider_key;
@@ -786,6 +793,7 @@ impl Session {
             system_prompt: None,
             model_usage_turn_id: None,
             compaction: None,
+            compaction_usage: Vec::new(),
             provider_session_id: None,
             provider_key: None,
             model: None,
@@ -846,6 +854,7 @@ impl Session {
             system_prompt: None,
             model_usage_turn_id: None,
             compaction: None,
+            compaction_usage: Vec::new(),
             provider_session_id: None,
             provider_key: None,
             model: None,
@@ -1290,6 +1299,10 @@ request in this new forked session, using the inherited conversation only as con
             totals.cache_creation_input_tokens = totals
                 .cache_creation_input_tokens
                 .saturating_add(usage.cache_creation_input_tokens.unwrap_or(0));
+        }
+        for usage in &self.compaction_usage {
+            totals.input_tokens = totals.input_tokens.saturating_add(usage.input_tokens);
+            totals.output_tokens = totals.output_tokens.saturating_add(usage.output_tokens);
         }
         totals
     }

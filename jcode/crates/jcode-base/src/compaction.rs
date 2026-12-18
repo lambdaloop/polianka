@@ -17,6 +17,7 @@
 
 use crate::message::{ContentBlock, Message, Role};
 use crate::provider::Provider;
+use jcode_session_types::StoredCompactionUsage;
 use crate::provider::openai_request::{
     openai_encrypted_content_fallback_summary, openai_encrypted_content_is_sendable,
 };
@@ -57,6 +58,9 @@ struct CompactionResult {
     covers_up_to_turn: usize,
     duration_ms: u64,
     summarized_messages: usize,
+    /// Compaction calls billed for this result, including ones whose summary is
+    /// later discarded.
+    usage: Vec<StoredCompactionUsage>,
 }
 
 struct CompactionOutcomeLog<'a> {
@@ -158,6 +162,9 @@ pub struct CompactionManager {
     /// Background compaction task handle
     pending_task: Option<JoinHandle<Result<CompactionResult>>>,
 
+    /// Usage of finished compaction calls that the agent has not recorded yet.
+    pending_usage: Vec<StoredCompactionUsage>,
+
     /// User-facing trigger label for the currently running background compaction.
     pending_trigger: Option<String>,
 
@@ -237,6 +244,7 @@ impl CompactionManager {
             folding: folding::FoldingState::default(),
             active_chars: ActiveCharEstimate::default(),
             pending_task: None,
+            pending_usage: Vec::new(),
             pending_trigger: None,
             pending_cutoff: 0,
             total_turns: 0,
@@ -1232,6 +1240,7 @@ impl CompactionManager {
         // Get result
         match futures::executor::block_on(task) {
             Ok(Ok(result)) => {
+                self.pending_usage.extend(result.usage.iter().cloned());
                 let trigger = self
                     .pending_trigger
                     .clone()
@@ -1356,6 +1365,11 @@ impl CompactionManager {
     pub fn check_and_apply_compaction(&mut self) {
         self.check_and_apply_compaction_with(&[]);
         self.active_chars.invalidate();
+    }
+
+    /// Compaction usage recorded since the last call, for the session to keep.
+    pub fn take_compaction_usage(&mut self) -> Vec<StoredCompactionUsage> {
+        std::mem::take(&mut self.pending_usage)
     }
 
     /// Take the last compaction event (if any)
