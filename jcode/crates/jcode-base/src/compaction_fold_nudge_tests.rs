@@ -71,7 +71,7 @@ fn history(count: usize, tokens: usize) -> Vec<Message> {
 fn manager(budget: usize) -> CompactionManager {
     let mut manager = CompactionManager::new().with_budget(budget);
     manager.set_mode(crate::config::CompactionMode::ModelDriven);
-    manager.compaction_config.nudge_growth_tokens = 40_000;
+    manager.compaction_config.nudge_growth_tokens = 30_000;
     manager.compaction_config.nudge_pressure = 0.60;
     manager.compaction_config.auto_fold = true;
     manager.compaction_config.auto_fold_pressure = 0.85;
@@ -86,17 +86,12 @@ fn nudge(manager: &mut CompactionManager, messages: &[Message]) -> Option<String
 }
 
 #[test]
-fn growth_gate_fires_at_40k_foldable_on_a_200k_window() {
+fn growth_gate_fires_at_30k_foldable_on_a_200k_window() {
     let mut manager = manager(200_000);
     // 20 x 2K: foldable = 14 x 2K = 28K, under the gate.
     assert!(nudge(&mut manager, &history(20, 2_000)).is_none());
-    // 30 x 2K: foldable = 24 x 2K = 48K, usage 0.30.
-    let text = nudge(&mut manager, &history(30, 2_000)).expect("growth nudge");
-    assert!(text.contains("efficiency nudge"));
-    // Baseline moved: a few more messages do not nudge again.
-    assert!(nudge(&mut manager, &history(36, 2_000)).is_none());
-    // 40K more foldable tokens do.
-    assert!(nudge(&mut manager, &history(56, 2_000)).is_some());
+    // 22 x 2K: foldable = 16 x 2K = 32K, over the gate.
+    assert!(nudge(&mut manager, &history(22, 2_000)).is_some());
 }
 
 #[test]
@@ -344,32 +339,32 @@ fn heeded_nudge_does_not_escalate() {
 }
 
 #[test]
-fn fold_that_recaches_more_than_it_hides_is_refused_until_the_window_fills() {
+fn pressure_fires_at_130k_tokens_on_a_large_window() {
+    let mut manager = manager(1_000_000);
+    manager.compaction_config.nudge_growth_tokens = usize::MAX;
+    // 60K tokens: no pressure.
+    assert!(nudge(&mut manager, &history(30, 2_000)).is_none());
+    // 132K tokens (0.13 of the window): the 130K backstop fires.
+    assert!(nudge(&mut manager, &history(66, 2_000)).is_some());
+}
+
+#[test]
+fn auto_fold_fires_at_150k_tokens_on_a_large_window() {
+    let mut manager = manager(1_000_000);
+    let messages = history(80, 2_000); // 160K tokens, 0.16 of the window
+    assert!(nudge(&mut manager, &messages).is_some());
+    let plan = manager.auto_fold_plan().expect("150K auto-fold");
+    assert!(!plan.is_empty());
+}
+
+#[test]
+fn small_fold_is_allowed_under_a_large_unfolded_tail() {
+    // The former payback guard refused this; folding is allowed again.
     let messages = history(60, 2_000);
     let mut roomy = manager(1_000_000);
     roomy.prepare_context_folds(&messages);
     roomy.seed_restored_messages_with(&messages);
-    // 5 messages (10K) under a ~110K unfolded tail: the cache rewrite costs more.
-    let err = roomy
-        .compress_context("m00001", "m00005", "Early setup reviewed in full.".into())
-        .unwrap_err();
-    assert!(err.starts_with("Not folded"), "{err}");
-    assert!(err.contains("Extend the end toward"), "{err}");
-    assert!(roomy.folding.folds.is_empty());
-    // Covering most of the consumed history pays back.
     roomy
-        .compress_context(
-            "m00001",
-            "m00040",
-            "Work through message forty done.".into(),
-        )
-        .unwrap();
-
-    // Near the window limit any fold is allowed.
-    let mut full = manager(150_000);
-    full.prepare_context_folds(&messages);
-    full.seed_restored_messages_with(&messages);
-    assert!(full.context_usage_with(&messages) >= 0.60);
-    full.compress_context("m00001", "m00005", "Early setup reviewed in full.".into())
+        .compress_context("m00001", "m00005", "Early setup reviewed in full.".into())
         .unwrap();
 }

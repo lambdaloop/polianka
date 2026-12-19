@@ -45,10 +45,16 @@ const PRESSURE_MIN_TURNS: usize = 8;
 const AUTO_FOLD_MAX_RANGES: usize = 4;
 const AUTO_FOLD_RETRY_TURNS: usize = 3;
 const AUTO_FOLD_TARGET_USAGE: f32 = 0.60;
-/// A fold rewrites the prompt cache for everything after its start. Below
-/// `nudge_pressure`, a fold must hide at least this fraction of what it makes
-/// the provider re-cache (summary plus the unfolded messages after it).
-const FOLD_MIN_PAYBACK: f32 = 0.5;
+/// Absolute context size at which the nudge fires regardless of growth, so a
+/// session stays under the 150K target even on a large window. The fraction
+/// `nudge_pressure` still caps this for small windows.
+const PRESSURE_TOKENS: usize = 130_000;
+/// Absolute context size at which auto-fold runs, ahead of `auto_fold_pressure`
+/// on large windows.
+const AUTO_FOLD_TOKENS: usize = 150_000;
+/// Auto-fold folds down to this absolute size (capped by
+/// `AUTO_FOLD_TARGET_USAGE` on small windows).
+const AUTO_FOLD_TARGET_TOKENS: usize = 100_000;
 
 impl CompactionManager {
     pub(super) fn restore_context_folds(&mut self, state: &crate::session::StoredCompactionState) {
@@ -142,7 +148,6 @@ impl CompactionManager {
                 folding::message_ref(self.compacted_count)
             ));
         }
-        self.fold_pays_back(start, end, summary.len())?;
         let id = folding::compress(
             &mut self.folding.folds,
             &self.folding.history,
@@ -153,38 +158,6 @@ impl CompactionManager {
         )?;
         self.fold_changed("model_driven");
         Ok(id)
-    }
-
-    /// Refuses a fold that hides less than it forces the provider to re-cache,
-    /// unless the window is filling. Folding a small old slice under a large
-    /// unfolded tail cost more in cache writes than it saved in reads.
-    fn fold_pays_back(&self, start: usize, end: usize, summary_chars: usize) -> Result<(), String> {
-        let history = &self.folding.history;
-        if end < start
-            || end >= history.len()
-            || self.context_usage_with(history) >= self.compaction_config.nudge_pressure
-        {
-            return Ok(());
-        }
-        let folds = &self.folding.folds;
-        let unfolded = folding::unfolded_chars(history, folds, start, end + 1);
-        // Nothing unfolded to hide: let the core name the real refusal (already folded).
-        if unfolded == 0 {
-            return Ok(());
-        }
-        let hidden = unfolded.saturating_sub(summary_chars);
-        let tail = folding::unfolded_chars(history, folds, end + 1, history.len());
-        let recached = tail + summary_chars;
-        if hidden as f32 >= recached as f32 * FOLD_MIN_PAYBACK {
-            return Ok(());
-        }
-        let last = self.foldable_end().saturating_sub(1).max(end);
-        Err(format!(
-            "Not folded: this saves ~{:.1}K tokens but re-caches the ~{:.1}K unfolded tokens after it, which costs more than it saves. Extend the end toward {} to cover more consumed history, or fold later.",
-            (hidden / CHARS_PER_TOKEN) as f32 / 1000.0,
-            (recached / CHARS_PER_TOKEN) as f32 / 1000.0,
-            folding::message_ref(last)
-        ))
     }
 
     /// Messages a stored fold replaces, after the core widened the range.
@@ -322,9 +295,13 @@ impl CompactionManager {
         let cfg = &self.compaction_config;
         let min_usage =
             NUDGE_MIN_USAGE.min(NUDGE_MIN_CONTEXT_TOKENS as f32 / self.token_budget.max(1) as f32);
+        let estimated_tokens = self.token_estimate_with(&self.folding.history);
         let growth_fire =
             growth >= cfg.nudge_growth_tokens && usage >= min_usage && since >= NUDGE_MIN_TURNS;
-        let pressure_fire = usage >= cfg.nudge_pressure && since >= PRESSURE_MIN_TURNS;
+        // 130K tokens (or the fraction on small windows) always fires, so the
+        // session does not drift past 150K while waiting for enough growth.
+        let pressure_fire = (usage >= cfg.nudge_pressure || estimated_tokens >= PRESSURE_TOKENS)
+            && since >= PRESSURE_MIN_TURNS;
         if !growth_fire && !pressure_fire {
             return None;
         }
@@ -366,7 +343,9 @@ impl CompactionManager {
         let usage = self.context_usage_with(&self.folding.history);
         let offered = &self.folding.offered_ends;
         let escalated = offered.len() >= ESCALATE_AUTO_FOLD_AFTER;
-        let pressure = usage >= self.compaction_config.auto_fold_pressure;
+        let estimated_tokens = self.token_estimate_with(&self.folding.history);
+        let pressure = usage >= self.compaction_config.auto_fold_pressure
+            || estimated_tokens >= AUTO_FOLD_TOKENS;
         if !pressure && !escalated {
             return None;
         }
@@ -378,10 +357,13 @@ impl CompactionManager {
         {
             return None;
         }
-        let end = if pressure {
-            self.foldable_end()
-        } else {
+        // When escalated, only ranges offered by at least two nudges may be
+        // folded, even under pressure: recent work stays verbatim. Pressure
+        // alone may fold up to the foldable end.
+        let end = if escalated {
             offered[offered.len() - 2].min(self.foldable_end())
+        } else {
+            self.foldable_end()
         };
         let candidates = folding::foldable_candidates(
             &self.folding.history,
@@ -395,7 +377,9 @@ impl CompactionManager {
         }
         self.folding.last_auto_attempt = Some(count);
         let excess = if pressure {
-            ((usage - AUTO_FOLD_TARGET_USAGE).max(0.0) * self.token_budget as f32) as usize
+            let target = AUTO_FOLD_TARGET_TOKENS
+                .min((AUTO_FOLD_TARGET_USAGE * self.token_budget as f32) as usize);
+            estimated_tokens.saturating_sub(target)
         } else {
             usize::MAX
         };

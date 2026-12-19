@@ -353,7 +353,7 @@ impl Default for CompactionConfig {
             relevance_keep_threshold: 0.65,
             goal_window_turns: 5,
             max_context_tokens: 0,
-            nudge_growth_tokens: 40_000,
+            nudge_growth_tokens: 30_000,
             nudge_pressure: 0.60,
             auto_fold: true,
             auto_fold_pressure: 0.85,
