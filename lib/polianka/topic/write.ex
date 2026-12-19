@@ -41,19 +41,28 @@ defmodule Polianka.Topic.Write do
     |> then(fn e -> if a["ext_seq"], do: Map.put(e, "ext_seq", a["ext_seq"]), else: e end)
   end
 
-  # Lili's start-card answers launch, cancel or retry the session proposal (G31/C41)
+  # Lili's start-card answers launch, cancel or retry the session proposal (G31/C41). Only the topic's own server
+  # decides: the hub's copy of a node-owned topic would resolve a host from the hub's edge list, fail with 'offline
+  # since never' and win the shared event ids against the node's launch.
   defp followups(st, fresh) do
-    case Polianka.Tools.Hub.start_card_followups(st.proj, st.topic, fresh) do
-      [] ->
-        st
-
-      evs ->
-        case do_append(st, evs) do
-          {:ok, _, st} -> st
-          {:error, _, st} -> st
-        end
+    if node_owned?(st.topic) do
+      st
+    else
+      case Polianka.Tools.Hub.start_card_followups(st.proj, st.topic, fresh) do
+        [] -> st
+        evs -> append_followups(st, evs)
+      end
     end
   end
+
+  defp append_followups(st, evs) do
+    case do_append(st, evs) do
+      {:ok, _, st} -> st
+      {:error, _, st} -> st
+    end
+  end
+
+  defp node_owned?(topic), do: match?({:ok, _}, Polianka.TopicLink.Owner.moved_topic(topic))
 
   def do_append(st, events, rows \\ [])
   def do_append(st, [], _rows), do: {:ok, [], st}

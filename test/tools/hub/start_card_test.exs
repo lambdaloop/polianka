@@ -6,6 +6,7 @@ defmodule Polianka.Tools.Hub.StartCardTest do
   alias Polianka.Test.ToolHost
   alias Polianka.Tools.Hub
   alias Polianka.Tools.Hub.Starts
+  alias Polianka.TopicLink.Catalog
   alias PoliankaWeb.Components.StartCard
 
   @moduletag :tmp_dir
@@ -322,6 +323,42 @@ defmodule Polianka.Tools.Hub.StartCardTest do
     evs = Hub.start_card_followups(p, @topic, [ans])
     assert Enum.any?(evs, &(&1["type"] == "session.spawned"))
     assert [] == Hub.start_card_followups(p, @topic, [put_in(ans, ["payload", "ask"], "nope")])
+  end
+
+  defp answer_start(h, name, ev_id) do
+    spawn_call(h, 50, %{"task" => "v1", "name" => name, "access" => %{"write" => ["src/**"]}, "host" => "ws1"})
+    p = await(h, &(prop(&1, name) != nil and ask(&1, prop(&1, name)["ask"]) != nil))
+    ask_id = prop(p, name)["ask"]
+
+    ans = %{
+      "id" => ev_id,
+      "type" => "ask.answered",
+      "topic" => @topic,
+      "ts" => "2024-11-20T00:02:00Z",
+      "payload" => %{"ask" => ask_id, "answer" => %{"option" => "start"}}
+    }
+
+    {:ok, _} = Polianka.Topic.append(@topic, [ans])
+  end
+
+  test "Lili's Start answer launches through the topic's own server", %{h: h} do
+    answer_start(h, "own", "ans_own")
+    p = await(h, &(prop(&1, "own")["state"] != "open"))
+    assert prop(p, "own")["state"] == "resolved"
+    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+  end
+
+  test "the hub's copy of a node-owned topic leaves a start answer to the node", %{h: h} do
+    store = ToolHost.store()
+    Polianka.Config.put_test(:test_topic_link_owner, enabled: true, store: store)
+    on_exit(fn -> Polianka.Config.delete_test(:test_topic_link_owner) end)
+    :ok = Catalog.put(store, @topic, Catalog.moved_row("m1", 1, "slug", "/work"))
+    answer_start(h, "hubcopy", "ans_hub")
+    Process.sleep(300)
+    p = ToolHost.projection(h)
+    assert prop(p, "hubcopy")["state"] == "open"
+    refute_received {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+    refute Enum.any?(Projection.rows(p, "asks"), &(get_in(&1, ["access", "failed"]) != nil))
   end
 
   describe "Starts bounds" do
