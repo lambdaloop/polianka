@@ -22,6 +22,7 @@ defmodule Polianka.Edge.Runtime.Stale do
   alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Lease
+  alias Polianka.Edge.Runtime.Models
   alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Sessions
@@ -619,13 +620,22 @@ defmodule Polianka.Edge.Runtime.Stale do
 
   # A manager relaunch resumes on its daemon (shared run): after a deploy repointed the jcode
   # binary that daemon still runs the old one, and every TUI attached to it with it. Replace a
-  # daemon launched from another binary, unless another live session on the run is busy (its
-  # idle swap picks it up later). Injectable: :stale_bin? (run, bin) and :reap (run).
+  # daemon launched from another binary, or one whose home config.toml changed since it started
+  # (jcode reads its config once: a provider profile Lili added shows only on a new daemon; the
+  # jcode session resumes from its saved state), unless another live session on the run is busy
+  # (its idle swap picks it up later). Injectable: :stale_bin? (run, bin), :stale_config? (run, home)
+  # and :reap (run).
   @doc false
   def replace_stale_daemon(st, s, opts) do
     run = opts[:run]
     bin = H.binary(opts[:jcode_bin])
     stale? = st.o[:stale_bin?] || (&H.stale_binary?/2)
+    # the providers of ~/.jcode/config.toml first, so the check sees what this launch will use
+    if is_binary(opts[:home]), do: Models.prepare_home(opts[:home], s)
+    old_bin = is_binary(run) and stale?.(run, bin) == true
+
+    old_config =
+      not old_bin and is_binary(run) and (st.o[:stale_config?] || (&H.stale_config?/2)).(run, opts[:home]) == true
 
     others_busy =
       Enum.any?(Map.values(rows(st)), fn o ->
@@ -635,7 +645,7 @@ defmodule Polianka.Edge.Runtime.Stale do
       end)
 
     cond do
-      not is_binary(run) or not stale?.(run, bin) ->
+      not (old_bin or old_config) ->
         :fresh
 
       others_busy ->
@@ -643,8 +653,9 @@ defmodule Polianka.Edge.Runtime.Stale do
         :kept
 
       true ->
-        Logger.info("edge runtime: #{s["id"]} daemon at #{run} runs an old jcode binary; replacing it (#{bin})")
-        H.note_lost(run, "jcode was updated")
+        why = if old_bin, do: "runs an old jcode binary", else: "started before its jcode config changed"
+        Logger.info("edge runtime: #{s["id"]} daemon at #{run} #{why}; replacing it (#{bin})")
+        H.note_lost(run, if(old_bin, do: "jcode was updated", else: "its jcode config changed"))
         (st.o[:reap] || (&H.reap/1)).(run)
         :replaced
     end

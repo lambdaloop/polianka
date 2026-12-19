@@ -75,6 +75,22 @@ defmodule Polianka.Jcode.Daemon do
   end
 
   @doc """
+  True when `home`'s jcode `config.toml` changed after the daemon of `run` was launched (its launch record,
+  `bridge.bin`, is written once per launch). jcode reads its config once per daemon, so a provider profile added
+  since then shows only after the daemon restarts. Unknown on either side is not stale.
+  """
+  def stale_config?(run, home) when is_binary(run) and is_binary(home) do
+    with {:ok, %{mtime: launched}} <- File.stat(paths(run).bin, time: :posix),
+         {:ok, %{mtime: changed}} <- File.stat(Path.join(home, "config.toml"), time: :posix) do
+      changed > launched
+    else
+      _ -> false
+    end
+  end
+
+  def stale_config?(_, _), do: false
+
+  @doc """
   One probe of the API socket: `:up`, `:down` (no socket file, or nobody
   listening: safe to relaunch) or `:unknown` (slow or other error: the daemon
   may be busy, never kill it on this).

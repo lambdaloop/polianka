@@ -2535,6 +2535,49 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_receive {:reap, _}, 100
     end
 
+    test "a manager restart replaces a daemon that started before its home config changed", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+
+      {_, rt} =
+        start(c,
+          stale_bin?: fn _, _ -> false end,
+          stale_config?: fn run, home ->
+            send(me, {:config?, run, home})
+            true
+          end,
+          reap: &send(me, {:reap, &1})
+        )
+
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      Router.cast(rt, {:sid, "m1"}, {:host_relaunch_root, "m1", "Lili added a provider"})
+      assert_receive {:config?, run, home}, 15_000
+      assert is_binary(home)
+      assert_receive {:stop, "m1"}, 15_000
+      assert_receive {:reap, ^run}, 15_000
+      assert_receive {:start, o}, 15_000
+      assert o[:run] == run and o[:home] == home
+    end
+
+    test "a daemon is stale for config only when its home config.toml changed after its launch", c do
+      run = Path.join(c.root, "cfg-run")
+      home = Path.join(c.root, "cfg-home")
+      Enum.each([run, home], &File.mkdir_p!/1)
+      bin = Path.join(run, "bridge.bin")
+      cfg = Path.join(home, "config.toml")
+      refute Polianka.Jcode.Daemon.stale_config?(run, home)
+      File.write!(cfg, "[providers.basalt-local]\n")
+      File.write!(bin, "id\n")
+      File.touch!(cfg, 1_000)
+      File.touch!(bin, 2_000)
+      refute Polianka.Jcode.Daemon.stale_config?(run, home)
+      File.touch!(cfg, 3_000)
+      assert Polianka.Jcode.Daemon.stale_config?(run, home)
+      refute Polianka.Jcode.Daemon.stale_config?(nil, home)
+    end
+
     # relaunch_stale: two jcode builds (old, new), a current link to the new one, and the run's bridge.bin
     # recording the old build id, as a daemon launched from the old build leaves it
     defp stale_fixture(c) do

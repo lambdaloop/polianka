@@ -21,6 +21,7 @@ defmodule Polianka.Harness do
   @callback binary_id(bin :: String.t() | nil) :: String.t() | nil
   @callback launched_binary_id(run) :: String.t() | nil
   @callback stale_binary?(run, bin :: String.t() | nil) :: boolean
+  @callback stale_config?(run, home :: String.t() | nil) :: boolean
   @callback stale_sandbox(opts :: keyword) :: term
   @callback reap(run) :: term
   @callback reap(run, reason :: atom) :: term
@@ -134,6 +135,7 @@ defmodule Polianka.Harness.H do
   def binary_id(b), do: impl().binary_id(b)
   def launched_binary_id(r), do: impl().launched_binary_id(r)
   def stale_binary?(r, b), do: impl().stale_binary?(r, b)
+  def stale_config?(r, h), do: impl().stale_config?(r, h)
   def stale_sandbox(o), do: impl().stale_sandbox(o)
   def reap(r), do: impl().reap(r)
   def reap(r, reason), do: impl().reap(r, reason)

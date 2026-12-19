@@ -21,6 +21,8 @@ defmodule Polianka.Harness.Jcode do
   @impl Polianka.Harness
   def stale_binary?(run, bin), do: Daemon.stale_bin?(run, bin)
   @impl Polianka.Harness
+  def stale_config?(run, home), do: Daemon.stale_config?(run, home)
+  @impl Polianka.Harness
   def stale_sandbox(opts), do: Daemon.stale_sandbox(opts)
   @impl Polianka.Harness
   def reap(run, reason \\ :user), do: Daemon.reap(run, reason)

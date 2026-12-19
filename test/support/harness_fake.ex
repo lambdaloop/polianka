@@ -59,6 +59,7 @@ defmodule Polianka.Test.HarnessFake do
     {:binary_id, 1},
     {:launched_binary_id, 1},
     {:stale_binary?, 2},
+    {:stale_config?, 2},
     {:stale_sandbox, 1},
     {:reap, 1},
     {:reap, 2},
