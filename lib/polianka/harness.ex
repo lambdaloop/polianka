@@ -121,6 +121,7 @@ defmodule Polianka.Harness.Home do
   @callback home_layout(home :: String.t()) :: String.t()
   @callback seed_home(from :: String.t(), to :: String.t()) :: :ok
   @callback pin_effort(home :: String.t(), level :: String.t() | nil) :: :ok
+  @callback follow_providers(home :: String.t(), user_home :: String.t()) :: :ok
 end
 
 defmodule Polianka.Harness.H do
@@ -195,4 +196,5 @@ defmodule Polianka.Harness.H do
   def home_layout(home), do: impl().home_layout(home)
   def seed_home(from, to), do: impl().seed_home(from, to)
   def pin_effort(home, level), do: impl().pin_effort(home, level)
+  def follow_providers(home, user_home), do: impl().follow_providers(home, user_home)
 end

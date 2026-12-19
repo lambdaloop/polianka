@@ -138,4 +138,6 @@ defmodule Polianka.Harness.Jcode do
   defdelegate seed_home(from, to), to: HomeFiles
   @impl Polianka.Harness.Home
   defdelegate pin_effort(home, level), to: HomeFiles
+  @impl Polianka.Harness.Home
+  defdelegate follow_providers(home, user_home), to: HomeFiles
 end

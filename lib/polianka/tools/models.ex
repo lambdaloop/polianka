@@ -38,7 +38,9 @@ defmodule Polianka.Tools.Models do
 
   @doc """
   `resolve/3`, and when the catalog does not list the model: an OpenRouter id (`openrouter/vendor/model`,
-  `openrouter:vendor/model` or `vendor/model`) is `{:ok, %{"provider" => "openrouter", "id" => id}, thinking}`, so
+  `openrouter:vendor/model` or `vendor/model`) is `{:ok, %{"provider" => "openrouter", "id" => id}, thinking}` and
+  a model of one of the user's provider profiles (`basalt-local/muse-glimmer`) is `{:ok, %{"provider" => profile,
+  "id" => id}, thinking}`, so
   jcode resolves it the way its own `/model` does and refuses it loudly if it cannot run it; anything else is
   `{:error, unknown_model/2}`.
   """
@@ -50,10 +52,19 @@ defmodule Polianka.Tools.Models do
       {:error, _} ->
         {base, thinking} = split_thinking(String.trim(to_string(text || "")))
 
-        case openrouter_id(base, models) do
-          nil -> {:error, unknown_model(text, models)}
-          id -> {:ok, %{"provider" => "openrouter", "id" => id}, thinking}
+        case {profile_ref(base), openrouter_id(base, models)} do
+          {{p, id}, _} -> {:ok, %{"provider" => p, "id" => id}, thinking}
+          {nil, nil} -> {:error, unknown_model(text, models)}
+          {nil, id} -> {:ok, %{"provider" => "openrouter", "id" => id}, thinking}
         end
+    end
+  end
+
+  # a model of one of Lili's own provider profiles (`basalt-local/muse-glimmer`): jcode routes it by the profile
+  defp profile_ref(base) do
+    case Regex.run(~r{^([A-Za-z0-9][\w.-]*)[/:](.+)$}, base) do
+      [_, p, id] -> if Polianka.Jcode.Catalog.profile?(p), do: {p, id}
+      _ -> nil
     end
   end
 

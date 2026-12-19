@@ -1,7 +1,8 @@
 defmodule Polianka.Harness.Jcode.HomeFiles do
   @moduledoc """
   The files jcode keeps in a session's home (`Polianka.Harness.Home`): the short run dir its sockets live in, the
-  login, config and MCP server seeding from the manager's home, and the reasoning effort pinned in `config.toml`.
+  login, config and MCP server seeding from the manager's home, the reasoning effort pinned in `config.toml`, and the
+  user's own provider profiles (`[providers.<name>]`) kept in step with `~/.jcode/config.toml`.
   """
   alias Polianka.Fs
   alias Polianka.Persist.Raw
@@ -61,5 +62,57 @@ defmodule Polianka.Harness.Jcode.HomeFiles do
     end
 
     :ok
+  end
+
+  # a home's config.toml is a copy made once (the manager's, often weeks old): a provider profile Lili adds to her own
+  # ~/.jcode/config.toml (a local openai-compatible server, say) never reached the session, so its models were missing
+  # from the hub picker and set_model refused them. At every launch the copy's `[providers.*]` tables are replaced by
+  # the user's, and everything else in the copy (effort, default model) stays as it is.
+  @doc "Replace the `[providers.*]` tables of the home's config.toml with those of `user_home`'s (no file: leave it)."
+  def follow_providers(home, user_home) do
+    src = Path.join(user_home, "config.toml")
+    dst = Path.join(home, "config.toml")
+
+    with false <- Path.expand(src) == Path.expand(dst),
+         false <- match?({:ok, _}, File.read_link(dst)),
+         {:ok, mine} <- Fs.read(dst),
+         {:ok, user} <- Fs.read(src),
+         new = with_providers(mine, user),
+         true <- new != mine do
+      Raw.write!(:external, dst, new)
+    end
+
+    :ok
+  end
+
+  @doc false
+  def with_providers(mine, user) do
+    {ours, rest} = split_providers(mine)
+    {theirs, _} = split_providers(user)
+    rest = rest |> Enum.join("\n") |> String.trim_trailing()
+
+    cond do
+      theirs == ours -> mine
+      theirs == [] -> rest <> "\n"
+      true -> rest <> "\n\n" <> (theirs |> Enum.join("\n") |> String.trim()) <> "\n"
+    end
+  end
+
+  # {provider table lines, other lines}: a table runs from its `[header]` or `[[header]]` to the next header
+  defp split_providers(bin) do
+    {prov, rest, _in?} =
+      bin
+      |> String.split(~r/\r?\n/)
+      |> Enum.reduce({[], [], false}, fn line, {p, r, inside} ->
+        inside =
+          case Regex.run(~r/^\s*\[\[?\s*([^\]\s]+)\s*\]\]?\s*(#.*)?$/, line) do
+            [_, name | _] -> name == "providers" or String.starts_with?(name, "providers.")
+            _ -> inside
+          end
+
+        if inside, do: {[line | p], r, inside}, else: {p, [line | r], inside}
+      end)
+
+    {Enum.reverse(prov), Enum.reverse(rest)}
   end
 end

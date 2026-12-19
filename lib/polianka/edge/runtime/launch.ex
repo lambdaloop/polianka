@@ -329,7 +329,7 @@ defmodule Polianka.Edge.Runtime.Launch do
       end
 
     Fs.mkdir_p!(home)
-    Models.pin_manager_effort(home, s)
+    Models.prepare_home(home, s)
     s = if mgr && s["cwd"] == nil && is_binary(mgr["cwd"]), do: Map.put(s, "cwd", mgr["cwd"]), else: s
 
     base = [

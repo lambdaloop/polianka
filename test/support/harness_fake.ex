@@ -97,7 +97,8 @@ defmodule Polianka.Test.HarnessFake do
     {:api_socket, 1},
     {:home_layout, 1},
     {:seed_home, 2},
-    {:pin_effort, 2}
+    {:pin_effort, 2},
+    {:follow_providers, 2}
   ]
   import Kernel, except: [send: 2]
 

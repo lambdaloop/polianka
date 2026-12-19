@@ -159,4 +159,81 @@ defmodule Polianka.Jcode.CatalogTest do
       assert {:error, _} = ToolModels.resolve_ref("claude-opsu-5", rows)
     end
   end
+
+  describe "the user's own provider profiles" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "pe-profiles-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+
+      File.write!(Path.join(dir, "config.toml"), """
+      [provider]
+      default_model = "claude-haiku-5-5"
+
+      [providers.basalt-local]
+      type = "openai-compatible"
+      base_url = "http://127.0.0.1:8080/v1"
+
+      [[providers.basalt-local.models]]
+      id = "muse-glimmer"
+
+      [providers.my-box]
+      type = "openai-compatible"
+      """)
+
+      Polianka.Config.put_test(:user_jcode_home, dir)
+
+      on_exit(fn ->
+        Polianka.Config.delete_test(:user_jcode_home)
+        File.rm_rf(dir)
+      end)
+
+      :ok
+    end
+
+    test "a profile's models are listed under the profile, picked and launched as profile:model" do
+      routes = [
+        %{"model" => "claude-opus-5-5", "provider" => "Claude", "api_method" => "claude-oauth", "available" => true},
+        %{
+          "model" => "muse-glimmer",
+          "provider" => "basalt-local",
+          "api_method" => "openai-compatible:basalt-local",
+          "available" => true
+        },
+        # a model no fallback list has ever heard of, on a second profile
+        %{
+          "model" => "zz-future-local-7b",
+          "provider" => "my-box",
+          "api_method" => "openai-compatible:my-box",
+          "available" => true
+        }
+      ]
+
+      rows = Catalog.catalog(["claude-opus-5-5", "muse-glimmer", "zz-future-local-7b"], routes)
+      pairs = Enum.map(rows, &{&1["provider"], &1["id"]})
+      assert {"basalt-local", "muse-glimmer"} in pairs
+      assert {"my-box", "zz-future-local-7b"} in pairs
+
+      for r <- rows do
+        assert {:ok, got, _} = ToolModels.resolve_ref("#{r["provider"]}/#{r["id"]}", rows)
+        assert {got["provider"], got["id"]} == {r["provider"], r["id"]}
+        assert Catalog.split_model("#{got["provider"]}/#{got["id"]}") == {r["provider"], r["id"]}
+      end
+
+      assert Catalog.model_spec("basalt-local", "muse-glimmer") == "basalt-local:muse-glimmer"
+      assert Catalog.model_spec("my-box", "zz-future-local-7b") == "my-box:zz-future-local-7b"
+    end
+
+    test "a profile model the catalog does not list yet still resolves to its profile, not to OpenRouter" do
+      rows = [%{"provider" => "anthropic", "id" => "claude-opus-5-5", "name" => "claude-opus-5-5"}]
+
+      for m <- ["basalt-local/muse-glimmer", "basalt-local:muse-glimmer"] do
+        assert {:ok, %{"provider" => "basalt-local", "id" => "muse-glimmer"}, _} = ToolModels.resolve_ref(m, rows)
+        {p, id} = Catalog.split_model(m)
+        assert Catalog.model_spec(p, id) == "basalt-local:muse-glimmer"
+      end
+
+      assert Catalog.profiles() == ["basalt-local", "my-box"]
+      assert {:ok, %{"provider" => "openrouter"}, _} = ToolModels.resolve_ref("qwen/qwen4-max", rows)
+    end
+  end
 end

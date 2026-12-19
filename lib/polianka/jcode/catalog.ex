@@ -40,6 +40,7 @@ defmodule Polianka.Jcode.Catalog do
       [_, p, id] ->
         cond do
           String.downcase(p) in @prefixes -> {provider_key(p), id}
+          profile?(p) -> {p, id}
           String.contains?(id, "/") -> {"openrouter", id}
           true -> {"openrouter", m}
         end
@@ -50,6 +51,51 @@ defmodule Polianka.Jcode.Catalog do
   end
 
   def split_model(_), do: {nil, nil}
+
+  @doc """
+  True when `name` is one of the user's own provider profiles (`[providers.<name>]` in `~/.jcode/config.toml`, or
+  `opts[:home]`): `basalt-local/muse-glimmer` is that profile's model, not an OpenRouter id.
+  """
+  def profile?(name, opts \\ []) when is_binary(name), do: name in profiles(opts)
+
+  @doc "The user's provider profile names from their jcode config.toml (read again when the file changes)."
+  def profiles(opts \\ []) do
+    path = Path.join(opts[:home] || user_home(), "config.toml")
+
+    case File.stat(path, time: :posix) do
+      {:ok, %{mtime: t, size: n}} ->
+        key = {__MODULE__, :profiles, path}
+
+        case :persistent_term.get(key, nil) do
+          {{^t, ^n}, names} ->
+            names
+
+          _ ->
+            names = read_profiles(path)
+            :persistent_term.put(key, {{t, n}, names})
+            names
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  defp read_profiles(path) do
+    case File.read(path) do
+      {:ok, bin} ->
+        ~r/^\s*\[\[?\s*providers\.("?)([^\]".\s]+)\1/m
+        |> Regex.scan(bin)
+        |> Enum.map(&List.last/1)
+        |> Enum.uniq()
+
+      _ ->
+        []
+    end
+  end
+
+  defp user_home,
+    do: Polianka.Config.get(:user_jcode_home) || Path.join(System.user_home() || "/nonexistent", ".jcode")
 
   @doc "The picker key of a jcode route: OpenRouter routes are `openrouter` (their label is the upstream host)."
   def route_key(%{"api_method" => "openrouter"}), do: "openrouter"

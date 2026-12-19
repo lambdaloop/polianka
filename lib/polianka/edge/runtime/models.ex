@@ -63,6 +63,14 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def pin_effort(home, level), do: H.pin_effort(home, level)
 
+  # every launch: the home's config.toml takes Lili's current provider profiles (HomeFiles.follow_providers), so a
+  # custom provider she adds to ~/.jcode/config.toml is in the session's model list; then a manager's effort is pinned
+  @doc false
+  def prepare_home(home, s) do
+    H.follow_providers(home, user_jcode_home())
+    pin_manager_effort(home, s)
+  end
+
   # a manager's home config is never rewritten from its row: jcode starts its provider at the config's effort
   # (often low) until the stored one is applied on restore, so the row's effort is pinned into it at launch
   @doc false
