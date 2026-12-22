@@ -30,6 +30,8 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
+mod transport;
+
 const DEFAULT_MODEL: &str = "default";
 
 pub struct AntigravityProvider {
@@ -39,6 +41,8 @@ pub struct AntigravityProvider {
     /// Backend-advertised default agent model id (from `fetchAvailableModels`).
     /// Used to resolve the `"default"` alias to a real model for inference.
     backend_default_model: Arc<RwLock<Option<String>>>,
+    /// `agy` binary for the ACP route. `None` keeps the native HTTP route.
+    agy_binary: Option<std::path::PathBuf>,
 }
 
 impl Clone for AntigravityProvider {
@@ -48,6 +52,7 @@ impl Clone for AntigravityProvider {
             model: self.model.clone(),
             fetched_catalog: self.fetched_catalog.clone(),
             backend_default_model: self.backend_default_model.clone(),
+            agy_binary: self.agy_binary.clone(),
         }
     }
 }
@@ -89,6 +94,7 @@ impl AntigravityProvider {
             model: Arc::new(RwLock::new(model)),
             fetched_catalog: Arc::new(RwLock::new(Vec::new())),
             backend_default_model: Arc::new(RwLock::new(None)),
+            agy_binary: transport::agy_binary(),
         };
         provider.seed_cached_catalog();
         provider
@@ -167,7 +173,8 @@ impl AntigravityProvider {
     /// (`remaining_fraction_milli`) and reset times. Persists the warm catalog
     /// like the runtime prefetch so the rest of the process benefits.
     pub async fn fetch_catalog_snapshot_for_usage(&self) -> Result<CatalogSnapshot> {
-        let snapshot = self.fetch_available_models().await?;
+        let snapshot =
+            jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await?;
         if snapshot.models.is_empty() {
             anyhow::bail!("Antigravity model catalog returned no models");
         }
@@ -228,7 +235,10 @@ impl AntigravityProvider {
     }
 
     async fn fetch_available_models(&self) -> Result<CatalogSnapshot> {
-        jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await
+        match &self.agy_binary {
+            Some(binary) => transport::fetch_catalog(binary).await,
+            None => jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await,
+        }
     }
 
     /// Recover from a tool-schema rejection by learning what the backend
@@ -586,6 +596,26 @@ impl Provider for AntigravityProvider {
         let (tx, rx) = mpsc::channel::<Result<jcode_message_types::StreamEvent>>(100);
 
         tokio::spawn(async move {
+            if let Some(binary) = provider.agy_binary.clone() {
+                let _ = tx
+                    .send(Ok(StreamEvent::ConnectionType {
+                        connection: "acp".to_string(),
+                    }))
+                    .await;
+                let requested = (model != DEFAULT_MODEL).then(|| model.clone());
+                if let Err(err) = transport::run_turn(
+                    &binary,
+                    requested.as_deref(),
+                    &system,
+                    &messages,
+                    tx.clone(),
+                )
+                .await
+                {
+                    let _ = tx.send(Err(err)).await;
+                }
+                return;
+            }
             let _ = tx
                 .send(Ok(StreamEvent::ConnectionType {
                     connection: "https".to_string(),
@@ -997,7 +1027,10 @@ impl Provider for AntigravityProvider {
                             .map(|id| format!(" (default: {id})"))
                             .unwrap_or_default()
                     ));
-                    Self::persist_catalog(&snapshot);
+                    // The ACP catalog has no quota fields, so it must not replace the native cache.
+                    if self.agy_binary.is_none() {
+                        Self::persist_catalog(&snapshot);
+                    }
                     if let Some(default_model_id) = snapshot.default_model_id.clone() {
                         *self
                             .backend_default_model
@@ -1063,6 +1096,7 @@ impl Provider for AntigravityProvider {
             model: Arc::new(RwLock::new(self.model())),
             fetched_catalog: self.fetched_catalog.clone(),
             backend_default_model: self.backend_default_model.clone(),
+            agy_binary: self.agy_binary.clone(),
         })
     }
 }

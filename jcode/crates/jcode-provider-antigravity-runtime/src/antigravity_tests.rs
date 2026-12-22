@@ -4,6 +4,7 @@ use jcode_provider_antigravity::{
     FetchAvailableModelsResponse, parse_fetch_available_models_response,
 };
 use jcode_provider_core::Provider;
+use std::path::PathBuf;
 use tokio_stream::StreamExt;
 
 #[test]
@@ -812,4 +813,309 @@ fn set_model_stores_bare_id_for_prefixed_session_restore_spec() {
         "a prefix with no model must be rejected, not stored as an empty model"
     );
     assert!(provider.set_model("   ").is_err());
+}
+
+// ---- agy acp route ----------------------------------------------------------
+
+/// Stand-in for `agy acp --stdio`. Its behaviour follows the file name:
+/// `agy_fail_new` refuses session/new the way an unauthenticated agy does.
+const FAKE_AGY: &str = r##"#!/usr/bin/env python3
+import json
+import os
+import sys
+
+NAME = os.path.basename(sys.argv[0])
+FAIL_NEW = "fail_new" in NAME
+NEON = ["gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low"]
+STATE = {"model": "gemini-4-neon", "level": "high"}
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def config_options():
+    return [
+        {"id": "model", "name": "Model", "category": "model", "type": "select",
+         "currentValue": STATE["model"],
+         "options": [{"value": "gemini-4-neon", "name": "Gemini Neon"},
+                     {"value": "gemini-9-test", "name": "Test model"}]},
+        {"id": "thought_level", "name": "Thinking Level", "category": "thought_level",
+         "type": "select", "currentValue": STATE["level"],
+         "options": [{"value": v, "name": v} for v in ["low", "medium", "high", "xhigh"]]},
+    ]
+
+
+def session_result():
+    return {"sessionId": "fake-session", "configOptions": config_options(),
+            "models": {"currentModelId": "gemini-4-neon-high",
+                       "availableModels": [{"modelId": m, "name": m} for m in NEON]}}
+
+
+def update(kind, **fields):
+    body = {"sessionUpdate": kind}
+    body.update(fields)
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": "fake-session", "update": body}})
+
+
+def error(rid, code, message):
+    send({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})
+
+
+while True:
+    raw = sys.stdin.readline()
+    if not raw:
+        break
+    msg = json.loads(raw)
+    method = msg.get("method")
+    if method is None:
+        continue
+    rid = msg.get("id")
+    params = msg.get("params", {})
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": 1,
+            "agentInfo": {"name": "Antigravity ACP Server", "version": "fake"},
+            "agentCapabilities": {}}})
+    elif method == "session/new":
+        if FAIL_NEW:
+            error(rid, -32000, "Authentication required")
+        else:
+            send({"jsonrpc": "2.0", "id": rid, "result": session_result()})
+    elif method == "session/set_config_option":
+        config_id, value = params.get("configId"), params.get("value")
+        if config_id == "model" and value in NEON:
+            STATE["model"] = "gemini-4-neon"
+            STATE["level"] = value.rsplit("-", 1)[1]
+        elif config_id == "model" and value == "gemini-9-test":
+            STATE["model"] = value
+        elif config_id == "model":
+            error(rid, -32602, "Unknown model ID: " + str(value))
+            continue
+        elif config_id == "thought_level":
+            STATE["level"] = value
+        send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": config_options()}})
+    elif method == "session/prompt":
+        update("agent_message_chunk", messageId="step-1",
+               content={"type": "text", "text": "PONG model=%s level=%s" % (STATE["model"], STATE["level"])})
+        update("tool_call", toolCallId="t1", title="Read file", status="pending")
+        send({"jsonrpc": "2.0", "id": 900, "method": "session/request_permission",
+              "params": {"sessionId": "fake-session", "toolCall": {"toolCallId": "t1"}, "options": []}})
+        sys.stdin.readline()
+        update("tool_call_update", toolCallId="t1", status="completed")
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 120, "outputTokens": 8, "cachedReadTokens": 0}}})
+    else:
+        error(rid, -32601, "Method not found: " + method)
+"##;
+
+fn fake_agy(name: &str) -> (tempfile::TempDir, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, FAKE_AGY).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (dir, path)
+}
+
+fn with_temp_home<T>(test: impl FnOnce() -> T) -> T {
+    let _guard = jcode_base::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let previous = std::env::var_os("JCODE_HOME");
+    jcode_base::env::set_var("JCODE_HOME", home.path());
+    let result = test();
+    match previous {
+        Some(value) => jcode_base::env::set_var("JCODE_HOME", value),
+        None => jcode_base::env::remove_var("JCODE_HOME"),
+    }
+    result
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+fn acp_provider(binary: PathBuf, model: &str) -> AntigravityProvider {
+    let mut provider = context_test_provider(model, None);
+    provider.agy_binary = Some(binary);
+    provider
+}
+
+async fn turn_events(provider: &AntigravityProvider) -> Vec<anyhow::Result<StreamEvent>> {
+    let messages = vec![Message::user("hello")];
+    let mut stream = provider
+        .complete(&messages, &[], "Be terse.", None)
+        .await
+        .unwrap();
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event);
+    }
+    events
+}
+
+fn ok_events(events: Vec<anyhow::Result<StreamEvent>>) -> Vec<StreamEvent> {
+    events.into_iter().map(|event| event.unwrap()).collect()
+}
+
+fn reply_text(events: &[StreamEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::TextDelta(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn acp_turn_streams_text_usage_and_end_turn() {
+    with_temp_home(|| {
+        let (_dir, binary) = fake_agy("agy_ok");
+        let provider = acp_provider(binary, "default");
+        let events = ok_events(block_on(turn_events(&provider)));
+        assert_eq!(reply_text(&events), "PONG model=gemini-4-neon level=high");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            StreamEvent::TokenUsage {
+                input_tokens: Some(120),
+                output_tokens: Some(8),
+                ..
+            }
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            StreamEvent::MessageEnd { stop_reason: Some(reason) } if reason.as_str() == "end_turn"
+        )));
+    });
+}
+
+#[test]
+fn acp_turn_selects_neon_low_as_model_and_thought_level() {
+    with_temp_home(|| {
+        let (_dir, binary) = fake_agy("agy_ok");
+        let provider = acp_provider(binary, "gemini-4-neon-low");
+        let events = ok_events(block_on(turn_events(&provider)));
+        assert_eq!(reply_text(&events), "PONG model=gemini-4-neon level=low");
+    });
+}
+
+#[test]
+fn acp_turn_reports_a_model_agy_does_not_offer_as_an_error() {
+    with_temp_home(|| {
+        let (_dir, binary) = fake_agy("agy_ok");
+        let provider = acp_provider(binary, "gemini-not-offered");
+        let events = block_on(turn_events(&provider));
+        let errors: Vec<String> = events
+            .iter()
+            .filter_map(|event| event.as_ref().err())
+            .map(|err| format!("{err:#}"))
+            .collect();
+        assert!(
+            errors.iter().any(|err| err.contains("Unknown model ID")),
+            "{errors:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Ok(StreamEvent::MessageEnd { .. })))
+        );
+    });
+}
+
+#[test]
+fn acp_catalog_discovers_neon_and_made_up_models_from_agy() {
+    with_temp_home(|| {
+        let (_dir, binary) = fake_agy("agy_ok");
+        let provider = acp_provider(binary, "default");
+        block_on(provider.refresh_model_catalog()).unwrap();
+        let ids: Vec<String> = provider
+            .fetched_catalog
+            .read()
+            .unwrap()
+            .iter()
+            .map(|model| model.id.clone())
+            .collect();
+        assert!(ids.contains(&"gemini-4-neon-high".to_string()), "{ids:?}");
+        assert!(ids.contains(&"gemini-9-test".to_string()), "{ids:?}");
+        assert_eq!(
+            provider.backend_default_model.read().unwrap().as_deref(),
+            Some("gemini-4-neon-high")
+        );
+    });
+}
+
+#[test]
+fn acp_failed_catalog_refresh_keeps_last_good_models() {
+    with_temp_home(|| {
+        let (_dir, binary) = fake_agy("agy_fail_new");
+        let provider = acp_provider(binary, "default");
+        *provider.fetched_catalog.write().unwrap() =
+            vec![transport::catalog_model("gemini-4-neon-low", None)];
+        assert!(block_on(provider.refresh_model_catalog()).is_err());
+        let ids: Vec<String> = provider
+            .fetched_catalog
+            .read()
+            .unwrap()
+            .iter()
+            .map(|model| model.id.clone())
+            .collect();
+        assert_eq!(ids, vec!["gemini-4-neon-low".to_string()]);
+    });
+}
+
+#[test]
+fn acp_tool_call_is_shown_as_status_and_not_run_again() {
+    with_temp_home(|| {
+        let (_dir, binary) = fake_agy("agy_ok");
+        let provider = acp_provider(binary, "default");
+        let events = ok_events(block_on(turn_events(&provider)));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            StreamEvent::StatusDetail { detail } if detail.as_str() == "Antigravity: Read file (completed)"
+        )));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, StreamEvent::ToolUseStart { .. }))
+        );
+    });
+}
+
+#[test]
+fn agy_binary_prefers_the_override_then_searches_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let agy = dir.path().join("agy");
+    std::fs::write(&agy, "").unwrap();
+    let path_var = format!("/nonexistent-agy-dir:{}", dir.path().display());
+    assert_eq!(
+        transport::agy_binary_from(Some("/opt/agy-custom"), Some(&path_var)),
+        Some(PathBuf::from("/opt/agy-custom"))
+    );
+    assert_eq!(
+        transport::agy_binary_from(Some("  "), Some(&path_var)),
+        Some(agy.clone())
+    );
+    assert_eq!(transport::agy_binary_from(None, Some(&path_var)), Some(agy));
+    assert_eq!(
+        transport::agy_binary_from(None, Some("/nonexistent-agy-dir")),
+        None
+    );
+    assert_eq!(transport::agy_binary_from(None, None), None);
+}
+
+#[test]
+fn acp_transcript_puts_system_then_each_turn_in_order() {
+    let text = transport::transcript_prompt(
+        "Be terse.",
+        &[Message::user("first question"), Message::user("  second  ")],
+    );
+    assert_eq!(text, "Be terse.\n\nUser: first question\n\nUser: second");
 }
