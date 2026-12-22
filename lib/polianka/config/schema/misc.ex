@@ -28,6 +28,8 @@ defmodule Polianka.Config.Schema.Misc do
      "test seam: the hub edge_state.db a topic node imports hub-era session state from (default <topics_dir>/../edge_state.db)"},
     {:land_auto_restamp, :bool, true, :misc, [:global, :user],
      "when an own-branch land finds main moved, rebase the branch (clean rebase only), re-run the gate and land again with no human step"},
+    {:blob_backfill, :bool, true, :misc, [:global, :user],
+     "at boot, copy blobs only a topic node store holds into the hub store (off in tests: it reads the host's topic folders)"},
     {:persist_fsync, :bool, true, :misc, [:global, :user],
      "edge_state.db: fsync every commit (synchronous=FULL); off (tests) = synchronous=NORMAL, a commit may be lost on an OS crash"},
     {:store_stop_strays, :bool, true, :misc, [:global, :user],

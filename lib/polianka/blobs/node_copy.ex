@@ -50,7 +50,7 @@ defmodule Polianka.Blobs.NodeCopy do
   def backfill_boot do
     Process.flag(:priority, :low)
 
-    case Application.get_env(:polianka, :blob_backfill, true) && Polianka.Machine.Pages.topics_dir() do
+    case Polianka.Config.get(:blob_backfill) && Polianka.Machine.Pages.topics_dir() do
       dir when is_binary(dir) ->
         r = backfill(dir, Polianka.Config.get(:test_blob_store))
         if r.copied + r.failed > 0, do: Logger.warning("blob backfill from topic nodes: #{inspect(r)}")
