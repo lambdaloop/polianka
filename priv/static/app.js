@@ -396,7 +396,7 @@
 })();
 
 // Folded .md blocks on cards (details.mdx[data-src]): load the rendered text the first time one opens.
-function mdxLoad(d){if(!d.open||d.dataset.loaded)return;d.dataset.loaded='1';var b=d.querySelector('.mdx-body');fetch(d.dataset.src).then(function(r){if(!r.ok)throw r.status;return r.text()}).then(function(h){if(b)b.innerHTML=h}).catch(function(s){d.dataset.loaded='';if(b)b.innerHTML='<span class="small muted">'+(s===415?'binary file: use Download':'not uploaded yet')+'</span>'})}
+function mdxLoad(d){if(!d.open||d.dataset.loaded)return;d.dataset.loaded='1';var b=d.querySelector('.mdx-body');fetch(d.dataset.src).then(function(r){if(!r.ok)throw r.status;return r.text()}).then(function(h){if(b)b.innerHTML=h}).catch(function(s){d.dataset.loaded='';if(!b)return;var q=d.querySelector('.mdx-preview')||d.querySelector('.mdx-title');var p=document.createElement('p');p.className='small muted';p.textContent=s===415?'binary file: use Download':(q?q.textContent:'');b.replaceChildren(p)})}
 document.addEventListener('toggle',function(e){var d=e.target;if(d.matches&&d.matches('details.mdx[data-src]'))mdxLoad(d)},true);
 // short text attachments render already open (inline body): load them as they appear
 (function(){function scan(){document.querySelectorAll('details.mdx[data-src][open]:not([data-loaded])').forEach(mdxLoad)}var t=null;new MutationObserver(function(){if(t)return;t=setTimeout(function(){t=null;scan()},50)}).observe(document.documentElement,{childList:true,subtree:true});document.addEventListener('DOMContentLoaded',scan);scan()})();

@@ -224,7 +224,7 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   defp doc_link(assigns) do
     ~H"""
-    <a :if={@sha && @text} class="f-doc" href={"/blob/#{@sha}/d/text?name=#{URI.encode_www_form(@name)}"} target="_blank" rel="noopener" title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><a :if={@sha && !@text} class="f-doc" href={"/blob/#{@sha}"} download={@name} title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><span :if={!@sha} class="f-doc miss" title="not uploaded">{@icon} {@a["caption"] || @name}</span>
+    <a :if={@sha && @text} class="f-doc" href={"/blob/#{@sha}/d/text?name=#{URI.encode_www_form(@name)}"} target="_blank" rel="noopener" title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><a :if={@sha && !@text} class="f-doc" href={"/blob/#{@sha}"} download={@name} title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><span :if={!@sha} class="f-doc miss">{@icon} {@a["caption"] || @name}</span>
     """
   end
 

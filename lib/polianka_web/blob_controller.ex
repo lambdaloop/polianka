@@ -12,6 +12,7 @@ defmodule PoliankaWeb.BlobController do
   use Phoenix.Controller, formats: []
   alias Polianka.{Blobs, EventStore}
   alias Polianka.Blobs.Derive
+  require Logger
 
   @hex ~r/\A[0-9a-f]{64}\z/
 
@@ -243,7 +244,7 @@ defmodule PoliankaWeb.BlobController do
              ) do
         Blobs.get(sha, store: store())
       else
-        _ -> miss
+        _ -> from_nodes(sha) || miss
       end
     end
   catch
@@ -251,6 +252,36 @@ defmodule PoliankaWeb.BlobController do
   end
 
   defp store, do: Polianka.Config.get(:test_blob_store)
+
+  # A topic node keeps the blobs its sessions post in its own store (<topics_dir>/<topic>/blobs), and a
+  # machine serving its pages only reads the hub store: copy a blob found there into the hub store, so
+  # previews, folds, thumbnails and downloads work and the next read is local.
+  defp from_nodes(sha) do
+    with dir when is_binary(dir) <- Polianka.Machine.Pages.topics_dir(),
+         {:ok, names} <- File.ls(dir),
+         {:ok, bytes} <- Enum.find_value(names, &node_blob(dir, &1, sha)),
+         {:ok, _} <- Blobs.put(bytes, store: store()) do
+      {:ok, bytes}
+    else
+      _ -> nil
+    end
+  rescue
+    e ->
+      Logger.warning("blob #{sha}: topic node copy failed: #{Exception.message(e)}")
+      nil
+  end
+
+  defp node_blob(dir, name, sha) do
+    d = Path.join([dir, name, "blobs"])
+
+    with true <- Blobs.exists?(sha, dir: d),
+         {:ok, bytes} <- Blobs.get(sha, dir: d),
+         true <- :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower) == sha do
+      {:ok, bytes}
+    else
+      _ -> nil
+    end
+  end
 
   # nil when the row has no mime (blobs that arrived without one): callers sniff the bytes. A blob's type
   # never changes, so it is looked up once per hash (kept in the page cache, not in a query per request).

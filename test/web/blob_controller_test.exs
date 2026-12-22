@@ -218,4 +218,24 @@ defmodule PoliankaWeb.BlobControllerTest do
     assert c.status == 200 and c.resp_body =~ "cut at 2 MB"
     assert byte_size(c.resp_body) < 2_300_000 and String.valid?(c.resp_body)
   end
+
+  test "a blob kept only in a topic node's store opens in folds and downloads, then is copied to the hub store",
+       %{store: s} do
+    tdir = PoliankaWeb.Fixtures.tmp_dir!("pe_topics")
+    Polianka.Config.put_test(:machine_topics_dir, tdir)
+    on_exit(fn -> File.rm_rf(tdir) end)
+    File.mkdir_p!(Path.join(tdir, "t_other"))
+    md = "# Notes\n\nthe full text\n"
+    {:ok, sha} = Blobs.put(md, dir: Path.join([tdir, "t_node", "blobs"]), store: s)
+    refute Blobs.exists?(sha, store: s)
+
+    c = get("/frag/md/" <> sha)
+    assert c.status == 200 and c.resp_body =~ "the full text"
+    assert Blobs.exists?(sha, store: s)
+    assert get("/frag/text/#{sha}?name=notes.md").status == 200
+    assert get("/blob/" <> sha).resp_body == md
+
+    c = get("/frag/md/" <> String.duplicate("0", 64))
+    assert c.status == 404 and c.resp_body == "not found"
+  end
 end

@@ -101,10 +101,10 @@ defmodule PoliankaWeb.FullViewController do
          true <- String.valid?(bytes) do
       conn |> put_resp_content_type("text/html") |> send_resp(200, md_page(sha, bytes))
     else
-      _ -> send_resp(conn, 404, "not uploaded yet")
+      _ -> send_resp(conn, 404, "not found")
     end
   catch
-    :exit, _ -> send_resp(conn, 404, "not uploaded yet")
+    :exit, _ -> send_resp(conn, 404, "not found")
   end
 
   @doc "`GET /frag/md/:sha`: the rendered markdown alone, for a folded .md block on a card (loaded when opened)."
@@ -116,10 +116,10 @@ defmodule PoliankaWeb.FullViewController do
          true <- String.valid?(bytes) do
       conn |> put_resp_content_type("text/html") |> send_resp(200, Md.render(bytes))
     else
-      _ -> send_resp(conn, 404, "not uploaded yet")
+      _ -> send_resp(conn, 404, "not found")
     end
   catch
-    :exit, _ -> send_resp(conn, 404, "not uploaded yet")
+    :exit, _ -> send_resp(conn, 404, "not found")
   end
 
   # local bytes, else the lazy fetch from the reporting edge (a fold opened on a not-yet-uploaded blob)
@@ -160,10 +160,10 @@ defmodule PoliankaWeb.FullViewController do
         send_resp(conn, 415, "binary file")
       end
     else
-      _ -> send_resp(conn, 404, "not uploaded yet")
+      _ -> send_resp(conn, 404, "not found")
     end
   catch
-    :exit, _ -> send_resp(conn, 404, "not uploaded yet")
+    :exit, _ -> send_resp(conn, 404, "not found")
   end
 
   @local_max 4_000_000
