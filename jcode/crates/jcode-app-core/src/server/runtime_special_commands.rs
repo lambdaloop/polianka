@@ -219,7 +219,19 @@ fn logout(args: &[String]) -> Result<(Value, String)> {
         }
         LoginProviderTarget::ClaudeApiKey => clear_key("ANTHROPIC_API_KEY", "anthropic.env"),
         LoginProviderTarget::OpenAiApiKey => clear_key("OPENAI_API_KEY", "openai.env"),
-        LoginProviderTarget::OpenRouter => clear_key("OPENROUTER_API_KEY", "openrouter.env"),
+        LoginProviderTarget::OpenRouter => {
+            clear_key("OPENROUTER_API_KEY", "openrouter.env");
+            // A sandboxed daemon reads the user's own config file as a fallback,
+            // so the key must also leave that file or it comes back on reload.
+            match crate::provider_catalog::remove_env_value_from_shared_config(
+                "OPENROUTER_API_KEY",
+                "openrouter.env",
+            ) {
+                Ok(true) => cleared_api_key = true,
+                Ok(false) => {}
+                Err(error) => errors.push(format!("User-config API-key removal failed: {error}")),
+            }
+        }
         LoginProviderTarget::Bedrock => clear_key(
             crate::provider::bedrock::API_KEY_ENV,
             crate::provider::bedrock::ENV_FILE,

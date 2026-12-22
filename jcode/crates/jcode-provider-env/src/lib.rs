@@ -285,6 +285,50 @@ pub fn save_env_value_to_env_file(
     Ok(())
 }
 
+/// Logout also removes `env_key` from the user's shared config file. A sandboxed
+/// live process re-reads that file on every load (see `shared_config_dir_for_lookup`),
+/// so clearing only the session copy lets the key come back. Elsewhere the session
+/// dir is the user dir, so this does nothing. Returns whether a line was removed.
+pub fn remove_env_value_from_shared_config(env_key: &str, file_name: &str) -> anyhow::Result<bool> {
+    if !is_safe_env_key_name(env_key) {
+        anyhow::bail!("Invalid variable name: {}", env_key);
+    }
+    if !is_safe_env_file_name(file_name) {
+        anyhow::bail!("Invalid env file name: {}", file_name);
+    }
+    let Some(shared_dir) = shared_config_dir_for_lookup() else {
+        return Ok(false);
+    };
+    let session_dir = jcode_storage::app_config_dir()?;
+    remove_value_from_config_dir(&shared_dir, Some(&session_dir), file_name, env_key)
+}
+
+fn remove_value_from_config_dir(
+    dir: &Path,
+    other_than: Option<&Path>,
+    file_name: &str,
+    env_key: &str,
+) -> anyhow::Result<bool> {
+    if other_than == Some(dir) {
+        return Ok(false);
+    }
+    let path = dir.join(file_name);
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let prefix = format!("{env_key}=");
+    let contents = std::fs::read_to_string(&path)
+        .map_err(|error| anyhow::anyhow!("failed to read {}: {error}", path.display()))?;
+    if !contents
+        .lines()
+        .any(|line| line.trim_start().starts_with(&prefix))
+    {
+        return Ok(false);
+    }
+    jcode_storage::upsert_env_file_value(&path, env_key, None)?;
+    Ok(true)
+}
+
 /// Persist a named API key to its provider env file, file-only.
 ///
 /// Deliberately unlike [`save_env_value_to_env_file`]: no process env write.
@@ -604,5 +648,68 @@ mod shared_config_fallback_tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn logout_removes_the_key_from_the_user_config_so_reload_finds_none() {
+        let session = tempfile::tempdir().expect("session dir");
+        let shared = tempfile::tempdir().expect("shared dir");
+        write_env(
+            shared.path(),
+            "fallback-d.env",
+            "FALLBACK_TEST_KEY_D=sk-user\nKEEP_ME=1\n",
+        );
+
+        assert!(
+            remove_value_from_config_dir(
+                shared.path(),
+                Some(session.path()),
+                "fallback-d.env",
+                "FALLBACK_TEST_KEY_D",
+            )
+            .expect("remove from user config"),
+            "the user's copy of the key must be removed on logout"
+        );
+
+        assert_eq!(
+            config_value(
+                "FALLBACK_TEST_KEY_D",
+                "fallback-d.env",
+                Some(session.path()),
+                Some(shared.path()),
+            ),
+            None,
+            "a fresh load must not find the logged-out key"
+        );
+        let remaining = std::fs::read_to_string(shared.path().join("fallback-d.env"))
+            .expect("user file still exists");
+        assert!(remaining.contains("KEEP_ME=1"), "other lines are kept");
+    }
+
+    #[test]
+    fn removal_skips_the_session_dir_and_missing_files() {
+        let session = tempfile::tempdir().expect("session dir");
+        write_env(
+            session.path(),
+            "fallback-e.env",
+            "FALLBACK_TEST_KEY_E=sk-session\n",
+        );
+        assert!(
+            !remove_value_from_config_dir(
+                session.path(),
+                Some(session.path()),
+                "fallback-e.env",
+                "FALLBACK_TEST_KEY_E",
+            )
+            .expect("session dir is skipped"),
+        );
+        assert!(session.path().join("fallback-e.env").exists());
+
+        let other = tempfile::tempdir().expect("other dir");
+        assert!(
+            !remove_value_from_config_dir(other.path(), None, "missing.env", "FALLBACK_TEST_KEY_E")
+                .expect("missing file is not an error"),
+        );
+        assert!(!other.path().join("missing.env").exists());
     }
 }
