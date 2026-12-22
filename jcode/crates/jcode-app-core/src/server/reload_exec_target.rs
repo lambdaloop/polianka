@@ -2,7 +2,17 @@
 
 use super::*;
 
+/// The reload candidate is the `current` channel, the binary the clients run.
+///
+/// A server pinned to `shared-server` or `stable` never saw a strictly newer
+/// candidate after a deploy, so it never reported an update and the TUI never
+/// reloaded it. The pin is only used when no `current` binary exists.
 pub(crate) fn server_update_candidate(is_selfdev_session: bool) -> Option<(PathBuf, &'static str)> {
+    if let Ok(current) = build::current_binary_path()
+        && current.exists()
+    {
+        return Some((current, "current"));
+    }
     build::shared_server_update_candidate(is_selfdev_session)
 }
 

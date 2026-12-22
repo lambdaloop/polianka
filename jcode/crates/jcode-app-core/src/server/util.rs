@@ -918,6 +918,44 @@ mod newest_reload_candidate_integration_tests {
         }
     }
 
+    #[test]
+    fn server_reloads_into_current_channel_when_pins_stay_on_an_older_build() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let prev_home = std::env::var_os("JCODE_HOME");
+        crate::env::set_var("JCODE_HOME", temp.path());
+
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(3_000_000);
+        // Field state: a new build is deployed to `current`, while the
+        // `shared-server` pin and `stable` still point at an older build. The
+        // server must see the deployed build as its reload target, otherwise no
+        // update is ever reported and the running server stays on the old build.
+        let pinned_old = "15fc97cdc";
+        let deployed = "7815a7f60";
+        install_versioned_binary(pinned_old, base);
+        install_versioned_binary(deployed, base + Duration::from_secs(60));
+        build::update_stable_symlink(pinned_old).expect("stable");
+        build::update_shared_server_symlink(pinned_old).expect("shared pin");
+        build::update_current_symlink(deployed).expect("current");
+
+        assert_eq!(
+            candidate_version_for(true).as_deref(),
+            Some(deployed),
+            "self-dev server should reload into the deployed current build"
+        );
+        assert_eq!(
+            candidate_version_for(false).as_deref(),
+            Some(deployed),
+            "normal server should reload into the deployed current build"
+        );
+
+        if let Some(prev_home) = prev_home {
+            crate::env::set_var("JCODE_HOME", prev_home);
+        } else {
+            crate::env::remove_var("JCODE_HOME");
+        }
+    }
+
     /// Re-implements `server_has_newer_binary`'s decision against an *injected*
     /// running-daemon path + mtime, so a test can model "the daemon is still the
     /// OLD binary" without spawning a real process. It scans the exact same
