@@ -264,6 +264,15 @@ pub fn is_known_model(model: &str) -> bool {
     !normalized.is_empty() && AVAILABLE_MODELS.contains(&normalized)
 }
 
+/// Whether a bare model id is a Gemini family that only Antigravity's `agy` route
+/// serves: the Gemini 4 families (`gemini-4-neon-*`, `gemini-4-carbon-*`,
+/// `gemini-4-hydrogen-*`) and Helium (`gemini-helium-*`). These ids are not on the
+/// native Gemini API, so a bare `/model gemini-4-neon-high` must not go there.
+pub fn is_agy_only_gemini_model(model: &str) -> bool {
+    let normalized = model.trim().to_ascii_lowercase();
+    normalized.starts_with("gemini-4-") || normalized.starts_with("gemini-helium-")
+}
+
 pub fn parse_fetch_available_models_response(
     response: &FetchAvailableModelsResponse,
 ) -> CatalogSnapshot {

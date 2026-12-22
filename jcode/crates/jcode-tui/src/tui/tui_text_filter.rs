@@ -53,9 +53,16 @@ impl PickerKind {
                 let pretty =
                     crate::tui::app::helpers::model_names::pretty_known_model_family(&entry.name)
                         .unwrap_or_default();
+                // An Antigravity row is switched with `antigravity:<id>`, so the
+                // filter must match that form as well as the bare id.
+                let switch_form = if provider == "Antigravity" {
+                    format!("antigravity:{}", entry.name)
+                } else {
+                    String::new()
+                };
                 format!(
-                    "{} {} {} {} {}",
-                    entry.name, pretty, provider, method, detail
+                    "{} {} {} {} {} {}",
+                    entry.name, pretty, provider, method, detail, switch_form
                 )
             }
         }

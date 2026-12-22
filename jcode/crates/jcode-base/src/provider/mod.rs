@@ -2229,6 +2229,13 @@ impl Provider for MultiProvider {
             );
         }
 
+        // Gemini 4 and Helium ids are served only through Antigravity's agy route.
+        // Without this, the `gemini-` prefix below sent `gemini-4-neon-high` to the
+        // native Gemini API, which failed with "Gemini credentials not available".
+        if jcode_provider_antigravity::is_agy_only_gemini_model(model) {
+            return self.set_model_on_provider(ActiveProvider::Antigravity, model);
+        }
+
         // Detect which provider an unprefixed model belongs to.
         let target_provider = provider_for_model(model);
         if let Some(target_provider) = target_provider

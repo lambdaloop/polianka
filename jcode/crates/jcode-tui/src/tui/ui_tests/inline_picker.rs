@@ -250,3 +250,36 @@ fn model_suggestions_show_focused_filter_and_route_focus() {
                 && span.style.add_modifier.contains(Modifier::UNDERLINED))
     );
 }
+
+#[test]
+fn model_picker_filter_finds_antigravity_neon_row_by_its_switch_form() {
+    let entry = crate::tui::PickerEntry {
+        name: "gemini-4-neon-high".to_string(),
+        options: vec![crate::tui::PickerOption {
+            provider: "Antigravity".to_string(),
+            api_method: "https".to_string(),
+            available: true,
+            detail: String::new(),
+            estimated_reference_cost_micros: None,
+        }],
+        action: crate::tui::PickerAction::Model,
+        selected_option: 0,
+        is_current: false,
+        is_default: false,
+        is_favorite: false,
+        recommended: false,
+        recommendation_rank: 0,
+        usage_score: 0,
+        old: false,
+        created_date: None,
+        effort: None,
+    };
+    let text = crate::tui::PickerKind::Model.filter_text(&entry);
+    // Enter on this row switches to `antigravity:gemini-4-neon-high`, so the
+    // same string typed after /model must keep the row in the picker.
+    let query = jcode_fuzzy::PreparedTokenQuery::new("antigravity:gemini-4-neon-high");
+    assert!(
+        query.score(&text).is_some(),
+        "the switch form must match the row, filter text was: {text}"
+    );
+}

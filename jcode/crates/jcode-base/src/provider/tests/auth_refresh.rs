@@ -555,11 +555,45 @@ fn test_startup_builds_antigravity_from_an_agy_install_without_native_tokens() {
         let provider = MultiProvider::from_auth_status(crate::auth::AuthStatus::default());
         crate::env::remove_var("JCODE_AGY_BIN");
 
-        assert!(!has_native_tokens, "no native Antigravity tokens in this home");
+        assert!(
+            !has_native_tokens,
+            "no native Antigravity tokens in this home"
+        );
         assert!(
             provider.antigravity_provider().is_some(),
             "agy is installed and logged in, so /model must get the Antigravity provider and its routes"
         );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn test_bare_gemini4_neon_id_routes_to_antigravity_not_native_gemini() {
+    with_clean_provider_test_env(|| {
+        let runtime = enter_test_runtime();
+        let _enter = runtime.enter();
+
+        // `/model gemini-4-neon-high` (no prefix) must select the Antigravity
+        // provider: Gemini 4 is offered through agy, not the native Gemini API.
+        let agy_dir = tempfile::tempdir().expect("agy tempdir");
+        let agy = agy_dir.path().join("agy");
+        std::fs::write(&agy, "#!/bin/sh\nexit 0\n").expect("write fake agy");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod fake agy");
+        }
+        crate::env::set_var("JCODE_AGY_BIN", &agy);
+        let provider = MultiProvider::from_auth_status(crate::auth::AuthStatus::default());
+        crate::env::remove_var("JCODE_AGY_BIN");
+
+        provider
+            .set_model("gemini-4-neon-high")
+            .expect("bare Gemini 4 id must select the Antigravity provider");
+        let antigravity = provider
+            .antigravity_provider()
+            .expect("agy is installed, so the Antigravity provider exists");
+        assert_eq!(antigravity.model(), "gemini-4-neon-high");
     });
 }
 
