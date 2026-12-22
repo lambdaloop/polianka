@@ -1848,6 +1848,15 @@ defmodule Polianka.Edge.RuntimeTest do
       assert err =~ ~s(unknown model "nonesuch-model") and err =~ "valid: "
       assert wanted_model(store) == nil
     end
+
+    test "a wanted model jcode does not list is a failure text, not a crash of the settings apply" do
+      {:ok, {st, m}} = Polianka.Records.Settings.in_edge("t1", fn st -> {{st, Runtime.Ops.mod(st)}, st} end)
+
+      assert {_have, fails} =
+               Runtime.Models.apply_want(st, m, "s1", %{"model" => "gemini-4-neon-high", "thinking" => "high"})
+
+      assert Enum.any?(fails, &(&1 =~ "model: " and &1 =~ "gemini-4-neon-high"))
+    end
   end
 
   describe "synchronous model rpcs (jcode answers)" do

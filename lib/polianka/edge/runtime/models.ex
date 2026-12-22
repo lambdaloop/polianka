@@ -267,7 +267,7 @@ defmodule Polianka.Edge.Runtime.Models do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
     have = readback_attrs(runtime_info(m, %{"id" => sid}, deadline) || %{})
     s = Map.merge(row(st, sid) || %{"id" => sid}, want)
-    model_reqs = if same_model?(want["model"], have["model"]), do: [], else: restore_model_reqs(st, m, sid, s, deadline)
+    {model_reqs, _} = model_plan(st, m, sid, s, want, have, deadline)
     wire = launch_effort(s)
 
     effort_reqs =
@@ -298,17 +298,18 @@ defmodule Polianka.Edge.Runtime.Models do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
     have = readback_attrs(runtime_info(m, %{"id" => sid}, deadline) || %{})
     s = Map.merge(row(st, sid) || %{"id" => sid}, want)
-    model_reqs = if same_model?(want["model"], have["model"]), do: [], else: restore_model_reqs(st, m, sid, s, deadline)
+    {model_reqs, model_fails} = model_plan(st, m, sid, s, want, have, deadline)
     wire = launch_effort(s)
 
     effort_reqs =
       if wire != nil and (model_reqs != [] or from_wire(wire) != have["thinking"]), do: [H.set_effort(wire)], else: []
 
     fails =
-      for body <- model_reqs ++ effort_reqs,
-          res = Rpc.request_when_connected(m, sid, body, deadline, fn -> true end),
-          res not in [:ok, :superseded] and not match?({:ok, _}, res),
-          do: "#{H.setting(body)}: #{inspect(res, limit: 5)}"
+      model_fails ++
+        for body <- model_reqs ++ effort_reqs,
+            res = Rpc.request_when_connected(m, sid, body, deadline, fn -> true end),
+            res not in [:ok, :superseded] and not match?({:ok, _}, res),
+            do: "#{H.setting(body)}: #{inspect(res, limit: 5)}"
 
     {if(model_reqs ++ effort_reqs == [], do: have, else: read_back(m, sid)), fails}
   end
@@ -331,6 +332,18 @@ defmodule Polianka.Edge.Runtime.Models do
   # the row fields of a pick plus its mark: a reconnect check that started before it gives way to it
   @doc false
   def picked(choice), do: Map.put(choice, "picked_at", System.system_time(:microsecond))
+
+  # {requests to send, failure texts}: a wanted model jcode does not list is a failure, never a crash
+  defp model_plan(st, m, sid, s, want, have, deadline) do
+    if same_model?(want["model"], have["model"]) do
+      {[], []}
+    else
+      case restore_model_reqs(st, m, sid, s, deadline) do
+        {:error, why} -> {[], ["model: #{inspect(why, limit: 5)}"]}
+        reqs -> {reqs, []}
+      end
+    end
+  end
 
   defp restore_model_reqs(st, m, sid, s, deadline) do
     {provider, id} = model_of(%{"model" => s["model"]})
