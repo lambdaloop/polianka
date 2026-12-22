@@ -173,9 +173,11 @@ impl EnvGuard {
         let vars = vec![
             ("JCODE_HOME", std::env::var_os("JCODE_HOME")),
             ("OPENCODE_API_KEY", std::env::var_os("OPENCODE_API_KEY")),
+            ("JCODE_AGY_BIN", std::env::var_os("JCODE_AGY_BIN")),
         ];
         crate::env::set_var("JCODE_HOME", temp.path());
         crate::env::set_var("OPENCODE_API_KEY", "sk-test-opencode");
+        crate::env::remove_var("JCODE_AGY_BIN");
         Self {
             vars,
             _temp: temp,

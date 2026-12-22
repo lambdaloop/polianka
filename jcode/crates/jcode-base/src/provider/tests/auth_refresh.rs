@@ -533,6 +533,36 @@ fn test_startup_initializes_antigravity_when_cached_tokens_are_expired() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn test_startup_builds_antigravity_from_an_agy_install_without_native_tokens() {
+    with_clean_provider_test_env(|| {
+        let runtime = enter_test_runtime();
+        let _enter = runtime.enter();
+
+        // agy alone (no native Antigravity login) must still give /model the
+        // Antigravity provider, so its routes can show Gemini Neon.
+        let agy_dir = tempfile::tempdir().expect("agy tempdir");
+        let agy = agy_dir.path().join("agy");
+        std::fs::write(&agy, "#!/bin/sh\nexit 0\n").expect("write fake agy");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod fake agy");
+        }
+        crate::env::set_var("JCODE_AGY_BIN", &agy);
+        let has_native_tokens = crate::auth::antigravity::load_tokens().is_ok();
+        let provider = MultiProvider::from_auth_status(crate::auth::AuthStatus::default());
+        crate::env::remove_var("JCODE_AGY_BIN");
+
+        assert!(!has_native_tokens, "no native Antigravity tokens in this home");
+        assert!(
+            provider.antigravity_provider().is_some(),
+            "agy is installed and logged in, so /model must get the Antigravity provider and its routes"
+        );
+    });
+}
+
 #[test]
 fn test_on_auth_changed_hot_initializes_antigravity_when_tokens_exist_but_are_expired() {
     with_clean_provider_test_env(|| {

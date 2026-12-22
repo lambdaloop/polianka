@@ -1119,3 +1119,18 @@ fn acp_transcript_puts_system_then_each_turn_in_order() {
     );
     assert_eq!(text, "Be terse.\n\nUser: first question\n\nUser: second");
 }
+
+#[test]
+fn static_fallback_lists_the_gemini_neon_ids_agy_offers() {
+    for id in [
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+    ] {
+        assert!(
+            jcode_provider_antigravity::AVAILABLE_MODELS.contains(&id),
+            "the static fallback must list {id} even when no catalog can be fetched"
+        );
+    }
+}

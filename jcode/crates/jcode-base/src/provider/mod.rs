@@ -1443,7 +1443,8 @@ impl MultiProvider {
 
         let already_has_antigravity = self.antigravity_provider().is_some();
         if !already_has_antigravity
-            && crate::auth::antigravity::load_tokens().is_ok()
+            && (crate::auth::antigravity::load_tokens().is_ok()
+                || crate::auth::antigravity::agy_cli_path().is_some())
             && let Some(antigravity) =
                 external::instantiate_expected_external_provider(external::ANTIGRAVITY_RUNTIME)
         {

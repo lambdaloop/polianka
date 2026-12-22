@@ -829,3 +829,69 @@ mod tests {
         );
     }
 }
+
+/// The agy CLI that serves the Antigravity ACP route: `JCODE_AGY_BIN` when set
+/// (it must be a file), otherwise `agy` on `PATH`. Tests never search `PATH`.
+pub fn agy_cli_path() -> Option<std::path::PathBuf> {
+    let override_bin = std::env::var("JCODE_AGY_BIN").ok();
+    let path_env = if cfg!(test) {
+        None
+    } else {
+        std::env::var("PATH").ok()
+    };
+    agy_cli_from(override_bin.as_deref(), path_env.as_deref())
+}
+
+fn agy_cli_from(override_bin: Option<&str>, path_env: Option<&str>) -> Option<std::path::PathBuf> {
+    if let Some(value) = override_bin
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let path = std::path::PathBuf::from(value);
+        return path.is_file().then_some(path);
+    }
+    path_env?
+        .split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| std::path::Path::new(dir).join("agy"))
+        .find(|candidate| candidate.is_file())
+}
+
+#[cfg(test)]
+mod agy_cli_tests {
+    use super::agy_cli_from;
+
+    #[test]
+    fn agy_override_must_be_a_file_and_wins_over_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let override_bin = dir.path().join("agy-override");
+        std::fs::write(&override_bin, "").expect("write override");
+        let path_dir = tempfile::tempdir().expect("path tempdir");
+        std::fs::write(path_dir.path().join("agy"), "").expect("write path agy");
+        let path_value = path_dir.path().to_string_lossy().to_string();
+        let override_text = override_bin.to_string_lossy().to_string();
+
+        assert_eq!(
+            agy_cli_from(Some(override_text.as_str()), Some(path_value.as_str())),
+            Some(override_bin.clone())
+        );
+        assert_eq!(
+            agy_cli_from(Some("/nonexistent/agy"), Some(path_value.as_str())),
+            None
+        );
+    }
+
+    #[test]
+    fn agy_is_found_on_path_when_no_override_is_set() {
+        let path_dir = tempfile::tempdir().expect("path tempdir");
+        std::fs::write(path_dir.path().join("agy"), "").expect("write path agy");
+        let path_value = path_dir.path().to_string_lossy().to_string();
+
+        assert_eq!(
+            agy_cli_from(None, Some(path_value.as_str())),
+            Some(path_dir.path().join("agy"))
+        );
+        assert_eq!(agy_cli_from(None, Some("")), None);
+        assert_eq!(agy_cli_from(None, None), None);
+    }
+}

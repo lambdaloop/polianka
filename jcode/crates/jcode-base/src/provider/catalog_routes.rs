@@ -758,6 +758,17 @@ fn append_gemini_routes(provider: &MultiProvider, routes: &mut Vec<ModelRoute>) 
 fn append_antigravity_routes(provider: &MultiProvider, routes: &mut Vec<ModelRoute>) {
     if let Some(antigravity) = provider.antigravity_provider() {
         routes.extend(antigravity.model_routes());
+    } else {
+        // Neither agy nor a native Antigravity login: say why the models are missing.
+        routes.push(ModelRoute {
+            model: "antigravity models".to_string(),
+            provider: "Antigravity".to_string(),
+            api_method: "https".to_string(),
+            available: false,
+            detail: "agy not found on PATH and no Antigravity login; install agy or run `jcode login --provider antigravity`".to_string(),
+            usage: None,
+            cheapness: None,
+        });
     }
 }
 
