@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.BlobControllerTest do
   use ExUnit.Case, async: false
   alias Polianka.{Blobs, EventStore}
+  alias Polianka.Blobs.NodeCopy
 
   setup do
     dir = PoliankaWeb.Fixtures.tmp_dir!("pe_blob")
@@ -248,10 +249,10 @@ defmodule PoliankaWeb.BlobControllerTest do
     {:ok, ^both} = Blobs.put("in both\n", store: s)
     File.mkdir_p!(Path.join(tdir, "t_empty"))
 
-    assert Polianka.Blobs.NodeCopy.backfill(tdir, s) == %{copied: 1, present: 1, failed: 0}
+    assert NodeCopy.backfill(tdir, s) == %{copied: 1, present: 1, failed: 0}
     assert Blobs.get(only, store: s) == {:ok, "only in the node\n"}
-    assert Polianka.Blobs.NodeCopy.backfill(tdir, s) == %{copied: 0, present: 2, failed: 0}
-    assert Polianka.Blobs.NodeCopy.backfill(nil, s) == %{copied: 0, present: 0, failed: 0}
+    assert NodeCopy.backfill(tdir, s) == %{copied: 0, present: 2, failed: 0}
+    assert NodeCopy.backfill(nil, s) == %{copied: 0, present: 0, failed: 0}
   end
 
   test "an action's log posted by the host is stored as a blob; a missing one stays a plain entry", %{store: s} do

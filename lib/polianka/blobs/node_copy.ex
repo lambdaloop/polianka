@@ -87,16 +87,18 @@ defmodule Polianka.Blobs.NodeCopy do
 
   # <dir>/<ab>/<62 hex>: the hashes a node store holds
   defp shas(dir) do
-    with {:ok, subs} <- File.ls(dir) do
-      for a <- subs,
-          String.length(a) == 2,
-          {:ok, files} <- [File.ls(Path.join(dir, a))],
-          f <- files,
-          sha = a <> f,
-          Regex.match?(@hex, sha),
-          do: sha
-    else
-      _ -> []
+    case File.ls(dir) do
+      {:ok, subs} ->
+        for a <- subs,
+            String.length(a) == 2,
+            {:ok, files} <- [File.ls(Path.join(dir, a))],
+            f <- files,
+            sha = a <> f,
+            Regex.match?(@hex, sha),
+            do: sha
+
+      _ ->
+        []
     end
   end
 

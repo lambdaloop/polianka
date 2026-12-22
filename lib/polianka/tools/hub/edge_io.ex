@@ -8,6 +8,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   alias Polianka.EdgeLink.Core, as: EdgeCore
   alias Polianka.EdgeLink.Hub, as: EdgeHub
   alias Polianka.Tools.Hub.Lookup
+  alias Polianka.TopicNode.Link, as: NodeLink
   import Polianka.Tools.Hub.Common
 
   # a command to a host: one `command.created` on the host's command topic, then pushed
@@ -138,8 +139,8 @@ defmodule Polianka.Tools.Hub.EdgeIo do
 
   # a topic node keeps the bytes in its own store and its link hands them to the hub; elsewhere the hub store
   defp keep(bytes, mime) do
-    if Process.whereis(Polianka.TopicNode.Link),
-      do: Polianka.TopicNode.Link.put_blob(Polianka.TopicNode.Link, bytes, mime: mime),
+    if Process.whereis(NodeLink),
+      do: NodeLink.put_blob(NodeLink, bytes, mime: mime),
       else: Polianka.Blobs.put(bytes, store: Polianka.Config.get(:test_blob_store), mime: mime, origin: "report")
   end
 
@@ -282,7 +283,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     io(
       {:node_cmd, idem_key},
       {:error, "this topic node did not answer the command"},
-      fn -> node_apply(Polianka.TopicNode.Link.with_cmd_id(cmd, idem_key)) end,
+      fn -> node_apply(NodeLink.with_cmd_id(cmd, idem_key)) end,
       timeout
     )
   end
