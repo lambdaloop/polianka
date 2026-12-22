@@ -127,18 +127,20 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   def put_attachment(full, ctx \\ %{}) do
     with true <- Polianka.Tools.Attachments.readable?(full, ctx),
          {:ok, bytes} <- File.read(full),
-         {:ok, sha} <-
-           Polianka.Blobs.put(bytes,
-             store: Polianka.Config.get(:test_blob_store),
-             mime: MIME.from_path(full),
-             origin: "report"
-           ) do
+         {:ok, sha} <- keep(bytes, MIME.from_path(full)) do
       sha
     else
       _ -> nil
     end
   rescue
     _ -> nil
+  end
+
+  # a topic node keeps the bytes in its own store and its link hands them to the hub; elsewhere the hub store
+  defp keep(bytes, mime) do
+    if Process.whereis(Polianka.TopicNode.Link),
+      do: Polianka.TopicNode.Link.put_blob(Polianka.TopicNode.Link, bytes, mime: mime),
+      else: Polianka.Blobs.put(bytes, store: Polianka.Config.get(:test_blob_store), mime: mime, origin: "report")
   end
 
   # explicit `host`, else the caller's own edge (frame edge, else the edge owning the session);

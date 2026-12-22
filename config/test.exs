@@ -16,6 +16,9 @@ config :polianka, data_dir: Path.join(System.tmp_dir!(), "pe-test-data-#{System.
 # sync put made the grant trace replay (thousands of puts) time out
 config :polianka, persist_fsync: false
 
+# no boot copy of topic node blobs into the hub store (it would read the host's real topic folders)
+config :polianka, blob_backfill: false
+
 # reconnect backoff in tests: 1 ms base instead of 250 ms
 config :polianka, :test_session_backoff_base_ms, 1
 

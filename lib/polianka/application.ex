@@ -172,6 +172,8 @@ defmodule Polianka.Application do
     Polianka.Bg.start("land jobs boot sweep", {Polianka.Tools.Worktree.LandJobs, :sweep_boot, []})
     if "core" in roles, do: Polianka.Bg.start("first account setup token", &setup_token_notice/0)
     if "core" in roles, do: Polianka.Bg.start("hub settings in node.env", &record_hub_data/0)
+    # blobs only a topic node's store holds reach the hub store a machine serves pages from
+    Polianka.Bg.start("blob backfill from topic nodes", {Polianka.Blobs.NodeCopy, :backfill_boot, []})
     result
   end
 

@@ -238,4 +238,38 @@ defmodule PoliankaWeb.BlobControllerTest do
     c = get("/frag/md/" <> String.duplicate("0", 64))
     assert c.status == 404 and c.resp_body == "not found"
   end
+
+  test "the boot backfill copies every blob only a topic node holds into the hub store, once", %{store: s} do
+    tdir = PoliankaWeb.Fixtures.tmp_dir!("pe_topics")
+    on_exit(fn -> File.rm_rf(tdir) end)
+    node = Path.join([tdir, "t_node", "blobs"])
+    {:ok, only} = Blobs.put("only in the node\n", dir: node, store: s)
+    {:ok, both} = Blobs.put("in both\n", dir: node, store: s)
+    {:ok, ^both} = Blobs.put("in both\n", store: s)
+    File.mkdir_p!(Path.join(tdir, "t_empty"))
+
+    assert Polianka.Blobs.NodeCopy.backfill(tdir, s) == %{copied: 1, present: 1, failed: 0}
+    assert Blobs.get(only, store: s) == {:ok, "only in the node\n"}
+    assert Polianka.Blobs.NodeCopy.backfill(tdir, s) == %{copied: 0, present: 2, failed: 0}
+    assert Polianka.Blobs.NodeCopy.backfill(nil, s) == %{copied: 0, present: 0, failed: 0}
+  end
+
+  test "an action's log posted by the host is stored as a blob; a missing one stays a plain entry", %{store: s} do
+    dir = PoliankaWeb.Fixtures.tmp_dir!("pe_log")
+    on_exit(fn -> File.rm_rf(dir) end)
+    log = Path.join(dir, "act_1.log")
+    File.write!(log, "line 1\nline 2\n")
+    gone = %{"path" => Path.join(dir, "gone.log"), "caption" => "log act_2"}
+
+    %{"attachments" => [a, b]} =
+      Polianka.Edge.Runtime.HostDeps.with_blobs(%{
+        "takeaway" => "done",
+        "attachments" => [%{"path" => log, "caption" => "log act_1"}, gone]
+      })
+
+    assert "sha256:" <> sha = a["blob"]
+    assert a["caption"] == "log act_1" and a["name"] == "act_1.log"
+    assert Blobs.get(sha, store: s) == {:ok, "line 1\nline 2\n"}
+    assert b == gone
+  end
 end

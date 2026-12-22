@@ -10,6 +10,8 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   like the runtime's own lifecycle events and deliveries. Without an owning runtime,
   events fall back to `Polianka.Broker.Glue.publish/5` and deliveries are dropped.
   """
+  require Logger
+
   alias Polianka.Actions.Defaults
   alias Polianka.Edge.Runtime
   alias Polianka.Topic.Store, as: TopicStore
@@ -141,9 +143,29 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   @doc "A post (`post.created`) by `sid`; returns its id."
   def post(attrs, sid) do
     id = "p" <> Polianka.Tools.Id.ulid()
-    attrs = Map.new(attrs || %{}, fn {k, v} -> {to_string(k), v} end)
+    attrs = attrs |> Kernel.||(%{}) |> Map.new(fn {k, v} -> {to_string(k), v} end) |> with_blobs()
     emit("post.created", sid, Map.put(attrs, "id", id), attrs["takeaway"])
     id
+  end
+
+  # attachment paths (an action's log) are stored as blobs like a session's hub_post; one that can't be
+  # (missing, too large, store down) stays a plain path entry and the warning says why
+  @doc false
+  def with_blobs(%{"attachments" => [_ | _] = list} = attrs) do
+    Map.put(attrs, "attachments", Enum.map(list, &blob_one/1))
+  end
+
+  def with_blobs(attrs), do: attrs
+
+  defp blob_one(a) do
+    case Polianka.Tools.Attachments.prepare(%{}, %{"attachments" => [a]}) do
+      {:ok, %{"attachments" => [x]}} ->
+        x
+
+      other ->
+        Logger.warning("host post: attachment kept without bytes: #{inspect(other)}")
+        a
+    end
   end
 
   def who(sid), do: call(sid, {:host_who, sid}, nil)
