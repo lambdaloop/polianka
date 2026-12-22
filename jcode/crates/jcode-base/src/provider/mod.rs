@@ -1423,6 +1423,17 @@ impl MultiProvider {
                     ));
                 }
             }
+        } else if self
+            .openrouter_provider()
+            .is_some_and(|existing| existing.supports_provider_routing_features())
+        {
+            // The key was removed (logout). Drop the real OpenRouter runtime so
+            // /model stops listing its routes; compatible profiles are kept.
+            crate::logging::info("Dropped OpenRouter provider after its credentials were removed");
+            *self
+                .openrouter
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         }
 
         let already_has = self.copilot_provider().is_some();

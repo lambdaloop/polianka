@@ -103,7 +103,15 @@ pub(super) async fn execute(
                 ),
             ))
         }
-        RuntimeCommand::Logout => logout(args),
+        RuntimeCommand::Logout => {
+            let result = logout(args);
+            if result.is_ok() {
+                // Re-check credentials now so this session's /model stops
+                // listing OpenRouter routes once its key has been removed.
+                agent.provider_handle().on_auth_changed();
+            }
+            result
+        }
         RuntimeCommand::Overnight => overnight(agent, args).await,
         RuntimeCommand::Productivity => {
             status_args(args)?;

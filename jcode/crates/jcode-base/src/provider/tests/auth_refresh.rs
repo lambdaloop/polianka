@@ -861,3 +861,65 @@ fn test_on_auth_changed_hot_initializes_cursor_and_marks_routes_available() {
         })
     });
 }
+
+#[test]
+fn auth_change_after_openrouter_key_is_removed_drops_the_openrouter_runtime() {
+    with_clean_provider_test_env(|| {
+        let runtime = enter_test_runtime();
+        let _enter = runtime.enter();
+
+        // Logout removes the key from the user file. The running provider must
+        // then drop its OpenRouter runtime, or /model keeps listing its routes.
+        let provider = MultiProvider::from_auth_status(crate::auth::AuthStatus::default());
+        crate::provider_catalog::save_env_value_to_env_file(
+            "OPENROUTER_API_KEY",
+            "openrouter.env",
+            Some("sk-test-openrouter"),
+        )
+        .expect("save openrouter key");
+        provider.on_auth_changed();
+        assert!(
+            provider.openrouter_provider().is_some(),
+            "setup: a saved key must install the OpenRouter runtime"
+        );
+
+        crate::provider_catalog::save_env_value_to_env_file(
+            "OPENROUTER_API_KEY",
+            "openrouter.env",
+            None,
+        )
+        .expect("remove openrouter key");
+        provider.on_auth_changed();
+        assert!(
+            provider.openrouter_provider().is_none(),
+            "with no OpenRouter key left, the running provider must drop the OpenRouter runtime"
+        );
+    });
+}
+
+#[test]
+fn auth_change_without_openrouter_key_keeps_a_configured_compatible_profile() {
+    with_clean_provider_test_env(|| {
+        let runtime = enter_test_runtime();
+        let _enter = runtime.enter();
+
+        // A non-OpenRouter OpenAI-compatible profile shares the same slot and
+        // must survive an OpenRouter logout.
+        let provider = MultiProvider::from_auth_status(crate::auth::AuthStatus::default());
+        let profile: Arc<dyn Provider> = Arc::new(SetModelAuthRefreshMockProvider {
+            refreshed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            selected_model: Arc::new(std::sync::Mutex::new(None)),
+        });
+        *provider
+            .openrouter
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(profile);
+
+        provider.on_auth_changed();
+        assert!(
+            provider.openrouter_provider().is_some(),
+            "a compatible profile in the OpenRouter slot must not be dropped by an OpenRouter logout"
+        );
+    });
+}
