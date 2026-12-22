@@ -257,6 +257,7 @@ First hit wins: a topic override, the project file `<cwd>/.polianka.toml`, the u
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
 | `autologin` | any | `nil` | global, user | user name signed in automatically, skipping the login page (off when nil) |
+| `blob_backfill` | bool | `true` | global, user | at boot, copy blobs only a topic node store holds into the hub store (off in tests: it reads the host's topic folders) |
 | `bwrap` | any | `nil` | global, user | path of the bwrap binary the sandbox runs through (default bwrap on PATH) |
 | `convert_exe` | any | `nil` | global, user | ImageMagick convert binary used for upload previews (default convert on PATH) |
 | `edge_link` | any | `nil` | deploy | edge link settings (token, url) from config/runtime.exs |
