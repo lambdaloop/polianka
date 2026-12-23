@@ -149,8 +149,9 @@ defmodule Polianka.EventStore.Segments do
 
   @doc "Segment files in `dir`, ordered by first rowid (a larger file first when ranges start together)."
   def files(dir) do
-    dir
-    |> File.ls!()
+    {:ok, names} = Polianka.Fs.ls(dir)
+
+    names
     |> Enum.map(&parse/1)
     |> Enum.reject(&is_nil/1)
     |> Enum.sort_by(&{&1.first, -&1.last})

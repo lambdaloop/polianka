@@ -97,11 +97,11 @@ defmodule Polianka.EventStore.BlobMirror do
   end
 
   defp list(src) do
-    case File.ls(src) do
+    case Polianka.Fs.ls(src) do
       {:ok, ds} ->
         for d <- ds,
             byte_size(d) == 2,
-            {:ok, fs} <- [File.ls(Path.join(src, d))],
+            {:ok, fs} <- [Polianka.Fs.ls(Path.join(src, d))],
             f <- fs,
             not String.contains?(f, ".tmp"),
             do: Path.join(d, f)
@@ -112,18 +112,18 @@ defmodule Polianka.EventStore.BlobMirror do
   end
 
   defp copy(from, to) do
-    if File.exists?(to) do
+    if Polianka.Fs.exists?(to) do
       :exists
     else
       tmp = to <> ".tmp-" <> Integer.to_string(System.unique_integer([:positive]))
 
-      with :ok <- File.mkdir_p(Path.dirname(to)),
-           {:ok, _} <- File.copy(from, tmp),
+      with :ok <- Polianka.Fs.mkdir_p(Path.dirname(to)),
+           {:ok, _} <- Polianka.Fs.copy(from, tmp),
            :ok <- Raw.rename(:blob, tmp, to) do
         :ok
       else
         e ->
-          File.rm(tmp)
+          Polianka.Fs.rm(tmp)
           {:error, e}
       end
     end

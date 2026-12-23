@@ -114,6 +114,31 @@ defmodule Polianka.Fs do
     end
   end
 
+  @doc "Like `File.stat(path, time: :posix)`, reduced to `%{type:, size:, mtime:}` (mtime in POSIX seconds)."
+  def stat(path) do
+    case :prim_file.read_file_info(path(path), [{:time, :posix}]) do
+      {:ok, info} -> {:ok, %{type: elem(info, 2), size: elem(info, 1), mtime: elem(info, 5)}}
+      other -> other
+    end
+  end
+
+  @doc "Like `File.copy/2` for one file, on raw descriptors (no `file_server_2` call)."
+  def copy(from, to) do
+    with {:ok, src} <- :file.open(path(from), [:read, :raw, :binary]) do
+      try do
+        with {:ok, dst} <- :file.open(path(to), [:write, :raw, :binary]) do
+          try do
+            :file.copy(src, dst)
+          after
+            :file.close(dst)
+          end
+        end
+      after
+        :file.close(src)
+      end
+    end
+  end
+
   defp path(p) when is_binary(p), do: p
   defp path(p), do: IO.chardata_to_string(p)
 

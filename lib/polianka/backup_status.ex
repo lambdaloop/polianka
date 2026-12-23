@@ -164,14 +164,14 @@ defmodule Polianka.BackupStatus do
 
   # the complete record: files in the segments dir, rowid span and bytes
   defp record(dir) do
-    infos = (File.exists?(dir) && Polianka.EventStore.Segments.infos(dir)) || []
+    infos = (Polianka.Fs.exists?(dir) && Polianka.EventStore.Segments.infos(dir)) || []
 
     case infos do
       [] ->
         nil
 
       l ->
-        bytes = Enum.sum(for i <- l, {:ok, %{size: z}} <- [File.stat(Path.join(dir, i.path))], do: z)
+        bytes = Enum.sum(for i <- l, {:ok, %{size: z}} <- [Polianka.Fs.stat(Path.join(dir, i.path))], do: z)
 
         %{
           files: length(l),
@@ -219,13 +219,13 @@ defmodule Polianka.BackupStatus do
   end
 
   defp newest(dir) do
-    with {:ok, names} <- File.ls(dir) do
+    with {:ok, names} <- Polianka.Fs.ls(dir) do
       names
       |> Enum.reject(&(String.contains?(&1, ".tmp") or String.starts_with?(&1, ".")))
       |> Enum.flat_map(fn n ->
         p = Path.join(dir, n)
 
-        case File.stat(p, time: :posix) do
+        case Polianka.Fs.stat(p) do
           {:ok, %{type: :regular, mtime: m, size: s}} -> [%{at: m * 1000, file: p, bytes: s}]
           _ -> []
         end

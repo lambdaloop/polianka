@@ -70,4 +70,31 @@ defmodule Polianka.FsTest do
         :erlang.raise(kind, reason, __STACKTRACE__)
     end
   end
+
+  test "stat gives type, size and posix mtime like File.stat, and copy copies one file", %{d: d} do
+    f = Path.join(d, "f")
+    File.write!(f, "hello")
+    assert {:ok, %{type: :regular, size: 5, mtime: m}} = Fs.stat(f)
+    assert {:ok, %{mtime: ^m}} = File.stat(f, time: :posix)
+    assert {:ok, %{type: :directory}} = Fs.stat(d)
+    assert Fs.stat(Path.join(d, "none")) == {:error, :enoent}
+    g = Path.join(d, "g")
+    assert {:ok, 5} = Fs.copy(f, g)
+    assert File.read!(g) == "hello"
+    assert {:error, :enoent} = Fs.copy(Path.join(d, "none"), Path.join(d, "h"))
+  end
+
+  test "stat and copy do not wait for a parked file_server", %{d: d} do
+    f = Path.join(d, "f")
+    File.write!(f, "x")
+    fs = Process.whereis(:file_server_2)
+    :erlang.suspend_process(fs)
+
+    try do
+      assert {:ok, %{size: 1}} = Fs.stat(f)
+      assert {:ok, 1} = Fs.copy(f, Path.join(d, "g"))
+    after
+      :erlang.resume_process(fs)
+    end
+  end
 end
