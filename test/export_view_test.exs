@@ -136,4 +136,36 @@ defmodule Polianka.ExportViewTest do
     assert Task.yield(slow, 0) == nil
     assert {:error, :timeout} = Task.await(slow, 10_000)
   end
+
+  @tag :tmp_dir
+  test "a topic whose render timed out waits its backoff before it renders again", %{tmp_dir: dir} do
+    me = self()
+
+    rows = fn topic, t ->
+      if t == "topics" do
+        send(me, {:started, self()})
+        Process.sleep(:infinity)
+      end
+
+      rows(topic, t)
+    end
+
+    Polianka.Config.put_test(:render_timeout_ms, 100)
+    on_exit(fn -> Polianka.Config.delete_test(:render_timeout_ms) end)
+    {:ok, pid} = ExportView.start_link(name: :ev_backoff, dir: dir, subscribe: false, debounce_ms: 600_000, rows: rows)
+    send(pid, {:render, "t1"})
+    assert_receive {:started, task}, 5_000
+    # an append during the render marks the topic to render again once it ends
+    send(pid, {:render, "t1"})
+    ref = Process.monitor(task)
+    assert_receive {:DOWN, ^ref, :process, ^task, _}, 5_000
+    Polianka.TestWait.until(fn -> :sys.get_state(pid).running == %{} end, 5_000)
+
+    # not re-rendered at once: it waits its backoff on a timer
+    refute_receive {:started, _}, 500
+    st = :sys.get_state(pid)
+    assert st.queue == []
+    assert is_reference(st.timers["t1"])
+    assert st.backoff["t1"] > 0
+  end
 end

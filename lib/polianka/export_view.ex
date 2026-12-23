@@ -223,7 +223,7 @@ defmodule Polianka.ExportView do
           st = %{st | running: Map.delete(st.running, topic)}
 
           if MapSet.member?(st.again, topic),
-            do: enqueue(%{st | again: MapSet.delete(st.again, topic)}, topic),
+            do: again(%{st | again: MapSet.delete(st.again, topic)}, topic),
             else: st
 
         nil ->
@@ -393,6 +393,16 @@ defmodule Polianka.ExportView do
       # a regenerable view: temp + rename so readers never see half a file, no fsync
       Raw.write_replace!(:export, path, body)
       true
+    end
+  end
+
+  # a topic whose render was stopped for taking too long waits out its backoff before it renders again;
+  # re-queueing it at once would rewrite the same files every timeout and keep the disk busy
+  defp again(st, topic) do
+    case Map.get(st.backoff, topic, 0) do
+      0 -> enqueue(st, topic)
+      _ when is_map_key(st.timers, topic) -> st
+      ms -> put_in(st.timers[topic], Process.send_after(self(), {:render, topic}, ms))
     end
   end
 end
