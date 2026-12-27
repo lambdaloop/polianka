@@ -401,6 +401,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
         system_prompt: None,
         supports_pdf_panels: true,
         supports_user_response: true,
+        supports_ask_user: true,
         supports_server_failover: false,
         supports_turn_identity: false,
         id: 89,
@@ -423,6 +424,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
         system_prompt: _,
         supports_pdf_panels,
         supports_user_response,
+        supports_ask_user,
         supports_server_failover: _,
         supports_turn_identity: _,
         id,
@@ -444,6 +446,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
     assert_eq!(id, 89);
     assert!(supports_pdf_panels);
     assert!(supports_user_response);
+    assert!(supports_ask_user);
     assert_eq!(working_dir.as_deref(), Some("/tmp/project"));
     assert_eq!(selfdev, Some(true));
     assert_eq!(target_session_id.as_deref(), Some("sess_target"));
@@ -467,6 +470,7 @@ fn test_subscribe_request_defaults_optional_flags() -> Result<()> {
         system_prompt: _,
         supports_pdf_panels,
         supports_user_response,
+        supports_ask_user,
         supports_server_failover: _,
         supports_turn_identity: _,
         id,
@@ -488,6 +492,7 @@ fn test_subscribe_request_defaults_optional_flags() -> Result<()> {
     assert_eq!(id, 91);
     assert!(!supports_pdf_panels);
     assert!(!supports_user_response);
+    assert!(!supports_ask_user);
     assert_eq!(working_dir, None);
     assert_eq!(selfdev, None);
     assert_eq!(target_session_id, None);
@@ -607,7 +612,10 @@ fn test_message_request_roundtrip_preserves_images_and_system_reminder() -> Resu
     assert_eq!(active_skill.as_deref(), Some("verification"));
     assert!(no_reply);
     let display = display.expect("display survives roundtrip");
-    assert_eq!((display.kind.as_str(), display.summary.as_str()), ("notice", "topic opened"));
+    assert_eq!(
+        (display.kind.as_str(), display.summary.as_str()),
+        ("notice", "topic opened")
+    );
     assert_eq!(display.source, "polianka");
     Ok(())
 }
@@ -770,7 +778,13 @@ fn context_cap_wire_roundtrip() -> Result<()> {
 #[test]
 fn subscribe_and_resume_client_name_is_optional_and_compatible() {
     let old: Request = serde_json::from_str(r#"{"type":"subscribe","id":1}"#).unwrap();
-    assert!(matches!(old, Request::Subscribe { client_name: None, .. }));
+    assert!(matches!(
+        old,
+        Request::Subscribe {
+            client_name: None,
+            ..
+        }
+    ));
     let new: Request =
         serde_json::from_str(r#"{"type":"subscribe","id":1,"client_name":"jcode-ios/1.0"}"#)
             .unwrap();
@@ -781,7 +795,13 @@ fn subscribe_and_resume_client_name_is_optional_and_compatible() {
         r#"{"type":"resume_session","id":2,"session_id":"s","client_name":"jcode-ios/1.0"}"#,
     )
     .unwrap();
-    assert!(matches!(resume, Request::ResumeSession { client_name: Some(_), .. }));
+    assert!(matches!(
+        resume,
+        Request::ResumeSession {
+            client_name: Some(_),
+            ..
+        }
+    ));
     let json = serde_json::to_string(&old).unwrap();
     assert!(!json.contains("client_name"));
 }

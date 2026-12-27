@@ -1149,11 +1149,18 @@ pub(super) async fn handle_stdin_response(
     id: u64,
     request_id: String,
     input: String,
+    answers: Option<Vec<jcode_message_types::ask_user::AskUserAnswer>>,
     stdin_responses: &Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
 ) {
     if let Some(tx) = stdin_responses.lock().await.remove(&request_id) {
-        let _ = tx.send(input);
+        // Structured ask_user answers travel to the waiting tool as JSON so the
+        // reply channel stays a single string.
+        let payload = match answers {
+            Some(answers) => serde_json::to_string(&answers).unwrap_or_default(),
+            None => input,
+        };
+        let _ = tx.send(payload);
     }
     let _ = client_event_tx.send(ServerEvent::Done { id });
 }

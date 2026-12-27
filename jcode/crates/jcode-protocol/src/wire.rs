@@ -224,6 +224,11 @@ pub enum Request {
         /// Desktop can render user_response tool calls as inline answers.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         supports_user_response: bool,
+        /// The client can render the `ask_user` question prompt and answer it.
+        /// Non-interactive clients leave it off so the tool is never advertised
+        /// to the model where nobody could answer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        supports_ask_user: bool,
         /// The client has no account-router countdown of its own (Desktop,
         /// SDK). On a usage/rate-limit failure the server switches to the next
         /// pool-approved account and retries the turn itself.
@@ -622,14 +627,18 @@ pub enum Request {
         account_label: Option<String>,
     },
 
-    /// Send stdin input to a running command that requested it
+    /// Send stdin input to a running command that requested it, or the
+    /// answers to a structured `ask_user` prompt.
     #[serde(rename = "stdin_response")]
     StdinResponse {
         id: u64,
         /// Matches the request_id from StdinRequest
         request_id: String,
-        /// The user's input (line of text)
+        /// The user's input (line of text). Empty when `answers` is set.
         input: String,
+        /// Structured answers, one per question in the matching StdinRequest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<Vec<AskUserAnswer>>,
     },
 
     // === Agent-to-agent communication ===

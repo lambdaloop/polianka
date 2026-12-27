@@ -3996,6 +3996,7 @@ dependencies = [
  "jcode-core",
  "jcode-fuzzy",
  "jcode-logging",
+ "jcode-message-types",
  "jcode-productivity-core",
  "jcode-provider-core",
  "jcode-selfdev-types",

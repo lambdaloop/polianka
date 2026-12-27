@@ -1088,6 +1088,26 @@ impl Agent {
         }
     }
 
+    /// `ask_user` is part of the base tool surface, so standalone jcode always
+    /// advertises it. A client that cannot answer just collects the tool's own
+    /// "needs an interactive client" error, so `supports_ask_user: false` never
+    /// removes it. True re-registers it if something took it out earlier.
+    pub(crate) async fn set_ask_user_capability(&mut self, enabled: bool) {
+        if !enabled {
+            return;
+        }
+        let was_enabled = self
+            .registry
+            .tool_names()
+            .await
+            .iter()
+            .any(|n| n == "ask_user");
+        if !was_enabled {
+            self.registry.set_ask_user_enabled(true).await;
+            self.invalidate_sdk_tools();
+        }
+    }
+
     pub async fn tool_names(&self) -> Vec<String> {
         self.tool_definitions_for_debug()
             .await

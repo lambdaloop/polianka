@@ -69,11 +69,21 @@ pub fn ensure_intent_in_schema(mut schema: Value) -> Value {
     schema
 }
 
-/// A request for stdin input from a running command.
+/// A request for input from the person at the terminal.
+///
+/// Usually this is a running command asking for a line of stdin. Tools that
+/// need a structured decision (the `ask_user` tool) instead fill in
+/// [`Self::questions`]; the client renders those as a question prompt and the
+/// response channel then carries JSON-encoded [`AskUserAnswer`]s instead of
+/// plain text.
+///
+/// [`AskUserAnswer`]: jcode_message_types::ask_user::AskUserAnswer
 pub struct StdinInputRequest {
     pub request_id: String,
     pub prompt: String,
     pub is_password: bool,
+    /// Non-empty when this is a structured question prompt.
+    pub questions: Vec<jcode_message_types::ask_user::AskUserQuestion>,
     pub response_tx: tokio::sync::oneshot::Sender<String>,
 }
 

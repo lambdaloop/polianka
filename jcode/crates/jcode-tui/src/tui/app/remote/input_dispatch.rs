@@ -162,6 +162,11 @@ pub(in crate::tui::app) async fn submit_prepared_remote_input(
     remote: &mut RemoteConnection,
     prepared: input::PreparedInput,
 ) -> Result<()> {
+    if app.pending_ask_user.is_some() {
+        app.feed_pending_ask_user(remote, &prepared.raw_input)
+            .await?;
+        return Ok(());
+    }
     if app.remote_model_switch_in_flight || app.auth_catalog_refresh_pending {
         crate::logging::info(&format!(
             "RECOVERY_SUBMISSION_DEFERRED session_id={:?} request_id={:?} reason=model_setup content_bytes={} images={} replacing_pending={}",
@@ -267,6 +272,11 @@ pub(in crate::tui::app) async fn submit_remote_slash_input(
     prepared: input::PreparedInput,
 ) -> Result<()> {
     let raw_input = prepared.raw_input.clone();
+
+    if app.pending_ask_user.is_some() {
+        app.feed_pending_ask_user(remote, &raw_input).await?;
+        return Ok(());
+    }
 
     if crate::tui::is_ssh_remote() {
         // Box the shared dispatcher because its non-SSH fallback can call
@@ -501,6 +511,12 @@ async fn submit_remote_transcript_input(
     remote: &mut RemoteConnection,
 ) -> Result<()> {
     input::promote_dropped_images(app);
+    if app.pending_ask_user.is_some() {
+        let prepared = input::take_prepared_input(app);
+        app.feed_pending_ask_user(remote, &prepared.raw_input)
+            .await?;
+        return Ok(());
+    }
     let trimmed = app.input.trim().to_string();
     if trimmed.is_empty() {
         app.set_status_notice("Transcript was empty");

@@ -613,6 +613,26 @@ pub(super) async fn apply_or_defer_desktop_response_capability(
     });
 }
 
+/// Same deferral rules as the Desktop response capability: the `ask_user` tool
+/// follows whichever interactive client last attached.
+pub(super) async fn apply_or_defer_ask_user_capability(
+    agent: &Arc<Mutex<Agent>>,
+    supports_ask_user: bool,
+) {
+    if let Ok(mut guard) = agent.try_lock() {
+        guard.set_ask_user_capability(supports_ask_user).await;
+        return;
+    }
+    let agent = Arc::clone(agent);
+    crate::runtime_activity::spawn(async move {
+        agent
+            .lock()
+            .await
+            .set_ask_user_capability(supports_ask_user)
+            .await;
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_subscribe(
     id: u64,

@@ -215,7 +215,10 @@ impl App {
     /// prompts and while a login/account/ssh input interception is pending
     /// (those inputs can contain secrets).
     pub(super) fn record_prompt_history(&mut self, text: &str) {
-        if self.pending_login.is_some() || self.pending_account_input.is_some() {
+        if self.pending_login.is_some()
+            || self.pending_account_input.is_some()
+            || self.pending_ask_user.is_some()
+        {
             return;
         }
         let trimmed = text.trim();

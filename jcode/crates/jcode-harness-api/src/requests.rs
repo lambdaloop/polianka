@@ -90,6 +90,10 @@ pub enum ApiRequest {
         /// Opt in only when this client renders user_response tool calls.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         supports_user_response: bool,
+        /// Opt in only when this client can render and answer `ask_user`
+        /// question prompts.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        supports_ask_user: bool,
         /// Keep this client's turns running when its connection drops, so a
         /// restarting client can reattach to a turn in progress (capability
         /// `continue_on_disconnect`). Mobile clients get this by default.

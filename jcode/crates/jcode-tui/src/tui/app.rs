@@ -56,6 +56,7 @@ pub enum AppRuntimeMode {
     TestHarness,
 }
 
+mod ask_user;
 mod auth;
 mod auth_account_picker_saved_accounts;
 mod auth_remote;
@@ -754,6 +755,7 @@ struct CommandSuggestionsCache {
 struct CommandSuggestionsSignature {
     pending_login: bool,
     pending_account_input: bool,
+    pending_ask_user: bool,
     /// `Some(kind)` while an inline picker preview is open, which suppresses
     /// the textual suggestion list for the matching command.
     inline_preview_kind: Option<crate::tui::PickerKind>,
@@ -1796,6 +1798,8 @@ pub struct App {
     remote_login_onboarding: auth_remote::Onboarding,
     /// Pending account picker follow-up input (new label or setting value)
     pending_account_input: Option<auth::PendingAccountInput>,
+    /// Pending structured `ask_user` prompt waiting for the user's answers
+    pending_ask_user: Option<ask_user::PendingAskUser>,
     /// One-shot flag: force the next paint to clear the terminal first.
     /// Needed after native terminal scrolls mutate the screen outside ratatui's diff model.
     force_full_redraw: bool,

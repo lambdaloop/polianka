@@ -40,6 +40,10 @@ pub struct ConnectOptions {
     pub ensure_runtime: bool,
     /// Desktop inline Markdown response renderer. Other clients leave false.
     pub supports_user_response: bool,
+    /// Client can render and answer `ask_user` question prompts. Clients
+    /// without a way to show the prompt leave this false so the tool is not
+    /// advertised to the model.
+    pub supports_ask_user: bool,
     /// Harness API v2 capabilities to negotiate. The default asks for none and
     /// keeps the connection byte-identical to v1.
     pub v2: V2Options,
@@ -175,6 +179,7 @@ impl Default for ConnectOptions {
             request_timeout: Some(Duration::from_secs(30)),
             ensure_runtime: true,
             supports_user_response: false,
+            supports_ask_user: false,
             v2: V2Options::default(),
         }
     }
@@ -541,6 +546,7 @@ impl JcodeClient {
         let connect = ConnectOptions {
             socket_path: Some(instance.socket_path.clone()),
             supports_user_response: false,
+            supports_ask_user: false,
             client_name: options.client_name.clone(),
             request_timeout: options.request_timeout,
             ensure_runtime: false,
@@ -619,6 +625,7 @@ impl JcodeClient {
                 max_version: API_VERSION_MAJOR,
                 client: options.client_name.clone(),
                 supports_user_response: options.supports_user_response,
+                supports_ask_user: options.supports_ask_user,
                 continue_on_disconnect: false,
                 caps_wanted: options.v2.caps_wanted.clone(),
                 lifetime: options.v2.hello_lifetime(),
@@ -776,9 +783,7 @@ impl JcodeClient {
             return Err(self.disconnect_error());
         }
         let mut writer = self.inner.writer.lock().map_err(poisoned)?;
-        write_frame(&mut *writer, &frame).map_err(|error| {
-            Error::from(error)
-        })
+        write_frame(&mut *writer, &frame).map_err(|error| Error::from(error))
     }
 
     /// The terminal reader failure, once known. Malformed frames carry

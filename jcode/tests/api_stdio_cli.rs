@@ -78,6 +78,7 @@ fn exercise_stdio(close_daemon_first: bool) {
             max_version: API_VERSION_MAJOR,
             client: "isolated-stdio-cli-test".into(),
             supports_user_response: false,
+            supports_ask_user: false,
             continue_on_disconnect: false,
             caps_wanted: vec![],
             lifetime: None,

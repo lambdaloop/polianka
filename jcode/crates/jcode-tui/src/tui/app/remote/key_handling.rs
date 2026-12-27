@@ -234,6 +234,13 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
     remote: &mut RemoteConnection,
     prepared: input::PreparedInput,
 ) -> Result<()> {
+    // A pending `ask_user` prompt owns every composer submission, including
+    // text that looks like a slash or shell command.
+    if app.pending_ask_user.is_some() {
+        app.feed_pending_ask_user(remote, &prepared.raw_input)
+            .await?;
+        return Ok(());
+    }
     {
         let trimmed = prepared.expanded.trim();
 

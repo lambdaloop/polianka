@@ -6,6 +6,7 @@
 //! Also provides debug socket events for exposing full TUI state.
 
 use crate::message::ToolCall;
+use jcode_message_types::ask_user::AskUserAnswer;
 #[path = "backend_protocol_io.rs"]
 mod protocol_io;
 
@@ -493,6 +494,7 @@ impl RemoteConnection {
             system_prompt: None,
             supports_pdf_panels: false,
             supports_user_response: false,
+            supports_ask_user: true,
             supports_server_failover: false,
             supports_turn_identity: true,
             id: conn.next_request_id,
@@ -1224,6 +1226,23 @@ impl RemoteConnection {
             id: self.next_request_id,
             request_id: request_id.to_string(),
             input: input.to_string(),
+            answers: None,
+        };
+        self.next_request_id += 1;
+        self.send_request(request).await
+    }
+
+    /// Send structured answers back to the `ask_user` tool.
+    pub async fn send_ask_user_response(
+        &mut self,
+        request_id: &str,
+        answers: Vec<AskUserAnswer>,
+    ) -> Result<()> {
+        let request = Request::StdinResponse {
+            id: self.next_request_id,
+            request_id: request_id.to_string(),
+            input: String::new(),
+            answers: Some(answers),
         };
         self.next_request_id += 1;
         self.send_request(request).await

@@ -307,6 +307,7 @@ pub(super) async fn handle_client(
     // Keep only the window preference, never a session-specific prefix fingerprint.
     let mut recent_history_messages = None;
     let mut supports_user_response = false;
+    let mut supports_ask_user = false;
     let mut supports_server_failover = false;
     // Client selfdev status is determined by Subscribe request, not server's env
     let mut client_selfdev = false;
@@ -507,6 +508,10 @@ pub(super) async fn handle_client(
 
     let stdin_responses: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>> =
         Arc::new(Mutex::new(HashMap::new()));
+    // Set once this connection's Subscribe advertises `supports_ask_user`. The
+    // stdin forwarder answers `ask_user` prompts immediately when the client
+    // cannot render them, so a headless run never waits forever on a prompt.
+    let client_supports_ask_user = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // Subscribe to bus events so we can forward ModelsUpdated to this client
     // (e.g. when Copilot finishes async init after the initial History was sent)
@@ -522,9 +527,18 @@ pub(super) async fn handle_client(
     let stdin_forwarder = {
         let client_event_tx = client_event_tx.clone();
         let stdin_responses = stdin_responses.clone();
+        let client_supports_ask_user = client_supports_ask_user.clone();
         let tool_call_id = String::new();
         tokio::spawn(async move {
             while let Some(req) = stdin_req_rx.recv().await {
+                if !req.questions.is_empty()
+                    && !client_supports_ask_user.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    let _ = req
+                        .response_tx
+                        .send(crate::tool::ASK_USER_UNSUPPORTED_REPLY.to_string());
+                    continue;
+                }
                 let request_id = req.request_id.clone();
                 stdin_responses
                     .lock()
@@ -535,6 +549,7 @@ pub(super) async fn handle_client(
                     prompt: req.prompt,
                     is_password: req.is_password,
                     tool_call_id: tool_call_id.clone(),
+                    questions: req.questions,
                 });
             }
         })
@@ -1549,6 +1564,7 @@ pub(super) async fn handle_client(
                 system_prompt,
                 supports_pdf_panels: requested_pdf_panels,
                 supports_user_response: requested_user_response,
+                supports_ask_user: requested_ask_user,
                 supports_server_failover: requested_server_failover,
                 supports_turn_identity: _,
                 working_dir: subscribe_working_dir,
@@ -1591,6 +1607,9 @@ pub(super) async fn handle_client(
                 supports_pdf_panels = requested_pdf_panels;
                 recent_history_messages = history_base.and_then(|base| base.recent_messages);
                 supports_user_response = requested_user_response;
+                supports_ask_user = requested_ask_user;
+                client_supports_ask_user
+                    .store(requested_ask_user, std::sync::atomic::Ordering::Relaxed);
                 supports_server_failover = requested_server_failover;
                 active_terminal_env = terminal_env;
                 current_client_instance_id = client_instance_id.clone();
@@ -1775,6 +1794,8 @@ pub(super) async fn handle_client(
                     supports_user_response,
                 )
                 .await;
+                super::client_session::apply_or_defer_ask_user_capability(&agent, supports_ask_user)
+                    .await;
                 if requested_continuation {
                     super::runtime_ssh_loops::initialize_remote_session(
                         &client_session_id,
@@ -1946,6 +1967,8 @@ pub(super) async fn handle_client(
                     supports_user_response,
                 )
                 .await;
+                super::client_session::apply_or_defer_ask_user_capability(&agent, supports_ask_user)
+                    .await;
                 session_control = refresh_session_control_handle(
                     &client_session_id,
                     &agent,
@@ -2285,9 +2308,17 @@ pub(super) async fn handle_client(
                 id,
                 request_id,
                 input,
+                answers,
             } => {
-                handle_stdin_response(id, request_id, input, &stdin_responses, &client_event_tx)
-                    .await;
+                handle_stdin_response(
+                    id,
+                    request_id,
+                    input,
+                    answers,
+                    &stdin_responses,
+                    &client_event_tx,
+                )
+                .await;
             }
 
             Request::AgentTask { id, task, .. } => {

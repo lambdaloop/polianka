@@ -1,0 +1,97 @@
+# Interactive questions (`ask_user`)
+
+`ask_user` lets the model put questions to the person driving the session and
+wait for the answers before continuing. It is modeled on Antigravity's
+`ask_question` tool: one call can carry several questions, each with optional
+multiple-choice options and a multi-select flag, and the user may pick options,
+type a free-form answer, or skip a question.
+
+The tool is registered in the base registry, so standalone Jcode (no polianka
+hub) advertises it out of the box. The description instructs the model to ask
+only when it is blocked on a decision, preference, or missing detail only the
+user can supply.
+
+## Input and output
+
+The model-visible input is an object with these properties:
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `questions` | array | yes | One or more questions, in the order to ask them |
+| `intent` | string | yes | Standard shared tool UI label |
+
+Each question object:
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `question` | string | yes | Prompt text. Must not be blank |
+| `options` | array | no | Choices, each `{ "label": string, "id": string? }` |
+| `multi_select` | boolean | no | Allow picking more than one option (alias `is_multi_select`) |
+
+Options without an `id` get the positional id `"1"`, `"2"`, …. Unknown
+properties are rejected at every level. `multi_select` without options is
+rejected, since there would be nothing to toggle.
+
+The tool renders the answer block for the model as:
+
+```text
+User answered:
+1. Which database?
+   answer: Postgres
+2. Which features?
+   answer: Auth, Billing
+3. Anything else?
+   answer: use the existing schema
+```
+
+A skipped question reads `answer: (skipped)`.
+
+## Wire flow
+
+The prompt rides the existing stdin-request channel rather than a new request:
+
+- `StdinInputRequest.questions` (`crates/jcode-tool-core`) carries the
+  `AskUserQuestion` list. An empty list means the legacy shell-stdin prompt;
+  a non-empty list means a structured question prompt whose response channel
+  carries JSON-encoded `AskUserAnswer`s.
+- `ServerEvent::StdinRequest.questions` (`crates/jcode-protocol`) forwards those
+  questions to the client.
+- `Request::StdinResponse.answers` returns one `AskUserAnswer` per question, with
+  `selected_option_ids`, `write_in`, and `skipped`.
+
+The shared types live in `crates/jcode-message-types/src/ask_user.rs`.
+
+## Client gating
+
+`ask_user` is always advertised by the registry; whether anyone can answer is a
+client property. Clients that can render question prompts send
+`supports_ask_user: true` in `Request::Subscribe` (the TUI does). Rust SDK
+clients set `ConnectOptions.supports_ask_user`; the harness API bridge forwards
+the flag from the client handshake. Everyone else defaults to false.
+
+A client that never advertises the capability cannot answer, so the daemon's
+stdin forwarder replies immediately with the `ask_user_unsupported` sentinel and
+the tool fails fast with "the connected client cannot show interactive
+questions. Ask the user in your final message instead." A headless `jcode run`
+therefore never blocks the turn on a prompt it cannot show.
+
+## Hub shadowing
+
+When the polianka hub registers a tool named `hub_ask`, the built-in is
+shadowed: `Registry::definitions` hides `ask_user` from the model and
+`Registry::execute` refuses it with a message pointing at `hub_ask`. Removing
+`hub_ask` restores the built-in. The check is stateless at the registry
+lookup boundary, so no capability flag has to be recomputed.
+
+## TUI prompt
+
+`ServerEvent::StdinRequest` with questions starts a pending prompt in the TUI
+(`crates/jcode-tui/src/tui/app/ask_user.rs`). While it is active, submitted
+input answers the question instead of starting a turn:
+
+- option numbers (`2`), or a comma/space list for multi-select (`1,3`)
+- free-form text when no option matches, or when the question has no options
+- `/cancel` skips the remaining questions
+
+Invalid input re-arms the prompt with the same question. The answers go back to
+the daemon as `Request::StdinResponse` with `answers` populated.

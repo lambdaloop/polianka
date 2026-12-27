@@ -1103,17 +1103,23 @@ pub enum ServerEvent {
         message: String,
     },
 
-    /// A running command is waiting for stdin input from the user
+    /// The terminal is waiting for input from the user: either a running
+    /// command asking for stdin, or the `ask_user` tool asking questions.
     #[serde(rename = "stdin_request")]
     StdinRequest {
         /// Unique request ID for matching the response
         request_id: String,
-        /// The last line(s) of output (the prompt, e.g. "Password: ")
+        /// The last line(s) of output (the prompt, e.g. "Password: "), or the
+        /// rendered question text for a structured prompt
         prompt: String,
         /// Whether the input should be masked (password field)
         #[serde(default)]
         is_password: bool,
         /// Tool call ID this is associated with
         tool_call_id: String,
+        /// Non-empty when the user must answer structured questions instead of
+        /// typing a line of stdin. Answers come back on `stdin_response`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<AskUserQuestion>,
     },
 }

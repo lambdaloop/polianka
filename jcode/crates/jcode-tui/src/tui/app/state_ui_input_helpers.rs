@@ -1298,6 +1298,7 @@ impl App {
         CommandSuggestionsSignature {
             pending_login: self.pending_login.is_some(),
             pending_account_input: self.pending_account_input.is_some(),
+            pending_ask_user: self.pending_ask_user.is_some(),
             inline_preview_kind: self
                 .inline_interactive_state
                 .as_ref()
@@ -1316,7 +1317,8 @@ impl App {
         // answer box, not a command line. Rendering the full command palette
         // there is misleading (issue #496): the only command those prompts
         // advertise is /cancel, so suggest exactly that and nothing else.
-        if signature.pending_login || signature.pending_account_input {
+        if signature.pending_login || signature.pending_account_input || signature.pending_ask_user
+        {
             let input = self.input.trim_start();
             let typed = input.trim_end();
             if !typed.is_empty() && typed.starts_with('/') && "/cancel".starts_with(typed) {

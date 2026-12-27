@@ -369,7 +369,9 @@ where
         reply_to,
         ApiEvent::HelloOk {
             version: API_VERSION_MAJOR,
-            api_minor: negotiated.v2.then_some(jcode_harness_api::API_VERSION_MINOR),
+            api_minor: negotiated
+                .v2
+                .then_some(jcode_harness_api::API_VERSION_MINOR),
             granted: negotiated.granted.clone(),
             server: format!("jcode-harness-api-bridge/{}", env!("CARGO_PKG_VERSION")),
             capabilities: [
@@ -429,6 +431,7 @@ where
     state.session_tools_supported = session_tools_supported;
     state.session_tool_gate_supported = session_tool_gate_supported;
     state.supports_user_response = hello["supports_user_response"].as_bool().unwrap_or(false);
+    state.supports_ask_user = hello["supports_ask_user"].as_bool().unwrap_or(false);
     state.continue_on_disconnect = hello["continue_on_disconnect"].as_bool().unwrap_or(false);
     state.client_name = Some(client_name.to_string()).filter(|n| !n.is_empty());
     state.msg_ids = negotiated.has("msg_ids");

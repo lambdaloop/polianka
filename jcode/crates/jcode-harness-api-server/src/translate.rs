@@ -3,12 +3,12 @@
 
 mod control_replies;
 mod credentials;
+mod event_seq;
 mod events;
 mod idempotency;
 mod msg_ids;
 mod requests;
 mod tools;
-mod event_seq;
 mod wake;
 pub use wake::WakeFallback;
 mod turn_identity;
@@ -170,6 +170,8 @@ pub struct BridgeState {
     pub(crate) pending_idem_key: Option<String>,
     /// Client-side inline response renderer, negotiated in Hello.
     pub supports_user_response: bool,
+    /// Client renders `ask_user` question prompts, negotiated in Hello.
+    pub supports_ask_user: bool,
     /// The client asked in `hello` to keep its turns running when it drops.
     pub continue_on_disconnect: bool,
     /// Client name from Hello, forwarded on subscribe (e.g. `jcode-ios/0.3.0`).

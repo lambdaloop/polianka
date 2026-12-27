@@ -269,6 +269,7 @@ fn request_roundtrip() {
             max_version: 1,
             client: "test/0".into(),
             supports_user_response: false,
+            supports_ask_user: false,
             continue_on_disconnect: false,
             caps_wanted: vec![],
             lifetime: None,
@@ -591,6 +592,7 @@ fn v1_requests_serialize_without_any_v2_key() {
         max_version: 1,
         client: "old".into(),
         supports_user_response: false,
+        supports_ask_user: false,
         continue_on_disconnect: false,
         caps_wanted: vec![],
         lifetime: None,
@@ -627,6 +629,7 @@ fn v2_fields_use_the_wire_names_the_bridge_reads() {
         max_version: 1,
         client: "new".into(),
         supports_user_response: false,
+        supports_ask_user: false,
         continue_on_disconnect: false,
         caps_wanted: vec![crate::caps::MSG_IDS.into()],
         lifetime: Some(crate::HelloLifetime {

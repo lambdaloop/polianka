@@ -376,7 +376,10 @@ impl App {
         // picker (the reported "pick provider -> enter key -> asks again" loop)
         // and characters like h/l/j/k/y/n would be eaten as navigation. Let the
         // normal input path handle everything until the pending entry resolves.
-        if self.pending_login.is_some() || self.pending_account_input.is_some() {
+        if self.pending_login.is_some()
+            || self.pending_account_input.is_some()
+            || self.pending_ask_user.is_some()
+        {
             return false;
         }
         // Universal escape hatch. From any guided pre-ready phase, Esc always

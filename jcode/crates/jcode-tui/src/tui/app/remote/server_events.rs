@@ -3375,7 +3375,15 @@ fn handle_server_event_inner(
             }
             false
         }
-        ServerEvent::StdinRequest { .. } => {
+        ServerEvent::StdinRequest {
+            request_id,
+            questions,
+            ..
+        } => {
+            if !questions.is_empty() {
+                app.begin_ask_user_prompt(request_id, questions);
+                return true;
+            }
             app.set_status_notice("⌨ Interactive terminal detected (command will timeout)");
             false
         }

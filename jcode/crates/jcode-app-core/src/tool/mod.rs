@@ -14,6 +14,7 @@ pub(crate) fn auto_handoff_wake() -> bool {
 
 mod agentgrep;
 mod apply_patch;
+mod ask_user;
 mod bash;
 mod batch;
 mod bg;
@@ -123,6 +124,7 @@ fn is_mcp_tool_name(name: &str) -> bool {
 use std::sync::{LazyLock, RwLock as StdRwLock};
 use tokio::sync::RwLock;
 
+pub(crate) use ask_user::ASK_USER_UNSUPPORTED_REPLY;
 pub(crate) use jcode_tool_core::intent_schema_property;
 pub use jcode_tool_core::{StdinInputRequest, Tool, ToolContext, ToolExecutionMode};
 pub use jcode_tool_types::{ToolImage, ToolOutput};
@@ -457,6 +459,33 @@ impl Registry {
         }
     }
 
+    /// `ask_user` ships in the base tool map, so it is on by default for every
+    /// standalone jcode registry. Interactive clients re-assert the
+    /// `supports_ask_user` capability on attach (which only matters if the tool
+    /// was removed earlier), and a `hub_ask` tool from the polianka hub hides
+    /// the built-in while it is registered.
+    pub(crate) async fn set_ask_user_enabled(&self, enabled: bool) {
+        if enabled {
+            self.register(
+                ask_user::ASK_USER_TOOL_NAME.into(),
+                Arc::new(ask_user::AskUserTool),
+            )
+            .await;
+        } else {
+            let _ = self.unregister(ask_user::ASK_USER_TOOL_NAME).await;
+        }
+    }
+
+    /// A hub-supplied `hub_ask` tool supersedes the built-in `ask_user`.
+    ///
+    /// Checked at the lookup boundary instead of at registration so the
+    /// capability can follow client connections freely: whichever way the two
+    /// tools are registered or removed, only one question tool is visible and
+    /// callable at a time.
+    fn ask_user_shadowed_by_hub(tools: &HashMap<String, Arc<dyn Tool>>) -> bool {
+        tools.contains_key(ask_user::HUB_ASK_TOOL_NAME)
+    }
+
     fn shared_skills_registry() -> Arc<RwLock<SkillRegistry>> {
         SkillRegistry::shared_registry()
     }
@@ -526,6 +555,13 @@ impl Registry {
                 apply_patch::ApplyPatchTool::new,
             );
             Self::insert_tool_timed(&mut m, &mut timings, "bash", bash::BashTool::new);
+            // `ask_user` is part of the base surface: a standalone jcode run
+            // always lets the model ask. The polianka hub's `hub_ask` shadows
+            // it (see `ask_user_shadowed_by_hub`), and clients that cannot
+            // answer get the tool's own "no interactive client" error.
+            Self::insert_tool_timed(&mut m, &mut timings, ask_user::ASK_USER_TOOL_NAME, || {
+                ask_user::AskUserTool
+            });
             Self::insert_tool_timed(&mut m, &mut timings, "open", open::OpenTool::new);
             Self::insert_tool_timed(
                 &mut m,
@@ -711,6 +747,10 @@ impl Registry {
         let mut defs: Vec<ToolDefinition> = tools
             .iter()
             .filter(|(_, tool)| tool.model_visible())
+            .filter(|(name, _)| {
+                !(name.as_str() == ask_user::ASK_USER_TOOL_NAME
+                    && Self::ask_user_shadowed_by_hub(&tools))
+            })
             .filter(|(name, _)| allowed_tools.is_none_or(|set| self.tool_is_allowed(set, name)))
             .map(|(name, tool)| {
                 let mut def = tool.to_definition();
@@ -904,6 +944,14 @@ impl Registry {
             if self.tool_is_disabled(&policy.disabled_tools, resolved_name) {
                 return Err(anyhow::anyhow!("Tool '{}' is disabled", resolved_name));
             }
+        }
+        if resolved_name == ask_user::ASK_USER_TOOL_NAME && Self::ask_user_shadowed_by_hub(&tools) {
+            anyhow::bail!(
+                "Tool '{}' is disabled because the `{}` tool is available; use `{}` instead",
+                ask_user::ASK_USER_TOOL_NAME,
+                ask_user::HUB_ASK_TOOL_NAME,
+                ask_user::HUB_ASK_TOOL_NAME,
+            );
         }
         let tool: Arc<dyn Tool> = if is_custom {
             Arc::new(sdk::CallbackTool(resolved_name.into()))

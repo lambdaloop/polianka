@@ -31,11 +31,13 @@ fn test_stdin_response_roundtrip() -> Result<()> {
         id: 99,
         request_id: "stdin-call_abc-1".to_string(),
         input: "my_password".to_string(),
+        answers: None,
     };
     let json = serde_json::to_string(&req)?;
     assert!(json.contains("\"type\":\"stdin_response\""));
     assert!(json.contains("\"request_id\":\"stdin-call_abc-1\""));
     assert!(json.contains("\"input\":\"my_password\""));
+    assert!(!json.contains("\"answers\""));
 
     let decoded = parse_request_json(&json)?;
     assert_eq!(decoded.id(), 99);
@@ -73,6 +75,7 @@ fn test_stdin_request_event_roundtrip() -> Result<()> {
         prompt: "Password: ".to_string(),
         is_password: true,
         tool_call_id: "call_abc".to_string(),
+        questions: Vec::new(),
     };
     let json = encode_event(&event);
     assert!(json.contains("\"type\":\"stdin_request\""));
@@ -84,6 +87,7 @@ fn test_stdin_request_event_roundtrip() -> Result<()> {
         prompt,
         is_password,
         tool_call_id,
+        questions,
     } = decoded
     else {
         return Err(anyhow!("expected StdinRequest"));
@@ -92,6 +96,65 @@ fn test_stdin_request_event_roundtrip() -> Result<()> {
     assert_eq!(prompt, "Password: ");
     assert!(is_password);
     assert_eq!(tool_call_id, "call_abc");
+    assert!(questions.is_empty());
+    Ok(())
+}
+
+#[test]
+fn test_stdin_response_carries_structured_answers() -> Result<()> {
+    let req = Request::StdinResponse {
+        id: 100,
+        request_id: "ask-1".to_string(),
+        input: String::new(),
+        answers: Some(vec![jcode_message_types::ask_user::AskUserAnswer {
+            selected_option_ids: vec!["b".to_string()],
+            write_in: "because".to_string(),
+            skipped: false,
+        }]),
+    };
+    let json = serde_json::to_string(&req)?;
+    assert!(json.contains("\"answers\":["));
+    let decoded = parse_request_json(&json)?;
+    assert_eq!(decoded.id(), 100);
+    let Request::StdinResponse { answers, .. } = decoded else {
+        return Err(anyhow!("expected StdinResponse"));
+    };
+    let answers = answers.ok_or_else(|| anyhow!("answers missing"))?;
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].selected_option_ids, vec!["b".to_string()]);
+    assert_eq!(answers[0].write_in, "because");
+    Ok(())
+}
+
+#[test]
+fn test_stdin_request_event_carries_questions() -> Result<()> {
+    let event = ServerEvent::StdinRequest {
+        request_id: "ask-1".to_string(),
+        prompt: "Which library?".to_string(),
+        is_password: false,
+        tool_call_id: "call_ask".to_string(),
+        questions: vec![jcode_message_types::ask_user::AskUserQuestion {
+            question: "Which library?".to_string(),
+            options: vec![
+                jcode_message_types::ask_user::AskUserOption {
+                    id: "a".to_string(),
+                    label: "serde".to_string(),
+                },
+                jcode_message_types::ask_user::AskUserOption {
+                    id: "b".to_string(),
+                    label: "prost".to_string(),
+                },
+            ],
+            multi_select: true,
+        }],
+    };
+    let decoded = parse_event_json(encode_event(&event).trim())?;
+    let ServerEvent::StdinRequest { questions, .. } = decoded else {
+        return Err(anyhow!("expected StdinRequest"));
+    };
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].options[1].label, "prost");
+    assert!(questions[0].multi_select);
     Ok(())
 }
 

@@ -51,6 +51,7 @@ fn subscribe(target: &str) -> Request {
         system_prompt: None,
         supports_pdf_panels: false,
         supports_user_response: false,
+        supports_ask_user: false,
         supports_server_failover: false,
         supports_turn_identity: false,
         id: 71,
