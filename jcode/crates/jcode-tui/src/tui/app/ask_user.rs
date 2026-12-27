@@ -40,6 +40,8 @@ pub struct AskUserPromptView {
     pub multi_select: bool,
     /// Option rows in the model's order.
     pub options: Vec<AskUserPromptOption>,
+    /// The highlight is on the write-in row instead of an option.
+    pub write_in_cursor: bool,
     /// The composer holds a typed write-in answer.
     pub has_typed_answer: bool,
 }
@@ -72,32 +74,48 @@ impl PendingAskUser {
         self.current().map_or(0, |question| question.options.len())
     }
 
-    /// Highlighted row clamped into the current question's options.
+    /// Rows the highlight can land on: the options plus the write-in row, which
+    /// is always present so a custom answer is always one key away.
+    fn row_count(&self) -> usize {
+        self.option_count() + 1
+    }
+
+    /// Highlighted row clamped into the current question's rows.
+    fn cursor_row(&self) -> usize {
+        self.cursor.min(self.row_count() - 1)
+    }
+
+    /// Highlighted option row clamped into the current question's options.
     fn cursor_index(&self) -> usize {
         let count = self.option_count();
         if count == 0 {
             0
         } else {
-            self.cursor.min(count - 1)
+            self.cursor_row().min(count - 1)
         }
     }
 
-    /// Move the highlight by `delta` rows, wrapping around the options.
+    /// Whether the highlight sits on the write-in row.
+    fn on_write_in_row(&self) -> bool {
+        self.cursor_row() >= self.option_count()
+    }
+
+    /// Move the highlight by `delta` rows, wrapping around the options and the
+    /// write-in row.
     fn move_cursor(&mut self, delta: isize) {
-        let count = self.option_count();
-        if count == 0 {
-            self.cursor = 0;
-            return;
-        }
-        self.cursor = (self.cursor_index() as isize + delta).rem_euclid(count as isize) as usize;
+        let count = self.row_count();
+        self.cursor = (self.cursor_row() as isize + delta).rem_euclid(count as isize) as usize;
     }
 
     /// Toggle the highlighted option on a multi-select question.
+    ///
+    /// The write-in row has nothing to toggle, so it hands the key back to the
+    /// composer.
     fn toggle_cursor(&mut self) -> bool {
         let Some(question) = self.current() else {
             return false;
         };
-        if !question.multi_select || question.options.is_empty() {
+        if !question.multi_select || question.options.is_empty() || self.on_write_in_row() {
             return false;
         }
         let option_index = self.cursor_index();
@@ -134,6 +152,7 @@ impl PendingAskUser {
     fn prompt_view(&self, has_typed_answer: bool) -> Option<AskUserPromptView> {
         let question = self.current()?;
         let cursor = self.cursor_index();
+        let write_in_cursor = self.on_write_in_row();
         Some(AskUserPromptView {
             index: self.index,
             total: self.questions.len(),
@@ -146,9 +165,10 @@ impl PendingAskUser {
                 .map(|(option_index, option)| AskUserPromptOption {
                     label: option.label.clone(),
                     selected: self.toggled.contains(&option_index),
-                    cursor: option_index == cursor,
+                    cursor: !write_in_cursor && option_index == cursor,
                 })
                 .collect(),
+            write_in_cursor,
             has_typed_answer,
         })
     }
@@ -190,7 +210,10 @@ pub(super) fn apply_ask_user_input(
         return AskUserOutcome::Rejected(answer_hint(current));
     }
 
-    let answer = if current.options.is_empty() {
+    let answer = if current.options.is_empty() || pending.on_write_in_row() {
+        // Write-ins are allowed even when options exist, mirroring Antigravity's
+        // ask_question flow. The dedicated write-in row keeps the typed text
+        // literal, so an answer that looks like an option number still lands.
         AskUserAnswer {
             write_in: trimmed.to_string(),
             ..Default::default()
@@ -272,13 +295,14 @@ fn record_answer(pending: &mut PendingAskUser, answer: AskUserAnswer) -> AskUser
 /// Answer the current question with the highlighted option (or the toggled
 /// options of a multi-select question).
 ///
-/// Questions without options still need a typed write-in, so they reject.
+/// The write-in row and questions without options still need typed text, so
+/// they reject and leave the prompt armed for typing.
 pub(super) fn submit_highlighted(pending: &mut PendingAskUser) -> AskUserOutcome {
     let Some(question) = pending.current().cloned() else {
         return AskUserOutcome::Finished(std::mem::take(&mut pending.answers));
     };
-    if question.options.is_empty() {
-        return AskUserOutcome::Rejected(answer_hint(&question));
+    if question.options.is_empty() || pending.on_write_in_row() {
+        return AskUserOutcome::Rejected(write_in_hint());
     }
     let answer = if question.multi_select {
         if pending.toggled.is_empty() {
@@ -371,7 +395,7 @@ pub(super) fn question_status_notice(questions: &[AskUserQuestion], index: usize
 /// How the user can answer `question`, including the cancel escape hatch.
 fn answer_hint(question: &AskUserQuestion) -> String {
     if question.options.is_empty() {
-        return format!("type your answer, or {} to skip", CANCEL_COMMAND);
+        return write_in_hint();
     }
     let option_count = question.options.len();
     if question.multi_select {
@@ -385,6 +409,11 @@ fn answer_hint(question: &AskUserQuestion) -> String {
             option_count, CANCEL_COMMAND
         )
     }
+}
+
+/// Guidance when the only way forward is typed text.
+fn write_in_hint() -> String {
+    format!("type your answer, or {} to skip", CANCEL_COMMAND)
 }
 
 /// Render a transcript summary of the submitted answers.
@@ -902,16 +931,20 @@ mod tests {
     }
 
     #[test]
-    fn cursor_moves_over_options_and_wraps() {
+    fn cursor_moves_over_options_and_the_write_in_row() {
         let mut pending = pending(vec![three_options("Pick one", false)]);
         pending.move_cursor(1);
         assert_eq!(pending.cursor, 1);
         pending.move_cursor(1);
         assert_eq!(pending.cursor, 2);
         pending.move_cursor(1);
+        assert_eq!(pending.cursor, 3);
+        assert!(pending.on_write_in_row());
+        pending.move_cursor(1);
         assert_eq!(pending.cursor, 0);
         pending.move_cursor(-1);
-        assert_eq!(pending.cursor, 2);
+        assert_eq!(pending.cursor, 3);
+        assert!(pending.on_write_in_row());
     }
 
     #[test]
@@ -920,6 +953,7 @@ mod tests {
         pending.move_cursor(1);
         assert_eq!(pending.cursor, 0);
         assert_eq!(pending.option_count(), 0);
+        assert!(pending.on_write_in_row());
     }
 
     #[test]
@@ -1102,5 +1136,54 @@ mod tests {
             AskUserOutcome::Finished(_)
         ));
         assert!(pending.prompt_view(false).is_none());
+    }
+
+    #[test]
+    fn write_in_row_is_always_reachable_from_the_arrow_keys() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        for _ in 0..3 {
+            pending.move_cursor(1);
+        }
+        assert!(pending.on_write_in_row());
+        let view = pending.prompt_view(false).expect("prompt view");
+        assert!(view.write_in_cursor);
+        assert!(view.options.iter().all(|option| !option.cursor));
+    }
+
+    #[test]
+    fn enter_on_the_write_in_row_keeps_the_prompt_armed() {
+        let question = three_options("Pick one", false);
+        let mut pending = pending(vec![question]);
+        pending.move_cursor(3);
+        let outcome = submit_highlighted(&mut pending);
+        let AskUserOutcome::Rejected(hint) = outcome else {
+            panic!("expected rejection, got {outcome:?}");
+        };
+        assert!(hint.contains("type your answer"));
+        assert_eq!(pending.index, 0);
+        assert!(pending.on_write_in_row());
+    }
+
+    #[test]
+    fn typed_numbers_on_the_write_in_row_stay_literal() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        pending.move_cursor(3);
+        let outcome = apply_ask_user_input(&mut pending, "2");
+        assert_eq!(
+            outcome,
+            AskUserOutcome::Finished(vec![AskUserAnswer {
+                write_in: "2".to_string(),
+                ..Default::default()
+            }])
+        );
+    }
+
+    #[test]
+    fn space_does_not_toggle_on_the_write_in_row() {
+        let mut pending = pending(vec![three_options("Pick many", true)]);
+        pending.move_cursor(3);
+        assert!(pending.on_write_in_row());
+        assert!(!pending.toggle_cursor());
+        assert!(pending.toggled.is_empty());
     }
 }

@@ -94,20 +94,27 @@ lookup boundary, so no capability flag has to be recomputed.
 `ServerEvent::StdinRequest` with questions starts a pending prompt in the TUI
 (`crates/jcode-tui/src/tui/app/ask_user.rs`). The prompt renders as a rounded box
 above the composer (`ui_inline.rs`): a header with the question counter and key
-hint, the question text, and one row per option with a `❯` cursor and, for
-multi-select questions, an `[x]`/`[ ]` checkbox.
+hint, the question text, one row per option with a `❯` cursor and, for
+multi-select questions, an `[x]`/`[ ]` checkbox, and a final
+`❯ ✎ Type your own answer` row so a free-form answer is always available.
 
 While it is active:
 
-- `↑`/`↓` move the highlighted option, `←` returns to the previous question
-- `Enter` on an empty composer selects the highlighted option (multi-select
-  requires at least one `Space` toggle first)
-- `Space` toggles the highlighted option on multi-select questions
+- `↑`/`↓` move the highlight over the options and the write-in row, `←`
+  returns to the previous question
+- `Enter` on an empty composer selects the highlighted option; on the write-in
+  row it keeps the prompt armed and asks for typed text (multi-select requires
+  at least one `Space` toggle first)
+- `Space` toggles the highlighted option on multi-select questions, and only
+  while the highlight is on an option
 - `Esc` skips the current question and advances
 - typing in the composer switches the prompt to write-in mode, where `Enter`
   sends the typed answer
 - option numbers (`2`), a comma/space list for multi-select (`1,3`), free-form
   text, and `/cancel` (skips the remaining questions) also work
+
+On the write-in row typed text is always literal: `2` is submitted as the text
+"2" rather than picking option 2.
 
 Invalid input re-arms the prompt with the same question. The answers go back to
 the daemon as `Request::StdinResponse` with `answers` populated.
