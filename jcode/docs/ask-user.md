@@ -75,6 +75,12 @@ the tool fails fast with "the connected client cannot show interactive
 questions. Ask the user in your final message instead." A headless `jcode run`
 therefore never blocks the turn on a prompt it cannot show.
 
+The stdin router is per connection, and creating a session wires it once. Any
+later `Agent` swap on that connection (resume, clear, re-attach) re-points the
+router at the current client, so a TUI that reconnects after a daemon reload can
+still answer prompts. A turn already holding the agent lock keeps the old
+router until the next turn starts on the new connection.
+
 ## Hub shadowing
 
 When the polianka hub registers a tool named `hub_ask`, the built-in is

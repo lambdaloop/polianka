@@ -7,6 +7,8 @@ use futures::stream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+#[path = "client_lifecycle_ask_user_socket_tests.rs"]
+mod ask_user_socket_tests;
 #[path = "client_lifecycle_daemon_continuation_socket_tests.rs"]
 mod daemon_continuation_socket_tests;
 

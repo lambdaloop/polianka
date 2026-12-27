@@ -82,6 +82,22 @@ const REQUEST_HANDLER_STALL_THRESHOLDS_MS: [u64; 3] = [2_000, 10_000, 60_000];
 mod subscribe_context;
 use subscribe_context::*;
 
+/// Point an agent at this connection's stdin router so interactive tools such
+/// as `ask_user` reach the client that is driving the turn.
+///
+/// Creating a fresh session wires the router once, but resuming, clearing or
+/// re-targeting a session swaps in another live `Agent` that carries no router
+/// of its own. A turn in progress owns the agent lock, so a busy agent is left
+/// alone and picks the router up when this client starts its next turn.
+fn attach_stdin_router(
+    agent: &Arc<Mutex<Agent>>,
+    stdin_req_tx: &mpsc::UnboundedSender<crate::tool::StdinInputRequest>,
+) {
+    if let Ok(mut guard) = agent.try_lock() {
+        guard.set_stdin_request_tx(stdin_req_tx.clone());
+    }
+}
+
 fn event_for_transport(
     mut event: ServerEvent,
     supports_turn_identity: bool,
@@ -1138,9 +1154,7 @@ pub(super) async fn handle_client(
                     // A live resume cannot replace stdin routing while the old
                     // turn owns the agent. Restore it when this client starts a
                     // later turn, without reviving any disconnected prompt.
-                    if continue_on_disconnect && let Ok(mut agent) = agent.try_lock() {
-                        agent.set_stdin_request_tx(stdin_req_tx.clone());
-                    }
+                    attach_stdin_router(&agent, &stdin_req_tx);
                     let mut connections = client_connections.write().await;
                     if let Some(info) = connections.get_mut(&client_connection_id) {
                         info.is_processing = true;
@@ -1383,6 +1397,7 @@ pub(super) async fn handle_client(
                     ),
                 )
                 .await;
+                attach_stdin_router(&agent, &stdin_req_tx);
                 session_control = refresh_session_control_handle(
                     &client_session_id,
                     &agent,
@@ -1674,6 +1689,7 @@ pub(super) async fn handle_client(
                             ),
                         )
                         .await?;
+                        attach_stdin_router(&agent, &stdin_req_tx);
                         session_control = refresh_session_control_handle(
                             &client_session_id,
                             &agent,
@@ -1959,6 +1975,7 @@ pub(super) async fn handle_client(
                     ),
                 )
                 .await?;
+                attach_stdin_router(&agent, &stdin_req_tx);
                 if client_session_id != pre_resume_session_id {
                     provisional_session = false;
                 }
@@ -2452,9 +2469,7 @@ pub(super) async fn handle_client(
                                 provisional_session = false;
                             }
                             if !client_is_processing {
-                                if continue_on_disconnect && let Ok(mut guard) = agent.try_lock() {
-                                    guard.set_stdin_request_tx(stdin_req_tx.clone());
-                                }
+                                attach_stdin_router(&agent, &stdin_req_tx);
                                 let mut connections = client_connections.write().await;
                                 if let Some(info) = connections.get_mut(&client_connection_id) {
                                     info.is_processing = true;
