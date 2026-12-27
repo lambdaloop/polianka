@@ -100,8 +100,10 @@ questions, an `[x]`/`[ ]` checkbox, and a final `❯ ✎ Type your own answer` r
 so a free-form answer is always available.
 
 Typing happens inside the box, not in the composer: the write-in row shows the
-text you type with a `▏` caret, and the highlight jumps to that row as soon as
-you start typing.
+text you type with a solid block caret (a reversed cell, the same block your
+terminal paints for its own cursor), and the highlight jumps to that row as soon
+as you start typing. The box uses the active theme's colours, so it follows
+`theme` and `/colors` overrides.
 
 While it is active:
 
@@ -114,10 +116,10 @@ While it is active:
 - `Home`/`End`, `←`/`→`, `Backspace`, and `Delete` edit the write-in text
 - readline chords work on the write-in text: `Ctrl+A`/`Ctrl+E` jump to the
   ends, `Ctrl+B`/`Ctrl+F` and `Alt+←`/`Alt+→` move by word,
-  `Ctrl+W`/`Alt+Backspace` delete the word before the caret, `Alt+D` deletes the
-  word after it, `Ctrl+U`/`Ctrl+K` kill to the start/end of the answer,
-  `Ctrl+H`/`Ctrl+D` delete a character, and `Ctrl+T` transposes characters
-  (the last two at the end of the answer, as in readline)
+  `Ctrl+W`/`Alt+Backspace`/`Ctrl+Backspace` delete the word before the caret,
+  `Alt+D`/`Ctrl+Delete` delete the word after it, `Ctrl+U`/`Ctrl+K` kill to the
+  start/end of the answer, `Ctrl+H`/`Ctrl+D` delete a character, and `Ctrl+T`
+  transposes characters (the last two at the end of the answer, as in readline)
 - `Esc` skips the current question and advances
 - `/cancel` typed in the write-in, or the whole answer list, skips the rest
 - option numbers (`2`) and a comma/space list for multi-select (`1,3`) still
@@ -127,6 +129,11 @@ While it is active:
 Text typed in the composer (rather than the box) still counts as a write-in
 answer for the current question. Multi-select answers keep the toggled options
 and the write-in note together.
+
+Stepping back with `←` restores that question's draft: its cursor row, toggled
+options, typed text and caret all come back, so going forward again returns
+what you had already typed for the next question. Errors leave the prompt armed
+with the same question and its text intact.
 
 Invalid input re-arms the prompt with the same question. The answers go back to
 the daemon as `Request::StdinResponse` with `answers` populated.

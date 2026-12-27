@@ -1,4 +1,6 @@
 use super::*;
+use jcode_tui_style::theme::{border_color, selection_bg_color, success_color};
+use ratatui::style::Modifier;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
@@ -122,6 +124,19 @@ fn ask_user_prompt_height(prompt: &crate::tui::app::ask_user::AskUserPromptView)
     rows_needed.min(20)
 }
 
+/// Highlight for the row the cursor sits on, matching the inline pickers.
+fn ask_user_cursor_style() -> Style {
+    Style::default()
+        .fg(Color::White)
+        .bg(selection_bg_color())
+        .bold()
+}
+
+/// Spaces that stretch a highlighted row to the full width of the prompt box.
+fn ask_user_row_padding(used_width: usize, width: usize) -> String {
+    " ".repeat(width.saturating_sub(used_width))
+}
+
 /// One strip showing answered, current and upcoming questions.
 fn ask_user_progress_line(prompt: &crate::tui::app::ask_user::AskUserPromptView) -> Line<'static> {
     let mut spans = Vec::new();
@@ -130,11 +145,11 @@ fn ask_user_progress_line(prompt: &crate::tui::app::ask_user::AskUserPromptView)
             spans.push(Span::raw("  "));
         }
         let style = if question < prompt.index {
-            Style::default().fg(rgb(180, 230, 180))
+            Style::default().fg(success_color())
         } else if question == prompt.index {
-            Style::default().fg(rgb(140, 220, 255)).bold()
+            Style::default().fg(accent_color()).bold()
         } else {
-            Style::default().fg(rgb(120, 120, 145))
+            Style::default().fg(dim_color())
         };
         let symbol = if question < prompt.index {
             "✓"
@@ -148,24 +163,39 @@ fn ask_user_progress_line(prompt: &crate::tui::app::ask_user::AskUserPromptView)
     Line::from(spans)
 }
 
-/// The always-available write-in row, with the typed text and its caret.
-fn ask_user_write_in_line(prompt: &crate::tui::app::ask_user::AskUserPromptView) -> Line<'static> {
-    let prefix = if prompt.write_in_highlight {
-        "❯ "
+/// The always-available write-in row, with the typed text and a block caret.
+fn ask_user_write_in_line(
+    prompt: &crate::tui::app::ask_user::AskUserPromptView,
+    width: usize,
+) -> Line<'static> {
+    let highlighted = prompt.write_in_highlight;
+    let prefix = if highlighted { "❯ " } else { "  " };
+    let prefix_text = format!("{}✎ ", prefix);
+    let prefix_style = if highlighted {
+        ask_user_cursor_style()
     } else {
-        "  "
+        Style::default().fg(dim_color())
     };
-    let base_style = if prompt.write_in_highlight {
-        Style::default().fg(rgb(140, 220, 255)).bold()
-    } else {
-        Style::default().fg(rgb(150, 150, 175))
-    };
-    let mut spans = vec![Span::styled(format!("{}✎ ", prefix), base_style)];
+    let text_style = Style::default().fg(user_text());
+    // A reversed glyph is the same solid block a terminal paints for its own
+    // cursor, so the caret stands out inside the typed answer.
+    let caret_style = text_style.add_modifier(Modifier::REVERSED);
+    let mut used = inline_view_display_width(prefix_text.as_str());
+    let mut spans = vec![Span::styled(prefix_text, prefix_style)];
     if prompt.write_in_text.is_empty() {
-        spans.push(Span::styled(
-            "Type your own answer".to_string(),
-            base_style.italic(),
-        ));
+        if highlighted {
+            spans.push(Span::styled(" ".to_string(), caret_style));
+            used += 1;
+        }
+        let placeholder = "Type your own answer".to_string();
+        used += inline_view_display_width(placeholder.as_str());
+        spans.push(Span::styled(placeholder, prefix_style.italic()));
+        if highlighted {
+            spans.push(Span::styled(
+                ask_user_row_padding(used, width),
+                prefix_style,
+            ));
+        }
         return Line::from(spans);
     }
     let mut caret = prompt.write_in_caret.min(prompt.write_in_text.len());
@@ -173,10 +203,27 @@ fn ask_user_write_in_line(prompt: &crate::tui::app::ask_user::AskUserPromptView)
         caret -= 1;
     }
     let (before, after) = prompt.write_in_text.split_at(caret);
-    let text_style = Style::default().fg(rgb(235, 235, 250));
     spans.push(Span::styled(before.to_string(), text_style));
-    spans.push(Span::styled("▏", base_style));
-    spans.push(Span::styled(after.to_string(), text_style));
+    used += inline_view_display_width(before);
+    match after.chars().next() {
+        Some(character) => {
+            spans.push(Span::styled(character.to_string(), caret_style));
+            used += inline_view_display_width(character.encode_utf8(&mut [0u8; 4]));
+            let rest = &after[character.len_utf8()..];
+            spans.push(Span::styled(rest.to_string(), text_style));
+            used += inline_view_display_width(rest);
+        }
+        None => {
+            spans.push(Span::styled(" ".to_string(), caret_style));
+            used += 1;
+        }
+    }
+    if highlighted {
+        spans.push(Span::styled(
+            ask_user_row_padding(used, width),
+            prefix_style,
+        ));
+    }
     Line::from(spans)
 }
 
@@ -192,7 +239,7 @@ fn draw_ask_user_prompt(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(rgb(120, 140, 190)))
+        .border_style(Style::default().fg(border_color()))
         .style(Style::default().bg(rgb(18, 18, 26)));
     frame.render_widget(block.clone(), area);
 
@@ -200,6 +247,7 @@ fn draw_ask_user_prompt(
     if inner.height == 0 || inner.width == 0 {
         return;
     }
+    let width = inner.width as usize;
 
     let hint = if !prompt.write_in_text.is_empty() {
         "Enter sends your answer · Esc skip"
@@ -217,7 +265,7 @@ fn draw_ask_user_prompt(
     let mut lines = vec![Line::from(vec![
         Span::styled(
             format!("Ask user {}/{}", prompt.index + 1, prompt.total),
-            Style::default().fg(Color::White).bold(),
+            Style::default().fg(header_session_color()).bold(),
         ),
         Span::styled(
             format!("  {}", hint),
@@ -236,7 +284,7 @@ fn draw_ask_user_prompt(
     };
     lines.push(Line::from(Span::styled(
         format!("{}{}", prompt.question, marker),
-        Style::default().fg(rgb(200, 200, 220)),
+        Style::default().fg(ai_text()),
     )));
 
     for (option_index, option) in prompt.options.iter().enumerate() {
@@ -246,7 +294,7 @@ fn draw_ask_user_prompt(
         } else {
             ""
         };
-        let text = format!(
+        let mut text = format!(
             "{}{}{}. {}",
             prefix,
             checkbox,
@@ -254,16 +302,20 @@ fn draw_ask_user_prompt(
             option.label
         );
         let style = if option.cursor {
-            Style::default().fg(rgb(140, 220, 255)).bold()
+            ask_user_cursor_style()
         } else if option.selected {
-            Style::default().fg(rgb(180, 230, 180))
+            Style::default().fg(success_color())
         } else {
-            Style::default().fg(rgb(200, 200, 220))
+            Style::default().fg(ai_text())
         };
+        if option.cursor {
+            let used = inline_view_display_width(text.as_str());
+            text.push_str(&ask_user_row_padding(used, width));
+        }
         lines.push(Line::from(Span::styled(text, style)));
     }
 
-    lines.push(ask_user_write_in_line(prompt));
+    lines.push(ask_user_write_in_line(prompt, width));
 
     frame.render_widget(Paragraph::new(lines), inner);
 }
@@ -347,12 +399,13 @@ mod ask_user_prompt_tests {
         assert!(rows[1].contains("type your answer"), "{joined}");
         assert!(rows[3].contains("  1. Postgres"), "{joined}");
         assert!(!rows[3].contains('❯'), "{joined}");
-        assert!(rows[4].contains("❯ ✎ Type your own answer"), "{joined}");
+        assert!(rows[4].contains("❯ ✎"), "{joined}");
+        assert!(rows[4].contains("Type your own answer"), "{joined}");
         assert!(rows[5].starts_with('╰'), "{joined}");
     }
 
     #[test]
-    fn typed_write_in_text_shows_with_its_caret() {
+    fn typed_write_in_text_shows_with_a_block_caret() {
         let prompt = AskUserPromptView {
             index: 0,
             total: 1,
@@ -367,8 +420,52 @@ mod ask_user_prompt_tests {
         let rows = render_prompt(&prompt, 70, 6);
         let joined = rows.join("\n");
         assert!(rows[1].contains("Enter sends your answer"), "{joined}");
-        assert!(rows[4].contains("❯ ✎ my▏sql"), "{joined}");
+        assert!(rows[4].contains("❯ ✎ mysql"), "{joined}");
         assert!(!joined.contains("Type your own answer"), "{joined}");
+        // The character under the caret is painted as a reversed block, the
+        // same way a terminal draws its own cursor.
+        let mut terminal = Terminal::new(TestBackend::new(70, 6)).unwrap();
+        terminal
+            .draw(|frame| draw_ask_user_prompt(frame, &prompt, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let caret_cell = (0..70)
+            .map(|x| buffer[(x, 4)].clone())
+            .find(|cell| cell.symbol() == "s")
+            .expect("caret sits on the character after the typed prefix");
+        assert!(caret_cell.modifier.contains(Modifier::REVERSED));
+        let plain_cell = (0..70)
+            .map(|x| buffer[(x, 4)].clone())
+            .find(|cell| cell.symbol() == "m")
+            .expect("typed text renders");
+        assert!(!plain_cell.modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn caret_at_the_end_of_the_answer_is_a_solid_block() {
+        let prompt = AskUserPromptView {
+            index: 0,
+            total: 1,
+            question: "Which database?".to_string(),
+            multi_select: false,
+            options: vec![option("Postgres", false, false)],
+            write_in_highlight: true,
+            write_in_text: "mysql".to_string(),
+            write_in_caret: 5,
+            has_typed_answer: false,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(70, 6)).unwrap();
+        terminal
+            .draw(|frame| draw_ask_user_prompt(frame, &prompt, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = (0..70).map(|x| buffer[(x, 4)].clone()).collect::<Vec<_>>();
+        let cursor = row
+            .iter()
+            .position(|cell| cell.modifier.contains(Modifier::REVERSED))
+            .expect("a block cursor follows the typed text");
+        assert_eq!(row[cursor].symbol(), " ");
+        assert_eq!(row[cursor - 1].symbol(), "l");
     }
 
     #[test]

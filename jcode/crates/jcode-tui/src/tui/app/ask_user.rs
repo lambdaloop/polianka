@@ -50,6 +50,16 @@ pub struct AskUserPromptView {
     pub has_typed_answer: bool,
 }
 
+/// Editing state kept per question so stepping forward and back never drops a
+/// half-typed answer, the cursor position or the toggled options.
+#[derive(Clone, Debug, Default)]
+struct QuestionDraft {
+    cursor: usize,
+    toggled: Vec<usize>,
+    write_in: String,
+    write_in_caret: usize,
+}
+
 /// A structured `ask_user` prompt waiting for the user's replies.
 #[derive(Clone, Debug)]
 pub(super) struct PendingAskUser {
@@ -69,6 +79,8 @@ pub(super) struct PendingAskUser {
     pub(super) write_in: String,
     /// Caret position inside `write_in`, as a byte offset on a char boundary.
     pub(super) write_in_caret: usize,
+    /// Drafts for every question, indexed like `questions`.
+    drafts: Vec<QuestionDraft>,
 }
 
 impl PendingAskUser {
@@ -139,12 +151,66 @@ impl PendingAskUser {
         true
     }
 
-    /// Forget per-question cursor state when moving to another question.
-    fn reset_selection(&mut self) {
-        self.cursor = 0;
-        self.toggled.clear();
-        self.write_in.clear();
-        self.write_in_caret = 0;
+    /// Apply a readline editing chord to the inline write-in answer.
+    ///
+    /// Returns `false` for unbound chords so Ctrl+C and friends keep their
+    /// usual meaning.
+    fn apply_readline_chord(&mut self, code: KeyCode, modifiers: KeyModifiers) -> bool {
+        let control = modifiers.contains(KeyModifiers::CONTROL);
+        let alt = modifiers.contains(KeyModifiers::ALT);
+        match (code, control, alt) {
+            (KeyCode::Char('a'), true, _) => set_write_in_caret(self, 0),
+            (KeyCode::Char('e'), true, _) => {
+                let end = self.write_in.len();
+                set_write_in_caret(self, end)
+            }
+            (KeyCode::Char('b'), true, _) | (KeyCode::Left, _, true) => self.word_left(),
+            (KeyCode::Char('f'), true, _) | (KeyCode::Right, _, true) => self.word_right(),
+            (KeyCode::Left, true, _) | (KeyCode::Char('b'), _, true) => self.word_left(),
+            (KeyCode::Right, true, _) | (KeyCode::Char('f'), _, true) => self.word_right(),
+            // Terminals send Ctrl+Backspace as either `^H` or a modified
+            // Backspace, so both spellings delete the word before the caret.
+            (KeyCode::Char('w'), true, _)
+            | (KeyCode::Backspace, _, true)
+            | (KeyCode::Backspace, true, _) => self.delete_word_backward(),
+            (KeyCode::Delete, true, _) => self.delete_word_forward(),
+            (KeyCode::Char('h'), true, _) => self.backspace_write_in(),
+            (KeyCode::Char('d'), true, _) => self.delete_write_in(),
+            (KeyCode::Char('d'), _, true) => self.delete_word_forward(),
+            (KeyCode::Char('u'), true, _) => self.delete_to_start(),
+            (KeyCode::Char('k'), true, _) => self.delete_to_end(),
+            (KeyCode::Char('t'), true, _) => self.transpose_chars(),
+            _ => return false,
+        };
+        // Editing always lands on the write-in row so the caret stays in view.
+        self.cursor = self.option_count();
+        true
+    }
+
+    /// Remember the cursor, toggles and typed text of the current question.
+    fn save_draft(&mut self) {
+        if self.drafts.len() < self.questions.len() {
+            self.drafts
+                .resize(self.questions.len(), QuestionDraft::default());
+        }
+        let draft = QuestionDraft {
+            cursor: self.cursor_row(),
+            toggled: self.toggled.clone(),
+            write_in: self.write_in.clone(),
+            write_in_caret: self.write_in_caret,
+        };
+        if let Some(slot) = self.drafts.get_mut(self.index) {
+            *slot = draft;
+        }
+    }
+
+    /// Restore the draft saved for the current question, or a fresh one.
+    fn load_draft(&mut self) {
+        let draft = self.drafts.get(self.index).cloned().unwrap_or_default();
+        self.cursor = draft.cursor;
+        self.toggled = draft.toggled;
+        self.write_in = draft.write_in;
+        self.write_in_caret = draft.write_in_caret.min(self.write_in.len());
     }
 
     /// Option ids of the toggled rows, in toggle order.
@@ -335,9 +401,10 @@ impl PendingAskUser {
         if self.index == 0 {
             return false;
         }
+        self.save_draft();
         self.index -= 1;
         self.answers.truncate(self.index);
-        self.reset_selection();
+        self.load_draft();
         true
     }
 
@@ -473,13 +540,14 @@ fn resolve_selection(question: &AskUserQuestion, numbers: &[usize]) -> Result<Ve
 
 /// Record an answer for the current question and advance (or finish).
 fn record_answer(pending: &mut PendingAskUser, answer: AskUserAnswer) -> AskUserOutcome {
+    pending.save_draft();
     if pending.answers.len() > pending.index {
         pending.answers[pending.index] = answer;
     } else {
         pending.answers.push(answer);
     }
     pending.index += 1;
-    pending.reset_selection();
+    pending.load_draft();
     if pending.index < pending.questions.len() {
         AskUserOutcome::Advanced
     } else {
@@ -719,6 +787,7 @@ impl App {
             toggled: Vec::new(),
             write_in: String::new(),
             write_in_caret: 0,
+            drafts: Vec::new(),
         });
     }
 
@@ -787,32 +856,7 @@ impl App {
         let Some(pending) = self.pending_ask_user.as_mut() else {
             return false;
         };
-        let control = modifiers.contains(KeyModifiers::CONTROL);
-        let alt = modifiers.contains(KeyModifiers::ALT);
-        match (code, control, alt) {
-            (KeyCode::Char('a'), true, _) => set_write_in_caret(pending, 0),
-            (KeyCode::Char('e'), true, _) => {
-                let end = pending.write_in.len();
-                set_write_in_caret(pending, end)
-            }
-            (KeyCode::Char('b'), true, _) | (KeyCode::Left, _, true) => pending.word_left(),
-            (KeyCode::Char('f'), true, _) | (KeyCode::Right, _, true) => pending.word_right(),
-            (KeyCode::Left, true, _) | (KeyCode::Char('b'), _, true) => pending.word_left(),
-            (KeyCode::Right, true, _) | (KeyCode::Char('f'), _, true) => pending.word_right(),
-            (KeyCode::Char('w'), true, _) | (KeyCode::Backspace, _, true) => {
-                pending.delete_word_backward()
-            }
-            (KeyCode::Char('h'), true, _) => pending.backspace_write_in(),
-            (KeyCode::Char('d'), true, _) => pending.delete_write_in(),
-            (KeyCode::Char('d'), _, true) => pending.delete_word_forward(),
-            (KeyCode::Char('u'), true, _) => pending.delete_to_start(),
-            (KeyCode::Char('k'), true, _) => pending.delete_to_end(),
-            (KeyCode::Char('t'), true, _) => pending.transpose_chars(),
-            _ => return false,
-        };
-        // Editing always lands on the write-in row so the caret stays in view.
-        pending.cursor = pending.option_count();
-        true
+        pending.apply_readline_chord(code, modifiers)
     }
 
     /// Type one character into the prompt's inline write-in answer.
@@ -1019,6 +1063,7 @@ mod tests {
             toggled: Vec::new(),
             write_in: String::new(),
             write_in_caret: 0,
+            drafts: Vec::new(),
         }
     }
 
@@ -1414,9 +1459,10 @@ mod tests {
         assert!(pending.rewind());
         assert_eq!(pending.index, 0);
         assert!(pending.answers.is_empty());
-        assert_eq!(pending.cursor, 0);
-        // The first question can now be answered differently.
-        pending.move_cursor(2);
+        // Stepping back restores where the cursor was, and the first question
+        // can still be answered differently.
+        assert_eq!(pending.cursor, 1);
+        pending.cursor = 2;
         assert_eq!(submit_highlighted(&mut pending), AskUserOutcome::Advanced);
         assert_eq!(
             submit_highlighted(&mut pending),
@@ -1426,7 +1472,7 @@ mod tests {
                     ..Default::default()
                 },
                 AskUserAnswer {
-                    selected_option_ids: vec!["a".to_string()],
+                    selected_option_ids: vec!["c".to_string()],
                     ..Default::default()
                 },
             ])
@@ -1748,5 +1794,64 @@ mod tests {
         assert_eq!(pending.write_in_caret, pending.write_in.len());
         pending.push_write_in('!');
         assert_eq!(pending.write_in, "wörld!");
+    }
+
+    #[test]
+    fn stepping_between_questions_keeps_each_draft() {
+        let mut pending = pending(vec![
+            three_options("First", false),
+            three_options("Second", false),
+        ]);
+        for c in "first answer".chars() {
+            pending.push_write_in(c);
+        }
+        assert_eq!(submit_write_in(&mut pending), AskUserOutcome::Advanced);
+        assert!(pending.write_in.is_empty());
+        for c in "second answer".chars() {
+            pending.push_write_in(c);
+        }
+        assert!(pending.rewind());
+        assert_eq!(pending.index, 0);
+        assert_eq!(pending.write_in, "first answer");
+        assert_eq!(pending.write_in_caret, "first answer".len());
+        assert!(pending.on_write_in_row());
+        // Advancing again brings the second question's draft back.
+        assert_eq!(submit_write_in(&mut pending), AskUserOutcome::Advanced);
+        assert_eq!(pending.write_in, "second answer");
+        assert_eq!(pending.write_in_caret, "second answer".len());
+    }
+
+    #[test]
+    fn toggled_options_are_kept_per_question() {
+        let mut pending = pending(vec![
+            three_options("First", true),
+            three_options("Second", true),
+        ]);
+        pending.move_cursor(1);
+        assert!(pending.toggle_cursor());
+        assert_eq!(submit_highlighted(&mut pending), AskUserOutcome::Advanced);
+        assert!(pending.toggled.is_empty());
+        pending.move_cursor(2);
+        assert!(pending.toggle_cursor());
+        assert!(pending.rewind());
+        assert_eq!(pending.toggled, vec![1]);
+        assert_eq!(pending.cursor, 1);
+    }
+
+    #[test]
+    fn ctrl_backspace_deletes_the_word_before_the_caret() {
+        let mut pending = pending_with_text("drop two words");
+        assert!(pending.apply_readline_chord(KeyCode::Backspace, KeyModifiers::CONTROL));
+        assert_eq!(pending.write_in, "drop two ");
+        assert!(pending.on_write_in_row());
+        assert!(pending.apply_readline_chord(KeyCode::Backspace, KeyModifiers::ALT));
+        assert_eq!(pending.write_in, "drop ");
+        // Ctrl+Delete (and Alt+D) delete the word ahead instead.
+        assert!(pending.apply_readline_chord(KeyCode::Delete, KeyModifiers::CONTROL));
+        assert_eq!(pending.write_in, "drop ");
+        assert_eq!(pending.write_in_caret, 5);
+        pending.write_in_caret = 0;
+        assert!(pending.apply_readline_chord(KeyCode::Delete, KeyModifiers::CONTROL));
+        assert_eq!(pending.write_in, " ");
     }
 }
