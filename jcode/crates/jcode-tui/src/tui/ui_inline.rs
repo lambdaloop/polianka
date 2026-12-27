@@ -284,7 +284,7 @@ fn draw_ask_user_prompt(
     };
     lines.push(Line::from(Span::styled(
         format!("{}{}", prompt.question, marker),
-        Style::default().fg(ai_text()),
+        Style::default().fg(system_message_color()).bold(),
     )));
 
     for (option_index, option) in prompt.options.iter().enumerate() {
@@ -402,6 +402,18 @@ mod ask_user_prompt_tests {
         assert!(rows[4].contains("❯ ✎"), "{joined}");
         assert!(rows[4].contains("Type your own answer"), "{joined}");
         assert!(rows[5].starts_with('╰'), "{joined}");
+        // The question reads as a jcode system prompt, matching the transcript.
+        let mut terminal = Terminal::new(TestBackend::new(70, 7)).unwrap();
+        terminal
+            .draw(|frame| draw_ask_user_prompt(frame, &prompt, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let question_cell = (0..70)
+            .map(|x| buffer[(x, 2)].clone())
+            .find(|cell| cell.symbol() == "W")
+            .expect("question text renders");
+        assert_eq!(question_cell.fg, system_message_color());
+        assert!(question_cell.modifier.contains(Modifier::BOLD));
     }
 
     #[test]

@@ -103,7 +103,10 @@ Typing happens inside the box, not in the composer: the write-in row shows the
 text you type with a solid block caret (a reversed cell, the same block your
 terminal paints for its own cursor), and the highlight jumps to that row as soon
 as you start typing. The box uses the active theme's colours, so it follows
-`theme` and `/colors` overrides.
+`theme` and `/colors` overrides: the question renders in the system-message
+colour (bold) like other jcode notices, the highlighted row uses the picker
+selection style, toggled/answered markers use the success colour, and upcoming
+questions use the dim colour.
 
 While it is active:
 
