@@ -498,6 +498,20 @@ pub const YOLO_AUTO_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfile {
     requires_api_key: true,
 };
 
+// Synthetic is an OpenAI-compatible subscription gateway. The documented
+// `syn:*` aliases resolve server-side to always-on models, so `syn:large:text`
+// is a stable default that keeps working as the underlying model changes.
+pub const SYNTHETIC_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfile {
+    id: "synthetic",
+    display_name: "Synthetic",
+    api_base: "https://api.synthetic.new/openai/v1",
+    api_key_env: "SYNTHETIC_API_KEY",
+    env_file: "synthetic.env",
+    setup_url: "https://dev.synthetic.new/docs/",
+    default_model: Some("syn:large:text"),
+    requires_api_key: true,
+};
+
 pub const OPENAI_COMPAT_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfile {
     id: "openai-compatible",
     display_name: "OpenAI-compatible",
@@ -509,7 +523,7 @@ pub const OPENAI_COMPAT_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfi
     requires_api_key: true,
 };
 
-pub(crate) const OPENAI_COMPAT_PROFILES: [OpenAiCompatibleProfile; 45] = [
+pub(crate) const OPENAI_COMPAT_PROFILES: [OpenAiCompatibleProfile; 46] = [
     OPENCODE_PROFILE,
     OPENCODE_GO_PROFILE,
     ZAI_PROFILE,
@@ -552,6 +566,7 @@ pub(crate) const OPENAI_COMPAT_PROFILES: [OpenAiCompatibleProfile; 45] = [
     CELERIS_PROFILE,
     VENICE_PROFILE,
     YOLO_AUTO_PROFILE,
+    SYNTHETIC_PROFILE,
     LMSTUDIO_PROFILE,
     OLLAMA_PROFILE,
     OPENAI_COMPAT_PROFILE,
@@ -1277,7 +1292,20 @@ pub const YOLO_AUTO_LOGIN_PROVIDER: LoginProviderDescriptor = LoginProviderDescr
     order: LoginProviderSurfaceOrder::new(Some(38), Some(38), Some(38), Some(38), Some(38)),
 };
 
-pub(crate) const LOGIN_PROVIDERS: [LoginProviderDescriptor; 56] = [
+pub const SYNTHETIC_LOGIN_PROVIDER: LoginProviderDescriptor = LoginProviderDescriptor {
+    id: "synthetic",
+    display_name: "Synthetic",
+    auth_kind: LoginProviderAuthKind::ApiKey,
+    auth_state_key: LoginProviderAuthStateKey::OpenRouterLike,
+    auth_status_method: "API key",
+    aliases: &["synthetic.new", "synthetic-new", "syntheticai", "syn"],
+    menu_detail: "OpenAI-compatible subscription with fixed-rate quota",
+    recommended: false,
+    target: LoginProviderTarget::OpenAiCompatible(SYNTHETIC_PROFILE),
+    order: LoginProviderSurfaceOrder::new(Some(39), Some(39), Some(39), Some(39), Some(39)),
+};
+
+pub(crate) const LOGIN_PROVIDERS: [LoginProviderDescriptor; 57] = [
     AUTO_IMPORT_LOGIN_PROVIDER,
     CLAUDE_LOGIN_PROVIDER,
     ANTHROPIC_API_LOGIN_PROVIDER,
@@ -1326,6 +1354,7 @@ pub(crate) const LOGIN_PROVIDERS: [LoginProviderDescriptor; 56] = [
     CELERIS_LOGIN_PROVIDER,
     VENICE_LOGIN_PROVIDER,
     YOLO_AUTO_LOGIN_PROVIDER,
+    SYNTHETIC_LOGIN_PROVIDER,
     LMSTUDIO_LOGIN_PROVIDER,
     OLLAMA_LOGIN_PROVIDER,
     OPENAI_COMPAT_LOGIN_PROVIDER,

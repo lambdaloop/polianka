@@ -592,6 +592,24 @@ pub fn openai_compatible_profile_static_models(profile: OpenAiCompatibleProfile)
         "celeris" => {
             push("celeris-1");
         }
+        // Synthetic's `/models` endpoint requires auth, so expose the
+        // documented aliases and always-on models immediately after login while
+        // the live catalog refresh completes.
+        "synthetic" => {
+            push("syn:large:text");
+            push("syn:small:text");
+            push("syn:large:vision");
+            push("syn:small:vision");
+            push("hf:deepseek-ai/DeepSeek-V4.1-Flash-1214");
+            push("hf:moonshotai/Kimi-K3.1-Pro");
+            push("hf:zai-org/GLM-5.3");
+            push("hf:zai-org/GLM-5.3-Flash");
+            push("hf:zai-org/GLM-4.7-Flash");
+            push("hf:Qwen/Qwen3.8-27B");
+            push("hf:openai/gpt-oss-120b");
+            push("hf:thinkingmachines/Inkling-2-Mini");
+            push("hf:Amazon-FMR/Ergo");
+        }
         "xiaomi-mimo" => {
             push("mimo-v2.5");
             push("mimo-v2.5-pro");
@@ -663,6 +681,12 @@ pub fn openai_compatible_profile_context_limit(profile_id: &str, model: &str) ->
         "muse-subscription" if model == "muse-wonder-1.0" => Some(1_048_576),
         "conifer" => conifer_context_limit(&model)
             .or_else(|| jcode_provider_core::models::open_weight_family_context_limit(&model)),
+        // Synthetic publishes per-model windows that differ from the upstream
+        // open-weight family defaults (its pinned DeepSeek/Kimi/GLM models are
+        // served with a 512K window, not 1M), so use the gateway's documented
+        // limits before the shared family classifier.
+        "synthetic" => synthetic_context_limit(&model)
+            .or_else(|| jcode_provider_core::models::open_weight_family_context_limit(&model)),
         // The selected upstream model may vary. Use Jcode's conservative
         // compatible-provider context budget for the Belvedir auto router.
         "belvedir" if model == "auto" => Some(128_000),
@@ -677,6 +701,30 @@ pub fn openai_compatible_profile_context_limit(profile_id: &str, model: &str) ->
         // explicit user `context_window` override) is available.
         _ => jcode_provider_core::models::open_weight_family_context_limit(&model),
     }
+}
+
+/// Documented Synthetic context windows. Aliases accept the optional `fast:`
+/// and `infinite:` routing prefixes; unknown models fall back to the shared
+/// family classifier.
+fn synthetic_context_limit(model: &str) -> Option<usize> {
+    let model = model
+        .strip_prefix("fast:")
+        .or_else(|| model.strip_prefix("infinite:"))
+        .unwrap_or(model);
+    Some(match model {
+        "syn:large:text" | "syn:large:vision" => 524_288,
+        "syn:small:text" => 196_608,
+        "syn:small:vision" => 1_024_000,
+        "hf:deepseek-ai/deepseek-v4.1-flash-1214" => 524_288,
+        "hf:moonshotai/kimi-k3.1-pro" => 524_288,
+        "hf:zai-org/glm-5.3" | "hf:zai-org/glm-5.3-flash" => 524_288,
+        "hf:zai-org/glm-4.7-flash" => 196_608,
+        "hf:qwen/qwen3.8-27b" => 262_144,
+        "hf:openai/gpt-oss-120b" => 131_072,
+        "hf:thinkingmachines/inkling-2-mini" => 1_024_000,
+        "hf:amazon-fmr/ergo" => 524_288,
+        _ => return None,
+    })
 }
 
 /// Exact route-specific observations from https://api.conifer.build/v1/catalog

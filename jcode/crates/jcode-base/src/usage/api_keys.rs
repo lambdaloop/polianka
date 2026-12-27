@@ -112,7 +112,10 @@ pub(super) fn enqueue_api_key_usage_tasks(
         }
 
         let source_key = format!("openai-compatible:{}", profile.id);
-        let has_balance_api = matches!(profile.id, "deepseek" | "moonshotai" | "kimi" | "zai");
+        let has_balance_api = matches!(
+            profile.id,
+            "deepseek" | "moonshotai" | "kimi" | "zai" | "synthetic"
+        );
         // Only surface profiles jcode has actually used (or that expose a real
         // balance API); listing every configured-but-idle key is noise.
         let used_before = provider_activity::last_used_unix_secs(&source_key).is_some()
@@ -273,6 +276,24 @@ async fn fetch_compatible_profile_report(
                 }
             }
         }
+        "synthetic" => {
+            if let Some(api_key) = configured_key(profile.api_key_env, profile.env_file) {
+                let resolved = crate::provider_catalog::resolve_openai_compatible_profile(profile);
+                match fetch_synthetic_quota_limits(&resolved.api_base, &api_key).await {
+                    Ok(fetched) if !fetched.is_empty() => limits.extend(fetched),
+                    Ok(_) => {
+                        // Unknown capacity must not look healthy in the usage
+                        // overlay, so report it as an error.
+                        error = Some("no quota windows returned".to_string());
+                    }
+                    Err(e) => {
+                        extra_info.push(("Usage".to_string(), format!("unavailable ({})", e)))
+                    }
+                }
+            }
+            // Synthetic is a flat-rate subscription, so the local pay-as-you-go
+            // spend ledger does not describe its remaining quota.
+        }
         "muse-subscription" => {
             // Native subscription: the account snapshot comes from the key mint,
             // which reports a plan tier but no numeric quota windows. Show what
@@ -314,6 +335,7 @@ async fn fetch_compatible_profile_report(
     // quota (Kimi, a Z.ai Coding Plan key that returned windows, or a Muse
     // subscription, which is a flat-rate plan and not metered per token here).
     let plan_quota_shown = profile.id == "kimi"
+        || profile.id == "synthetic"
         || profile.id == "muse-subscription"
         || (profile.id == "zai" && !limits.is_empty());
     if !plan_quota_shown {
@@ -687,6 +709,69 @@ pub(super) fn parse_zai_coding_plan_limits(json: &serde_json::Value) -> Vec<Usag
     };
     limits.sort_by_key(|limit| rank(&limit.name));
     limits
+}
+
+/// Quota endpoint for Synthetic. `/v2/quotas` lives on the API origin rather
+/// than under the `/openai/v1` base, so follow the profile host when it is a
+/// Synthetic domain and default to the public API origin for custom proxies.
+pub(super) fn synthetic_quota_url(api_base: &str) -> String {
+    if let Ok(url) = url::Url::parse(api_base)
+        && let Some(host) = url.host_str()
+        && (host.eq_ignore_ascii_case("synthetic.new")
+            || host.to_ascii_lowercase().ends_with(".synthetic.new"))
+    {
+        let mut origin = format!("{}://{}", url.scheme(), host);
+        if let Some(port) = url.port() {
+            origin.push_str(&format!(":{}", port));
+        }
+        return format!("{}/v2/quotas", origin);
+    }
+    "https://api.synthetic.new/v2/quotas".to_string()
+}
+
+/// Synthetic's quota endpoint is free and does not count against limits.
+async fn fetch_synthetic_quota_limits(
+    api_base: &str,
+    api_key: &str,
+) -> Result<Vec<UsageLimit>> {
+    let client = crate::provider::shared_http_client();
+    let response = client
+        .get(synthetic_quota_url(api_base))
+        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Accept", "application/json")
+        .timeout(HTTP_TIMEOUT)
+        .send()
+        .await
+        .context("quota request failed")?;
+    if !response.status().is_success() {
+        anyhow::bail!("HTTP {}", response.status());
+    }
+    let json: serde_json::Value = response.json().await.context("invalid quota response")?;
+    Ok(parse_synthetic_quota_limits(&json))
+}
+
+/// Pure parse of the Synthetic quota payload:
+/// `{"subscription":{"limit":135,"requests":0,"renewsAt":"..."}}`. `requests`
+/// is the used amount against `limit` for the current subscription period.
+pub(super) fn parse_synthetic_quota_limits(json: &serde_json::Value) -> Vec<UsageLimit> {
+    let Some(subscription) = json.get("subscription").filter(|value| value.is_object()) else {
+        return Vec::new();
+    };
+    let limit = subscription.get("limit").and_then(|value| value.as_f64());
+    let requests = subscription
+        .get("requests")
+        .and_then(|value| value.as_f64());
+    let (Some(limit), Some(requests)) = (limit, requests) else {
+        return Vec::new();
+    };
+    let resets_at = ["renewsAt", "renews_at", "resetAt"]
+        .iter()
+        .find_map(|key| subscription.get(*key).and_then(reset_timestamp_from_json_value));
+    vec![UsageLimit {
+        name: "Requests".to_string(),
+        usage_percent: usage_percent_from_used_limit(requests, limit),
+        resets_at,
+    }]
 }
 
 /// Anthropic org-wide cost for the current month. Requires an *admin* API key

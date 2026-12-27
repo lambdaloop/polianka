@@ -117,6 +117,8 @@ pub enum ProviderChoice {
     #[value(alias = "venice-ai", alias = "veniceai", alias = "venice.ai")]
     Venice,
     YoloAuto,
+    #[value(alias = "synthetic.new", alias = "synthetic-new", alias = "syn")]
+    Synthetic,
     #[value(alias = "lm-studio")]
     Lmstudio,
     Ollama,
@@ -196,6 +198,7 @@ impl ProviderChoice {
             Self::Celeris => "celeris",
             Self::Venice => "venice",
             Self::YoloAuto => "yolo-auto",
+            Self::Synthetic => "synthetic",
             Self::Lmstudio => "lmstudio",
             Self::Ollama => "ollama",
             Self::Chutes => "chutes",
@@ -383,6 +386,10 @@ const PROVIDER_CHOICE_LOGIN_PROVIDERS: &[(ProviderChoice, LoginProviderDescripto
     (
         ProviderChoice::YoloAuto,
         crate::provider_catalog::YOLO_AUTO_LOGIN_PROVIDER,
+    ),
+    (
+        ProviderChoice::Synthetic,
+        crate::provider_catalog::SYNTHETIC_LOGIN_PROVIDER,
     ),
     (
         ProviderChoice::Lmstudio,
@@ -1682,6 +1689,7 @@ async fn init_provider_with_model_policy(
         | ProviderChoice::Celeris
         | ProviderChoice::Venice
         | ProviderChoice::YoloAuto
+        | ProviderChoice::Synthetic
         | ProviderChoice::Lmstudio
         | ProviderChoice::Ollama
         | ProviderChoice::Chutes

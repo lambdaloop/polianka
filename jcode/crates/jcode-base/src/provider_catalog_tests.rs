@@ -1343,5 +1343,58 @@ fn novita_static_models_are_available_before_live_catalog_refresh() {
     }
 }
 
+#[test]
+fn synthetic_static_models_and_context_windows_match_documented_catalog() {
+    let models = openai_compatible_profile_static_models(SYNTHETIC_PROFILE);
+    assert_eq!(
+        models.first().map(String::as_str),
+        SYNTHETIC_PROFILE.default_model
+    );
+    for model in [
+        "syn:large:text",
+        "syn:small:text",
+        "syn:large:vision",
+        "syn:small:vision",
+        "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "hf:moonshotai/Kimi-K3.1-Pro",
+        "hf:zai-org/GLM-5.3",
+        "hf:zai-org/GLM-5.3-Flash",
+        "hf:zai-org/GLM-4.7-Flash",
+        "hf:openai/gpt-oss-120b",
+        "hf:thinkingmachines/Inkling-2-Mini",
+    ] {
+        assert!(
+            models.iter().any(|candidate| candidate == model),
+            "synthetic static models should include {model}; got {models:?}"
+        );
+    }
+
+    // Gateway-published windows win over the generic open-weight family
+    // defaults (DeepSeek/Kimi/GLM would otherwise resolve to 1M).
+    assert_eq!(
+        openai_compatible_profile_context_limit("synthetic", "syn:large:text"),
+        Some(524_288)
+    );
+    assert_eq!(
+        openai_compatible_profile_context_limit("synthetic", "fast:syn:small:text"),
+        Some(196_608)
+    );
+    assert_eq!(
+        openai_compatible_profile_context_limit("synthetic", "infinite:syn:small:vision"),
+        Some(1_024_000)
+    );
+    assert_eq!(
+        openai_compatible_profile_context_limit(
+            "synthetic",
+            "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214"
+        ),
+        Some(524_288)
+    );
+    assert_eq!(
+        openai_compatible_profile_context_limit("synthetic", "hf:zai-org/GLM-5.3"),
+        Some(524_288)
+    );
+}
+
 #[path = "provider_catalog_tests_additional_tests.rs"]
 mod additional_conifer_static_fallback_preserves_catalog_except_unverified_together_alias;

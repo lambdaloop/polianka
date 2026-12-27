@@ -1173,6 +1173,57 @@ fn kimi_usage_explicit_weekly_window_beats_summary() {
 }
 
 #[test]
+fn synthetic_quota_limits_parse_subscription_payload() {
+    let json = serde_json::json!({
+        "subscription": {
+            "limit": 135,
+            "requests": 27,
+            "renewsAt": "2025-09-21T14:36:14.288Z"
+        }
+    });
+    let limits = api_keys::parse_synthetic_quota_limits(&json);
+    assert_eq!(limits.len(), 1);
+    assert_eq!(limits[0].name, "Requests");
+    assert!((limits[0].usage_percent - 20.0).abs() < 0.01);
+    assert_eq!(
+        limits[0].resets_at.as_deref(),
+        Some("2025-09-21T14:36:14.288Z")
+    );
+
+    let fresh = api_keys::parse_synthetic_quota_limits(&serde_json::json!({
+        "subscription": {"limit": 135, "requests": 0}
+    }));
+    assert_eq!(fresh.len(), 1);
+    assert!((fresh[0].usage_percent - 0.0).abs() < f32::EPSILON);
+    assert_eq!(fresh[0].resets_at, None);
+
+    // Missing or malformed quota payloads yield no limits so the caller
+    // reports unknown capacity instead of a healthy-looking empty bar.
+    let empty = api_keys::parse_synthetic_quota_limits(&serde_json::json!({}));
+    assert!(empty.is_empty());
+    let missing_requests = api_keys::parse_synthetic_quota_limits(&serde_json::json!({
+        "subscription": {"limit": 135}
+    }));
+    assert!(missing_requests.is_empty());
+}
+
+#[test]
+fn synthetic_quota_url_follows_api_origin() {
+    assert_eq!(
+        api_keys::synthetic_quota_url("https://api.synthetic.new/openai/v1"),
+        "https://api.synthetic.new/v2/quotas"
+    );
+    assert_eq!(
+        api_keys::synthetic_quota_url("https://synthetic.new/openai/v1"),
+        "https://synthetic.new/v2/quotas"
+    );
+    assert_eq!(
+        api_keys::synthetic_quota_url("http://localhost:8080/v1"),
+        "https://api.synthetic.new/v2/quotas"
+    );
+}
+
+#[test]
 fn cursor_plan_usage_report_keeps_membership_without_usage_fields() {
     // Native logins can receive membership info without planUsage fields;
     // the plan label is still reported instead of falling back to the
