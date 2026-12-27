@@ -114,10 +114,70 @@ fn draw_inline_view(
 }
 
 /// Rows the `ask_user` prompt needs: header + question + one row per option +
-/// the write-in row, framed by the rounded border.
+/// the write-in row (+ a progress strip when more than one question is queued),
+/// framed by the rounded border.
 fn ask_user_prompt_height(prompt: &crate::tui::app::ask_user::AskUserPromptView) -> u16 {
-    let rows_needed = prompt.options.len() as u16 + 5;
+    let progress = u16::from(prompt.total > 1);
+    let rows_needed = prompt.options.len() as u16 + 5 + progress;
     rows_needed.min(20)
+}
+
+/// One strip showing answered, current and upcoming questions.
+fn ask_user_progress_line(prompt: &crate::tui::app::ask_user::AskUserPromptView) -> Line<'static> {
+    let mut spans = Vec::new();
+    for question in 0..prompt.total {
+        if question > 0 {
+            spans.push(Span::raw("  "));
+        }
+        let style = if question < prompt.index {
+            Style::default().fg(rgb(180, 230, 180))
+        } else if question == prompt.index {
+            Style::default().fg(rgb(140, 220, 255)).bold()
+        } else {
+            Style::default().fg(rgb(120, 120, 145))
+        };
+        let symbol = if question < prompt.index {
+            "✓"
+        } else if question == prompt.index {
+            "●"
+        } else {
+            "○"
+        };
+        spans.push(Span::styled(format!("{}{}", question + 1, symbol), style));
+    }
+    Line::from(spans)
+}
+
+/// The always-available write-in row, with the typed text and its caret.
+fn ask_user_write_in_line(prompt: &crate::tui::app::ask_user::AskUserPromptView) -> Line<'static> {
+    let prefix = if prompt.write_in_highlight {
+        "❯ "
+    } else {
+        "  "
+    };
+    let base_style = if prompt.write_in_highlight {
+        Style::default().fg(rgb(140, 220, 255)).bold()
+    } else {
+        Style::default().fg(rgb(150, 150, 175))
+    };
+    let mut spans = vec![Span::styled(format!("{}✎ ", prefix), base_style)];
+    if prompt.write_in_text.is_empty() {
+        spans.push(Span::styled(
+            "Type your own answer".to_string(),
+            base_style.italic(),
+        ));
+        return Line::from(spans);
+    }
+    let mut caret = prompt.write_in_caret.min(prompt.write_in_text.len());
+    while caret > 0 && !prompt.write_in_text.is_char_boundary(caret) {
+        caret -= 1;
+    }
+    let (before, after) = prompt.write_in_text.split_at(caret);
+    let text_style = Style::default().fg(rgb(235, 235, 250));
+    spans.push(Span::styled(before.to_string(), text_style));
+    spans.push(Span::styled("▏", base_style));
+    spans.push(Span::styled(after.to_string(), text_style));
+    Line::from(spans)
 }
 
 fn draw_ask_user_prompt(
@@ -141,16 +201,18 @@ fn draw_ask_user_prompt(
         return;
     }
 
-    let hint = if prompt.has_typed_answer {
+    let hint = if !prompt.write_in_text.is_empty() {
+        "Enter sends your answer · Esc skip"
+    } else if prompt.has_typed_answer {
         "Enter sends your typed answer"
-    } else if prompt.write_in_cursor {
+    } else if prompt.write_in_highlight {
         "type your answer · Enter sends it · Esc skip"
     } else if prompt.multi_select {
         "↑↓ move · Space toggle · Enter submit · Esc skip"
     } else if prompt.options.is_empty() {
         "type your answer · /cancel skips"
     } else {
-        "↑↓ move · Enter select · ↓ to type your own · Esc skip"
+        "↑↓ move · Enter select · or type your own · Esc skip"
     };
     let mut lines = vec![Line::from(vec![
         Span::styled(
@@ -162,6 +224,10 @@ fn draw_ask_user_prompt(
             Style::default().fg(dim_color()).italic(),
         ),
     ])];
+
+    if prompt.total > 1 {
+        lines.push(ask_user_progress_line(prompt));
+    }
 
     let marker = if prompt.multi_select {
         " [multi-select]"
@@ -197,16 +263,7 @@ fn draw_ask_user_prompt(
         lines.push(Line::from(Span::styled(text, style)));
     }
 
-    let write_in_prefix = if prompt.write_in_cursor { "❯ " } else { "  " };
-    let write_in_style = if prompt.write_in_cursor {
-        Style::default().fg(rgb(140, 220, 255)).bold()
-    } else {
-        Style::default().fg(rgb(150, 150, 175))
-    };
-    lines.push(Line::from(Span::styled(
-        format!("{}✎ Type your own answer", write_in_prefix),
-        write_in_style,
-    )));
+    lines.push(ask_user_write_in_line(prompt));
 
     frame.render_widget(Paragraph::new(lines), inner);
 }
@@ -248,22 +305,26 @@ mod ask_user_prompt_tests {
                 option("SQLite", true, true),
                 option("DuckDB", false, false),
             ],
-            write_in_cursor: false,
+            write_in_highlight: false,
+            write_in_text: String::new(),
+            write_in_caret: 0,
             has_typed_answer: false,
         };
-        assert_eq!(ask_user_prompt_height(&prompt), 8);
-        let rows = render_prompt(&prompt, 60, 8);
+        assert_eq!(ask_user_prompt_height(&prompt), 9);
+        let rows = render_prompt(&prompt, 60, 9);
         let joined = rows.join("\n");
         assert!(rows[0].starts_with('╭'), "{joined}");
-        assert!(rows[7].starts_with('╰'), "{joined}");
+        assert!(rows[8].starts_with('╰'), "{joined}");
         assert!(rows[1].contains("Ask user 1/2"), "{joined}");
         assert!(rows[1].contains("Enter select"), "{joined}");
-        assert!(rows[2].contains("Which database?"), "{joined}");
-        assert!(rows[3].contains("  1. Postgres"), "{joined}");
-        assert!(rows[4].contains("❯ 2. SQLite"), "{joined}");
-        assert!(!rows[3].contains('❯'), "{joined}");
-        assert!(rows[5].contains("  3. DuckDB"), "{joined}");
-        assert!(rows[6].contains("  ✎ Type your own answer"), "{joined}");
+        assert!(rows[2].contains("1●"), "{joined}");
+        assert!(rows[2].contains("2○"), "{joined}");
+        assert!(rows[3].contains("Which database?"), "{joined}");
+        assert!(rows[4].contains("  1. Postgres"), "{joined}");
+        assert!(rows[5].contains("❯ 2. SQLite"), "{joined}");
+        assert!(!rows[4].contains('❯'), "{joined}");
+        assert!(rows[6].contains("  3. DuckDB"), "{joined}");
+        assert!(rows[7].contains("  ✎ Type your own answer"), "{joined}");
         assert!(!joined.contains("[x]"), "single select has no checkboxes");
     }
 
@@ -275,7 +336,9 @@ mod ask_user_prompt_tests {
             question: "Which database?".to_string(),
             multi_select: false,
             options: vec![option("Postgres", false, false)],
-            write_in_cursor: true,
+            write_in_highlight: true,
+            write_in_text: String::new(),
+            write_in_caret: 0,
             has_typed_answer: false,
         };
         assert_eq!(ask_user_prompt_height(&prompt), 6);
@@ -286,6 +349,69 @@ mod ask_user_prompt_tests {
         assert!(!rows[3].contains('❯'), "{joined}");
         assert!(rows[4].contains("❯ ✎ Type your own answer"), "{joined}");
         assert!(rows[5].starts_with('╰'), "{joined}");
+    }
+
+    #[test]
+    fn typed_write_in_text_shows_with_its_caret() {
+        let prompt = AskUserPromptView {
+            index: 0,
+            total: 1,
+            question: "Which database?".to_string(),
+            multi_select: false,
+            options: vec![option("Postgres", false, false)],
+            write_in_highlight: true,
+            write_in_text: "mysql".to_string(),
+            write_in_caret: 2,
+            has_typed_answer: false,
+        };
+        let rows = render_prompt(&prompt, 70, 6);
+        let joined = rows.join("\n");
+        assert!(rows[1].contains("Enter sends your answer"), "{joined}");
+        assert!(rows[4].contains("❯ ✎ my▏sql"), "{joined}");
+        assert!(!joined.contains("Type your own answer"), "{joined}");
+    }
+
+    #[test]
+    fn progress_strip_marks_answered_and_current_questions() {
+        let prompt = AskUserPromptView {
+            index: 1,
+            total: 3,
+            question: "Second?".to_string(),
+            multi_select: false,
+            options: vec![option("Yes", false, true)],
+            write_in_highlight: false,
+            write_in_text: String::new(),
+            write_in_caret: 0,
+            has_typed_answer: false,
+        };
+        assert_eq!(ask_user_prompt_height(&prompt), 7);
+        let rows = render_prompt(&prompt, 70, 7);
+        let joined = rows.join("\n");
+        assert!(
+            rows[2].contains("1✓") && rows[2].contains("2●") && rows[2].contains("3○"),
+            "{joined}"
+        );
+        assert!(rows[3].contains("Second?"), "{joined}");
+    }
+
+    #[test]
+    fn single_question_prompt_has_no_progress_strip() {
+        let prompt = AskUserPromptView {
+            index: 0,
+            total: 1,
+            question: "Only?".to_string(),
+            multi_select: false,
+            options: vec![option("Yes", false, true)],
+            write_in_highlight: false,
+            write_in_text: String::new(),
+            write_in_caret: 0,
+            has_typed_answer: false,
+        };
+        let rows = render_prompt(&prompt, 70, 6);
+        let joined = rows.join("\n");
+        assert!(!joined.contains('○'), "{joined}");
+        assert!(!joined.contains('●'), "{joined}");
+        assert!(rows[2].contains("Only?"), "{joined}");
     }
 
     #[test]
@@ -300,17 +426,19 @@ mod ask_user_prompt_tests {
                 option("Billing", false, false),
                 option("Search", true, true),
             ],
-            write_in_cursor: false,
+            write_in_highlight: false,
+            write_in_text: String::new(),
+            write_in_caret: 0,
             has_typed_answer: false,
         };
-        let rows = render_prompt(&prompt, 70, 8);
+        let rows = render_prompt(&prompt, 70, 9);
         let joined = rows.join("\n");
         assert!(rows[1].contains("Ask user 2/2"), "{joined}");
         assert!(rows[1].contains("Space toggle"), "{joined}");
-        assert!(rows[2].contains("[multi-select]"), "{joined}");
-        assert!(rows[3].contains("[x] 1. Auth"), "{joined}");
-        assert!(rows[4].contains("[ ] 2. Billing"), "{joined}");
-        assert!(rows[5].contains("❯ [x] 3. Search"), "{joined}");
+        assert!(rows[3].contains("[multi-select]"), "{joined}");
+        assert!(rows[4].contains("[x] 1. Auth"), "{joined}");
+        assert!(rows[5].contains("[ ] 2. Billing"), "{joined}");
+        assert!(rows[6].contains("❯ [x] 3. Search"), "{joined}");
     }
 
     #[test]
@@ -321,7 +449,9 @@ mod ask_user_prompt_tests {
             question: "Describe it".to_string(),
             multi_select: false,
             options: Vec::new(),
-            write_in_cursor: true,
+            write_in_highlight: true,
+            write_in_text: String::new(),
+            write_in_caret: 0,
             has_typed_answer: true,
         };
         let rows = render_prompt(&prompt, 60, 5);

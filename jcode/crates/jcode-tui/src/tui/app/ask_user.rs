@@ -41,7 +41,11 @@ pub struct AskUserPromptView {
     /// Option rows in the model's order.
     pub options: Vec<AskUserPromptOption>,
     /// The highlight is on the write-in row instead of an option.
-    pub write_in_cursor: bool,
+    pub write_in_highlight: bool,
+    /// Text typed straight into the prompt box, not yet submitted.
+    pub write_in_text: String,
+    /// Caret position inside `write_in_text`, as a byte offset.
+    pub write_in_caret: usize,
     /// The composer holds a typed write-in answer.
     pub has_typed_answer: bool,
 }
@@ -61,6 +65,10 @@ pub(super) struct PendingAskUser {
     pub(super) cursor: usize,
     /// Toggled option rows for a multi-select question.
     pub(super) toggled: Vec<usize>,
+    /// Write-in answer typed directly into the prompt box.
+    pub(super) write_in: String,
+    /// Caret position inside `write_in`, as a byte offset on a char boundary.
+    pub(super) write_in_caret: usize,
 }
 
 impl PendingAskUser {
@@ -135,6 +143,81 @@ impl PendingAskUser {
     fn reset_selection(&mut self) {
         self.cursor = 0;
         self.toggled.clear();
+        self.write_in.clear();
+        self.write_in_caret = 0;
+    }
+
+    /// Option ids of the toggled rows, in toggle order.
+    fn toggled_option_ids(&self) -> Vec<String> {
+        let Some(question) = self.current() else {
+            return Vec::new();
+        };
+        self.toggled
+            .iter()
+            .filter_map(|index| question.options.get(*index))
+            .map(|option| option.id.clone())
+            .collect()
+    }
+
+    /// Whether the user has typed an inline write-in answer.
+    fn has_write_in(&self) -> bool {
+        !self.write_in.trim().is_empty()
+    }
+
+    /// Type `c` into the inline write-in answer, focusing the write-in row.
+    fn push_write_in(&mut self, c: char) {
+        // Typing always lands on the write-in row so the highlight matches
+        // where the text is going.
+        self.cursor = self.option_count();
+        self.write_in.insert(self.write_in_caret, c);
+        self.write_in_caret += c.len_utf8();
+    }
+
+    /// Delete the character before the caret. Returns false when the answer is
+    /// already empty.
+    fn backspace_write_in(&mut self) -> bool {
+        let Some(previous) = self.write_in[..self.write_in_caret]
+            .chars()
+            .next_back()
+            .map(|c| self.write_in_caret - c.len_utf8())
+        else {
+            return false;
+        };
+        self.write_in.remove(previous);
+        self.write_in_caret = previous;
+        true
+    }
+
+    /// Delete the character under the caret. Returns false at the end of the
+    /// answer.
+    fn delete_write_in(&mut self) -> bool {
+        if self.write_in_caret >= self.write_in.len() {
+            return false;
+        }
+        self.write_in.remove(self.write_in_caret);
+        true
+    }
+
+    /// Move the caret one character left. Returns false at the start.
+    fn caret_left(&mut self) -> bool {
+        match self.write_in[..self.write_in_caret].chars().next_back() {
+            Some(c) => {
+                self.write_in_caret -= c.len_utf8();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Move the caret one character right. Returns false at the end.
+    fn caret_right(&mut self) -> bool {
+        match self.write_in[self.write_in_caret..].chars().next() {
+            Some(c) => {
+                self.write_in_caret += c.len_utf8();
+                true
+            }
+            None => false,
+        }
     }
 
     /// Step back to the previous question so its answer can be redone.
@@ -152,7 +235,7 @@ impl PendingAskUser {
     fn prompt_view(&self, has_typed_answer: bool) -> Option<AskUserPromptView> {
         let question = self.current()?;
         let cursor = self.cursor_index();
-        let write_in_cursor = self.on_write_in_row();
+        let write_in_highlight = self.on_write_in_row();
         Some(AskUserPromptView {
             index: self.index,
             total: self.questions.len(),
@@ -165,10 +248,12 @@ impl PendingAskUser {
                 .map(|(option_index, option)| AskUserPromptOption {
                     label: option.label.clone(),
                     selected: self.toggled.contains(&option_index),
-                    cursor: !write_in_cursor && option_index == cursor,
+                    cursor: !write_in_highlight && option_index == cursor,
                 })
                 .collect(),
-            write_in_cursor,
+            write_in_highlight,
+            write_in_text: self.write_in.clone(),
+            write_in_caret: self.write_in_caret,
             has_typed_answer,
         })
     }
@@ -330,6 +415,30 @@ pub(super) fn submit_highlighted(pending: &mut PendingAskUser) -> AskUserOutcome
     record_answer(pending, answer)
 }
 
+/// Answer the current question with the text typed into the prompt box.
+///
+/// `/cancel` keeps its meaning here: it skips the current question and every
+/// remaining one, the same as typing it in the composer.
+pub(super) fn submit_write_in(pending: &mut PendingAskUser) -> AskUserOutcome {
+    let trimmed = pending.write_in.trim().to_string();
+    if trimmed.is_empty() {
+        return AskUserOutcome::Rejected(write_in_hint());
+    }
+    if trimmed == CANCEL_COMMAND {
+        return finish_skipped(pending);
+    }
+    // A multi-select question can combine toggled options with a write-in.
+    let selected_option_ids = pending.toggled_option_ids();
+    record_answer(
+        pending,
+        AskUserAnswer {
+            selected_option_ids,
+            write_in: trimmed,
+            ..Default::default()
+        },
+    )
+}
+
 /// Mark only the current question skipped and advance.
 pub(super) fn skip_current(pending: &mut PendingAskUser) -> AskUserOutcome {
     record_answer(
@@ -488,6 +597,8 @@ impl App {
             index: 0,
             cursor: 0,
             toggled: Vec::new(),
+            write_in: String::new(),
+            write_in_caret: 0,
         });
     }
 
@@ -499,9 +610,11 @@ impl App {
 
     /// Route a key press to the pending prompt before the composer sees it.
     ///
-    /// Returns `false` so the key falls through to the composer: typing a
-    /// write-in answer, Enter on non-empty composer text, Ctrl/Alt chords and
-    /// navigation on questions that have no options.
+    /// While the composer is empty every printable key types into the prompt's
+    /// own write-in row, so answers never have to travel through the composer.
+    /// Returns `false` so the key falls through to the composer: Ctrl/Alt
+    /// chords, edits with nothing to change, and everything typed while the
+    /// composer already holds text.
     pub(super) async fn handle_ask_user_prompt_key(
         &mut self,
         code: KeyCode,
@@ -513,21 +626,88 @@ impl App {
         {
             return Ok(false);
         }
+        // The composer keeps priority while it holds text, so a long answer can
+        // still be written there.
+        let composer_busy = !self.input.trim().is_empty();
         match code {
             KeyCode::Up => Ok(self.move_ask_user_cursor(-1)),
             KeyCode::Down => Ok(self.move_ask_user_cursor(1)),
-            KeyCode::Left => Ok(self.rewind_ask_user_question()),
-            KeyCode::Char(' ') if self.input.is_empty() => Ok(self.toggle_ask_user_option()),
+            KeyCode::Left if !composer_busy => Ok(self.edit_ask_user_caret(-1)),
+            KeyCode::Right if !composer_busy => Ok(self.edit_ask_user_caret(1)),
+            KeyCode::Home if !composer_busy => Ok(self.jump_ask_user_caret(false)),
+            KeyCode::End if !composer_busy => Ok(self.jump_ask_user_caret(true)),
+            KeyCode::Backspace if !composer_busy => Ok(self.backspace_ask_user_write_in()),
+            KeyCode::Delete if !composer_busy => Ok(self.delete_ask_user_write_in()),
+            KeyCode::Char(' ') if !composer_busy => {
+                if self.toggle_ask_user_option() {
+                    return Ok(true);
+                }
+                Ok(self.type_ask_user_write_in(' '))
+            }
+            KeyCode::Char(c) if !composer_busy => Ok(self.type_ask_user_write_in(c)),
             KeyCode::Esc => {
                 self.skip_ask_user_question(remote).await?;
                 Ok(true)
             }
-            KeyCode::Enter if self.input.trim().is_empty() => {
-                self.submit_ask_user_highlight(remote).await?;
+            KeyCode::Enter if !composer_busy => {
+                self.submit_ask_user_answer(remote).await?;
                 Ok(true)
             }
             _ => Ok(false),
         }
+    }
+
+    /// Type one character into the prompt's inline write-in answer.
+    fn type_ask_user_write_in(&mut self, c: char) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        pending.push_write_in(c);
+        true
+    }
+
+    /// Delete the character before the inline write-in caret.
+    fn backspace_ask_user_write_in(&mut self) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        pending.backspace_write_in()
+    }
+
+    /// Delete the character after the inline write-in caret.
+    fn delete_ask_user_write_in(&mut self) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        pending.delete_write_in()
+    }
+
+    /// Move the inline write-in caret. Left at the start of the text steps back
+    /// to the previous question instead.
+    fn edit_ask_user_caret(&mut self, direction: isize) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        if direction < 0 {
+            if pending.caret_left() {
+                return true;
+            }
+        } else {
+            return pending.caret_right();
+        }
+        self.rewind_ask_user_question()
+    }
+
+    /// Jump the inline write-in caret to either end of the typed answer.
+    fn jump_ask_user_caret(&mut self, to_end: bool) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        if pending.write_in.is_empty() {
+            return false;
+        }
+        pending.write_in_caret = if to_end { pending.write_in.len() } else { 0 };
+        true
     }
 
     /// Move the highlighted option row, taking the key only when there is a row
@@ -566,12 +746,17 @@ impl App {
         true
     }
 
-    /// Answer the current question with the highlighted option.
-    async fn submit_ask_user_highlight(&mut self, remote: &mut RemoteConnection) -> Result<()> {
+    /// Answer the current question with the typed write-in text when there is
+    /// one, otherwise with the highlighted row.
+    async fn submit_ask_user_answer(&mut self, remote: &mut RemoteConnection) -> Result<()> {
         let Some(mut pending) = self.pending_ask_user.take() else {
             return Ok(());
         };
-        let outcome = submit_highlighted(&mut pending);
+        let outcome = if pending.has_write_in() {
+            submit_write_in(&mut pending)
+        } else {
+            submit_highlighted(&mut pending)
+        };
         self.apply_ask_user_outcome(pending, outcome, remote).await
     }
 
@@ -674,6 +859,8 @@ mod tests {
             index: 0,
             cursor: 0,
             toggled: Vec::new(),
+            write_in: String::new(),
+            write_in_caret: 0,
         }
     }
 
@@ -1146,7 +1333,9 @@ mod tests {
         }
         assert!(pending.on_write_in_row());
         let view = pending.prompt_view(false).expect("prompt view");
-        assert!(view.write_in_cursor);
+        assert!(view.write_in_highlight);
+        assert!(view.write_in_text.is_empty());
+        assert_eq!(view.write_in_caret, 0);
         assert!(view.options.iter().all(|option| !option.cursor));
     }
 
@@ -1185,5 +1374,125 @@ mod tests {
         assert!(pending.on_write_in_row());
         assert!(!pending.toggle_cursor());
         assert!(pending.toggled.is_empty());
+    }
+
+    #[test]
+    fn typing_moves_the_highlight_to_the_write_in_row() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        pending.push_write_in('h');
+        pending.push_write_in('i');
+        assert!(pending.on_write_in_row());
+        assert_eq!(pending.write_in, "hi");
+        assert_eq!(pending.write_in_caret, 2);
+        assert!(pending.has_write_in());
+        let view = pending.prompt_view(false).expect("prompt view");
+        assert!(view.write_in_highlight);
+        assert_eq!(view.write_in_text, "hi");
+        assert_eq!(view.write_in_caret, 2);
+    }
+
+    #[test]
+    fn write_in_edits_handle_caret_moves_and_deletes() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        for c in "abcd".chars() {
+            pending.push_write_in(c);
+        }
+        assert!(pending.caret_left());
+        assert!(pending.caret_left());
+        assert_eq!(pending.write_in_caret, 2);
+        assert!(pending.delete_write_in());
+        assert_eq!(pending.write_in, "abd");
+        assert!(pending.backspace_write_in());
+        assert_eq!(pending.write_in, "ad");
+        assert_eq!(pending.write_in_caret, 1);
+        assert!(pending.caret_right());
+        assert!(!pending.caret_right());
+        assert!(!pending.delete_write_in());
+        while pending.backspace_write_in() {}
+        assert!(!pending.backspace_write_in());
+        assert!(!pending.has_write_in());
+    }
+
+    #[test]
+    fn inline_write_in_answer_is_recorded_on_submit() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        for c in "mysql".chars() {
+            pending.push_write_in(c);
+        }
+        assert_eq!(
+            submit_write_in(&mut pending),
+            AskUserOutcome::Finished(vec![AskUserAnswer {
+                write_in: "mysql".to_string(),
+                ..Default::default()
+            }])
+        );
+    }
+
+    #[test]
+    fn inline_write_in_combines_toggled_options_on_multi_select() {
+        let mut pending = pending(vec![three_options("Pick many", true)]);
+        pending.move_cursor(2);
+        assert!(pending.toggle_cursor());
+        for c in "and more".chars() {
+            pending.push_write_in(c);
+        }
+        assert_eq!(
+            submit_write_in(&mut pending),
+            AskUserOutcome::Finished(vec![AskUserAnswer {
+                selected_option_ids: vec!["c".to_string()],
+                write_in: "and more".to_string(),
+                ..Default::default()
+            }])
+        );
+    }
+
+    #[test]
+    fn inline_cancel_skips_current_and_remaining_questions() {
+        let mut pending = pending(vec![
+            three_options("First", false),
+            question("Second", Vec::new(), false),
+        ]);
+        for c in "/cancel".chars() {
+            pending.push_write_in(c);
+        }
+        assert_eq!(
+            submit_write_in(&mut pending),
+            AskUserOutcome::Finished(vec![
+                AskUserAnswer {
+                    skipped: true,
+                    ..Default::default()
+                },
+                AskUserAnswer {
+                    skipped: true,
+                    ..Default::default()
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn empty_inline_write_in_keeps_the_prompt_armed() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        pending.push_write_in(' ');
+        let AskUserOutcome::Rejected(hint) = submit_write_in(&mut pending) else {
+            panic!("expected rejection");
+        };
+        assert!(hint.contains("type your answer"));
+        assert_eq!(pending.index, 0);
+    }
+
+    #[test]
+    fn advancing_clears_the_inline_write_in_buffer() {
+        let mut pending = pending(vec![
+            three_options("First", false),
+            three_options("Second", false),
+        ]);
+        for c in "custom".chars() {
+            pending.push_write_in(c);
+        }
+        assert_eq!(submit_write_in(&mut pending), AskUserOutcome::Advanced);
+        assert!(pending.write_in.is_empty());
+        assert_eq!(pending.write_in_caret, 0);
+        assert_eq!(pending.cursor, 0);
     }
 }

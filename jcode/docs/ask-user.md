@@ -94,27 +94,33 @@ lookup boundary, so no capability flag has to be recomputed.
 `ServerEvent::StdinRequest` with questions starts a pending prompt in the TUI
 (`crates/jcode-tui/src/tui/app/ask_user.rs`). The prompt renders as a rounded box
 above the composer (`ui_inline.rs`): a header with the question counter and key
-hint, the question text, one row per option with a `❯` cursor and, for
-multi-select questions, an `[x]`/`[ ]` checkbox, and a final
-`❯ ✎ Type your own answer` row so a free-form answer is always available.
+hint, a progress strip (`1✓  2●  3○`) when there is more than one question, the
+question text, one row per option with a `❯` cursor and, for multi-select
+questions, an `[x]`/`[ ]` checkbox, and a final `❯ ✎ Type your own answer` row
+so a free-form answer is always available.
+
+Typing happens inside the box, not in the composer: the write-in row shows the
+text you type with a `▏` caret, and the highlight jumps to that row as soon as
+you start typing.
 
 While it is active:
 
-- `↑`/`↓` move the highlight over the options and the write-in row, `←`
-  returns to the previous question
-- `Enter` on an empty composer selects the highlighted option; on the write-in
-  row it keeps the prompt armed and asks for typed text (multi-select requires
-  at least one `Space` toggle first)
-- `Space` toggles the highlighted option on multi-select questions, and only
-  while the highlight is on an option
+- `↑`/`↓` move the highlight over the options and the write-in row
+- `←` returns to the previous question when the write-in caret is at position 0
+- `Enter` selects the highlighted option, or sends the typed write-in when there
+  is any text (multi-select requires at least one `Space` toggle first)
+- `Space` toggles the highlighted option on multi-select questions, and inserts
+  a space everywhere else
+- `Home`/`End`, `←`/`→`, `Backspace`, and `Delete` edit the write-in text
 - `Esc` skips the current question and advances
-- typing in the composer switches the prompt to write-in mode, where `Enter`
-  sends the typed answer
-- option numbers (`2`), a comma/space list for multi-select (`1,3`), free-form
-  text, and `/cancel` (skips the remaining questions) also work
+- `/cancel` typed in the write-in, or the whole answer list, skips the rest
+- option numbers (`2`) and a comma/space list for multi-select (`1,3`) still
+  work when the highlight is on an option row; typed text on the write-in row is
+  always literal, so `2` there is submitted as the text "2"
 
-On the write-in row typed text is always literal: `2` is submitted as the text
-"2" rather than picking option 2.
+Text typed in the composer (rather than the box) still counts as a write-in
+answer for the current question. Multi-select answers keep the toggled options
+and the write-in note together.
 
 Invalid input re-arms the prompt with the same question. The answers go back to
 the daemon as `Request::StdinResponse` with `answers` populated.
