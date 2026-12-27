@@ -157,6 +157,30 @@ pub struct VertexGenerateContentRequest {
     pub tool_config: Option<GeminiToolConfig>,
     #[serde(rename = "session_id", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation_config: Option<GeminiGenerationConfig>,
+}
+
+/// The slice of `generationConfig` this crate sends. Everything is optional so
+/// a caller that has no preference omits the whole object.
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GeminiGenerationConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_config: Option<GeminiThinkingConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GeminiThinkingConfig {
+    /// Ask the model to return its reasoning as `thought` parts. Without this
+    /// the backend thinks silently and the first streamed part is already the
+    /// final answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_thoughts: Option<bool>,
+    /// `low` / `medium` / `high`; omitted means the model's own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -188,6 +212,18 @@ pub struct GeminiPart {
     /// the request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought_signature: Option<String>,
+    /// Set on a reasoning part (`"thought": true`). Such a part's `text` is
+    /// the model's thinking, not answer text, so consumers must not append it
+    /// to the reply. Only returned when `includeThoughts` is requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thought: Option<bool>,
+}
+
+impl GeminiPart {
+    /// Whether this part carries the model's reasoning rather than its answer.
+    pub fn is_thought(&self) -> bool {
+        self.thought.unwrap_or(false)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

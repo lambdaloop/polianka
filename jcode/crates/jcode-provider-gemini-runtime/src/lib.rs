@@ -523,6 +523,7 @@ impl GeminiProvider {
                         .unwrap_or(&state.session_id)
                         .to_string(),
                 ),
+                generation_config: None,
             },
         };
 
@@ -667,6 +668,7 @@ mod canonical_input_tests {
                         function_calling_config: GeminiFunctionCallingConfig { mode: "AUTO" },
                     }),
                     session_id: Some("session".into()),
+                    generation_config: None,
                 },
             };
             let original_wire = serde_json::to_vec(&request).unwrap();

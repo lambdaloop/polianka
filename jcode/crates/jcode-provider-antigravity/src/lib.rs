@@ -560,6 +560,11 @@ pub fn is_retryable_empty_turn(response: &CodeAssistGenerateResponse) -> bool {
         .as_ref()
         .map(|content| {
             content.parts.iter().any(|part| {
+                // Reasoning parts are not an answer: a turn that thought and then
+                // failed to produce text or a function call is still empty.
+                if part.is_thought() {
+                    return false;
+                }
                 part.function_call.is_some()
                     || part.text.as_deref().is_some_and(|text| !text.is_empty())
             })
@@ -592,6 +597,11 @@ pub fn is_pseudo_tool_call_turn(response: &CodeAssistGenerateResponse) -> bool {
         .and_then(|candidate| candidate.content.as_ref())
         .is_some_and(|content| {
             content.parts.iter().any(|part| {
+                // A reasoning part imitating the marker is only thinking, never
+                // an answer the user sees, so it cannot be a pseudo tool call.
+                if part.is_thought() {
+                    return false;
+                }
                 let Some(text) = part.text.as_deref() else {
                     return false;
                 };

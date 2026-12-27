@@ -24,8 +24,9 @@ use jcode_provider_antigravity::{
 use jcode_provider_core::{EventStream, Provider};
 use jcode_provider_gemini::{
     CodeAssistGenerateRequest, CodeAssistGenerateResponse, GeminiCandidate,
-    GeminiFunctionCallingConfig, GeminiPart, GeminiPromptFeedback, GeminiToolConfig,
-    GeminiUsageMetadata, VertexGenerateContentRequest, VertexGenerateContentResponse,
+    GeminiFunctionCallingConfig, GeminiGenerationConfig, GeminiPart, GeminiPromptFeedback,
+    GeminiThinkingConfig, GeminiToolConfig, GeminiUsageMetadata, VertexGenerateContentRequest,
+    VertexGenerateContentResponse,
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, RwLock};
@@ -419,6 +420,18 @@ impl AntigravityProvider {
                 session_id: resume_session_id
                     .filter(|value| !value.trim().is_empty())
                     .map(str::to_string),
+                // Ask for the reasoning parts. Without this the model thinks
+                // silently, so a turn that reasons for seconds streams nothing at
+                // all until the answer text is ready; with it, thinking arrives as
+                // ThinkingDelta from the first produced token and the turn visibly
+                // makes progress. The reasoning level is left unset because the
+                // model id already encodes it (`-low`/`-medium`/`-high`/`-xhigh`).
+                generation_config: Some(GeminiGenerationConfig {
+                    thinking_config: Some(GeminiThinkingConfig {
+                        include_thoughts: Some(true),
+                        thinking_level: None,
+                    }),
+                }),
             },
         };
 
@@ -787,9 +800,10 @@ impl<'a> NativeStream<'a> {
         }
     }
 
-    /// Emit one candidate part: text as a delta, function calls through the
-    /// standard ToolUse events, and thought signatures either attached to the
-    /// call they belong to or held for the call in a later chunk.
+    /// Emit one candidate part: reasoning as thinking deltas, text as answer
+    /// deltas, function calls through the standard ToolUse events, and thought
+    /// signatures either attached to the call they belong to or held for the
+    /// call in a later chunk.
     async fn emit_part(&mut self, part: &GeminiPart) {
         let part_signature = part
             .thought_signature
@@ -798,7 +812,15 @@ impl<'a> NativeStream<'a> {
             .cloned();
         if let Some(text) = part.text.as_ref().filter(|text| !text.is_empty()) {
             self.produced_output = true;
-            let _ = self.tx.send(Ok(StreamEvent::TextDelta(text.clone()))).await;
+            // A reasoning part's text is thinking, never answer text. Sending it
+            // as a TextDelta would splice the model's private reasoning into the
+            // reply.
+            let event = if part.is_thought() {
+                StreamEvent::ThinkingDelta(text.clone())
+            } else {
+                StreamEvent::TextDelta(text.clone())
+            };
+            let _ = self.tx.send(Ok(event)).await;
         }
         if let Some(function_call) = part.function_call.as_ref() {
             self.produced_output = true;
@@ -849,6 +871,19 @@ impl<'a> NativeStream<'a> {
                 .await;
         }
     }
+}
+
+/// Whether a candidate carries an answer the agent loop can act on: non-thought
+/// text or a function call. Reasoning parts alone are never an answer, so a
+/// turn that only thought and then stopped abnormally is still a dead turn.
+fn candidate_has_answer(candidate: &GeminiCandidate) -> bool {
+    candidate.content.as_ref().is_some_and(|content| {
+        content.parts.iter().any(|part| {
+            !part.is_thought()
+                && (part.function_call.is_some()
+                    || part.text.as_deref().is_some_and(|text| !text.is_empty()))
+        })
+    })
 }
 
 /// Reassemble the chunks of one SSE stream into the unary response shape.
@@ -918,15 +953,18 @@ impl AssembledResponse {
 
     /// Streamed text arrives one delta per chunk. Merge adjacent text parts so
     /// the assembled response reads like the unary one, which matters because
-    /// the pseudo-tool-call check inspects a part's full text.
+    /// the pseudo-tool-call check inspects a part's full text. Reasoning parts
+    /// are kept out of that merge so the joined answer text is answer text only.
     fn push_part(&mut self, part: GeminiPart) {
         let is_plain_text = part.text.is_some()
+            && !part.is_thought()
             && part.function_call.is_none()
             && part.function_response.is_none()
             && part.inline_data.is_none()
             && part.thought_signature.is_none();
         if is_plain_text
             && let Some(previous) = self.parts.last_mut()
+            && !previous.is_thought()
             && previous.function_call.is_none()
             && previous.function_response.is_none()
             && previous.inline_data.is_none()
@@ -1061,6 +1099,7 @@ mod canonical_input_tests {
                         function_calling_config: GeminiFunctionCallingConfig { mode: "AUTO" },
                     }),
                     session_id: Some("session".into()),
+                    generation_config: None,
                 },
             };
             let original_wire = serde_json::to_vec(&request).unwrap();
@@ -1263,7 +1302,6 @@ impl Provider for AntigravityProvider {
                         .await;
                 }
             };
-            let produced_output = attempt.produced_output;
             if jcode_provider_antigravity::is_pseudo_tool_call_turn(&attempt.response) {
                 let _ = tx
                     .send(Err(anyhow::anyhow!(
@@ -1292,7 +1330,7 @@ impl Provider for AntigravityProvider {
             // dead turn: surface it as a retryable error instead of a silent empty
             // `MessageEnd` that looks like the agent gave up. `STOP`/`MAX_TOKENS`
             // are normal terminal reasons and are left to flow through as usual.
-            if !produced_output {
+            if !candidate_has_answer(&candidate) {
                 let abnormal = candidate
                     .finish_reason
                     .as_deref()

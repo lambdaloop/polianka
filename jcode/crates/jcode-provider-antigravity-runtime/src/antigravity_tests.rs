@@ -720,6 +720,19 @@ fn is_retryable_empty_turn_detects_malformed_function_call() {
     }))
     .expect("decode malformed response");
     assert!(is_retryable_empty_turn(&response));
+
+    // Reasoning parts are not an answer: a malformed turn that only produced
+    // thinking is still an empty turn worth retrying.
+    let thought_only: CodeAssistGenerateResponse = serde_json::from_value(serde_json::json!({
+        "response": {
+            "candidates": [{
+                "content": {"parts": [{"text": "weighing options", "thought": true}]},
+                "finishReason": "MALFORMED_FUNCTION_CALL"
+            }]
+        }
+    }))
+    .expect("decode thought-only response");
+    assert!(is_retryable_empty_turn(&thought_only));
 }
 
 #[test]
@@ -1200,19 +1213,28 @@ fn static_fallback_lists_the_gemini_neon_ids_agy_offers() {
 
 /// Serve one HTTP request with a fixed SSE body and return the endpoint URL.
 fn serve_sse_once(body: &'static str) -> String {
+    serve_sse_once_capturing(body).0
+}
+
+/// Like [`serve_sse_once`], but also hands back the request body the client
+/// sent, so a test can assert what the provider actually asked the backend for.
+fn serve_sse_once_capturing(body: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
+    let (request_tx, request_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
             let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(200)));
             let mut buffer = [0u8; 4096];
+            let mut seen = Vec::new();
             // Drain the request headers and (partial) body so the client never
             // sees a reset while it is still writing.
             while let Ok(read) = stream.read(&mut buffer) {
                 if read == 0 {
                     break;
                 }
+                seen.extend_from_slice(&buffer[..read]);
             }
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1221,9 +1243,10 @@ fn serve_sse_once(body: &'static str) -> String {
             );
             let _ = stream.write_all(response.as_bytes());
             let _ = stream.flush();
+            let _ = request_tx.send(String::from_utf8_lossy(&seen).into_owned());
         }
     });
-    format!("http://{addr}")
+    (format!("http://{addr}"), request_rx)
 }
 
 fn seed_consumer_token() {
@@ -1304,6 +1327,61 @@ fn native_route_streams_sse_text_and_usage() {
         events.last(),
         Some(StreamEvent::MessageEnd { stop_reason }) if stop_reason.as_deref() == Some("STOP")
     ));
+}
+
+const SSE_THINKING_BODY: &str = concat!(
+    "data: {\"response\":{\"modelVersion\":\"gemini-4-neon\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Weighing the options\",\"thought\":true}]}}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":3}}}\n\n",
+    "data: {\"response\":{\"modelVersion\":\"gemini-4-neon\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Answer\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":5}}}\n\n",
+);
+
+/// Reasoning parts must reach the consumer as thinking, never as answer text,
+/// and the turn must ask the backend for them: with thoughts requested the
+/// model streams its reasoning from the first produced token instead of
+/// staying silent until the answer is finished.
+#[test]
+fn native_route_streams_reasoning_as_thinking_not_text() {
+    let _guard = jcode_base::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let previous_home = std::env::var_os("JCODE_HOME");
+    let previous_endpoint = std::env::var_os(jcode_provider_antigravity::ENDPOINT_ENV);
+    jcode_base::env::set_var("JCODE_HOME", home.path());
+    let (endpoint, request_rx) = serve_sse_once_capturing(SSE_THINKING_BODY);
+    jcode_base::env::set_var(jcode_provider_antigravity::ENDPOINT_ENV, endpoint);
+    seed_consumer_token();
+    let events = block_on(async {
+        let provider = context_test_provider("gemini-4-neon-high", None);
+        ok_events(turn_events(&provider).await)
+    });
+    match previous_home {
+        Some(value) => jcode_base::env::set_var("JCODE_HOME", value),
+        None => jcode_base::env::remove_var("JCODE_HOME"),
+    }
+    match previous_endpoint {
+        Some(value) => jcode_base::env::set_var(jcode_provider_antigravity::ENDPOINT_ENV, value),
+        None => jcode_base::env::remove_var(jcode_provider_antigravity::ENDPOINT_ENV),
+    }
+
+    let thinking: String = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ThinkingDelta(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(thinking, "Weighing the options");
+    assert_eq!(
+        reply_text(&events),
+        "Answer",
+        "reasoning must not be spliced into the reply text"
+    );
+
+    let request = request_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the mock server should have seen the request");
+    assert!(
+        request.contains("\"includeThoughts\":true"),
+        "the request must ask for reasoning parts, got: {request}"
+    );
 }
 
 const SSE_TOOL_BODY: &str = concat!(
