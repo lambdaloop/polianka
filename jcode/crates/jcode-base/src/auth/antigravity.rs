@@ -132,8 +132,8 @@ fn desktop_client() -> OAuthClient {
 /// (Antigravity CLI) client is not: only that client mints tokens Cloud Code
 /// entitles to the Gemini 4 family, and Google ships its secret inside `agy`,
 /// so jcode recovers the pair from the environment, from an earlier login, or
-/// from the installed binary, validating candidates against Google's token
-/// endpoint.
+/// from the installed binary, probing candidates against Google to pick the pair
+/// that is both real and able to run jcode's loopback login.
 async fn oauth_client(
     auth_method: Option<&str>,
     stored: Option<&AntigravityTokens>,
@@ -151,7 +151,9 @@ async fn oauth_client(
         return Ok(client);
     }
     for candidate in consumer_client_candidates()? {
-        if client_pair_is_known_to_google(&candidate).await {
+        if client_pair_is_known_to_google(&candidate).await
+            && client_accepts_consumer_login(&candidate).await
+        {
             return Ok(candidate);
         }
     }
@@ -229,6 +231,53 @@ async fn client_pair_is_known_to_google(client: &OAuthClient) -> bool {
             .await
             .map(|body| body.contains("invalid_grant"))
             .unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+/// Whether Google's consent screen accepts this client with jcode's loopback
+/// redirect and consumer scopes.
+///
+/// `agy` bundles several Google clients and more than one of them is a real,
+/// known pair, so the token probe alone cannot pick the login client. The one
+/// jcode needs is the only candidate registered for the loopback redirect, and
+/// the consent screen answers the other candidates by bouncing straight to
+/// `signin/oauth/error` (`redirect_uri_mismatch`).
+async fn client_accepts_consumer_login(client: &OAuthClient) -> bool {
+    let Ok(probe) = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    else {
+        return false;
+    };
+    let redirect = redirect_uri(DEFAULT_PORT);
+    let scope = scopes_for(CONSUMER_AUTH_METHOD).join(" ");
+    let (_, challenge) = crate::auth::oauth::generate_pkce_public();
+    let response = probe
+        .get(GOOGLE_AUTHORIZE_URL)
+        .header(reqwest::header::USER_AGENT, GOOGLE_OAUTH_USER_AGENT)
+        .query(&[
+            ("response_type", "code"),
+            ("client_id", client.client_id.as_str()),
+            ("redirect_uri", redirect.as_str()),
+            ("scope", scope.as_str()),
+            ("state", "jcode-client-credential-probe"),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+        ])
+        .send()
+        .await;
+    match response {
+        Ok(response) => {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default();
+            response.status().is_redirection()
+                && !location.contains("oauth/error")
+                && !location.contains("authError")
+        }
         Err(_) => false,
     }
 }
@@ -348,7 +397,10 @@ fn candidate_client_ids(run: &str) -> Vec<String> {
     if !hash_is_valid {
         return Vec::new();
     }
-    let digits = before.len() - before.trim_end_matches(|ch: char| ch.is_ascii_digit()).len();
+    let digits = before.len()
+        - before
+            .trim_end_matches(|ch: char| ch.is_ascii_digit())
+            .len();
     if digits < MIN_PROJECT_NUMBER_DIGITS {
         return Vec::new();
     }
@@ -597,8 +649,10 @@ async fn refresh_tokens_uncoordinated(tokens: &AntigravityTokens) -> Result<Anti
             email: tokens.email.clone(),
             project_id: tokens.project_id.clone(),
             auth_method: tokens.auth_method.clone(),
-            client_id: tokens.client_id.clone(),
-            client_secret: tokens.client_secret.clone(),
+            // Remember the pair that actually minted this token, so later
+            // refreshes never have to rediscover it.
+            client_id: Some(client.client_id.clone()),
+            client_secret: Some(client.client_secret.clone()),
         };
 
         if refreshed.email.is_none() {
@@ -1101,7 +1155,10 @@ mod tests {
         .expect_err("consumer login needs the CLI client credentials");
         let message = error.to_string();
         assert!(message.contains("JCODE_ANTIGRAVITY_CLIENT_ID"), "{message}");
-        assert!(message.contains("JCODE_ANTIGRAVITY_CLIENT_SECRET"), "{message}");
+        assert!(
+            message.contains("JCODE_ANTIGRAVITY_CLIENT_SECRET"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -1428,7 +1485,7 @@ mod tests {
 /// The agy CLI that serves the Antigravity ACP route: `JCODE_AGY_BIN` when set
 /// (it must be a file), otherwise `agy` on `PATH`. Tests never search `PATH`.
 pub fn agy_cli_path() -> Option<std::path::PathBuf> {
-    let override_bin = std::env::var("JCODE_AGY_BIN").ok();
+    let override_bin = std::env::var(AGY_BIN_ENV).ok();
     let path_env = if cfg!(test) {
         None
     } else {
