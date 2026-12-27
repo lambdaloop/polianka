@@ -1032,32 +1032,41 @@ fn acp_turn_selects_neon_low_as_model_and_thought_level() {
     });
 }
 
-/// Every `agy` ACP turn spawns a fresh process and opens a new conversation,
-/// so the backend never reports cached input for it. Credentials owned by
-/// jcode must therefore route natively even when `agy` is installed.
+/// The `agy` ACP transport is opt-in. An installed `agy` (or `JCODE_AGY_BIN`)
+/// must not silently take over, otherwise a `gemini-4-neon-*` turn could run
+/// through agy's own conversation and credentials instead of jcode's
+/// authenticated native route, which is the only one that caches input.
 #[test]
-fn own_antigravity_tokens_prefer_the_native_route_over_installed_agy() {
+fn agy_acp_transport_is_opt_in() {
     with_temp_home(|| {
         let (_dir, binary) = fake_agy("agy_ok");
-        let provider = acp_provider(binary, "gemini-4-neon-high");
-        assert!(
-            !provider.uses_native_route(),
-            "without jcode-owned credentials the only route is the agy ACP fallback"
-        );
+        let previous_bin = std::env::var_os("JCODE_AGY_BIN");
+        let previous_opt_in = std::env::var_os(AGY_ACP_ENV);
+        jcode_base::env::set_var("JCODE_AGY_BIN", &binary);
 
-        antigravity_auth::save_tokens(&antigravity_auth::AntigravityTokens {
-            access_token: "consumer-token".to_string(),
-            refresh_token: "consumer-refresh".to_string(),
-            expires_at: Utc::now().timestamp_millis() + 3_600_000,
-            email: Some("consumer@example.com".to_string()),
-            project_id: None,
-            auth_method: Some(jcode_base::auth::antigravity::CONSUMER_AUTH_METHOD.to_string()),
-            client_id: None,
-            client_secret: None,
-        })
-        .unwrap();
+        for opt_in in [None, Some(""), Some("0"), Some("false"), Some(" off ")] {
+            match opt_in {
+                Some(value) => jcode_base::env::set_var(AGY_ACP_ENV, value),
+                None => jcode_base::env::remove_var(AGY_ACP_ENV),
+            }
+            let provider = AntigravityProvider::new();
+            assert!(provider.uses_native_route(), "opt_in={opt_in:?}");
+            assert!(provider.agy_binary.is_none(), "opt_in={opt_in:?}");
+        }
 
-        assert!(provider.uses_native_route());
+        jcode_base::env::set_var(AGY_ACP_ENV, "1");
+        let opted_in = AntigravityProvider::new();
+        assert!(!opted_in.uses_native_route());
+        assert_eq!(opted_in.agy_binary.as_deref(), Some(binary.as_path()));
+
+        match previous_bin {
+            Some(value) => jcode_base::env::set_var("JCODE_AGY_BIN", value),
+            None => jcode_base::env::remove_var("JCODE_AGY_BIN"),
+        }
+        match previous_opt_in {
+            Some(value) => jcode_base::env::set_var(AGY_ACP_ENV, value),
+            None => jcode_base::env::remove_var(AGY_ACP_ENV),
+        }
     });
 }
 

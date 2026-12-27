@@ -36,6 +36,25 @@ mod transport;
 
 const DEFAULT_MODEL: &str = "default";
 
+/// Opt-in for the legacy `agy` ACP transport. It is off by default: `agy` is
+/// spawned fresh for every turn and opens a new conversation each time, so the
+/// backend never sees a stable prompt prefix and never reports cached input.
+/// The native HTTPS route is the only one that lets jcode's conversation prefix
+/// be reused, so turns always take it unless someone asks for the ACP transport
+/// explicitly.
+const AGY_ACP_ENV: &str = "JCODE_ANTIGRAVITY_AGY_ACP";
+
+fn agy_acp_opt_in() -> bool {
+    std::env::var(AGY_ACP_ENV)
+        .map(|value| {
+            !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "" | "0" | "false" | "off" | "no"
+            )
+        })
+        .unwrap_or(false)
+}
+
 pub struct AntigravityProvider {
     client: reqwest::Client,
     model: Arc<RwLock<String>>,
@@ -43,7 +62,8 @@ pub struct AntigravityProvider {
     /// Backend-advertised default agent model id (from `fetchAvailableModels`).
     /// Used to resolve the `"default"` alias to a real model for inference.
     backend_default_model: Arc<RwLock<Option<String>>>,
-    /// `agy` binary for the ACP route. `None` keeps the native HTTP route.
+    /// `agy` binary for the opt-in ACP transport. Always `None` unless
+    /// `JCODE_ANTIGRAVITY_AGY_ACP` asks for it.
     agy_binary: Option<std::path::PathBuf>,
 }
 
@@ -88,16 +108,23 @@ impl AntigravityProvider {
     }
 
     /// Whether turns and catalog fetches go over the native HTTPS Cloud Code
-    /// route instead of the `agy` ACP fallback.
+    /// route rather than the opt-in `agy` ACP transport.
     ///
-    /// `agy` is spawned fresh for every turn and opens a new conversation each
-    /// time, so the backend never sees a stable prompt prefix and never reports
-    /// cached input tokens. Credentials owned by jcode (`jcode login --provider
-    /// antigravity`) therefore prefer the native route even when `agy` happens
-    /// to be installed. The ACP fallback remains for installs that only have
-    /// `agy`'s own consumer token on disk.
+    /// This is the decision users care about: the native route is the one that
+    /// authenticates with jcode's own Antigravity tokens, so a `gemini-4-neon-*`
+    /// turn is always served by that auth unless the ACP transport was asked for
+    /// via `JCODE_ANTIGRAVITY_AGY_ACP`.
     fn uses_native_route(&self) -> bool {
-        self.agy_binary.is_none() || antigravity_auth::has_own_tokens()
+        self.agy_binary.is_none()
+    }
+
+    /// The `agy` binary to drive, honoring the opt-in. Returning `None` keeps the
+    /// native route even when `agy` is installed and on `PATH`.
+    fn configured_agy_binary() -> Option<std::path::PathBuf> {
+        if !agy_acp_opt_in() {
+            return None;
+        }
+        transport::agy_binary()
     }
 
     pub fn new() -> Self {
@@ -109,7 +136,7 @@ impl AntigravityProvider {
             model: Arc::new(RwLock::new(model)),
             fetched_catalog: Arc::new(RwLock::new(Vec::new())),
             backend_default_model: Arc::new(RwLock::new(None)),
-            agy_binary: transport::agy_binary(),
+            agy_binary: Self::configured_agy_binary(),
         };
         provider.seed_cached_catalog();
         provider
@@ -251,8 +278,8 @@ impl AntigravityProvider {
 
     async fn fetch_available_models(&self) -> Result<CatalogSnapshot> {
         match &self.agy_binary {
-            Some(binary) if !self.uses_native_route() => transport::fetch_catalog(binary).await,
-            _ => jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await,
+            Some(binary) => transport::fetch_catalog(binary).await,
+            None => jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await,
         }
     }
 
@@ -631,9 +658,7 @@ impl Provider for AntigravityProvider {
         let (tx, rx) = mpsc::channel::<Result<jcode_message_types::StreamEvent>>(100);
 
         tokio::spawn(async move {
-            if !provider.uses_native_route()
-                && let Some(binary) = provider.agy_binary.clone()
-            {
+            if let Some(binary) = provider.agy_binary.clone() {
                 let _ = tx
                     .send(Ok(StreamEvent::ConnectionType {
                         connection: "acp".to_string(),

@@ -585,14 +585,6 @@ pub fn load_tokens() -> Result<AntigravityTokens> {
     anyhow::bail!("No Antigravity tokens found. Run `jcode login --provider antigravity`.");
 }
 
-/// Whether jcode holds its own Antigravity credential file, as written by
-/// `jcode login --provider antigravity`, rather than borrowing an external
-/// tool's token. Own credentials opt into jcode's native HTTPS route, which
-/// keeps a stable prompt prefix so the backend can reuse cached input.
-pub fn has_own_tokens() -> bool {
-    tokens_path().map(|path| path.exists()).unwrap_or(false)
-}
-
 pub fn save_tokens(tokens: &AntigravityTokens) -> Result<()> {
     let path = tokens_path()?;
     crate::storage::write_json_secret(&path, tokens)
