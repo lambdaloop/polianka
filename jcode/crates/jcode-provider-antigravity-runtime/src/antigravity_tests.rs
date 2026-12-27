@@ -1197,3 +1197,182 @@ fn static_fallback_lists_the_gemini_neon_ids_agy_offers() {
         );
     }
 }
+
+/// Serve one HTTP request with a fixed SSE body and return the endpoint URL.
+fn serve_sse_once(body: &'static str) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(200)));
+            let mut buffer = [0u8; 4096];
+            // Drain the request headers and (partial) body so the client never
+            // sees a reset while it is still writing.
+            while let Ok(read) = stream.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn seed_consumer_token() {
+    let tokens = jcode_base::auth::antigravity::AntigravityTokens {
+        access_token: "test-access-token".to_string(),
+        refresh_token: "test-refresh-token".to_string(),
+        expires_at: Utc::now().timestamp_millis() + 3_600_000,
+        email: None,
+        project_id: Some(jcode_provider_antigravity::CONSUMER_PROJECT_ID.to_string()),
+        auth_method: Some(jcode_base::auth::antigravity::CONSUMER_AUTH_METHOD.to_string()),
+        client_id: Some(
+            "111111111111-fakeconsumerclientidfortests123456.apps.googleusercontent.com"
+                .to_string(),
+        ),
+        client_secret: None,
+    };
+    jcode_base::auth::antigravity::save_tokens(&tokens).unwrap();
+}
+
+const SSE_TEXT_BODY: &str = concat!(
+    "data: {\"response\":{\"modelVersion\":\"gemini-4-neon\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello\"}]}}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":1,\"cachedContentTokenCount\":60}}}\n\n",
+    "data: {\"response\":{\"modelVersion\":\"gemini-4-neon\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" world\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":2,\"cachedContentTokenCount\":60}}}\n\n",
+    "data: {\"response\":{}}\n\n",
+);
+
+#[test]
+fn native_route_streams_sse_text_and_usage() {
+    let _guard = jcode_base::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let previous_home = std::env::var_os("JCODE_HOME");
+    let previous_endpoint = std::env::var_os(jcode_provider_antigravity::ENDPOINT_ENV);
+    jcode_base::env::set_var("JCODE_HOME", home.path());
+    jcode_base::env::set_var(
+        jcode_provider_antigravity::ENDPOINT_ENV,
+        serve_sse_once(SSE_TEXT_BODY),
+    );
+    seed_consumer_token();
+    let events = block_on(async {
+        let provider = context_test_provider("gemini-4-neon-high", None);
+        ok_events(turn_events(&provider).await)
+    });
+    match previous_home {
+        Some(value) => jcode_base::env::set_var("JCODE_HOME", value),
+        None => jcode_base::env::remove_var("JCODE_HOME"),
+    }
+    match previous_endpoint {
+        Some(value) => jcode_base::env::set_var(jcode_provider_antigravity::ENDPOINT_ENV, value),
+        None => jcode_base::env::remove_var(jcode_provider_antigravity::ENDPOINT_ENV),
+    }
+
+    // Text must reach the consumer as it arrives, one delta per streamed chunk.
+    assert_eq!(reply_text(&events), "Hello world");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::ConnectionPhase {
+            phase: ConnectionPhase::Streaming
+        }
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::ResolvedModel { model } if model == "gemini-4-neon"
+    )));
+    let usages: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::TokenUsage {
+                input_tokens,
+                output_tokens,
+                cache_read_input_tokens,
+                ..
+            } => Some((*input_tokens, *output_tokens, *cache_read_input_tokens)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usages.first(), Some(&(Some(100), Some(1), Some(60))));
+    assert_eq!(usages.last(), Some(&(Some(100), Some(2), Some(60))));
+    assert!(matches!(
+        events.last(),
+        Some(StreamEvent::MessageEnd { stop_reason }) if stop_reason.as_deref() == Some("STOP")
+    ));
+}
+
+const SSE_TOOL_BODY: &str = concat!(
+    "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"a.txt\"},\"id\":\"call-1\"},\"thoughtSignature\":\"sig-1\"}]}}]}}\n\n",
+    "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[]},\"finishReason\":\"STOP\"}]}}\n\n",
+);
+
+#[test]
+fn native_route_streams_tool_calls_with_their_signature() {
+    let _guard = jcode_base::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let previous_home = std::env::var_os("JCODE_HOME");
+    let previous_endpoint = std::env::var_os(jcode_provider_antigravity::ENDPOINT_ENV);
+    jcode_base::env::set_var("JCODE_HOME", home.path());
+    jcode_base::env::set_var(
+        jcode_provider_antigravity::ENDPOINT_ENV,
+        serve_sse_once(SSE_TOOL_BODY),
+    );
+    seed_consumer_token();
+    let provider = context_test_provider("gemini-4-neon-high", None);
+    let events = block_on(async {
+        let messages = vec![Message::user("read a.txt")];
+        let tools = vec![ToolDefinition::new(
+            "read_file",
+            "Read a file",
+            json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"]
+            }),
+        )];
+        let mut stream = provider
+            .complete(&messages, &tools, "Be terse.", None)
+            .await
+            .unwrap();
+        let mut events = Vec::new();
+        while let Some(event) = stream.next().await {
+            events.push(event.unwrap());
+        }
+        events
+    });
+    match previous_home {
+        Some(value) => jcode_base::env::set_var("JCODE_HOME", value),
+        None => jcode_base::env::remove_var("JCODE_HOME"),
+    }
+    match previous_endpoint {
+        Some(value) => jcode_base::env::set_var(jcode_provider_antigravity::ENDPOINT_ENV, value),
+        None => jcode_base::env::remove_var(jcode_provider_antigravity::ENDPOINT_ENV),
+    }
+
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::ToolUseStart { name, .. } if name == "read_file"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::ToolInputDelta(args) if args == "{\"path\":\"a.txt\"}"
+    )));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolUseEnd))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::ToolUseSignature(signature) if signature == "sig-1"
+    )));
+    assert!(matches!(
+        events.last(),
+        Some(StreamEvent::MessageEnd { stop_reason }) if stop_reason.as_deref() == Some("STOP")
+    ));
+}

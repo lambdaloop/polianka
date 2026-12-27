@@ -101,6 +101,16 @@ pub fn generate_content_api_url() -> String {
     format!("{}/v1internal:generateContent", antigravity_endpoint())
 }
 
+/// Full URL for the streaming `generateContent` RPC. The unary endpoint makes
+/// jcode wait for the whole answer before it can show a single token; the SSE
+/// variant streams the same response envelope one `data:` line per chunk.
+pub fn stream_generate_content_api_url() -> String {
+    format!(
+        "{}/v1internal:streamGenerateContent?alt=sse",
+        antigravity_endpoint()
+    )
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct PersistedCatalog {
     pub models: Vec<CatalogModel>,
@@ -756,6 +766,10 @@ mod endpoint_tests {
         assert_eq!(
             generate_content_api_url(),
             format!("{DEFAULT_ENDPOINT}/v1internal:generateContent")
+        );
+        assert_eq!(
+            stream_generate_content_api_url(),
+            format!("{DEFAULT_ENDPOINT}/v1internal:streamGenerateContent?alt=sse")
         );
     }
 

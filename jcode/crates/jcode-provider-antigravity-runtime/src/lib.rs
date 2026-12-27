@@ -12,9 +12,9 @@ use jcode_provider_antigravity::{
     AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER, AVAILABLE_MODELS, CatalogModel,
     CatalogSnapshot, DEFAULT_FALLBACK_MODEL, PersistedCatalog, X_GOOG_API_CLIENT,
     antigravity_cli_user_agent, antigravity_compatible_schema, antigravity_user_agent,
-    catalog_is_stale, catalog_model_detail, client_metadata_header, generate_content_api_url,
-    is_retryable_empty_turn, merge_antigravity_model_ids, remap_unsupported_model,
-    requires_consumer_identity,
+    catalog_is_stale, catalog_model_detail, client_metadata_header, is_retryable_empty_turn,
+    merge_antigravity_model_ids, remap_unsupported_model, requires_consumer_identity,
+    stream_generate_content_api_url,
 };
 #[cfg(test)]
 use jcode_provider_antigravity::{
@@ -23,8 +23,9 @@ use jcode_provider_antigravity::{
 };
 use jcode_provider_core::{EventStream, Provider};
 use jcode_provider_gemini::{
-    CodeAssistGenerateRequest, CodeAssistGenerateResponse, GeminiFunctionCallingConfig,
-    GeminiToolConfig, VertexGenerateContentRequest,
+    CodeAssistGenerateRequest, CodeAssistGenerateResponse, GeminiCandidate,
+    GeminiFunctionCallingConfig, GeminiPart, GeminiPromptFeedback, GeminiToolConfig,
+    GeminiUsageMetadata, VertexGenerateContentRequest, VertexGenerateContentResponse,
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, RwLock};
@@ -310,6 +311,7 @@ impl AntigravityProvider {
         system: &str,
         resume_session_id: Option<&str>,
         signature_policy: jcode_provider_gemini::SignaturePolicy,
+        stream: &mut NativeStream<'_>,
     ) -> Option<Result<CodeAssistGenerateResponse>> {
         let resolved = self.resolve_model_for_request(model);
         let dialect = jcode_provider_antigravity::antigravity_dialect(&resolved);
@@ -322,7 +324,8 @@ impl AntigravityProvider {
             jcode_schema_dialect::RecoveryAction::RetryWithoutConstruct { description } => {
                 jcode_base::logging::warn(&format!("Antigravity {description}"));
                 Some(
-                    self.generate_content(
+                    self.stream_generate_content(
+                        stream,
                         model,
                         messages,
                         tools,
@@ -337,11 +340,13 @@ impl AntigravityProvider {
         }
     }
 
+    /// Resolve the account, project, model and payload for one native-route
+    /// generateContent call.
     #[expect(
         clippy::too_many_arguments,
         reason = "the Code Assist call threads explicit per-request settings, including the signature policy, without hidden state"
     )]
-    async fn generate_content(
+    async fn prepare_generate_request(
         &self,
         model: &str,
         messages: &[Message],
@@ -350,7 +355,7 @@ impl AntigravityProvider {
         resume_session_id: Option<&str>,
         force_function_call: bool,
         signature_policy: jcode_provider_gemini::SignaturePolicy,
-    ) -> Result<CodeAssistGenerateResponse> {
+    ) -> Result<PreparedGenerate> {
         let mut tokens = antigravity_auth::load_or_refresh_tokens().await?;
         let consumer = tokens.is_consumer();
         let project = match tokens.resolved_project_id() {
@@ -419,18 +424,31 @@ impl AntigravityProvider {
 
         log_canonical_input(model, &request);
 
-        // Cloud Code decides what an account may call from the request
-        // identity, not just the bearer token: consumer credentials need the
-        // Antigravity CLI User-Agent plus the account-track header, which is
-        // what the shipped `agy` client sends.
+        Ok(PreparedGenerate {
+            request,
+            access_token: tokens.access_token.clone(),
+            consumer,
+        })
+    }
+
+    /// Build the POST for one prepared generateContent request, unary or
+    /// streaming. Cloud Code decides what an account may call from the request
+    /// identity, not just the bearer token: consumer credentials need the
+    /// Antigravity CLI User-Agent plus the account-track header, which is what
+    /// the shipped `agy` client sends.
+    fn generate_request_builder(
+        &self,
+        prepared: &PreparedGenerate,
+        url: String,
+    ) -> reqwest::RequestBuilder {
         let mut builder = self
             .client
-            .post(generate_content_api_url())
-            .bearer_auth(&tokens.access_token)
+            .post(url)
+            .bearer_auth(&prepared.access_token)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header(
                 reqwest::header::USER_AGENT,
-                if consumer {
+                if prepared.consumer {
                     antigravity_cli_user_agent()
                 } else {
                     antigravity_user_agent()
@@ -439,40 +457,509 @@ impl AntigravityProvider {
             .header("x-goog-api-client", X_GOOG_API_CLIENT)
             .header(
                 "x-goog-request-params",
-                format!("project={}", request.project),
+                format!("project={}", prepared.request.project),
             )
             .header("x-goog-client-metadata", client_metadata_header());
-        if consumer {
+        if prepared.consumer {
             builder = builder.header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER);
         }
-        let response = builder
-            .json(&request)
+        builder
+    }
+
+    /// Send one native-route `streamGenerateContent` request and emit its chunks
+    /// as they arrive.
+    ///
+    /// The unary `generateContent` RPC makes jcode wait for the complete answer
+    /// before it can show a single token, which reads as a multi-second stall at
+    /// the start of every turn. The SSE variant streams the same
+    /// `CodeAssistGenerateResponse` envelope one `data:` line per chunk, so text
+    /// and tool calls reach the agent loop while the model is still generating.
+    /// Returns the response reassembled from every chunk so the caller's
+    /// validation (empty or malformed turn, pseudo tool call, finish reason)
+    /// sees the same shape the unary route produced.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors prepare_generate_request's explicit per-request settings"
+    )]
+    async fn stream_generate_content(
+        &self,
+        stream: &mut NativeStream<'_>,
+        model: &str,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system: &str,
+        resume_session_id: Option<&str>,
+        force_function_call: bool,
+        signature_policy: jcode_provider_gemini::SignaturePolicy,
+    ) -> Result<CodeAssistGenerateResponse> {
+        let prepared = self
+            .prepare_generate_request(
+                model,
+                messages,
+                tools,
+                system,
+                resume_session_id,
+                force_function_call,
+                signature_policy,
+            )
+            .await?;
+        let response = self
+            .generate_request_builder(&prepared, stream_generate_content_api_url())
+            .json(&prepared.request)
             .send()
             .await
-            .context("Failed to send Antigravity generateContent request")?;
+            .context("Failed to send Antigravity streamGenerateContent request")?;
+        let mut response =
+            ensure_generate_success(response, prepared.consumer, &prepared.request.model).await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = jcode_base::util::http_error_body(response, "HTTP error").await;
-            let hint = if consumer {
-                "\nThese are Antigravity CLI (consumer) credentials. If the account's subscription changed, run `jcode login --provider antigravity` to refresh them."
-            } else if requires_consumer_identity(&request.model) {
-                "\nThis model is only served to Antigravity CLI (consumer) credentials. Run `jcode login --provider antigravity` to sign in with the consumer identity and retry."
-            } else {
-                ""
-            };
-            anyhow::bail!(
-                "Antigravity generateContent failed (HTTP {}): {}{}",
-                status,
-                body.trim(),
-                hint
-            );
-        }
-
-        response
-            .json()
+        // Cloud Code streams one `data:` line per chunk. Transport chunks do not
+        // align with SSE lines (and can split a multi-byte character), so buffer
+        // bytes and only decode complete lines.
+        let mut assembled = AssembledResponse::default();
+        let mut buffer: Vec<u8> = Vec::new();
+        while let Some(bytes) = response
+            .chunk()
             .await
-            .context("Failed to decode Antigravity generateContent response")
+            .context("Failed to read Antigravity streamGenerateContent chunk")?
+        {
+            buffer.extend_from_slice(&bytes);
+            let mut consumed = 0usize;
+            while let Some(offset) = buffer[consumed..].iter().position(|byte| *byte == b'\n') {
+                let end = consumed + offset;
+                let line = String::from_utf8_lossy(&buffer[consumed..end])
+                    .trim()
+                    .to_string();
+                consumed = end + 1;
+                let Some(payload) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let payload = payload.trim();
+                if payload.is_empty() || payload == "[DONE]" {
+                    continue;
+                }
+                let chunk: CodeAssistGenerateResponse = serde_json::from_str(payload)
+                    .with_context(|| {
+                        format!(
+                            "Failed to decode Antigravity stream chunk: {}",
+                            jcode_base::util::truncate_str(payload, 200)
+                        )
+                    })?;
+                assembled.ingest(&chunk);
+                stream.emit_chunk(&chunk).await;
+            }
+            buffer.drain(..consumed);
+        }
+        stream.flush().await;
+        Ok(assembled.into_response())
+    }
+
+    /// One native-route attempt, including the retries that need a fresh request
+    /// (a rejected tool-schema construct and unsigned-history downgrade). Those
+    /// fail before any event is emitted, so they are retried transparently here.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors prepare_generate_request's explicit per-request settings"
+    )]
+    async fn attempt_generate_content(
+        &self,
+        tx: &mpsc::Sender<Result<StreamEvent>>,
+        model: &str,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system: &str,
+        resume_session_id: Option<&str>,
+        force_function_call: bool,
+        signature_policy: &mut jcode_provider_gemini::SignaturePolicy,
+    ) -> Result<StreamedAttempt> {
+        let mut stream = NativeStream::new(tx);
+        match self
+            .stream_generate_content(
+                &mut stream,
+                model,
+                messages,
+                tools,
+                system,
+                resume_session_id,
+                force_function_call,
+                *signature_policy,
+            )
+            .await
+        {
+            Ok(response) => Ok(StreamedAttempt {
+                response,
+                produced_output: stream.produced_output,
+            }),
+            Err(err) => {
+                // Output was already streamed to the consumer, so resending the
+                // turn would duplicate it. Surface the error instead.
+                if stream.produced_output {
+                    return Err(err);
+                }
+                let error = err.to_string();
+                // A tool schema the backend rejects 400s every single turn, so
+                // the provider is unusable until jcode ships a new deny-list
+                // entry. Instead, learn the rejected construct from the error,
+                // persist it, and retry the same turn without it. See
+                // `jcode-schema-dialect`.
+                if let Some(retried) = self
+                    .retry_after_schema_rejection(
+                        &error,
+                        model,
+                        messages,
+                        tools,
+                        system,
+                        resume_session_id,
+                        *signature_policy,
+                        &mut stream,
+                    )
+                    .await
+                {
+                    return match retried {
+                        Ok(response) => Ok(StreamedAttempt {
+                            response,
+                            produced_output: stream.produced_output,
+                        }),
+                        Err(retry_err) => Err(retry_err),
+                    };
+                }
+                if !jcode_provider_gemini::is_missing_thought_signature_error(&error) {
+                    return Err(err);
+                }
+                jcode_base::logging::warn(
+                    "Antigravity rejected unsigned function calls; retrying with tool calls downgraded to text",
+                );
+                *signature_policy =
+                    jcode_provider_gemini::SignaturePolicy::DowngradeToolCallsToText;
+                let response = self
+                    .stream_generate_content(
+                        &mut stream,
+                        model,
+                        messages,
+                        tools,
+                        system,
+                        resume_session_id,
+                        force_function_call,
+                        *signature_policy,
+                    )
+                    .await?;
+                Ok(StreamedAttempt {
+                    response,
+                    produced_output: stream.produced_output,
+                })
+            }
+        }
+    }
+}
+
+/// Account, payload and credentials for one native-route generateContent call.
+struct PreparedGenerate {
+    request: CodeAssistGenerateRequest,
+    access_token: String,
+    consumer: bool,
+}
+
+/// Outcome of one streamed native-route attempt.
+struct StreamedAttempt {
+    /// Response reassembled from every streamed chunk.
+    response: CodeAssistGenerateResponse,
+    /// Whether this attempt already emitted text or a tool call to the
+    /// consumer, which decides if a retry must roll the consumer back first.
+    produced_output: bool,
+}
+
+/// Reject a non-2xx generateContent response with the actionable identity hint.
+async fn ensure_generate_success(
+    response: reqwest::Response,
+    consumer: bool,
+    model: &str,
+) -> Result<reqwest::Response> {
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    let status = response.status();
+    let body = jcode_base::util::http_error_body(response, "HTTP error").await;
+    let hint = if consumer {
+        "\nThese are Antigravity CLI (consumer) credentials. If the account's subscription changed, run `jcode login --provider antigravity` to refresh them."
+    } else if requires_consumer_identity(model) {
+        "\nThis model is only served to Antigravity CLI (consumer) credentials. Run `jcode login --provider antigravity` to sign in with the consumer identity and retry."
+    } else {
+        ""
+    };
+    anyhow::bail!(
+        "Antigravity generateContent failed (HTTP {}): {}{}",
+        status,
+        body.trim(),
+        hint
+    );
+}
+
+/// Incremental emitter for one native Antigravity attempt.
+///
+/// Holds the state a streamed turn needs across chunks: the pending
+/// thought signature, whether anything replay-visible was already sent (so a
+/// retry can roll the consumer back), and the last usage snapshot so unchanged
+/// repeats are not re-emitted.
+struct NativeStream<'a> {
+    tx: &'a mpsc::Sender<Result<StreamEvent>>,
+    pending_signature: Option<String>,
+    produced_output: bool,
+    last_usage: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+    last_model: Option<String>,
+    streaming_phase_sent: bool,
+}
+
+impl<'a> NativeStream<'a> {
+    fn new(tx: &'a mpsc::Sender<Result<StreamEvent>>) -> Self {
+        Self {
+            tx,
+            pending_signature: None,
+            produced_output: false,
+            last_usage: None,
+            last_model: None,
+            streaming_phase_sent: false,
+        }
+    }
+
+    /// Emit one streamed chunk: the connection phase on the first chunk, the
+    /// resolved model, the usage snapshot, and every part of the first
+    /// candidate.
+    async fn emit_chunk(&mut self, chunk: &CodeAssistGenerateResponse) {
+        if !self.streaming_phase_sent {
+            self.streaming_phase_sent = true;
+            let _ = self
+                .tx
+                .send(Ok(StreamEvent::ConnectionPhase {
+                    phase: ConnectionPhase::Streaming,
+                }))
+                .await;
+        }
+        if let Some(model) = chunk
+            .response
+            .as_ref()
+            .and_then(|response| response.model_version.as_ref())
+            .filter(|model| !model.trim().is_empty())
+            && self.last_model.as_deref() != Some(model.as_str())
+        {
+            self.last_model = Some(model.clone());
+            let _ = self
+                .tx
+                .send(Ok(StreamEvent::ResolvedModel {
+                    model: model.clone(),
+                }))
+                .await;
+        }
+        if let Some(usage) = chunk
+            .response
+            .as_ref()
+            .and_then(|response| response.usage_metadata.as_ref())
+        {
+            // Streamed usage is cumulative, so each snapshot supersedes the
+            // previous one. Skip repeats to keep the event stream quiet.
+            let snapshot = (
+                usage.input_token_count(),
+                usage.output_token_count(),
+                usage.cached_content_token_count,
+            );
+            if self.last_usage != Some(snapshot) {
+                self.last_usage = Some(snapshot);
+                let _ = self
+                    .tx
+                    .send(Ok(StreamEvent::TokenUsage {
+                        input_tokens: snapshot.0,
+                        output_tokens: snapshot.1,
+                        cache_read_input_tokens: snapshot.2,
+                        cache_creation_input_tokens: None,
+                    }))
+                    .await;
+            }
+        }
+        let Some(content) = chunk
+            .response
+            .as_ref()
+            .and_then(|response| response.candidates.as_ref())
+            .and_then(|candidates| candidates.first())
+            .and_then(|candidate| candidate.content.as_ref())
+        else {
+            return;
+        };
+        for part in &content.parts {
+            self.emit_part(part).await;
+        }
+    }
+
+    /// Emit one candidate part: text as a delta, function calls through the
+    /// standard ToolUse events, and thought signatures either attached to the
+    /// call they belong to or held for the call in a later chunk.
+    async fn emit_part(&mut self, part: &GeminiPart) {
+        let part_signature = part
+            .thought_signature
+            .as_ref()
+            .filter(|sig| !sig.is_empty())
+            .cloned();
+        if let Some(text) = part.text.as_ref().filter(|text| !text.is_empty()) {
+            self.produced_output = true;
+            let _ = self.tx.send(Ok(StreamEvent::TextDelta(text.clone()))).await;
+        }
+        if let Some(function_call) = part.function_call.as_ref() {
+            self.produced_output = true;
+            let signature = part_signature
+                .clone()
+                .or_else(|| self.pending_signature.take());
+            let raw_call_id = function_call
+                .id
+                .clone()
+                .unwrap_or_else(|| Uuid::new_v4().to_string());
+            let call_id = jcode_message_types::sanitize_tool_id(&raw_call_id);
+            let _ = self
+                .tx
+                .send(Ok(StreamEvent::ToolUseStart {
+                    id: call_id,
+                    name: function_call.name.clone(),
+                }))
+                .await;
+            let _ = self
+                .tx
+                .send(Ok(StreamEvent::ToolInputDelta(
+                    function_call.args.to_string(),
+                )))
+                .await;
+            let _ = self.tx.send(Ok(StreamEvent::ToolUseEnd)).await;
+            if let Some(signature) = signature {
+                let _ = self
+                    .tx
+                    .send(Ok(StreamEvent::ToolUseSignature(signature)))
+                    .await;
+            }
+        } else if let Some(signature) = part_signature {
+            // Standalone signature part; remember it for the next function call
+            // in this candidate (it can arrive in a later chunk than its text).
+            self.pending_signature = Some(signature);
+        }
+    }
+
+    /// Flush a trailing thought signature that no function call consumed. It is
+    /// still an opaque reasoning signal, so surface it as a
+    /// ThinkingSignatureDelta for reasoning-aware consumers and the
+    /// provider-doctor reasoning probe.
+    async fn flush(&mut self) {
+        if let Some(signature) = self.pending_signature.take() {
+            let _ = self
+                .tx
+                .send(Ok(StreamEvent::ThinkingSignatureDelta(signature)))
+                .await;
+        }
+    }
+}
+
+/// Reassemble the chunks of one SSE stream into the unary response shape.
+///
+/// The caller's validation (`is_retryable_empty_turn`,
+/// `is_pseudo_tool_call_turn`, finish reason) inspects a whole response, so the
+/// streamed parts and metadata are folded back into one.
+#[derive(Default)]
+struct AssembledResponse {
+    trace_id: Option<String>,
+    model_version: Option<String>,
+    parts: Vec<GeminiPart>,
+    finish_reason: Option<String>,
+    finish_message: Option<String>,
+    usage_metadata: Option<GeminiUsageMetadata>,
+    prompt_feedback: Option<GeminiPromptFeedback>,
+}
+
+impl AssembledResponse {
+    fn ingest(&mut self, chunk: &CodeAssistGenerateResponse) {
+        if self.trace_id.is_none() {
+            self.trace_id = chunk.trace_id.clone();
+        }
+        let Some(response) = chunk.response.as_ref() else {
+            return;
+        };
+        if let Some(model) = response
+            .model_version
+            .as_ref()
+            .filter(|model| !model.trim().is_empty())
+        {
+            self.model_version = Some(model.clone());
+        }
+        if let Some(usage) = response.usage_metadata.as_ref() {
+            self.usage_metadata = Some(usage.clone());
+        }
+        if let Some(feedback) = response.prompt_feedback.as_ref() {
+            self.prompt_feedback = Some(feedback.clone());
+        }
+        let Some(candidate) = response
+            .candidates
+            .as_ref()
+            .and_then(|candidates| candidates.first())
+        else {
+            return;
+        };
+        if let Some(reason) = candidate
+            .finish_reason
+            .as_ref()
+            .filter(|reason| !reason.trim().is_empty())
+        {
+            self.finish_reason = Some(reason.clone());
+        }
+        if let Some(message) = candidate
+            .finish_message
+            .as_ref()
+            .filter(|message| !message.trim().is_empty())
+        {
+            self.finish_message = Some(message.clone());
+        }
+        if let Some(content) = candidate.content.as_ref() {
+            for part in &content.parts {
+                self.push_part(part.clone());
+            }
+        }
+    }
+
+    /// Streamed text arrives one delta per chunk. Merge adjacent text parts so
+    /// the assembled response reads like the unary one, which matters because
+    /// the pseudo-tool-call check inspects a part's full text.
+    fn push_part(&mut self, part: GeminiPart) {
+        let is_plain_text = part.text.is_some()
+            && part.function_call.is_none()
+            && part.function_response.is_none()
+            && part.inline_data.is_none()
+            && part.thought_signature.is_none();
+        if is_plain_text
+            && let Some(previous) = self.parts.last_mut()
+            && previous.function_call.is_none()
+            && previous.function_response.is_none()
+            && previous.inline_data.is_none()
+            && let (Some(previous_text), Some(text)) =
+                (previous.text.as_mut(), part.text.as_deref())
+        {
+            previous_text.push_str(text);
+            return;
+        }
+        self.parts.push(part);
+    }
+
+    fn into_response(self) -> CodeAssistGenerateResponse {
+        let has_candidate_content =
+            !self.parts.is_empty() || self.finish_reason.is_some() || self.finish_message.is_some();
+        CodeAssistGenerateResponse {
+            trace_id: self.trace_id,
+            response: Some(VertexGenerateContentResponse {
+                model_version: self.model_version,
+                candidates: has_candidate_content.then(|| {
+                    vec![GeminiCandidate {
+                        content: Some(jcode_provider_gemini::GeminiContent {
+                            role: "model".to_string(),
+                            parts: self.parts,
+                        }),
+                        finish_reason: self.finish_reason,
+                        finish_message: self.finish_message,
+                    }]
+                }),
+                prompt_feedback: self.prompt_feedback,
+                usage_metadata: self.usage_metadata,
+            }),
+        }
     }
 }
 
@@ -703,77 +1190,17 @@ impl Provider for AntigravityProvider {
             // fields: on that specific error, retry once with tool calls
             // downgraded to plain text. Content is preserved, the turn completes,
             // and the model re-signs its new calls.
+            // Gemini-3 function calls carry an opaque `thoughtSignature` that the
+            // Cloud Code backend requires on replay. `build_contents` carries the
+            // most recent real signature forward, but a history where *nothing*
+            // was ever signed (imported/pre-signature sessions, or synthesized
+            // calls from a route that never emits signatures) has none to carry,
+            // and 400s on every single turn with no way out (issues #482, #518).
+            // Self-heal the way the Anthropic runtime does for rejected reasoning
+            // fields: on that specific error, retry once with tool calls
+            // downgraded to plain text. Content is preserved, the turn completes,
+            // and the model re-signs its new calls.
             let mut signature_policy = jcode_provider_gemini::SignaturePolicy::ReplayCarriedForward;
-            let response = match provider
-                .generate_content(
-                    &model,
-                    &messages,
-                    &tools,
-                    &system,
-                    resume_session_id.as_deref(),
-                    false,
-                    signature_policy,
-                )
-                .await
-            {
-                Ok(response) => response,
-                Err(err) => {
-                    // A tool schema the backend rejects 400s every single turn,
-                    // so the provider is unusable until jcode ships a new
-                    // deny-list entry. Instead, learn the rejected construct
-                    // from the error, persist it, and retry the same turn
-                    // without it. See `jcode-schema-dialect`.
-                    if let Some(retried) = provider
-                        .retry_after_schema_rejection(
-                            &err.to_string(),
-                            &model,
-                            &messages,
-                            &tools,
-                            &system,
-                            resume_session_id.as_deref(),
-                            signature_policy,
-                        )
-                        .await
-                    {
-                        match retried {
-                            Ok(response) => response,
-                            Err(retry_err) => {
-                                let _ = tx.send(Err(retry_err)).await;
-                                return;
-                            }
-                        }
-                    } else if !jcode_provider_gemini::is_missing_thought_signature_error(
-                        &err.to_string(),
-                    ) {
-                        let _ = tx.send(Err(err)).await;
-                        return;
-                    } else {
-                        jcode_base::logging::warn(
-                            "Antigravity rejected unsigned function calls; retrying with tool calls downgraded to text",
-                        );
-                        signature_policy =
-                            jcode_provider_gemini::SignaturePolicy::DowngradeToolCallsToText;
-                        match provider
-                            .generate_content(
-                                &model,
-                                &messages,
-                                &tools,
-                                &system,
-                                resume_session_id.as_deref(),
-                                false,
-                                signature_policy,
-                            )
-                            .await
-                        {
-                            Ok(response) => response,
-                            Err(retry_err) => {
-                                let _ = tx.send(Err(retry_err)).await;
-                                return;
-                            }
-                        }
-                    }
-                }
-            };
             // Gemini-3 thinking models intermittently return an empty
             // `MALFORMED_FUNCTION_CALL` turn (pseudo-code instead of a clean
             // functionCall). It is transient, so transparently re-request a few
@@ -781,87 +1208,72 @@ impl Provider for AntigravityProvider {
             // near-always-successful turn without the agent loop seeing the blip.
             // The retries force function-calling mode `ANY` so the model must emit
             // a real functionCall rather than the pseudo-code that failed.
-            let mut response = response;
+            //
+            // The unsigned-history fallback contains a deliberately distinctive
+            // marker that Gemini 3 Flash can imitate as fresh assistant text,
+            // making the session look productive while no tool is dispatched
+            // (#845). Never execute or render that pseudo-call: retry exactly once
+            // with native function calling forced, then fail clearly below.
             let mut malformed_retries = 0u8;
             const MAX_MALFORMED_RETRIES: u8 = 2;
-            while is_retryable_empty_turn(&response) && malformed_retries < MAX_MALFORMED_RETRIES {
-                malformed_retries += 1;
-                match provider
-                    .generate_content(
+            let mut pseudo_retries = 0u8;
+            const MAX_NATIVE_RETRIES: u32 = 3;
+            let mut force_function_call = false;
+            let mut retries = 0u32;
+            let attempt = loop {
+                let attempt = match provider
+                    .attempt_generate_content(
+                        &tx,
                         &model,
                         &messages,
                         &tools,
                         &system,
                         resume_session_id.as_deref(),
-                        true,
-                        signature_policy,
+                        force_function_call,
+                        &mut signature_policy,
                     )
                     .await
                 {
-                    Ok(retried) => response = retried,
-                    Err(err) => {
-                        let _ = tx.send(Err(err)).await;
-                        return;
-                    }
-                }
-            }
-
-            // The unsigned-history fallback contains a deliberately distinctive
-            // marker. Gemini 3 Flash can imitate it as fresh assistant text,
-            // making the session look productive while no tool is dispatched
-            // (#845). Never execute or render that pseudo-call. Retry exactly
-            // once with native function calling forced, then fail clearly.
-            if jcode_provider_antigravity::is_pseudo_tool_call_turn(&response) {
-                response = match provider
-                    .generate_content(
-                        &model,
-                        &messages,
-                        &tools,
-                        &system,
-                        resume_session_id.as_deref(),
-                        true,
-                        signature_policy,
-                    )
-                    .await
-                {
-                    Ok(retried) => retried,
+                    Ok(attempt) => attempt,
                     Err(err) => {
                         let _ = tx.send(Err(err)).await;
                         return;
                     }
                 };
-                if jcode_provider_antigravity::is_pseudo_tool_call_turn(&response) {
-                    let _ = tx
-                        .send(Err(anyhow::anyhow!(
-                            "Antigravity returned a textual pseudo-tool call after a forced native-call retry; start a new turn or choose another model"
-                        )))
-                        .await;
-                    return;
+                let empty_turn = is_retryable_empty_turn(&attempt.response);
+                let pseudo_call =
+                    jcode_provider_antigravity::is_pseudo_tool_call_turn(&attempt.response);
+                if empty_turn && malformed_retries < MAX_MALFORMED_RETRIES {
+                    malformed_retries += 1;
+                } else if pseudo_call && pseudo_retries == 0 {
+                    pseudo_retries += 1;
+                } else {
+                    break attempt;
                 }
-            }
-            let _ = tx
-                .send(Ok(StreamEvent::ConnectionPhase {
-                    phase: ConnectionPhase::Streaming,
-                }))
-                .await;
-            if let Some(event) = response.resolved_model_event() {
-                let _ = tx.send(Ok(event)).await;
-            }
-            if let Some(usage) = response
-                .response
-                .as_ref()
-                .and_then(|r| r.usage_metadata.as_ref())
-            {
+                force_function_call = true;
+                // Output was already streamed to the agent loop, so it must
+                // discard the partial attempt before the retry replays.
+                if attempt.produced_output {
+                    retries += 1;
+                    let _ = tx
+                        .send(Ok(StreamEvent::RetryRollback {
+                            attempt: retries + 1,
+                            max: MAX_NATIVE_RETRIES,
+                        }))
+                        .await;
+                }
+            };
+            let produced_output = attempt.produced_output;
+            if jcode_provider_antigravity::is_pseudo_tool_call_turn(&attempt.response) {
                 let _ = tx
-                    .send(Ok(StreamEvent::TokenUsage {
-                        input_tokens: usage.input_token_count(),
-                        output_tokens: usage.output_token_count(),
-                        cache_read_input_tokens: usage.cached_content_token_count,
-                        cache_creation_input_tokens: None,
-                    }))
+                    .send(Err(anyhow::anyhow!(
+                        "Antigravity returned a textual pseudo-tool call after a forced native-call retry; start a new turn or choose another model"
+                    )))
                     .await;
+                return;
             }
-            let Some(candidate) = response
+            let Some(candidate) = attempt
+                .response
                 .response
                 .and_then(|r| r.candidates)
                 .and_then(|mut c| c.drain(..).next())
@@ -873,72 +1285,6 @@ impl Provider for AntigravityProvider {
                     .await;
                 return;
             };
-            // Track whether this candidate produced any usable output (text or a
-            // tool call). Gemini-3 thinking models intermittently emit Python-style
-            // pseudo-code instead of a clean functionCall and finish with
-            // `MALFORMED_FUNCTION_CALL` (or a bare `OTHER`) and empty content. If we
-            // silently end the turn the agent loop looks like it stalled with no
-            // answer, so we surface an actionable error below instead.
-            let mut produced_output = false;
-            if let Some(content) = candidate.content {
-                // Gemini 3 attaches a `thoughtSignature` to function-call parts
-                // (and occasionally to a standalone preceding part). Emit tool
-                // calls through the standard ToolUseStart/End path so jcode
-                // drives the multi-turn loop, and replay the signature via a
-                // dedicated ToolUseSignature event so it can be persisted on the
-                // ToolUse block and resent on later turns (required by the
-                // Cloud Code backend, which rejects function calls missing it).
-                let mut pending_signature: Option<String> = None;
-                for part in content.parts {
-                    let part_signature = part
-                        .thought_signature
-                        .as_ref()
-                        .filter(|sig| !sig.is_empty())
-                        .cloned();
-                    if let Some(text) = part.text.filter(|text| !text.is_empty()) {
-                        produced_output = true;
-                        let _ = tx.send(Ok(StreamEvent::TextDelta(text))).await;
-                    }
-                    if let Some(function_call) = part.function_call {
-                        produced_output = true;
-                        let signature = part_signature.clone().or_else(|| pending_signature.take());
-                        let raw_call_id = function_call
-                            .id
-                            .clone()
-                            .unwrap_or_else(|| Uuid::new_v4().to_string());
-                        let call_id = jcode_message_types::sanitize_tool_id(&raw_call_id);
-                        let _ = tx
-                            .send(Ok(StreamEvent::ToolUseStart {
-                                id: call_id,
-                                name: function_call.name,
-                            }))
-                            .await;
-                        let _ = tx
-                            .send(Ok(StreamEvent::ToolInputDelta(
-                                function_call.args.to_string(),
-                            )))
-                            .await;
-                        let _ = tx.send(Ok(StreamEvent::ToolUseEnd)).await;
-                        if let Some(signature) = signature {
-                            let _ = tx.send(Ok(StreamEvent::ToolUseSignature(signature))).await;
-                        }
-                    } else if let Some(signature) = part_signature {
-                        // Standalone signature part; remember it for the next
-                        // function call in this candidate.
-                        pending_signature = Some(signature);
-                    }
-                }
-                // A thought signature that was never consumed by a following
-                // function call (e.g. a pure-text reasoning turn) is still an
-                // opaque reasoning signal. Surface it as a ThinkingSignatureDelta
-                // rather than dropping it, so reasoning-aware consumers (and the
-                // provider-doctor reasoning probe) can see the model reasoned.
-                if let Some(signature) = pending_signature.take() {
-                    let _ = tx
-                        .send(Ok(StreamEvent::ThinkingSignatureDelta(signature)))
-                        .await;
-                }
-            }
 
             // An abnormal finish (typically Gemini-3's intermittent
             // `MALFORMED_FUNCTION_CALL`, where the model writes pseudo-code rather
