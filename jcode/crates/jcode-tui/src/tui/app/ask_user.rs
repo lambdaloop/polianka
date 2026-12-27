@@ -7,6 +7,7 @@
 
 use crate::tui::backend::RemoteConnection;
 use anyhow::Result;
+use crossterm::event::{KeyCode, KeyModifiers};
 use jcode_message_types::ask_user::{AskUserAnswer, AskUserQuestion};
 use jcode_tui_messages::DisplayMessage;
 
@@ -14,6 +15,34 @@ use super::App;
 
 /// Escape hatch that skips the current question and every remaining one.
 const CANCEL_COMMAND: &str = "/cancel";
+
+/// One option row rendered in the inline `ask_user` prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskUserPromptOption {
+    /// Option text as the model wrote it.
+    pub label: String,
+    /// Toggled on in a multi-select question.
+    pub selected: bool,
+    /// Highlighted row that Enter answers.
+    pub cursor: bool,
+}
+
+/// Inline prompt rendered above the composer while `ask_user` waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskUserPromptView {
+    /// Zero-based index of the current question.
+    pub index: usize,
+    /// Number of questions in the pending request.
+    pub total: usize,
+    /// Question text for the current question.
+    pub question: String,
+    /// Whether the current question accepts several options.
+    pub multi_select: bool,
+    /// Option rows in the model's order.
+    pub options: Vec<AskUserPromptOption>,
+    /// The composer holds a typed write-in answer.
+    pub has_typed_answer: bool,
+}
 
 /// A structured `ask_user` prompt waiting for the user's replies.
 #[derive(Clone, Debug)]
@@ -26,6 +55,103 @@ pub(super) struct PendingAskUser {
     pub(super) answers: Vec<AskUserAnswer>,
     /// Index of the question the user is currently answering.
     pub(super) index: usize,
+    /// Highlighted option row for the current question.
+    pub(super) cursor: usize,
+    /// Toggled option rows for a multi-select question.
+    pub(super) toggled: Vec<usize>,
+}
+
+impl PendingAskUser {
+    /// Question the user is currently answering.
+    fn current(&self) -> Option<&AskUserQuestion> {
+        self.questions.get(self.index)
+    }
+
+    /// Number of option rows on the current question.
+    fn option_count(&self) -> usize {
+        self.current().map_or(0, |question| question.options.len())
+    }
+
+    /// Highlighted row clamped into the current question's options.
+    fn cursor_index(&self) -> usize {
+        let count = self.option_count();
+        if count == 0 {
+            0
+        } else {
+            self.cursor.min(count - 1)
+        }
+    }
+
+    /// Move the highlight by `delta` rows, wrapping around the options.
+    fn move_cursor(&mut self, delta: isize) {
+        let count = self.option_count();
+        if count == 0 {
+            self.cursor = 0;
+            return;
+        }
+        self.cursor = (self.cursor_index() as isize + delta).rem_euclid(count as isize) as usize;
+    }
+
+    /// Toggle the highlighted option on a multi-select question.
+    fn toggle_cursor(&mut self) -> bool {
+        let Some(question) = self.current() else {
+            return false;
+        };
+        if !question.multi_select || question.options.is_empty() {
+            return false;
+        }
+        let option_index = self.cursor_index();
+        match self.toggled.iter().position(|index| *index == option_index) {
+            Some(position) => {
+                self.toggled.remove(position);
+            }
+            None => {
+                self.toggled.push(option_index);
+                self.toggled.sort_unstable();
+            }
+        }
+        true
+    }
+
+    /// Forget per-question cursor state when moving to another question.
+    fn reset_selection(&mut self) {
+        self.cursor = 0;
+        self.toggled.clear();
+    }
+
+    /// Step back to the previous question so its answer can be redone.
+    fn rewind(&mut self) -> bool {
+        if self.index == 0 {
+            return false;
+        }
+        self.index -= 1;
+        self.answers.truncate(self.index);
+        self.reset_selection();
+        true
+    }
+
+    /// Inline view for the current question, if one is still unanswered.
+    fn prompt_view(&self, has_typed_answer: bool) -> Option<AskUserPromptView> {
+        let question = self.current()?;
+        let cursor = self.cursor_index();
+        Some(AskUserPromptView {
+            index: self.index,
+            total: self.questions.len(),
+            question: question.question.trim().to_string(),
+            multi_select: question.multi_select,
+            options: question
+                .options
+                .iter()
+                .enumerate()
+                .map(|(option_index, option)| AskUserPromptOption {
+                    label: option.label.clone(),
+                    selected: self.toggled.contains(&option_index),
+                    cursor: option_index == cursor,
+                })
+                .collect(),
+            has_typed_answer,
+        })
+    }
 }
 
 /// Result of feeding one composer submission to [`apply_ask_user_input`].
@@ -135,11 +261,60 @@ fn record_answer(pending: &mut PendingAskUser, answer: AskUserAnswer) -> AskUser
         pending.answers.push(answer);
     }
     pending.index += 1;
+    pending.reset_selection();
     if pending.index < pending.questions.len() {
         AskUserOutcome::Advanced
     } else {
         AskUserOutcome::Finished(std::mem::take(&mut pending.answers))
     }
+}
+
+/// Answer the current question with the highlighted option (or the toggled
+/// options of a multi-select question).
+///
+/// Questions without options still need a typed write-in, so they reject.
+pub(super) fn submit_highlighted(pending: &mut PendingAskUser) -> AskUserOutcome {
+    let Some(question) = pending.current().cloned() else {
+        return AskUserOutcome::Finished(std::mem::take(&mut pending.answers));
+    };
+    if question.options.is_empty() {
+        return AskUserOutcome::Rejected(answer_hint(&question));
+    }
+    let answer = if question.multi_select {
+        if pending.toggled.is_empty() {
+            return AskUserOutcome::Rejected(
+                "Select at least one option with Space, or type a free-form answer".to_string(),
+            );
+        }
+        let selected_option_ids = pending
+            .toggled
+            .iter()
+            .filter_map(|index| question.options.get(*index))
+            .map(|option| option.id.clone())
+            .collect();
+        AskUserAnswer {
+            selected_option_ids,
+            ..Default::default()
+        }
+    } else {
+        let option = &question.options[pending.cursor_index()];
+        AskUserAnswer {
+            selected_option_ids: vec![option.id.clone()],
+            ..Default::default()
+        }
+    };
+    record_answer(pending, answer)
+}
+
+/// Mark only the current question skipped and advance.
+pub(super) fn skip_current(pending: &mut PendingAskUser) -> AskUserOutcome {
+    record_answer(
+        pending,
+        AskUserAnswer {
+            skipped: true,
+            ..Default::default()
+        },
+    )
 }
 
 /// Mark the current and every remaining question skipped and finish.
@@ -282,7 +457,102 @@ impl App {
             questions,
             answers: Vec::new(),
             index: 0,
+            cursor: 0,
+            toggled: Vec::new(),
         });
+    }
+
+    /// Inline prompt view for a pending `ask_user` prompt.
+    pub(super) fn ask_user_prompt_view(&self) -> Option<AskUserPromptView> {
+        let pending = self.pending_ask_user.as_ref()?;
+        pending.prompt_view(!self.input.trim().is_empty())
+    }
+
+    /// Route a key press to the pending prompt before the composer sees it.
+    ///
+    /// Returns `false` so the key falls through to the composer: typing a
+    /// write-in answer, Enter on non-empty composer text, Ctrl/Alt chords and
+    /// navigation on questions that have no options.
+    pub(super) async fn handle_ask_user_prompt_key(
+        &mut self,
+        code: KeyCode,
+        modifiers: KeyModifiers,
+        remote: &mut RemoteConnection,
+    ) -> Result<bool> {
+        if modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            || self.pending_ask_user.is_none()
+        {
+            return Ok(false);
+        }
+        match code {
+            KeyCode::Up => Ok(self.move_ask_user_cursor(-1)),
+            KeyCode::Down => Ok(self.move_ask_user_cursor(1)),
+            KeyCode::Left => Ok(self.rewind_ask_user_question()),
+            KeyCode::Char(' ') if self.input.is_empty() => Ok(self.toggle_ask_user_option()),
+            KeyCode::Esc => {
+                self.skip_ask_user_question(remote).await?;
+                Ok(true)
+            }
+            KeyCode::Enter if self.input.trim().is_empty() => {
+                self.submit_ask_user_highlight(remote).await?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Move the highlighted option row, taking the key only when there is a row
+    /// to move between.
+    fn move_ask_user_cursor(&mut self, delta: isize) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        if pending.option_count() == 0 {
+            return false;
+        }
+        pending.move_cursor(delta);
+        true
+    }
+
+    /// Toggle the highlighted multi-select option (Space while the composer is
+    /// empty).
+    fn toggle_ask_user_option(&mut self) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        pending.toggle_cursor()
+    }
+
+    /// Step back to the previous question to redo its answer.
+    fn rewind_ask_user_question(&mut self) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        if !pending.rewind() {
+            return false;
+        }
+        let index = pending.index;
+        let notice = question_status_notice(&pending.questions, index);
+        self.set_status_notice(notice);
+        true
+    }
+
+    /// Answer the current question with the highlighted option.
+    async fn submit_ask_user_highlight(&mut self, remote: &mut RemoteConnection) -> Result<()> {
+        let Some(mut pending) = self.pending_ask_user.take() else {
+            return Ok(());
+        };
+        let outcome = submit_highlighted(&mut pending);
+        self.apply_ask_user_outcome(pending, outcome, remote).await
+    }
+
+    /// Skip the current question and advance (Esc).
+    async fn skip_ask_user_question(&mut self, remote: &mut RemoteConnection) -> Result<()> {
+        let Some(mut pending) = self.pending_ask_user.take() else {
+            return Ok(());
+        };
+        let outcome = skip_current(&mut pending);
+        self.apply_ask_user_outcome(pending, outcome, remote).await
     }
 
     /// Consume a composer submission as an answer to the pending prompt.
@@ -297,7 +567,21 @@ impl App {
         let Some(mut pending) = self.pending_ask_user.take() else {
             return Ok(false);
         };
-        match apply_ask_user_input(&mut pending, raw_input) {
+        let outcome = apply_ask_user_input(&mut pending, raw_input);
+        self.apply_ask_user_outcome(pending, outcome, remote)
+            .await?;
+        Ok(true)
+    }
+
+    /// React to the outcome of an answer attempt, keeping the prompt armed
+    /// until every question is answered.
+    async fn apply_ask_user_outcome(
+        &mut self,
+        pending: PendingAskUser,
+        outcome: AskUserOutcome,
+        remote: &mut RemoteConnection,
+    ) -> Result<()> {
+        match outcome {
             AskUserOutcome::Rejected(hint) => {
                 self.pending_ask_user = Some(pending);
                 self.set_status_notice(hint);
@@ -328,7 +612,7 @@ impl App {
                 }
             }
         }
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -359,6 +643,8 @@ mod tests {
             questions,
             answers: Vec::new(),
             index: 0,
+            cursor: 0,
+            toggled: Vec::new(),
         }
     }
 
@@ -613,5 +899,208 @@ mod tests {
         assert!(summary.contains("Q1: First -> Beta"));
         assert!(summary.contains("Q2: Second -> Alpha, Gamma / plus more"));
         assert!(summary.contains("Q3: Third -> skipped"));
+    }
+
+    #[test]
+    fn cursor_moves_over_options_and_wraps() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        pending.move_cursor(1);
+        assert_eq!(pending.cursor, 1);
+        pending.move_cursor(1);
+        assert_eq!(pending.cursor, 2);
+        pending.move_cursor(1);
+        assert_eq!(pending.cursor, 0);
+        pending.move_cursor(-1);
+        assert_eq!(pending.cursor, 2);
+    }
+
+    #[test]
+    fn cursor_stays_put_without_options() {
+        let mut pending = pending(vec![question("Describe it", Vec::new(), false)]);
+        pending.move_cursor(1);
+        assert_eq!(pending.cursor, 0);
+        assert_eq!(pending.option_count(), 0);
+    }
+
+    #[test]
+    fn enter_selects_the_highlighted_option() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        pending.move_cursor(1);
+        assert_eq!(
+            submit_highlighted(&mut pending),
+            AskUserOutcome::Finished(vec![AskUserAnswer {
+                selected_option_ids: vec!["b".to_string()],
+                ..Default::default()
+            }])
+        );
+    }
+
+    #[test]
+    fn space_toggles_only_multi_select_options() {
+        let mut single = pending(vec![three_options("Pick one", false)]);
+        assert!(!single.toggle_cursor());
+        assert!(single.toggled.is_empty());
+
+        let mut multi = pending(vec![three_options("Pick many", true)]);
+        assert!(multi.toggle_cursor());
+        multi.move_cursor(2);
+        assert!(multi.toggle_cursor());
+        assert_eq!(multi.toggled, vec![0, 2]);
+        multi.move_cursor(-2);
+        assert!(multi.toggle_cursor());
+        assert_eq!(multi.toggled, vec![2]);
+    }
+
+    #[test]
+    fn multi_select_enter_requires_a_toggle_then_sends_toggled_ids() {
+        let mut pending = pending(vec![three_options("Pick many", true)]);
+        let outcome = submit_highlighted(&mut pending);
+        let AskUserOutcome::Rejected(hint) = outcome else {
+            panic!("expected rejection, got {outcome:?}");
+        };
+        assert!(hint.contains("Space"));
+        assert_eq!(pending.index, 0);
+
+        pending.toggle_cursor();
+        pending.move_cursor(2);
+        pending.toggle_cursor();
+        assert_eq!(
+            submit_highlighted(&mut pending),
+            AskUserOutcome::Finished(vec![AskUserAnswer {
+                selected_option_ids: vec!["a".to_string(), "c".to_string()],
+                ..Default::default()
+            }])
+        );
+    }
+
+    #[test]
+    fn highlight_submit_rejects_free_form_questions() {
+        let mut pending = pending(vec![question("Describe it", Vec::new(), false)]);
+        let outcome = submit_highlighted(&mut pending);
+        let AskUserOutcome::Rejected(hint) = outcome else {
+            panic!("expected rejection, got {outcome:?}");
+        };
+        assert!(hint.contains("type your answer"));
+        assert_eq!(pending.index, 0);
+    }
+
+    #[test]
+    fn escape_skips_only_the_current_question() {
+        let mut pending = pending(vec![
+            three_options("First", false),
+            three_options("Second", false),
+        ]);
+        assert_eq!(skip_current(&mut pending), AskUserOutcome::Advanced);
+        assert_eq!(pending.index, 1);
+        assert!(pending.answers[0].skipped);
+        assert_eq!(
+            submit_highlighted(&mut pending),
+            AskUserOutcome::Finished(vec![
+                AskUserAnswer {
+                    skipped: true,
+                    ..Default::default()
+                },
+                AskUserAnswer {
+                    selected_option_ids: vec!["a".to_string()],
+                    ..Default::default()
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn advancing_resets_cursor_and_toggles() {
+        let mut pending = pending(vec![
+            three_options("First", true),
+            three_options("Second", true),
+        ]);
+        pending.move_cursor(2);
+        pending.toggle_cursor();
+        assert_eq!(submit_highlighted(&mut pending), AskUserOutcome::Advanced);
+        assert_eq!(pending.index, 1);
+        assert_eq!(pending.cursor, 0);
+        assert!(pending.toggled.is_empty());
+    }
+
+    #[test]
+    fn rewind_returns_to_the_previous_question_and_drops_its_answer() {
+        let mut pending = pending(vec![
+            three_options("First", false),
+            three_options("Second", false),
+        ]);
+        assert!(!pending.rewind());
+        pending.move_cursor(1);
+        assert_eq!(submit_highlighted(&mut pending), AskUserOutcome::Advanced);
+        pending.move_cursor(2);
+        assert!(pending.rewind());
+        assert_eq!(pending.index, 0);
+        assert!(pending.answers.is_empty());
+        assert_eq!(pending.cursor, 0);
+        // The first question can now be answered differently.
+        pending.move_cursor(2);
+        assert_eq!(submit_highlighted(&mut pending), AskUserOutcome::Advanced);
+        assert_eq!(
+            submit_highlighted(&mut pending),
+            AskUserOutcome::Finished(vec![
+                AskUserAnswer {
+                    selected_option_ids: vec!["c".to_string()],
+                    ..Default::default()
+                },
+                AskUserAnswer {
+                    selected_option_ids: vec!["a".to_string()],
+                    ..Default::default()
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn prompt_view_marks_cursor_and_toggled_rows() {
+        let mut pending = pending(vec![
+            three_options("Pick many", true),
+            question("Describe it", Vec::new(), false),
+        ]);
+        pending.move_cursor(1);
+        pending.toggle_cursor();
+        pending.move_cursor(1);
+        pending.toggle_cursor();
+        pending.move_cursor(-1);
+
+        let view = pending.prompt_view(false).expect("prompt view");
+        assert_eq!(view.index, 0);
+        assert_eq!(view.total, 2);
+        assert_eq!(view.question, "Pick many");
+        assert!(view.multi_select);
+        assert!(!view.has_typed_answer);
+        assert_eq!(
+            view.options,
+            vec![
+                AskUserPromptOption {
+                    label: "Alpha".to_string(),
+                    selected: false,
+                    cursor: false,
+                },
+                AskUserPromptOption {
+                    label: "Beta".to_string(),
+                    selected: true,
+                    cursor: true,
+                },
+                AskUserPromptOption {
+                    label: "Gamma".to_string(),
+                    selected: true,
+                    cursor: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn prompt_view_is_none_when_every_question_is_answered() {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        assert!(matches!(
+            submit_highlighted(&mut pending),
+            AskUserOutcome::Finished(_)
+        ));
+        assert!(pending.prompt_view(false).is_none());
     }
 }

@@ -2042,6 +2042,10 @@ impl crate::tui::TuiState for App {
         self.inline_view_state.as_ref()
     }
 
+    fn ask_user_prompt(&self) -> Option<crate::tui::app::ask_user::AskUserPromptView> {
+        self.ask_user_prompt_view()
+    }
+
     fn changelog_scroll(&self) -> Option<usize> {
         self.changelog_scroll
     }

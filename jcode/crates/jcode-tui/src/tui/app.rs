@@ -56,7 +56,7 @@ pub enum AppRuntimeMode {
     TestHarness,
 }
 
-mod ask_user;
+pub(crate) mod ask_user;
 mod auth;
 mod auth_account_picker_saved_accounts;
 mod auth_remote;

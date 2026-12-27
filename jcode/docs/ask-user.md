@@ -92,12 +92,22 @@ lookup boundary, so no capability flag has to be recomputed.
 ## TUI prompt
 
 `ServerEvent::StdinRequest` with questions starts a pending prompt in the TUI
-(`crates/jcode-tui/src/tui/app/ask_user.rs`). While it is active, submitted
-input answers the question instead of starting a turn:
+(`crates/jcode-tui/src/tui/app/ask_user.rs`). The prompt renders as a rounded box
+above the composer (`ui_inline.rs`): a header with the question counter and key
+hint, the question text, and one row per option with a `❯` cursor and, for
+multi-select questions, an `[x]`/`[ ]` checkbox.
 
-- option numbers (`2`), or a comma/space list for multi-select (`1,3`)
-- free-form text when no option matches, or when the question has no options
-- `/cancel` skips the remaining questions
+While it is active:
+
+- `↑`/`↓` move the highlighted option, `←` returns to the previous question
+- `Enter` on an empty composer selects the highlighted option (multi-select
+  requires at least one `Space` toggle first)
+- `Space` toggles the highlighted option on multi-select questions
+- `Esc` skips the current question and advances
+- typing in the composer switches the prompt to write-in mode, where `Enter`
+  sends the typed answer
+- option numbers (`2`), a comma/space list for multi-select (`1,3`), free-form
+  text, and `/cancel` (skips the remaining questions) also work
 
 Invalid input re-arms the prompt with the same question. The answers go back to
 the daemon as `Request::StdinResponse` with `answers` populated.

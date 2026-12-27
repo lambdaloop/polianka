@@ -1146,6 +1146,10 @@ pub trait TuiState {
     fn inline_view_state(&self) -> Option<&InlineViewState> {
         None
     }
+    /// Pending `ask_user` prompt shown above the composer, if any
+    fn ask_user_prompt(&self) -> Option<app::ask_user::AskUserPromptView> {
+        None
+    }
     /// General inline UI state shown above input.
     fn inline_ui_state(&self) -> Option<InlineUiStateRef<'_>> {
         self.inline_interactive_state()
