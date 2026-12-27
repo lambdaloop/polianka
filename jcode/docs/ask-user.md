@@ -112,6 +112,12 @@ While it is active:
 - `Space` toggles the highlighted option on multi-select questions, and inserts
   a space everywhere else
 - `Home`/`End`, `←`/`→`, `Backspace`, and `Delete` edit the write-in text
+- readline chords work on the write-in text: `Ctrl+A`/`Ctrl+E` jump to the
+  ends, `Ctrl+B`/`Ctrl+F` and `Alt+←`/`Alt+→` move by word,
+  `Ctrl+W`/`Alt+Backspace` delete the word before the caret, `Alt+D` deletes the
+  word after it, `Ctrl+U`/`Ctrl+K` kill to the start/end of the answer,
+  `Ctrl+H`/`Ctrl+D` delete a character, and `Ctrl+T` transposes characters
+  (the last two at the end of the answer, as in readline)
 - `Esc` skips the current question and advances
 - `/cancel` typed in the write-in, or the whole answer list, skips the rest
 - option numbers (`2`) and a comma/space list for multi-select (`1,3`) still

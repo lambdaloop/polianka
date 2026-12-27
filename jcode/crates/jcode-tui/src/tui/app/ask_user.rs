@@ -220,6 +220,116 @@ impl PendingAskUser {
         }
     }
 
+    /// Move the caret to the start of the previous word (readline backward-word).
+    fn word_left(&mut self) -> bool {
+        let head = &self.write_in[..self.write_in_caret];
+        let trimmed = head.trim_end();
+        if trimmed.is_empty() {
+            if self.write_in_caret == 0 {
+                return false;
+            }
+            self.write_in_caret = 0;
+            return true;
+        }
+        let start = trimmed
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(index, c)| index + c.len_utf8());
+        self.write_in_caret = start;
+        true
+    }
+
+    /// Move the caret past the end of the next word (readline forward-word).
+    fn word_right(&mut self) -> bool {
+        let tail = &self.write_in[self.write_in_caret..];
+        let skipped = tail.len() - tail.trim_start().len();
+        let rest = &tail[skipped..];
+        let word = rest
+            .char_indices()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(rest.len(), |(index, _)| index);
+        let advance = skipped + word;
+        if advance == 0 {
+            return false;
+        }
+        self.write_in_caret += advance;
+        true
+    }
+
+    /// Delete the word before the caret (Ctrl+W, Alt+Backspace).
+    fn delete_word_backward(&mut self) -> bool {
+        let previous = self.write_in_caret;
+        if !self.word_left() {
+            return false;
+        }
+        let start = self.write_in_caret;
+        self.write_in.replace_range(start..previous, "");
+        true
+    }
+
+    /// Delete the word after the caret (Alt+D).
+    fn delete_word_forward(&mut self) -> bool {
+        let start = self.write_in_caret;
+        if !self.word_right() {
+            return false;
+        }
+        self.write_in.replace_range(start..self.write_in_caret, "");
+        self.write_in_caret = start;
+        true
+    }
+
+    /// Delete everything before the caret (Ctrl+U).
+    fn delete_to_start(&mut self) -> bool {
+        if self.write_in_caret == 0 {
+            return false;
+        }
+        self.write_in.replace_range(..self.write_in_caret, "");
+        self.write_in_caret = 0;
+        true
+    }
+
+    /// Delete everything after the caret (Ctrl+K).
+    fn delete_to_end(&mut self) -> bool {
+        if self.write_in_caret >= self.write_in.len() {
+            return false;
+        }
+        self.write_in.truncate(self.write_in_caret);
+        true
+    }
+
+    /// Swap the characters around the caret and step forward (Ctrl+T).
+    fn transpose_chars(&mut self) -> bool {
+        let begin = if self.write_in_caret < self.write_in.len() {
+            let Some(previous) = self.write_in[..self.write_in_caret].chars().next_back() else {
+                return false;
+            };
+            self.write_in_caret - previous.len_utf8()
+        } else {
+            // At the end of the answer readline swaps the final two characters.
+            let Some(last) = self.write_in[..self.write_in_caret].chars().next_back() else {
+                return false;
+            };
+            let before_last = self.write_in_caret - last.len_utf8();
+            let Some(older) = self.write_in[..before_last].chars().next_back() else {
+                return false;
+            };
+            before_last - older.len_utf8()
+        };
+        let mut chars = self.write_in[begin..].chars();
+        let first = chars.next().expect("the pair starts inside the answer");
+        let second = chars.next().expect("the pair holds two characters");
+        let after = begin + first.len_utf8() + second.len_utf8();
+        let mut updated = String::with_capacity(self.write_in.len());
+        updated.push_str(&self.write_in[..begin]);
+        updated.push(second);
+        updated.push(first);
+        updated.push_str(&self.write_in[after..]);
+        self.write_in = updated;
+        self.write_in_caret = after;
+        true
+    }
+
     /// Step back to the previous question so its answer can be redone.
     fn rewind(&mut self) -> bool {
         if self.index == 0 {
@@ -439,6 +549,16 @@ pub(super) fn submit_write_in(pending: &mut PendingAskUser) -> AskUserOutcome {
     )
 }
 
+/// Move the write-in caret to an absolute position, reporting whether it moved.
+fn set_write_in_caret(pending: &mut PendingAskUser, caret: usize) -> bool {
+    let caret = caret.min(pending.write_in.len());
+    if pending.write_in_caret == caret {
+        return false;
+    }
+    pending.write_in_caret = caret;
+    true
+}
+
 /// Mark only the current question skipped and advance.
 pub(super) fn skip_current(pending: &mut PendingAskUser) -> AskUserOutcome {
     record_answer(
@@ -621,14 +741,18 @@ impl App {
         modifiers: KeyModifiers,
         remote: &mut RemoteConnection,
     ) -> Result<bool> {
-        if modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            || self.pending_ask_user.is_none()
-        {
+        if self.pending_ask_user.is_none() {
             return Ok(false);
         }
         // The composer keeps priority while it holds text, so a long answer can
         // still be written there.
         let composer_busy = !self.input.trim().is_empty();
+        if modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            if composer_busy {
+                return Ok(false);
+            }
+            return Ok(self.readline_ask_user_write_in(code, modifiers));
+        }
         match code {
             KeyCode::Up => Ok(self.move_ask_user_cursor(-1)),
             KeyCode::Down => Ok(self.move_ask_user_cursor(1)),
@@ -655,6 +779,40 @@ impl App {
             }
             _ => Ok(false),
         }
+    }
+
+    /// Readline editing keys for the inline write-in answer. Ctrl+C and other
+    /// unbound chords fall through so they keep their usual meaning.
+    fn readline_ask_user_write_in(&mut self, code: KeyCode, modifiers: KeyModifiers) -> bool {
+        let Some(pending) = self.pending_ask_user.as_mut() else {
+            return false;
+        };
+        let control = modifiers.contains(KeyModifiers::CONTROL);
+        let alt = modifiers.contains(KeyModifiers::ALT);
+        match (code, control, alt) {
+            (KeyCode::Char('a'), true, _) => set_write_in_caret(pending, 0),
+            (KeyCode::Char('e'), true, _) => {
+                let end = pending.write_in.len();
+                set_write_in_caret(pending, end)
+            }
+            (KeyCode::Char('b'), true, _) | (KeyCode::Left, _, true) => pending.word_left(),
+            (KeyCode::Char('f'), true, _) | (KeyCode::Right, _, true) => pending.word_right(),
+            (KeyCode::Left, true, _) | (KeyCode::Char('b'), _, true) => pending.word_left(),
+            (KeyCode::Right, true, _) | (KeyCode::Char('f'), _, true) => pending.word_right(),
+            (KeyCode::Char('w'), true, _) | (KeyCode::Backspace, _, true) => {
+                pending.delete_word_backward()
+            }
+            (KeyCode::Char('h'), true, _) => pending.backspace_write_in(),
+            (KeyCode::Char('d'), true, _) => pending.delete_write_in(),
+            (KeyCode::Char('d'), _, true) => pending.delete_word_forward(),
+            (KeyCode::Char('u'), true, _) => pending.delete_to_start(),
+            (KeyCode::Char('k'), true, _) => pending.delete_to_end(),
+            (KeyCode::Char('t'), true, _) => pending.transpose_chars(),
+            _ => return false,
+        };
+        // Editing always lands on the write-in row so the caret stays in view.
+        pending.cursor = pending.option_count();
+        true
     }
 
     /// Type one character into the prompt's inline write-in answer.
@@ -1494,5 +1652,101 @@ mod tests {
         assert!(pending.write_in.is_empty());
         assert_eq!(pending.write_in_caret, 0);
         assert_eq!(pending.cursor, 0);
+    }
+
+    fn pending_with_text(text: &str) -> PendingAskUser {
+        let mut pending = pending(vec![three_options("Pick one", false)]);
+        for c in text.chars() {
+            pending.push_write_in(c);
+        }
+        pending
+    }
+
+    #[test]
+    fn word_movement_walks_over_whitespace_separated_words() {
+        let mut pending = pending_with_text("keep two words");
+        assert!(pending.word_left());
+        assert_eq!(pending.write_in_caret, "keep two ".len());
+        assert!(pending.word_left());
+        assert_eq!(pending.write_in_caret, "keep ".len());
+        assert!(pending.word_left());
+        assert_eq!(pending.write_in_caret, 0);
+        assert!(!pending.word_left());
+        assert!(pending.word_right());
+        assert_eq!(pending.write_in_caret, "keep".len());
+        assert!(pending.word_right());
+        assert_eq!(pending.write_in_caret, "keep two".len());
+        assert!(pending.word_right());
+        assert_eq!(pending.write_in_caret, pending.write_in.len());
+        assert!(!pending.word_right());
+    }
+
+    #[test]
+    fn ctrl_w_deletes_the_word_before_the_caret() {
+        let mut pending = pending_with_text("keep two words");
+        assert!(pending.delete_word_backward());
+        assert_eq!(pending.write_in, "keep two ");
+        assert_eq!(pending.write_in_caret, "keep two ".len());
+        assert!(pending.delete_word_backward());
+        assert_eq!(pending.write_in, "keep ");
+        assert!(pending.delete_word_backward());
+        assert_eq!(pending.write_in, "");
+        assert_eq!(pending.write_in_caret, 0);
+        assert!(!pending.delete_word_backward());
+    }
+
+    #[test]
+    fn alt_d_deletes_the_word_after_the_caret() {
+        let mut pending = pending_with_text("drop one word here");
+        pending.write_in_caret = 0;
+        assert!(pending.delete_word_forward());
+        assert_eq!(pending.write_in, " one word here");
+        assert_eq!(pending.write_in_caret, 0);
+        assert!(pending.delete_word_forward());
+        assert_eq!(pending.write_in, " word here");
+        pending.write_in_caret = pending.write_in.len();
+        assert!(!pending.delete_word_forward());
+    }
+
+    #[test]
+    fn ctrl_u_and_ctrl_k_kill_to_the_edges() {
+        let mut pending = pending_with_text("keep middle tail");
+        pending.write_in_caret = "keep middle".len();
+        assert!(pending.delete_to_end());
+        assert_eq!(pending.write_in, "keep middle");
+        assert_eq!(pending.write_in_caret, "keep middle".len());
+        assert!(!pending.delete_to_end());
+        pending.write_in_caret = "keep".len();
+        assert!(pending.delete_to_start());
+        assert_eq!(pending.write_in, " middle");
+        assert_eq!(pending.write_in_caret, 0);
+        assert!(!pending.delete_to_start());
+    }
+
+    #[test]
+    fn ctrl_t_transposes_the_characters_around_the_caret() {
+        let mut pending = pending_with_text("ab");
+        assert!(pending.transpose_chars());
+        assert_eq!(pending.write_in, "ba");
+        assert_eq!(pending.write_in_caret, 2);
+        pending.write_in_caret = 1;
+        assert!(pending.transpose_chars());
+        assert_eq!(pending.write_in, "ab");
+        pending.write_in.clear();
+        pending.write_in_caret = 0;
+        assert!(!pending.transpose_chars());
+    }
+
+    #[test]
+    fn readline_movement_is_unicode_safe() {
+        let mut pending = pending_with_text("héllo wörld");
+        assert!(pending.word_left());
+        assert_eq!(pending.write_in_caret, "héllo ".len());
+        assert!(pending.delete_word_backward());
+        assert_eq!(pending.write_in, "wörld");
+        assert!(pending.word_right());
+        assert_eq!(pending.write_in_caret, pending.write_in.len());
+        pending.push_write_in('!');
+        assert_eq!(pending.write_in, "wörld!");
     }
 }
