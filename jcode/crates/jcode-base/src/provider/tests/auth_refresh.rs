@@ -520,6 +520,9 @@ fn test_startup_initializes_antigravity_when_cached_tokens_are_expired() {
             expires_at: 1,
             email: None,
             project_id: None,
+            auth_method: None,
+            client_id: None,
+            client_secret: None,
         })
         .expect("save expired antigravity auth");
 
@@ -615,6 +618,9 @@ fn test_on_auth_changed_hot_initializes_antigravity_when_tokens_exist_but_are_ex
             expires_at: 1,
             email: None,
             project_id: None,
+            auth_method: None,
+            client_id: None,
+            client_secret: None,
         })
         .expect("save expired antigravity auth");
 

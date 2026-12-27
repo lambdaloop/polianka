@@ -815,6 +815,31 @@ fn set_model_stores_bare_id_for_prefixed_session_restore_spec() {
     assert!(provider.set_model("   ").is_err());
 }
 
+/// The headless `jcode run --provider antigravity -m <model>` path records the
+/// folded route-free provider key `openai` on the session (Antigravity runs on
+/// the OpenAI-format runtime), so resuming that session with an explicit model
+/// hands this runtime the spec `openai:<model>`. Storing it verbatim made the
+/// backend answer HTTP 404 "Requested entity was not found."
+#[test]
+fn set_model_strips_foreign_session_routing_prefix() {
+    let provider = AntigravityProvider::new();
+
+    provider
+        .set_model("openai:gemini-4-neon-high")
+        .expect("a folded session route prefix must be accepted");
+    assert_eq!(provider.model(), "gemini-4-neon-high");
+
+    provider
+        .set_model("antigravity:openai:gemini-4-neon-high")
+        .expect("stacked routing prefixes must still resolve to a bare id");
+    assert_eq!(provider.model(), "gemini-4-neon-high");
+
+    assert!(
+        provider.set_model("openai:").is_err(),
+        "a routing prefix with no model must be rejected"
+    );
+}
+
 // ---- agy acp route ----------------------------------------------------------
 
 /// Stand-in for `agy acp --stdio`. Its behaviour follows the file name:
@@ -1004,6 +1029,35 @@ fn acp_turn_selects_neon_low_as_model_and_thought_level() {
         let provider = acp_provider(binary, "gemini-4-neon-low");
         let events = ok_events(block_on(turn_events(&provider)));
         assert_eq!(reply_text(&events), "PONG model=gemini-4-neon level=low");
+    });
+}
+
+/// Every `agy` ACP turn spawns a fresh process and opens a new conversation,
+/// so the backend never reports cached input for it. Credentials owned by
+/// jcode must therefore route natively even when `agy` is installed.
+#[test]
+fn own_antigravity_tokens_prefer_the_native_route_over_installed_agy() {
+    with_temp_home(|| {
+        let (_dir, binary) = fake_agy("agy_ok");
+        let provider = acp_provider(binary, "gemini-4-neon-high");
+        assert!(
+            !provider.uses_native_route(),
+            "without jcode-owned credentials the only route is the agy ACP fallback"
+        );
+
+        antigravity_auth::save_tokens(&antigravity_auth::AntigravityTokens {
+            access_token: "consumer-token".to_string(),
+            refresh_token: "consumer-refresh".to_string(),
+            expires_at: Utc::now().timestamp_millis() + 3_600_000,
+            email: Some("consumer@example.com".to_string()),
+            project_id: None,
+            auth_method: Some(jcode_base::auth::antigravity::CONSUMER_AUTH_METHOD.to_string()),
+            client_id: None,
+            client_secret: None,
+        })
+        .unwrap();
+
+        assert!(provider.uses_native_route());
     });
 }
 

@@ -9,10 +9,12 @@ use async_trait::async_trait;
 use jcode_base::auth::antigravity as antigravity_auth;
 use jcode_message_types::{ConnectionPhase, Message, StreamEvent, ToolDefinition};
 use jcode_provider_antigravity::{
-    AVAILABLE_MODELS, CatalogModel, CatalogSnapshot, DEFAULT_FALLBACK_MODEL, PersistedCatalog,
-    X_GOOG_API_CLIENT, antigravity_compatible_schema, antigravity_user_agent, catalog_is_stale,
-    catalog_model_detail, client_metadata_header, generate_content_api_url,
+    AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER, AVAILABLE_MODELS, CatalogModel,
+    CatalogSnapshot, DEFAULT_FALLBACK_MODEL, PersistedCatalog, X_GOOG_API_CLIENT,
+    antigravity_cli_user_agent, antigravity_compatible_schema, antigravity_user_agent,
+    catalog_is_stale, catalog_model_detail, client_metadata_header, generate_content_api_url,
     is_retryable_empty_turn, merge_antigravity_model_ids, remap_unsupported_model,
+    requires_consumer_identity,
 };
 #[cfg(test)]
 use jcode_provider_antigravity::{
@@ -83,6 +85,19 @@ impl AntigravityProvider {
                 *models = catalog.models;
             }
         }
+    }
+
+    /// Whether turns and catalog fetches go over the native HTTPS Cloud Code
+    /// route instead of the `agy` ACP fallback.
+    ///
+    /// `agy` is spawned fresh for every turn and opens a new conversation each
+    /// time, so the backend never sees a stable prompt prefix and never reports
+    /// cached input tokens. Credentials owned by jcode (`jcode login --provider
+    /// antigravity`) therefore prefer the native route even when `agy` happens
+    /// to be installed. The ACP fallback remains for installs that only have
+    /// `agy`'s own consumer token on disk.
+    fn uses_native_route(&self) -> bool {
+        self.agy_binary.is_none() || antigravity_auth::has_own_tokens()
     }
 
     pub fn new() -> Self {
@@ -236,8 +251,8 @@ impl AntigravityProvider {
 
     async fn fetch_available_models(&self) -> Result<CatalogSnapshot> {
         match &self.agy_binary {
-            Some(binary) => transport::fetch_catalog(binary).await,
-            None => jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await,
+            Some(binary) if !self.uses_native_route() => transport::fetch_catalog(binary).await,
+            _ => jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await,
         }
     }
 
@@ -310,12 +325,9 @@ impl AntigravityProvider {
         signature_policy: jcode_provider_gemini::SignaturePolicy,
     ) -> Result<CodeAssistGenerateResponse> {
         let mut tokens = antigravity_auth::load_or_refresh_tokens().await?;
-        let project = match tokens
-            .project_id
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-        {
-            Some(project_id) => project_id.to_string(),
+        let consumer = tokens.is_consumer();
+        let project = match tokens.resolved_project_id() {
+            Some(project_id) => project_id,
             None => {
                 let project_id = antigravity_auth::fetch_project_id(&tokens.access_token).await?;
                 tokens.project_id = Some(project_id.clone());
@@ -380,18 +392,33 @@ impl AntigravityProvider {
 
         log_canonical_input(model, &request);
 
-        let response = self
+        // Cloud Code decides what an account may call from the request
+        // identity, not just the bearer token: consumer credentials need the
+        // Antigravity CLI User-Agent plus the account-track header, which is
+        // what the shipped `agy` client sends.
+        let mut builder = self
             .client
             .post(generate_content_api_url())
             .bearer_auth(&tokens.access_token)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .header(reqwest::header::USER_AGENT, antigravity_user_agent())
+            .header(
+                reqwest::header::USER_AGENT,
+                if consumer {
+                    antigravity_cli_user_agent()
+                } else {
+                    antigravity_user_agent()
+                },
+            )
             .header("x-goog-api-client", X_GOOG_API_CLIENT)
             .header(
                 "x-goog-request-params",
                 format!("project={}", request.project),
             )
-            .header("x-goog-client-metadata", client_metadata_header())
+            .header("x-goog-client-metadata", client_metadata_header());
+        if consumer {
+            builder = builder.header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER);
+        }
+        let response = builder
             .json(&request)
             .send()
             .await
@@ -400,10 +427,18 @@ impl AntigravityProvider {
         if !response.status().is_success() {
             let status = response.status();
             let body = jcode_base::util::http_error_body(response, "HTTP error").await;
+            let hint = if consumer {
+                "\nThese are Antigravity CLI (consumer) credentials. If the account's subscription changed, run `jcode login --provider antigravity` to refresh them."
+            } else if requires_consumer_identity(&request.model) {
+                "\nThis model is only served to Antigravity CLI (consumer) credentials. Run `jcode login --provider antigravity` to sign in with the consumer identity and retry."
+            } else {
+                ""
+            };
             anyhow::bail!(
-                "Antigravity generateContent failed (HTTP {}): {}",
+                "Antigravity generateContent failed (HTTP {}): {}{}",
                 status,
-                body.trim()
+                body.trim(),
+                hint
             );
         }
 
@@ -596,7 +631,9 @@ impl Provider for AntigravityProvider {
         let (tx, rx) = mpsc::channel::<Result<jcode_message_types::StreamEvent>>(100);
 
         tokio::spawn(async move {
-            if let Some(binary) = provider.agy_binary.clone() {
+            if !provider.uses_native_route()
+                && let Some(binary) = provider.agy_binary.clone()
+            {
                 let _ = tx
                     .send(Ok(StreamEvent::ConnectionType {
                         connection: "acp".to_string(),
@@ -939,6 +976,17 @@ impl Provider for AntigravityProvider {
         // bare id. See `strip_own_model_prefix`: keeping the prefix made every
         // resumed turn 404.
         let trimmed = jcode_provider_core::strip_own_model_prefix(model, "antigravity:");
+        // Antigravity runs on the OpenAI-format runtime, so a session persisted
+        // by the headless `jcode run --provider antigravity -m <model>` path can
+        // record the folded route-free provider key `openai`. Restoring that
+        // session hands us the routing spec `openai:<model>`, which no backend
+        // has ever heard of (it answers HTTP 404 "Requested entity was not
+        // found."). Peel any known routing prefix so only a bare backend id is
+        // ever stored or sent.
+        let trimmed = match jcode_provider_core::explicit_model_provider_prefix(trimmed) {
+            Some((_, _, rest)) => rest.trim(),
+            None => trimmed,
+        };
         if trimmed.is_empty() {
             anyhow::bail!("Antigravity model cannot be empty");
         }
@@ -1028,7 +1076,7 @@ impl Provider for AntigravityProvider {
                             .unwrap_or_default()
                     ));
                     // The ACP catalog has no quota fields, so it must not replace the native cache.
-                    if self.agy_binary.is_none() {
+                    if self.uses_native_route() {
                         Self::persist_catalog(&snapshot);
                     }
                     if let Some(default_model_id) = snapshot.default_model_id.clone() {

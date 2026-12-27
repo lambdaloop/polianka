@@ -433,20 +433,26 @@ Cursor uses jcode's native HTTPS transport. Copilot uses GitHub device-flow auth
   - `JCODE_COPILOT_MODEL` (default: `claude-sonnet-4`)
 
 ### Antigravity
-- Login: `jcode login --provider antigravity` (native Google OAuth flow; does **not** require Antigravity to be installed)
+- Login: `jcode login --provider antigravity` (native Google OAuth flow; the desktop client needs nothing installed, the default consumer client reads its credentials from the installed `agy`)
   - Headless / SSH: `jcode login --provider antigravity --no-browser`
   - Scriptable remote flow: `jcode login --provider antigravity --print-auth-url`, then later complete with `--callback-url`
+  - Login uses the Antigravity **CLI (consumer)** OAuth client by default, which is the identity Cloud Code entitles to the `gemini-4-*` and `gemini-helium-*` models. Requests are then sent with the matching Antigravity CLI User-Agent and `x-aicode-account-track: consumer` header against the `aicode-consumers` project. `JCODE_ANTIGRAVITY_AUTH_METHOD=desktop` logs in with the older desktop client instead.
+  - jcode does not embed that CLI client's secret. Consumer credentials are resolved from `JCODE_ANTIGRAVITY_CLIENT_ID`/`JCODE_ANTIGRAVITY_CLIENT_SECRET`, from the credentials recorded with the saved token, or from the installed `agy` binary (or `JCODE_AGY_BIN`), where jcode reads the client pairs Google ships and keeps the one Google's token endpoint accepts. The pair used at login is stored in the token file, so later refreshes never need `agy`.
 - Tokens: `~/.jcode/antigravity_oauth.json`
 - Credential discovery order:
   1. native jcode tokens at `~/.jcode/antigravity_oauth.json`
   2. trusted OpenCode/pi OAuth entries when present
 - Runtime:
   - jcode authenticates directly and stores/refreshes Antigravity OAuth tokens itself
-  - the provider transport still shells out to the Antigravity CLI for completions if you choose `--provider antigravity`
+  - completions go over the native HTTPS Cloud Code route whenever jcode owns the credentials, so one conversation keeps a stable prompt prefix and the backend can reuse cached input
+  - the Antigravity CLI (`agy`) ACP transport is only a fallback for installs that have `agy` on `PATH` (or `JCODE_AGY_BIN`) and no jcode-owned Antigravity tokens. It starts a fresh `agy` process per turn, which opens a new conversation every turn, so the backend reports no cached input for those turns
+  - a `gemini-4-*` model on a non-consumer (desktop) token fails with an HTTP 403/404 that now names the fix: re-run `jcode login --provider antigravity`
 - Env vars:
   - `JCODE_ANTIGRAVITY_CLIENT_ID` (optional override for OAuth client id)
   - `JCODE_ANTIGRAVITY_CLIENT_SECRET` (optional override for OAuth client secret)
+  - `JCODE_ANTIGRAVITY_AUTH_METHOD` (`consumer` by default, or `desktop`)
   - `JCODE_ANTIGRAVITY_VERSION` (optional override for Antigravity request fingerprint/version)
+  - `JCODE_ANTIGRAVITY_CLI_VERSION` (optional override for the Antigravity CLI version reported in the consumer User-Agent)
   - `JCODE_ANTIGRAVITY_CLI_PATH` (default: `antigravity`, runtime only)
   - `JCODE_ANTIGRAVITY_MODEL` (default: `default`)
   - `JCODE_ANTIGRAVITY_PROMPT_FLAG` (default: `-p`)

@@ -18,11 +18,12 @@ use chrono::Utc;
 
 pub use jcode_provider_antigravity::is_known_model;
 pub use jcode_provider_antigravity::{
-    AVAILABLE_MODELS, CatalogModel, CatalogSnapshot, DEFAULT_FALLBACK_MODEL,
-    FetchAvailableModelsResponse, PersistedCatalog, X_GOOG_API_CLIENT,
-    antigravity_compatible_schema, antigravity_user_agent, catalog_is_stale, catalog_model_detail,
-    client_metadata_header, fetch_models_api_url, is_retryable_empty_turn,
-    merge_antigravity_model_ids, parse_fetch_available_models_response, remap_unsupported_model,
+    AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER, AVAILABLE_MODELS, CatalogModel,
+    CatalogSnapshot, DEFAULT_FALLBACK_MODEL, FetchAvailableModelsResponse, PersistedCatalog,
+    X_GOOG_API_CLIENT, antigravity_cli_user_agent, antigravity_compatible_schema,
+    antigravity_user_agent, catalog_is_stale, catalog_model_detail, client_metadata_header,
+    fetch_models_api_url, is_retryable_empty_turn, merge_antigravity_model_ids,
+    parse_fetch_available_models_response, remap_unsupported_model,
 };
 
 /// Path of the persisted warm-catalog cache shared by the runtime crate and
@@ -99,17 +100,27 @@ async fn fetch_available_models_with_project(
     client: &reqwest::Client,
     access_token: &str,
     project_id: Option<&str>,
+    consumer: bool,
 ) -> Result<CatalogSnapshot> {
     let request = FetchAvailableModelsRequest::new(project_id);
+    // Cloud Code decides which models an account is entitled to from the
+    // request identity. Consumer (Antigravity CLI) credentials only see the
+    // Gemini 4 family when they present the CLI User-Agent, and are refused
+    // outright without the account-track header.
+    let user_agent = if consumer {
+        antigravity_cli_user_agent()
+    } else {
+        antigravity_user_agent()
+    };
 
-    let response = client
+    let mut builder = client
         .post(fetch_models_api_url())
         .header(
             reqwest::header::AUTHORIZATION,
             format!("Bearer {}", access_token),
         )
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .header(reqwest::header::USER_AGENT, antigravity_user_agent())
+        .header(reqwest::header::USER_AGENT, user_agent)
         .header(
             reqwest::header::HeaderName::from_static("x-goog-api-client"),
             X_GOOG_API_CLIENT,
@@ -117,7 +128,11 @@ async fn fetch_available_models_with_project(
         .header(
             reqwest::header::HeaderName::from_static("client-metadata"),
             client_metadata_header(),
-        )
+        );
+    if consumer {
+        builder = builder.header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER);
+    }
+    let response = builder
         .json(&request)
         .send()
         .await
@@ -148,15 +163,32 @@ async fn fetch_available_models_with_project(
 /// report (per-model `remaining_fraction` quota + reset times).
 pub async fn fetch_catalog_snapshot(client: &reqwest::Client) -> Result<CatalogSnapshot> {
     let mut tokens = antigravity_auth::load_or_refresh_tokens().await?;
+    let consumer = tokens.is_consumer();
+
+    if consumer {
+        // Consumer credentials always target the fixed consumer project and
+        // have no `loadCodeAssist` project to discover.
+        return fetch_available_models_with_project(
+            client,
+            &tokens.access_token,
+            tokens.resolved_project_id().as_deref(),
+            true,
+        )
+        .await;
+    }
 
     if let Some(project_id) = tokens
         .project_id
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        && let Ok(snapshot) =
-            fetch_available_models_with_project(client, &tokens.access_token, Some(project_id))
-                .await
+        && let Ok(snapshot) = fetch_available_models_with_project(
+            client,
+            &tokens.access_token,
+            Some(project_id),
+            false,
+        )
+        .await
         && !snapshot.models.is_empty()
     {
         return Ok(snapshot);
@@ -165,16 +197,20 @@ pub async fn fetch_catalog_snapshot(client: &reqwest::Client) -> Result<CatalogS
     if let Ok(project_id) = antigravity_auth::fetch_project_id(&tokens.access_token).await {
         tokens.project_id = Some(project_id.clone());
         let _ = antigravity_auth::save_tokens(&tokens);
-        if let Ok(snapshot) =
-            fetch_available_models_with_project(client, &tokens.access_token, Some(&project_id))
-                .await
+        if let Ok(snapshot) = fetch_available_models_with_project(
+            client,
+            &tokens.access_token,
+            Some(&project_id),
+            false,
+        )
+        .await
             && !snapshot.models.is_empty()
         {
             return Ok(snapshot);
         }
     }
 
-    fetch_available_models_with_project(client, &tokens.access_token, None).await
+    fetch_available_models_with_project(client, &tokens.access_token, None, false).await
 }
 
 #[cfg(test)]

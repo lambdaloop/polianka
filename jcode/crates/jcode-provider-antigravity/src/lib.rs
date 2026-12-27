@@ -38,6 +38,22 @@ pub const ENDPOINT_ENV: &str = "JCODE_ANTIGRAVITY_ENDPOINT";
 const VERSION_ENV: &str = "JCODE_ANTIGRAVITY_VERSION";
 pub const ANTIGRAVITY_VERSION: &str = "1.18.3";
 pub const X_GOOG_API_CLIENT: &str = "google-cloud-sdk vscode_cloudshelleditor/0.1";
+/// Version of the Antigravity CLI (`agy`) whose request identity jcode presents
+/// for consumer accounts. Overridable via [`CLI_VERSION_ENV`].
+pub const ANTIGRAVITY_CLI_VERSION: &str = "1.6.4";
+const CLI_VERSION_ENV: &str = "JCODE_ANTIGRAVITY_CLI_VERSION";
+/// Credentials of the Antigravity CLI OAuth client are deliberately not
+/// embedded here. Only that client mints "consumer" tokens, which are the
+/// credentials Cloud Code entitles to the Gemini 4 family
+/// (`gemini-4-neon-*`, `gemini-helium-*`, ...), so jcode recovers its client id
+/// and secret at runtime from the environment or from the installed `agy`
+/// binary. See `jcode_base::auth::antigravity`.
+/// Cloud Code project consumer (CLI) requests are sent against.
+pub const CONSUMER_PROJECT_ID: &str = "aicode-consumers";
+/// Header that marks a request as belonging to the consumer track. Cloud Code
+/// rejects consumer-token requests without it (`PERMISSION_DENIED`).
+pub const AICODE_ACCOUNT_TRACK_HEADER: &str = "x-aicode-account-track";
+pub const AICODE_ACCOUNT_TRACK_CONSUMER: &str = "consumer";
 const CATALOG_REFRESH_TTL_HOURS: i64 = 6;
 
 /// Resolve the Cloud Code base endpoint, honoring [`ENDPOINT_ENV`] and
@@ -225,6 +241,41 @@ pub fn client_metadata_header() -> String {
     )
 }
 
+pub fn antigravity_cli_version() -> String {
+    std::env::var(CLI_VERSION_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| ANTIGRAVITY_CLI_VERSION.to_string())
+}
+
+/// User-Agent the Antigravity CLI sends. Cloud Code derives the consumer
+/// entitlement from it: the desktop Antigravity UA is rejected for the Gemini 4
+/// family (HTTP 404 for `gemini-4-neon-*`, HTTP 403 license errors otherwise),
+/// and a UA without `auth_method=consumer` is rejected with
+/// `PERMISSION_DENIED`.
+pub fn antigravity_cli_user_agent() -> String {
+    let (os_type, arch) = if cfg!(target_os = "windows") {
+        ("windows", "amd64")
+    } else if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            ("darwin", "arm64")
+        } else {
+            ("darwin", "amd64")
+        }
+    } else if cfg!(target_arch = "aarch64") {
+        ("linux", "arm64")
+    } else {
+        ("linux", "amd64")
+    };
+    format!(
+        "antigravity/cli/{} (aidev_client; os_type={}; arch={}; auth_method=consumer)",
+        antigravity_cli_version(),
+        os_type,
+        arch
+    )
+}
+
 fn remaining_fraction_to_milli(value: Option<f64>) -> Option<u16> {
     let value = value?;
     if !value.is_finite() {
@@ -264,11 +315,21 @@ pub fn is_known_model(model: &str) -> bool {
     !normalized.is_empty() && AVAILABLE_MODELS.contains(&normalized)
 }
 
-/// Whether a bare model id is a Gemini family that only Antigravity's `agy` route
-/// serves: the Gemini 4 families (`gemini-4-neon-*`, `gemini-4-carbon-*`,
-/// `gemini-4-hydrogen-*`) and Helium (`gemini-helium-*`). These ids are not on the
-/// native Gemini API, so a bare `/model gemini-4-neon-high` must not go there.
+/// Whether a bare model id is a Gemini family that only Antigravity serves: the
+/// Gemini 4 families (`gemini-4-neon-*`, `gemini-4-carbon-*`,
+/// `gemini-4-hydrogen-*`) and Helium (`gemini-helium-*`). These ids are not on
+/// the native Gemini API, so a bare `/model gemini-4-neon-high` must not go
+/// there.
+///
+/// On Antigravity itself they are served only to the consumer (Antigravity CLI)
+/// identity, see [`requires_consumer_identity`].
 pub fn is_agy_only_gemini_model(model: &str) -> bool {
+    requires_consumer_identity(model)
+}
+
+/// Whether Cloud Code serves `model` only to consumer (Antigravity CLI)
+/// credentials. Desktop Antigravity credentials get HTTP 404/403 for these ids.
+pub fn requires_consumer_identity(model: &str) -> bool {
     let normalized = model.trim().to_ascii_lowercase();
     normalized.starts_with("gemini-4-") || normalized.starts_with("gemini-helium-")
 }
