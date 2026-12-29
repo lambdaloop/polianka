@@ -17,7 +17,7 @@ use ratatui::text::{Line, Span};
 
 use crate::{
     bold_color, code_bg, code_fg, heading_color, heading_h1_color, heading_h2_color,
-    heading_h3_color, html_fg, link_fg, math_fg, math_inline_fg, md_dim_color, text_color,
+    heading_h3_color, html_fg, link_fg, md_dim_color, text_color,
 };
 
 /// Convert a parsed neutral [`Document`] into ratatui lines using the TUI
@@ -47,24 +47,6 @@ fn push_code_block(
         lines.push(Line::from(spans));
     }
     lines.push(Line::from(Span::styled("└─".to_string(), dim)));
-}
-
-/// Render a display-math block with the legacy frame: `┌─ math `, `│ ` gutter
-/// per source line, and a closing `└─`.
-fn push_math_display(lines: &mut Vec<Line<'static>>, block: &jcode_render_core::Block) {
-    let dim = Style::default().fg(md_dim_color());
-    lines.push(Line::from(Span::styled("┌─ math ".to_string(), dim)).left_aligned());
-    for sl in &block.lines {
-        let text = sl.plain_text();
-        lines.push(
-            Line::from(vec![
-                Span::styled("│ ".to_string(), dim),
-                Span::styled(text, Style::default().fg(math_fg())),
-            ])
-            .left_aligned(),
-        );
-    }
-    lines.push(Line::from(Span::styled("└─".to_string(), dim)).left_aligned());
 }
 
 /// Convert one neutral [`StyledLine`] to a ratatui [`Line`], given the block it
@@ -119,9 +101,6 @@ fn role_color(role: StyleRole, kind: &BlockKind) -> ratatui::style::Color {
         StyleRole::Link => link_fg(),
         StyleRole::Html => html_fg(),
         StyleRole::Reasoning => md_dim_color(),
-        // Display math is framed by `push_math_display` with `math_fg`;
-        // this arm only ever colors inline math inside prose.
-        StyleRole::Math => math_inline_fg(),
         StyleRole::Strong => match kind {
             BlockKind::Heading { level } => match level {
                 1 => heading_h1_color(),
@@ -161,9 +140,6 @@ pub fn document_to_lines_with_width(doc: &Document, width: Option<usize>) -> Vec
         match &block.kind {
             BlockKind::CodeBlock { language } => {
                 push_code_block(&mut lines, block, language.as_deref());
-            }
-            BlockKind::MathDisplay => {
-                push_math_display(&mut lines, block);
             }
             BlockKind::Table => {
                 lines.extend(crate::render_support::render_table_aligned(

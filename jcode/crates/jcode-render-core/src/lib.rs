@@ -21,19 +21,15 @@
 
 pub mod context_ref;
 pub mod markdown;
-pub mod math;
 pub mod model;
-pub mod preprocess;
 pub mod reasoning;
 pub mod wrap;
 
 pub use context_ref::strip_context_refs;
 pub use markdown::{MarkdownParseOptions, parse_markdown, parse_markdown_with_options};
-pub use math::{render_display_latex, render_inline_latex};
 pub use model::{
     Alignment, Block, BlockKind, Document, FillRole, StyleRole, StyledLine, StyledSpan, TextAttrs,
 };
-pub use preprocess::{escape_currency_dollars, normalize_latex_math};
 pub use reasoning::{
     REASONING_SENTINEL, reasoning_line_content, reasoning_line_markup, reasoning_partial_markup,
     reasoning_summary_line_markup,

@@ -39,7 +39,6 @@ impl Config {
 - Diff mode: {}
 - Centered: {}
 - Markdown spacing: {}
-- LaTeX rendering: {}
 - Pin images: {}
 - Queue mode: {}
 - Auto server reload: {}
@@ -132,7 +131,6 @@ impl Config {
             self.display.diff_mode.label(),
             self.display.centered,
             self.display.markdown_spacing.label(),
-            self.display.latex_rendering.as_str(),
             self.display.pin_images,
             self.display.queue_mode,
             self.display.auto_server_reload,

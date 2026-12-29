@@ -601,7 +601,6 @@ pub(super) fn prepare_messages(
         inline_images_visible: app.inline_images_visible(),
         expanded_images_version: app.expanded_images_version(),
         swarm_members_signature: swarm_members_signature(&app.swarm_members_for_transcript()),
-        latex_rendering: crate::config::config().display.latex_rendering,
         show_link_urls: crate::config::config().display.show_link_urls,
     };
 
@@ -1095,7 +1094,6 @@ fn prepare_body_cached(app: &dyn TuiState, width: u16) -> Arc<PreparedMessages> 
         images_signature: app.side_pane_images_signature(),
         expanded_images_version: app.expanded_images_version(),
         swarm_members_signature: swarm_members_signature(&app.swarm_members_for_transcript()),
-        latex_rendering: crate::config::config().display.latex_rendering,
         show_link_urls: crate::config::config().display.show_link_urls,
     };
     let msg_count = app.display_messages().len();

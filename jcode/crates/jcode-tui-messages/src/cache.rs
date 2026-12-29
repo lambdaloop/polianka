@@ -1,5 +1,5 @@
 use crate::DisplayMessage;
-use jcode_config_types::{DiagramDisplayMode, DiffDisplayMode, LatexRenderingMode};
+use jcode_config_types::{DiagramDisplayMode, DiffDisplayMode};
 use ratatui::layout::Alignment;
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, VecDeque};
@@ -18,7 +18,6 @@ struct MessageCacheKey {
     show_agentgrep_output: bool,
     show_bash_output: bool,
     tool_call_details: bool,
-    latex_rendering: LatexRenderingMode,
     show_link_urls: bool,
 }
 
@@ -84,7 +83,6 @@ pub struct MessageCacheContext {
     pub show_agentgrep_output: bool,
     pub show_bash_output: bool,
     pub tool_call_details: bool,
-    pub latex_rendering: LatexRenderingMode,
     pub show_link_urls: bool,
 }
 
@@ -176,7 +174,6 @@ fn message_cache_key(
         show_agentgrep_output: context.show_agentgrep_output,
         show_bash_output: context.show_bash_output,
         tool_call_details: context.tool_call_details,
-        latex_rendering: context.latex_rendering,
         show_link_urls: context.show_link_urls,
     }
 }
@@ -209,7 +206,6 @@ mod tests {
             show_agentgrep_output: true,
             show_bash_output: true,
             tool_call_details: true,
-            latex_rendering: LatexRenderingMode::Image,
             show_link_urls: false,
         }
     }
@@ -280,7 +276,6 @@ mod tests {
         changed_context!(show_agentgrep_output, false);
         changed_context!(show_bash_output, false);
         changed_context!(tool_call_details, false);
-        changed_context!(latex_rendering, LatexRenderingMode::Unicode);
         changed_context!(show_link_urls, true);
         let mut changed = msg.clone();
         changed.title = None;
@@ -345,17 +340,10 @@ mod tests {
             show_agentgrep_output: true,
             show_bash_output: true,
             tool_call_details: true,
-            latex_rendering: LatexRenderingMode::Image,
             show_link_urls: false,
         };
         let mut isolated_cache = MessageCacheState::default();
         isolated_cache.insert(key.clone(), vec![Line::from("image")]);
-        let unicode_key = MessageCacheKey {
-            latex_rendering: LatexRenderingMode::Unicode,
-            show_link_urls: false,
-            ..key.clone()
-        };
-        assert!(isolated_cache.get(&unicode_key).is_none());
         let link_urls_key = MessageCacheKey {
             show_link_urls: true,
             ..key.clone()

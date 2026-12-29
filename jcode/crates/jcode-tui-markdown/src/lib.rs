@@ -20,9 +20,7 @@ mod mermaid;
 #[path = "markdown_types.rs"]
 mod types;
 
-pub use types::{
-    CopyTargetKind, DiagramDisplayMode, LatexRenderingMode, MarkdownSpacingMode, RawCopyTarget,
-};
+pub use types::{CopyTargetKind, DiagramDisplayMode, MarkdownSpacingMode, RawCopyTarget};
 
 #[derive(Debug, Clone, Copy)]
 pub struct MarkdownConfigSnapshot {
@@ -31,7 +29,6 @@ pub struct MarkdownConfigSnapshot {
     /// Append link destinations after labels. Disabled by default.
     pub show_link_urls: bool,
     pub mermaid_enabled: bool,
-    pub latex_rendering: LatexRenderingMode,
 }
 
 impl Default for MarkdownConfigSnapshot {
@@ -41,7 +38,6 @@ impl Default for MarkdownConfigSnapshot {
             markdown_spacing: MarkdownSpacingMode::default(),
             show_link_urls: false,
             mermaid_enabled: true,
-            latex_rendering: LatexRenderingMode::default(),
         }
     }
 }
@@ -78,17 +74,6 @@ pub fn set_memory_snapshot_hook(hook: fn() -> ProcessMemorySnapshot) {
     }
 }
 
-pub fn set_latex_log_hook(hook: fn(&str)) {
-    latex_image::set_log_hook(hook);
-}
-
-/// Missing optional TeX tooling is configuration information, not a warning.
-pub use latex_image::error_is_missing_toolchain as latex_error_is_missing_toolchain;
-
-pub use latex_image::{
-    HandtermNativeLatex, encode_handterm_latex_apc, handterm_native_latex_for_hash,
-};
-
 pub(crate) fn config_snapshot() -> MarkdownConfigSnapshot {
     CONFIG_SNAPSHOT_HOOK
         .lock()
@@ -121,14 +106,6 @@ use context::{
     with_streaming_render_context,
 };
 
-#[path = "markdown_latex_image.rs"]
-mod latex_image;
-#[path = "markdown_math_copy.rs"]
-mod math_copy;
-pub use math_copy::{
-    InlineMathSpan, inline_math_spans, inline_math_spans_for_plain_line,
-    record_inline_math_for_line,
-};
 #[path = "markdown_render_full.rs"]
 mod render_full;
 #[path = "markdown_render_lazy.rs"]
@@ -244,7 +221,6 @@ enum MarkdownBlockKind {
     BlockQuote,
     DefinitionList,
     CodeBlock,
-    DisplayMath,
     Rule,
     HtmlBlock,
     Table,
@@ -529,24 +505,11 @@ fn rendered_rule_width(max_width: Option<usize>) -> usize {
 
 // Colors matching ui.rs palette
 use jcode_tui_workspace::color_support::rgb;
-const MATH_FOREGROUND: (u8, u8, u8) = (255, 255, 255);
-const MATH_INLINE_FOREGROUND: (u8, u8, u8) = (255, 255, 255);
-
 fn code_bg() -> Color {
     rgb(45, 45, 45)
 }
 fn code_fg() -> Color {
     rgb(180, 180, 180)
-}
-fn math_fg() -> Color {
-    rgb(MATH_FOREGROUND.0, MATH_FOREGROUND.1, MATH_FOREGROUND.2)
-}
-fn math_inline_fg() -> Color {
-    rgb(
-        MATH_INLINE_FOREGROUND.0,
-        MATH_INLINE_FOREGROUND.1,
-        MATH_INLINE_FOREGROUND.2,
-    )
 }
 fn link_fg() -> Color {
     rgb(120, 180, 240)
@@ -611,17 +574,12 @@ fn mermaid_sidebar_placeholder(text: &str) -> Line<'static> {
 /// render epoch advances).
 pub const MERMAID_PENDING_PLACEHOLDER_TEXT: &str = "↻ rendering mermaid diagram...";
 
-/// Placeholder emitted while a deferred LaTeX image render runs in the
-/// background. Shares the pending-detection prefix with the mermaid
-/// placeholder so the same cache-invalidation path covers both.
-pub const MATH_PENDING_PLACEHOLDER_TEXT: &str = "↻ rendering math...";
-
 /// Prefix used to recognize the pending placeholder even when a narrow width
 /// wraps its tail onto a following line.
 const MERMAID_PENDING_MATCH_PREFIX: &str = "↻ rendering";
 
-/// True when `line` is a deferred-render pending placeholder (mermaid or
-/// math). Tolerates leading/trailing padding spans added by centered display
+/// True when `line` is a deferred-render pending placeholder (mermaid).
+/// Tolerates leading/trailing padding spans added by centered display
 /// modes and the truncated tail produced when a narrow width wraps it.
 ///
 /// Matches on the line's joined text rather than a single span: the wrapping
@@ -1017,104 +975,6 @@ fn is_closing_fence(line: &str, fence_char: char, min_len: usize) -> bool {
     trimmed[fence_len..].trim().is_empty()
 }
 
-fn math_inline_span(math: &str) -> Span<'static> {
-    let rendered = jcode_render_core::render_inline_latex(math);
-    math_copy::register_inline_math(&rendered, math);
-    Span::styled(rendered, Style::default().fg(math_inline_fg()))
-}
-
-fn raw_math_inline_span(math: &str) -> Span<'static> {
-    Span::styled(format!("${math}$"), Style::default().fg(math_inline_fg()))
-}
-
-fn math_display_lines(math: &str) -> Vec<Line<'static>> {
-    let mut out = Vec::new();
-    let dim = Style::default().fg(md_dim_color());
-    out.push(Line::from(Span::styled("┌─ math ", dim)).left_aligned());
-    let rendered = jcode_render_core::render_display_latex(math);
-    math_copy::register_display_math(&rendered, math);
-    for line in rendered {
-        out.push(
-            Line::from(vec![
-                Span::styled("│ ", dim),
-                Span::styled(line, Style::default().fg(math_fg())),
-            ])
-            .left_aligned(),
-        );
-    }
-    out.push(Line::from(Span::styled("└─", dim)).left_aligned());
-    out
-}
-
-fn raw_math_display_lines(math: &str) -> Vec<Line<'static>> {
-    let dim = Style::default().fg(md_dim_color());
-    let mut out = vec![Line::from(Span::styled("┌─ math (raw) ", dim)).left_aligned()];
-    out.push(Line::from(vec![
-        Span::styled("│ ", dim),
-        Span::styled("$$", Style::default().fg(math_fg())),
-    ]));
-    out.extend(math.lines().map(|line| {
-        Line::from(vec![
-            Span::styled("│ ", dim),
-            Span::styled(line.to_string(), Style::default().fg(math_fg())),
-        ])
-        .left_aligned()
-    }));
-    out.push(Line::from(vec![
-        Span::styled("│ ", dim),
-        Span::styled("$$", Style::default().fg(math_fg())),
-    ]));
-    out.push(Line::from(Span::styled("└─", dim)).left_aligned());
-    out
-}
-
-/// Shown once per rendered message when image mode had to fall back to the
-/// Unicode approximation because no TeX toolchain is installed.
-pub const LATEX_INSTALL_HINT_TEXT: &str = "LaTeX is not installed, so math is shown as a text approximation. Install TeX Live (latex + dvipng) for typeset math, or set display.latex_rendering = \"unicode\" to hide this.";
-
-fn latex_install_hint_line() -> Line<'static> {
-    Line::from(vec![
-        Span::styled("  ⓘ ", Style::default().fg(rgb(100, 100, 100))),
-        Span::styled(
-            LATEX_INSTALL_HINT_TEXT,
-            Style::default()
-                .fg(rgb(140, 170, 200))
-                .add_modifier(Modifier::DIM | Modifier::ITALIC),
-        ),
-    ])
-}
-
-/// Push the install hint after a Unicode fallback when the TeX toolchain is
-/// missing, at most once per render pass.
-fn push_latex_install_hint_if_needed(lines: &mut Vec<Line<'static>>, shown: &mut bool) {
-    if !*shown && mermaid::image_protocol_available() && latex_image::toolchain_missing() {
-        lines.push(latex_install_hint_line());
-        *shown = true;
-    }
-}
-
-fn latex_image_lines(
-    math: &str,
-    display: bool,
-    max_width: Option<usize>,
-) -> Option<Vec<Line<'static>>> {
-    if math.trim().is_empty() {
-        return None;
-    }
-    if let Some(lines) = latex_image::render_handterm_native_latex(math, display, max_width) {
-        return Some(lines);
-    }
-    match latex_image::render_latex_image(math, display, max_width) {
-        latex_image::LatexImageOutcome::Ready(lines) => Some(lines),
-        latex_image::LatexImageOutcome::Pending => Some(vec![mermaid_sidebar_placeholder(
-            MATH_PENDING_PLACEHOLDER_TEXT,
-        )]),
-        latex_image::LatexImageOutcome::Failed(error) => {
-            latex_image::report_error(&error);
-            None
-        }
-    }
-}
 fn table_color() -> Color {
     rgb(150, 150, 150)
 }
@@ -1124,15 +984,9 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
     render_markdown_with_width(text, None)
 }
 
-/// Escape dollar signs that look like currency amounts so the math parser
-/// doesn't swallow them.  Currency: `$` followed by a digit (e.g. `$35`,
-/// `$5.99`).  We turn those into `\$` which pulldown-cmark passes through
-/// as literal text rather than starting an inline-math span.
-///
-/// We skip dollars inside code spans/fences and already-escaped `\$`.
 #[path = "markdown_text_preprocess.rs"]
 pub(crate) mod text_preprocess;
-pub(crate) use text_preprocess::{escape_currency_dollars, preserve_line_oriented_softbreaks};
+pub(crate) use text_preprocess::preserve_line_oriented_softbreaks;
 
 pub fn debug_stats() -> MarkdownDebugStats {
     if let Ok(state) = MARKDOWN_DEBUG.lock() {

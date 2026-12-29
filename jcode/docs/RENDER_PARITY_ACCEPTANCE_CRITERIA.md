@@ -15,7 +15,7 @@ counts as covered when a test asserts it directly.
 | L1: Content parity | Whitespace-collapsed visible text is identical | `flattened()` | `parity_*`, `fuzz_visible_text_parity`, `fuzz_random_documents_parity` |
 | L2: Line-structure parity | Per-line trimmed non-blank visible text is identical (catches line-break divergence) | `nonblank_texts()` | `fuzz_random_documents_line_structure` |
 | L3: Wrapped-layout parity | L2 comparison after production wrapping at widths {20, 40, 80} | `nonblank_texts()` on wrapped output | `fuzz_random_documents_wrapped_parity` |
-| L4: Style invariants | Targeted styling equivalence: math fg spans identical, bold carries BOLD, inline code carries bg fill, headings colored by level, display math framed | span-level predicates | `probe_math_divergence`, `core_marks_bold_and_code_styling`, `core_renders_display_math_frame`, etc. |
+| L4: Style invariants | Targeted styling equivalence: bold carries BOLD, inline code carries bg fill, headings colored by level | span-level predicates | `core_marks_bold_and_code_styling`, etc. |
 
 Deliberately out of scope (documented divergence, not failure): blank-line
 padding counts, decorative marker glyph choices, and exact `Style` equality on
@@ -89,7 +89,6 @@ whenever a construct is added to either renderer:
 
 - [x] headings (1-3), paragraphs, hard/soft breaks
 - [x] bold, italic, strikethrough, inline code, links
-- [x] inline math, display math, currency-dollar disambiguation
 - [x] ordered/unordered/nested/task lists, definition lists
 - [x] blockquotes (nested, multiline), thematic breaks
 - [x] fenced code blocks (with/without language), tables (1-3 cols)

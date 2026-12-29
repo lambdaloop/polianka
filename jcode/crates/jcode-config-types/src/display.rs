@@ -1,8 +1,8 @@
 //! `[display]` section of the config: TUI/CLI presentation settings.
 
 use crate::{
-    DiagramDisplayMode, DiffDisplayMode, LatexRenderingMode, MarkdownSpacingMode,
-    NativeScrollbarConfig, ReasoningDisplayMode, default_true,
+    DiagramDisplayMode, DiffDisplayMode, MarkdownSpacingMode, NativeScrollbarConfig,
+    ReasoningDisplayMode, default_true,
 };
 use serde::{Deserialize, Serialize};
 
@@ -53,9 +53,6 @@ pub struct DisplayConfig {
     pub markdown_spacing: MarkdownSpacingMode,
     /// Append link destinations after Markdown link labels (default: false).
     pub show_link_urls: bool,
-    /// LaTeX rendering style (none/unicode/image, default: image)
-    #[serde(deserialize_with = "crate::serde_lenient::lenient_enum")]
-    pub latex_rendering: LatexRenderingMode,
     /// Pin read images to side pane (default: true)
     pub pin_images: bool,
     /// Render inline images with terminal graphics protocols (kitty/sixel/iTerm2)
@@ -235,7 +232,6 @@ impl Default for DisplayConfig {
             diagram_mode: DiagramDisplayMode::default(),
             markdown_spacing: MarkdownSpacingMode::default(),
             show_link_urls: false,
-            latex_rendering: LatexRenderingMode::default(),
             idle_animation: false,
             prompt_entry_animation: true,
             disabled_animations: Vec::new(),

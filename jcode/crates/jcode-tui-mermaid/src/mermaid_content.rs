@@ -69,8 +69,8 @@ pub const INLINE_FIT_MIN_ROWS: u16 = 3;
 pub const INLINE_DIAGRAM_MAX_ROWS: u16 = 200;
 
 /// Explanation shown immediately next to images rendered through the Unicode
-/// half-block fallback. Keep this centralized so raster images, Mermaid, and
-/// LaTeX use the same wording.
+/// half-block fallback. Keep this centralized so raster images and Mermaid use
+/// the same wording.
 pub const TERMINAL_IMAGE_FALLBACK_NOTE: &str =
     "Your terminal cannot render inline images; showing a text fallback.";
 

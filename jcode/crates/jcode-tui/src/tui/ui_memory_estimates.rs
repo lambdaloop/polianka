@@ -46,7 +46,6 @@ fn estimate_copy_target_kind_bytes(kind: &CopyTargetKind) -> usize {
             language.as_ref().map(|value| value.capacity()).unwrap_or(0)
         }
         CopyTargetKind::Blockquote => 0,
-        CopyTargetKind::Math { .. } => 0,
         CopyTargetKind::Error => 0,
         CopyTargetKind::ToolOutput => 0,
     }
@@ -516,7 +515,6 @@ mod diagnostic_tests {
             images_signature: (0, 0),
             expanded_images_version: 0,
             swarm_members_signature: 0,
-            latex_rendering: crate::config::LatexRenderingMode::Image,
             show_link_urls: false,
         };
         let full_key = FullPrepCacheKey {
@@ -536,7 +534,6 @@ mod diagnostic_tests {
             inline_images_visible: true,
             expanded_images_version: 0,
             swarm_members_signature: 0,
-            latex_rendering: crate::config::LatexRenderingMode::Image,
             show_link_urls: false,
         };
         let entry = BodyCacheEntry {

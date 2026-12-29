@@ -1,10 +1,10 @@
 use super::*;
 
-/// An external image (LaTeX formula PNG, `read` of an image file) must be
-/// recoverable after the bounded render cache evicts it. Before this, the
-/// hash -> path mapping lived only in that LRU, so a math-heavy transcript
-/// silently lost its rendered formulas: the placeholder rows stayed
-/// reserved and nothing could ever repaint them.
+/// An external image (`read` of an image file) must be recoverable after the
+/// bounded render cache evicts it. Before this, the hash -> path mapping lived
+/// only in that LRU, so a transcript with many external images silently lost
+/// them: the placeholder rows stayed reserved and nothing could ever repaint
+/// them.
 #[test]
 fn evicted_external_image_is_rediscovered_from_its_remembered_path() {
     use image::{ImageBuffer, Rgba};

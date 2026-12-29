@@ -170,11 +170,6 @@ reasoning_display = "full"
 # Link labels remain visible and styled when disabled (default: false).
 # show_link_urls = false
 
-# LaTeX rendering: "none" (show source), "unicode" (terminal text), or "image" (typeset PNG, default).
-# Image mode uses `latex` + `dvipng`, or `pdflatex` + `pdftocairo` as a fallback.
-# When neither toolchain is available, formulas fall back to Unicode.
-latex_rendering = "image"
-
 # Show idle animation before first prompt (default: false)
 idle_animation = false
 

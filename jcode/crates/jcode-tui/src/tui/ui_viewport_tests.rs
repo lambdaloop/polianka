@@ -30,19 +30,6 @@ fn ctrl_l_preview_measurement_keeps_global_prompt_number_width() {
 }
 
 #[test]
-fn handterm_native_latex_cell_symbol_moves_invokes_and_restores_cursor() {
-    assert_eq!(
-        super::handterm_native_latex_cell_symbol(r"\frac{a}{b}", 3, 2).as_deref(),
-        Some("\x1b[s\x1b[2A\x1b[1D\x1b_L;\\frac{a}{b}\x1b\\\x1b[u\x1b[1C")
-    );
-    assert_eq!(
-        super::handterm_native_latex_cell_symbol("x", 1, 1).as_deref(),
-        Some("\x1b[s\x1b_L;x\x1b\\\x1b[u\x1b[1C")
-    );
-    assert!(super::handterm_native_latex_cell_symbol("x\x1by", 1, 1).is_none());
-}
-
-#[test]
 fn tail_follow_small_appends_snap_to_bottom() {
     // Streaming-sized appends (<= min jump) snap directly; no animation.
     crate::tui::ui::set_last_resolved_chat_scroll(100);

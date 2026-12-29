@@ -8,7 +8,7 @@
 //! Scope note: this is the shared foundation. It currently covers headings,
 //! paragraphs, inline emphasis/strong/strike/code, fenced & indented code
 //! blocks, blockquotes, ordered/unordered (incl. nested) lists, thematic
-//! breaks, links, raw HTML passthrough, tables, and terminal-friendly math.
+//! breaks, links, raw HTML passthrough, and tables.
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -198,7 +198,6 @@ fn link_urls_option_preserves_core_default_and_link_style() {
 pub fn parse_markdown_with_options(text: &str, config: MarkdownParseOptions) -> Document {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_MATH);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_FOOTNOTES);
@@ -206,12 +205,7 @@ pub fn parse_markdown_with_options(text: &str, config: MarkdownParseOptions) -> 
     options.insert(Options::ENABLE_SMART_PUNCTUATION);
     options.insert(Options::ENABLE_DEFINITION_LIST);
 
-    // Currency must be escaped before normalizing `\(...\)` to `$...$`.
-    // Otherwise numeric LaTeX such as `\(1\)` becomes `$1$` and is then
-    // mistaken for a price by the currency guard.
-    let escaped = crate::preprocess::escape_currency_dollars(text);
-    let normalized = crate::preprocess::normalize_latex_math(&escaped);
-    let parser = Parser::new_ext(&normalized, options);
+    let parser = Parser::new_ext(text, options);
 
     let mut doc = Document::default();
 
@@ -508,7 +502,6 @@ pub fn parse_markdown_with_options(text: &str, config: MarkdownParseOptions) -> 
                     }
                     spans.push(StyledSpan {
                         text: t.to_string(),
-                        latex: None,
                         role: style.role(),
                         fill: FillRole::None,
                         attrs: style.attrs(),
@@ -524,55 +517,10 @@ pub fn parse_markdown_with_options(text: &str, config: MarkdownParseOptions) -> 
                     }
                     spans.push(StyledSpan {
                         text: t.to_string(),
-                        latex: None,
                         role: StyleRole::Code,
                         fill: FillRole::Code,
                         attrs: TextAttrs::none(),
                     });
-                }
-            }
-            Event::InlineMath(math) => {
-                if in_table {
-                    current_cell.push_str(&crate::math::render_inline_latex(&math));
-                } else {
-                    if let Some(marker) = pending_item_marker.take() {
-                        spans.push(StyledSpan::new(marker, StyleRole::Dim));
-                    }
-                    spans.push(StyledSpan {
-                        text: crate::math::render_inline_latex(&math),
-                        latex: Some(math.to_string()),
-                        role: StyleRole::Math,
-                        fill: FillRole::None,
-                        attrs: TextAttrs::none(),
-                    });
-                }
-            }
-            Event::DisplayMath(math) => {
-                if in_table {
-                    current_cell.push_str(&crate::math::render_inline_latex(&math));
-                } else {
-                    flush_paragraph(
-                        &mut doc,
-                        &mut spans,
-                        current_kind(blockquote_depth, &list_stack),
-                        Alignment::Left,
-                        blockquote_depth,
-                        &mut bq_lines,
-                    );
-                    let mut lines: Vec<StyledLine> = crate::math::render_display_latex(&math)
-                        .into_iter()
-                        .map(|l| StyledLine::from_spans(vec![StyledSpan::new(l, StyleRole::Math)]))
-                        .collect();
-                    if lines.is_empty() {
-                        lines.push(StyledLine::from_spans(vec![StyledSpan::new(
-                            String::new(),
-                            StyleRole::Math,
-                        )]));
-                    }
-                    push_block(&mut doc, BlockKind::MathDisplay, lines);
-                    if let Some(block) = doc.blocks.last_mut() {
-                        block.latex = Some(math.to_string());
-                    }
                 }
             }
             Event::FootnoteReference(label) => {
@@ -619,7 +567,6 @@ pub fn parse_markdown_with_options(text: &str, config: MarkdownParseOptions) -> 
                 } else {
                     spans.push(StyledSpan {
                         text: raw.to_string(),
-                        latex: None,
                         role: StyleRole::Html,
                         fill: FillRole::None,
                         attrs: TextAttrs {
@@ -715,7 +662,6 @@ pub fn parse_markdown_with_options(text: &str, config: MarkdownParseOptions) -> 
                     .map(|l| {
                         StyledLine::from_spans(vec![StyledSpan {
                             text: l.to_string(),
-                            latex: None,
                             role: StyleRole::Code,
                             fill: FillRole::Code,
                             attrs: TextAttrs::none(),

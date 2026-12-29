@@ -1663,7 +1663,6 @@ fn test_click_on_inline_image_body_cycles_level() {
 #[path = "part_02/image_zoom.rs"]
 mod image_zoom;
 
-include!("math_selection.rs");
 include!("badge_partial_selection.rs");
 
 #[path = "part_02_additional_tests.rs"]

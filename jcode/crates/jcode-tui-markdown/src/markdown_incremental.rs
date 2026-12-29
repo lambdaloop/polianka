@@ -1,23 +1,3 @@
-#[cfg(test)]
-fn count_unescaped_double_dollar(line: &str) -> usize {
-    let bytes = line.as_bytes();
-    let mut count = 0usize;
-    let mut ix = 0usize;
-    while ix + 1 < bytes.len() {
-        if bytes[ix] == b'\\' {
-            ix += 2;
-            continue;
-        }
-        if bytes[ix] == b'$' && bytes[ix + 1] == b'$' {
-            count += 1;
-            ix += 2;
-            continue;
-        }
-        ix += 1;
-    }
-    count
-}
-
 use super::*;
 
 #[cfg(test)]
@@ -322,7 +302,6 @@ impl IncrementalMarkdownRenderer {
         let mut checkpoint = None;
         let mut line_start = 0usize;
         let mut fence_state: Option<(char, usize)> = None;
-        let mut display_math_open = false;
         let mut last_nonblank_kind: Option<MarkdownBlockKind> = None;
         let spacing_mode = effective_markdown_spacing_mode();
 
@@ -354,55 +333,26 @@ impl IncrementalMarkdownRenderer {
                     }
                 }
                 None => {
-                    if display_math_open {
-                        let dd_count = count_unescaped_double_dollar(line);
-                        if dd_count % 2 == 1 {
-                            display_math_open = false;
-                            last_nonblank_kind = Some(MarkdownBlockKind::DisplayMath);
-                            checkpoint = Some(CompleteBlockCheckpoint {
-                                offset: line_end_including_newline,
-                                needs_separator: spacing_separates_after(
-                                    MarkdownBlockKind::DisplayMath,
-                                    spacing_mode,
-                                ),
-                            });
-                        }
-                    } else if let Some((fence_char, fence_len)) = parse_opening_fence(line) {
+                    if let Some((fence_char, fence_len)) = parse_opening_fence(line) {
                         fence_state = Some((fence_char, fence_len));
+                    } else if line_ends_with_newline && is_heading_line(line.trim_start()) {
+                        last_nonblank_kind = Some(MarkdownBlockKind::Heading);
+                        checkpoint = Some(CompleteBlockCheckpoint {
+                            offset: line_end_including_newline,
+                            needs_separator: spacing_separates_after(
+                                MarkdownBlockKind::Heading,
+                                spacing_mode,
+                            ),
+                        });
+                    } else if line.trim().is_empty() {
+                        checkpoint = Some(CompleteBlockCheckpoint {
+                            offset: line_end_including_newline,
+                            needs_separator: last_nonblank_kind
+                                .map(|kind| spacing_separates_after(kind, spacing_mode))
+                                .unwrap_or(false),
+                        });
                     } else {
-                        let dd_count = count_unescaped_double_dollar(line);
-                        if dd_count > 0 {
-                            if dd_count % 2 == 1 {
-                                display_math_open = true;
-                            } else {
-                                last_nonblank_kind = Some(MarkdownBlockKind::DisplayMath);
-                                checkpoint = Some(CompleteBlockCheckpoint {
-                                    offset: line_end_including_newline,
-                                    needs_separator: spacing_separates_after(
-                                        MarkdownBlockKind::DisplayMath,
-                                        spacing_mode,
-                                    ),
-                                });
-                            }
-                        } else if line_ends_with_newline && is_heading_line(line.trim_start()) {
-                            last_nonblank_kind = Some(MarkdownBlockKind::Heading);
-                            checkpoint = Some(CompleteBlockCheckpoint {
-                                offset: line_end_including_newline,
-                                needs_separator: spacing_separates_after(
-                                    MarkdownBlockKind::Heading,
-                                    spacing_mode,
-                                ),
-                            });
-                        } else if line.trim().is_empty() {
-                            checkpoint = Some(CompleteBlockCheckpoint {
-                                offset: line_end_including_newline,
-                                needs_separator: last_nonblank_kind
-                                    .map(|kind| spacing_separates_after(kind, spacing_mode))
-                                    .unwrap_or(false),
-                            });
-                        } else {
-                            last_nonblank_kind = Some(infer_markdown_line_kind(line));
-                        }
+                        last_nonblank_kind = Some(infer_markdown_line_kind(line));
                     }
                 }
             }
@@ -450,14 +400,8 @@ fn count_newlines(text: &str) -> usize {
 /// block boundaries, has render side effects, or is pre-processed with state
 /// that a split would lose.
 fn split_blocked(text: &str) -> bool {
-    // Math is normalized by passes that pair delimiters across the whole text,
-    // and rendering it can emit a once-per-render install hint.
-    text.contains('$')
-        || text.contains("\\(")
-        || text.contains("\\[")
-        || text.contains("\\begin")
-        // Reference link and footnote definitions resolve uses anywhere.
-        || text.contains("]:")
+    // Reference link and footnote definitions resolve uses anywhere.
+    text.contains("]:")
         // Images and diagrams register state while rendering.
         || text.contains("![")
         || text.contains("ermaid")

@@ -26,19 +26,6 @@ fn test_lazy_rendering_visible_range() {
 }
 
 #[test]
-fn test_lazy_rendering_matches_full_latex_output() {
-    let md = r"Inline $\alpha_2 + x^2$.
-
-$$\frac{x+1}{y}$$";
-    let full = lines_to_string(&render_markdown_with_width(md, Some(80)));
-    let lazy = lines_to_string(&render_markdown_lazy(md, Some(80), 0..100));
-
-    assert_eq!(lazy, full);
-    assert!(lazy.contains("α₂ + x²"), "{lazy}");
-    assert!(lazy.contains("─────"), "{lazy}");
-}
-
-#[test]
 fn test_ranges_overlap() {
     assert!(ranges_overlap(0..10, 5..15));
     assert!(ranges_overlap(5..15, 0..10));
@@ -72,39 +59,6 @@ fn test_bold_with_dollar_signs() {
     );
     assert!(rendered.contains("$35 minimum"));
     assert!(rendered.contains("$5.99"));
-}
-
-#[test]
-fn test_escape_currency_preserves_math() {
-    assert_eq!(escape_currency_dollars("$x^2$"), "$x^2$");
-    assert_eq!(escape_currency_dollars("$$E=mc^2$$"), "$$E=mc^2$$");
-    assert_eq!(escape_currency_dollars("costs $35"), "costs \\$35");
-    assert_eq!(escape_currency_dollars("`$100`"), "`$100`");
-    assert_eq!(escape_currency_dollars("```\n$50\n```"), "```\n$50\n```");
-    assert_eq!(escape_currency_dollars("\\$10"), "\\$10");
-    assert_eq!(escape_currency_dollars("████████░░░░"), "████████░░░░");
-    assert_eq!(escape_currency_dollars("⣿⣿⣿⣀⣀⣀"), "⣿⣿⣿⣀⣀⣀");
-    assert_eq!(escape_currency_dollars("▓▓▒▒░░"), "▓▓▒▒░░");
-    assert_eq!(escape_currency_dollars("━━━╺━━━"), "━━━╺━━━");
-    assert_eq!(escape_currency_dollars("⠋ Loading $5"), "⠋ Loading \\$5");
-}
-
-#[test]
-fn test_currency_dollars_in_indented_code_block() {
-    assert_eq!(
-        escape_currency_dollars("   ```\nCost is $35\n```"),
-        "   ```\nCost is $35\n```"
-    );
-
-    assert_eq!(
-        escape_currency_dollars("    ```\nCost is $35\n```"),
-        "    ```\nCost is $35\n```"
-    );
-
-    assert_eq!(
-        escape_currency_dollars("        ```\nCost is $35\n```"),
-        "        ```\nCost is $35\n```"
-    );
 }
 
 #[test]

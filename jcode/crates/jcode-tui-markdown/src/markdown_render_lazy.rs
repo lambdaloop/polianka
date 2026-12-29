@@ -19,16 +19,12 @@ fn render_markdown_lazy_with_link_urls(
     visible_range: std::ops::Range<usize>,
     show_link_urls: bool,
 ) -> Vec<Line<'static>> {
-    let text = jcode_render_core::normalize_latex_math(text);
-    let text = escape_currency_dollars(&text);
     let text = preserve_line_oriented_softbreaks(&text);
     let text = text.as_str();
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut current_spans: Vec<Span<'static>> = Vec::new();
     let deferred_mermaid_mode = deferred_mermaid_render_context_enabled();
     let spacing_mode = effective_markdown_spacing_mode();
-    let latex_mode = config_snapshot().latex_rendering;
-    let mut latex_hint_shown = false;
     let mut centered_blocks = CenteredStructuredBlockState::default();
 
     // Style stack for nested formatting
@@ -69,7 +65,6 @@ fn render_markdown_lazy_with_link_urls(
     // Enable table parsing
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_MATH);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_FOOTNOTES);
@@ -517,105 +512,6 @@ fn render_markdown_lazy_with_link_urls(
                             !link_targets.is_empty(),
                         ),
                     ));
-                }
-            }
-
-            Event::InlineMath(math) => {
-                if in_image {
-                    image_alt.push('$');
-                    image_alt.push_str(&math);
-                    image_alt.push('$');
-                    continue;
-                }
-                if in_table {
-                    match latex_mode {
-                        LatexRenderingMode::None => current_cell.push_str(&format!("${math}$")),
-                        LatexRenderingMode::Unicode | LatexRenderingMode::Image => {
-                            current_cell.push_str(&jcode_render_core::render_inline_latex(&math));
-                        }
-                    }
-                } else {
-                    ensure_blockquote_prefix(&mut current_spans, blockquote_depth);
-                    // Inline math must stay inline with the surrounding
-                    // sentence: image rendering is block-level, so even in
-                    // Image mode use the Unicode span. Standalone `$...$`
-                    // lines are already promoted to display math during
-                    // preprocessing and take the image path there.
-                    match latex_mode {
-                        LatexRenderingMode::None => current_spans.push(raw_math_inline_span(&math)),
-                        LatexRenderingMode::Unicode | LatexRenderingMode::Image => {
-                            current_spans.push(math_inline_span(&math));
-                        }
-                    }
-                }
-            }
-
-            Event::DisplayMath(math) => {
-                if in_image {
-                    image_alt.push_str("$$");
-                    image_alt.push_str(&math);
-                    image_alt.push_str("$$");
-                    continue;
-                }
-                flush_current_line_with_alignment(
-                    &mut lines,
-                    &mut current_spans,
-                    structured_markdown_alignment(
-                        blockquote_depth,
-                        &list_stack,
-                        in_definition_list,
-                        in_footnote_definition,
-                    ),
-                );
-                if in_table {
-                    match latex_mode {
-                        LatexRenderingMode::None => current_cell.push_str(&format!("$${math}$$")),
-                        LatexRenderingMode::Unicode | LatexRenderingMode::Image => {
-                            current_cell.push_str(&jcode_render_core::render_inline_latex(&math));
-                        }
-                    }
-                } else {
-                    let block_start = lines.len();
-                    let mut toolchain_fallback = false;
-                    let rendered = match latex_mode {
-                        LatexRenderingMode::None => raw_math_display_lines(&math),
-                        LatexRenderingMode::Unicode => math_display_lines(&math),
-                        LatexRenderingMode::Image
-                            if blockquote_depth == 0
-                                && !in_definition_list
-                                && !in_footnote_definition =>
-                        {
-                            // Strip Markdown container indentation before the
-                            // graphical renderer sees the TeX source.
-                            latex_image_lines(math.trim(), true, max_width).unwrap_or_else(|| {
-                                toolchain_fallback = true;
-                                math_display_lines(&math)
-                            })
-                        }
-                        LatexRenderingMode::Image => math_display_lines(&math),
-                    };
-                    for line in rendered {
-                        lines.push(with_blockquote_prefix(line, blockquote_depth));
-                    }
-                    if toolchain_fallback {
-                        push_latex_install_hint_if_needed(&mut lines, &mut latex_hint_shown);
-                    }
-                    record_centered_independent_block(
-                        &mut centered_blocks,
-                        block_start,
-                        lines.len(),
-                    );
-                    if blockquote_depth == 0
-                        && list_stack.is_empty()
-                        && !in_definition_list
-                        && !in_footnote_definition
-                    {
-                        push_block_separator(
-                            &mut lines,
-                            MarkdownBlockKind::DisplayMath,
-                            spacing_mode,
-                        );
-                    }
                 }
             }
 

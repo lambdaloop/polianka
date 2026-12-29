@@ -40,8 +40,8 @@ where
 #[cfg(test)]
 mod tests {
     use crate::{
-        DiagramDisplayMode, DiffDisplayMode, DisplayConfig, LatexRenderingMode,
-        MarkdownSpacingMode, ReasoningDisplayMode,
+        DiagramDisplayMode, DiffDisplayMode, DisplayConfig, MarkdownSpacingMode,
+        ReasoningDisplayMode,
     };
 
     fn parse(json: &str) -> DisplayConfig {
@@ -87,14 +87,13 @@ mod tests {
     }
 
     #[test]
-    fn unknown_diff_and_latex_modes_fall_back_to_defaults() {
+    fn unknown_diff_and_markdown_spacing_modes_fall_back_to_defaults() {
         let display = parse(
-            r#"{"centered": true, "diff_mode": "nope", "latex_rendering": "nope",
+            r#"{"centered": true, "diff_mode": "nope",
                 "markdown_spacing": "nope"}"#,
         );
         assert!(display.centered);
         assert_eq!(display.diff_mode, DiffDisplayMode::default());
-        assert_eq!(display.latex_rendering, LatexRenderingMode::default());
         assert_eq!(display.markdown_spacing, MarkdownSpacingMode::default());
     }
 

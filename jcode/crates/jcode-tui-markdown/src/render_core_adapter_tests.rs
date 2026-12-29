@@ -136,68 +136,8 @@ fn core_renders_table_borders() {
 }
 
 #[test]
-fn core_renders_inline_math() {
-    let core = render_markdown_via_core("an equation $x^2$ here");
-    let spans: Vec<_> = core.iter().flat_map(|l| l.spans.iter()).collect();
-    assert!(
-        spans.iter().any(|s| s.content.contains("x²")),
-        "inline math should render as Unicode"
-    );
-}
-
-#[test]
-fn core_renders_display_math_frame() {
-    let core = render_markdown_via_core("$$\nx^2 + y^2\n$$");
-    let texts = nonblank_texts(&core);
-    assert!(
-        texts.iter().any(|t| t.starts_with("┌─ math")),
-        "display math should be framed: {texts:?}"
-    );
-    assert!(
-        texts.iter().any(|t| t.contains("x² + y²")),
-        "display math content present: {texts:?}"
-    );
-}
-
-#[test]
 fn parity_currency_dollars() {
     assert_content_parity("It costs $35 and then $5.99 total.");
-}
-
-#[test]
-fn parity_two_currency_amounts_not_math() {
-    // Legacy escapes $-then-digit so it is NOT treated as inline math.
-    assert_content_parity("Spend $5 here and $10 there for $15.");
-}
-
-#[test]
-fn probe_math_divergence() {
-    for math in [crate::math_fg(), crate::math_inline_fg()] {
-        for input in [
-            "$5x$ and more",
-            "price $5$ each",
-            "$5+$3 = $8",
-            "a $1 and $2 b",
-            "x$5$y",
-            "buy $5 sell $9 net $4",
-            "$$\nx=5\n$$",
-            "inline $a+b$ ok",
-        ] {
-            let cm: Vec<String> = render_markdown_via_core(input)
-                .iter()
-                .flat_map(|l| l.spans.iter())
-                .filter(|s| s.style.fg == Some(math))
-                .map(|s| s.content.to_string())
-                .collect();
-            let lm: Vec<String> = render_markdown(input)
-                .iter()
-                .flat_map(|l| l.spans.iter())
-                .filter(|s| s.style.fg == Some(math))
-                .map(|s| s.content.to_string())
-                .collect();
-            assert_eq!(cm, lm, "math styling mismatch for {input:?}");
-        }
-    }
 }
 
 #[test]

@@ -176,38 +176,6 @@ pub enum MarkdownSpacingMode {
     Document,
 }
 
-/// How LaTeX math is rendered in terminal markdown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LatexRenderingMode {
-    /// Preserve the original LaTeX source and delimiters.
-    None,
-    /// Convert supported notation to terminal-friendly Unicode text.
-    Unicode,
-    /// Typeset formulas to PNG and display them with the terminal image protocol.
-    #[default]
-    Image,
-}
-
-impl LatexRenderingMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Unicode => "unicode",
-            Self::Image => "image",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "none" | "raw" | "off" => Some(Self::None),
-            "unicode" | "terminal" | "text" => Some(Self::Unicode),
-            "image" | "images" | "png" => Some(Self::Image),
-            _ => None,
-        }
-    }
-}
-
 impl MarkdownSpacingMode {
     pub fn label(self) -> &'static str {
         match self {

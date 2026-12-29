@@ -1641,16 +1641,6 @@
       "let_underscore": 0,
       "unwrap_or_default": 1
     },
-    "crates/jcode-render-core/src/math.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 3
-    },
-    "crates/jcode-render-core/src/preprocess.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
-    },
     "crates/jcode-schema-dialect/src/dialect.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
@@ -1848,16 +1838,6 @@
     },
     "crates/jcode-tui-markdown/src/markdown_context.rs": {
       "dot_ok": 1,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-tui-markdown/src/markdown_latex_image.rs": {
-      "dot_ok": 4,
-      "let_underscore": 6,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-tui-markdown/src/markdown_math_copy.rs": {
-      "dot_ok": 3,
       "let_underscore": 0,
       "unwrap_or_default": 0
     },

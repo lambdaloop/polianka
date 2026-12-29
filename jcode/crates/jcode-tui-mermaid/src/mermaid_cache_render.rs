@@ -849,9 +849,9 @@ pub fn debug_bump_deferred_render_epoch_for_tests() {
     bump_deferred_render_epoch();
 }
 
-/// Announce that some other deferred renderer (e.g. the LaTeX image worker)
-/// finished, so the shared epoch advances and UI caches holding placeholder
-/// content rebuild on the next frame.
+/// Announce that some other deferred renderer finished, so the shared epoch
+/// advances and UI caches holding placeholder content rebuild on the next
+/// frame.
 pub fn notify_deferred_render_completed() {
     bump_deferred_render_epoch();
     crate::notify_render_completed();
@@ -910,7 +910,7 @@ mod deferred_batch_tests {
     fn abandoned_mermaid_task_does_not_notify() {
         let (tx, rx) = mpsc::channel();
         tx.send(DeferredRenderTask {
-            content: "abandoned-latex-toggle-regression".into(),
+            content: "abandoned-render-toggle-regression".into(),
             terminal_width: Some(80),
             render_key: (u64::MAX - 1908, 80, RenderProfile::default()),
         })

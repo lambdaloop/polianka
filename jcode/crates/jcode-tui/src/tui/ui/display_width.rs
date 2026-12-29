@@ -44,6 +44,7 @@ pub(super) fn clamp_display_col(text: &str, display_col: usize) -> usize {
     display_col.min(line_display_width(text))
 }
 
+#[cfg(test)]
 pub(super) fn display_col_slice(text: &str, start_col: usize, end_col: usize) -> &str {
     let start_byte = display_col_to_byte_offset(text, start_col);
     let end_byte = display_col_to_byte_offset(text, end_col);

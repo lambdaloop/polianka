@@ -271,56 +271,6 @@ fn test_incremental_renderer_streaming_heading_does_not_duplicate() {
 }
 
 #[test]
-fn test_incremental_renderer_streaming_inline_math() {
-    let mut renderer = IncrementalMarkdownRenderer::new(Some(80));
-    let _ = renderer.update("Compute $x^");
-    let lines = renderer.update("Compute $x^2$");
-    let rendered = lines_to_string(&lines);
-    assert!(rendered.contains("x²"), "{rendered}");
-    assert!(!rendered.contains("$x^2$"), "{rendered}");
-}
-
-#[test]
-fn test_incremental_renderer_streaming_display_math() {
-    let mut renderer = IncrementalMarkdownRenderer::new(Some(80));
-    let _ = renderer.update("Intro\n\n$$\nA + B");
-    let lines = renderer.update("Intro\n\n$$\nA + B\n$$\n");
-    let rendered = lines_to_string(&lines);
-
-    assert!(
-        rendered.contains("┌─ math"),
-        "expected display math block after closing delimiter: {}",
-        rendered
-    );
-    assert!(rendered.contains("│ A + B"), "expected math body");
-    assert!(
-        !rendered.contains("$$"),
-        "expected raw $$ delimiters to be consumed: {}",
-        rendered
-    );
-}
-
-#[test]
-fn test_incremental_renderer_streaming_bracketed_and_fenced_latex() {
-    let mut renderer = IncrementalMarkdownRenderer::new(Some(80));
-
-    let partial = renderer.update("Result:\n\n\\[\\frac{x+1}");
-    let partial_text = lines_to_string(&partial);
-    assert!(partial_text.contains("[\\frac{x+1}"), "{partial_text}");
-    assert!(!partial_text.contains("┌─ math"), "{partial_text}");
-
-    let complete = renderer.update("Result:\n\n\\[\\frac{x+1}{y}\\]");
-    let complete_text = lines_to_string(&complete);
-    assert!(complete_text.contains("─────"), "{complete_text}");
-    assert!(!complete_text.contains("\\frac"), "{complete_text}");
-
-    let fenced = renderer.update("```latex\n\\alpha_2 + x^2\n```");
-    let fenced_text = lines_to_string(&fenced);
-    assert!(fenced_text.contains("α₂ + x²"), "{fenced_text}");
-    assert!(fenced_text.contains("┌─ math"), "{fenced_text}");
-}
-
-#[test]
 fn test_incremental_renderer_streams_fenced_block_before_close() {
     let mut renderer = IncrementalMarkdownRenderer::new(Some(80));
     let _ = renderer.update("Plan:\n\n```\n");
@@ -386,7 +336,7 @@ fn test_pending_placeholder_line_detection() {
         Span::raw(" "),
         Span::raw("rendering"),
         Span::raw(" "),
-        Span::raw("math..."),
+        Span::raw("diagram..."),
     ])));
     // Real content that merely follows the placeholder text is not a
     // placeholder line.

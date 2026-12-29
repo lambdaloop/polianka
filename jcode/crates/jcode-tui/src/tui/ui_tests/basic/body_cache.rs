@@ -13,16 +13,14 @@ fn test_body_cache_state_keeps_multiple_width_entries() {
         images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
     };
     let key_b = BodyCacheKey {
         width: 41,
         ..key_a.clone()
     };
-    let different_latex = BodyCacheKey {
-        latex_rendering: crate::config::LatexRenderingMode::Unicode,
-        show_link_urls: false,
+    let link_urls_key = BodyCacheKey {
+        show_link_urls: true,
         ..key_a.clone()
     };
 
@@ -73,8 +71,8 @@ fn test_body_cache_state_keeps_multiple_width_entries() {
     assert!(Arc::ptr_eq(&hit_a, &prepared_a));
     assert!(Arc::ptr_eq(&hit_b, &prepared_b));
     assert_eq!(cache.entries.len(), 2);
-    assert!(cache.get_exact(&different_latex).is_none());
-    assert!(cache.best_incremental_base(&different_latex, 4).is_none());
+    assert!(cache.get_exact(&link_urls_key).is_none());
+    assert!(cache.best_incremental_base(&link_urls_key, 4).is_none());
 
     let compact_key = BodyCacheKey {
         compact_thinking: true,
@@ -117,7 +115,6 @@ fn test_body_cache_state_does_not_reuse_a_different_mermaid_aspect_profile() {
         images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
     };
     let resized_key = BodyCacheKey {
@@ -152,7 +149,6 @@ fn test_body_cache_state_evicts_oldest_entries() {
             images_signature: (0, 0),
             expanded_images_version: 0,
             swarm_members_signature: 0,
-            latex_rendering: crate::config::LatexRenderingMode::Image,
             show_link_urls: false,
         };
         let prepared = Arc::new(PreparedMessages {
@@ -196,7 +192,6 @@ fn test_body_cache_state_accepts_large_single_entry_within_total_budget() {
         images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
     };
     let prepared = make_prepared_messages_with_content_bytes(3 * 1024 * 1024, "body-large-");
@@ -228,7 +223,6 @@ fn test_body_cache_state_retains_oversized_hot_entry() {
         images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
     };
     let prepared = make_oversized_prepared_messages("body-oversized-");
@@ -261,7 +255,6 @@ fn test_body_cache_state_keeps_two_oversized_width_entries_hot() {
         images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
     };
     let key_b = BodyCacheKey {
@@ -301,7 +294,6 @@ fn test_body_cache_state_uses_oversized_hot_entry_as_incremental_base() {
         images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
     };
     let prepared = make_oversized_prepared_messages("body-oversized-base-");
@@ -581,7 +573,6 @@ fn test_full_prep_cache_state_keeps_multiple_width_entries() {
         inline_images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
         inline_images_visible: true,
     };
@@ -589,9 +580,8 @@ fn test_full_prep_cache_state_keeps_multiple_width_entries() {
         width: 39,
         ..key_a.clone()
     };
-    let different_latex = FullPrepCacheKey {
-        latex_rendering: crate::config::LatexRenderingMode::Unicode,
-        show_link_urls: false,
+    let link_urls_key = FullPrepCacheKey {
+        show_link_urls: true,
         ..key_a.clone()
     };
 
@@ -642,7 +632,7 @@ fn test_full_prep_cache_state_keeps_multiple_width_entries() {
     assert!(Arc::ptr_eq(&hit_a, &prepared_a));
     assert!(Arc::ptr_eq(&hit_b, &prepared_b));
     assert_eq!(cache.entries.len(), 2);
-    assert!(cache.get_exact(&different_latex).is_none());
+    assert!(cache.get_exact(&link_urls_key).is_none());
 
     let compact_key = FullPrepCacheKey {
         compact_thinking: true,
@@ -684,7 +674,6 @@ fn test_full_prep_cache_state_does_not_reuse_a_different_mermaid_aspect_profile(
         inline_images_visible: true,
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
     };
     let resized_key = FullPrepCacheKey {
@@ -720,7 +709,6 @@ fn test_full_prep_cache_state_evicts_oldest_entries() {
             inline_images_signature: (0, 0),
             expanded_images_version: 0,
             swarm_members_signature: 0,
-            latex_rendering: crate::config::LatexRenderingMode::Image,
             show_link_urls: false,
             inline_images_visible: true,
         };
@@ -768,7 +756,6 @@ fn test_full_prep_cache_state_accepts_large_single_entry_within_total_budget() {
         inline_images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
         inline_images_visible: true,
     };
@@ -803,7 +790,6 @@ fn test_full_prep_cache_state_retains_oversized_hot_entry() {
         inline_images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
         inline_images_visible: true,
     };
@@ -840,7 +826,6 @@ fn test_full_prep_cache_state_keeps_two_oversized_width_entries_hot() {
         inline_images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
         inline_images_visible: true,
     };
@@ -1068,7 +1053,6 @@ fn test_full_prep_cache_drops_superseded_streaming_frames() {
         inline_images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
         inline_images_visible: true,
     };
@@ -1125,7 +1109,6 @@ fn test_body_cache_drops_superseded_message_versions() {
         images_signature: (0, 0),
         expanded_images_version: 0,
         swarm_members_signature: 0,
-        latex_rendering: crate::config::LatexRenderingMode::Image,
         show_link_urls: false,
     };
     let prepared = || {

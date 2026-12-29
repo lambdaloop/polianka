@@ -710,11 +710,11 @@ pub fn register_external_image(path: &Path, width: u32, height: u32) -> u64 {
 
 /// Bound for the external-image path registry. Entries are just a hash and a
 /// path, so this stays far below the memory cost of the render cache itself
-/// while covering every rendered formula in a long transcript.
+/// while covering every external image in a long transcript.
 const EXTERNAL_IMAGE_PATHS_MAX: usize = 8192;
 
-/// Paths of externally rendered images (LaTeX formulas, `read` of an image
-/// file) keyed by their render-cache hash.
+/// Paths of externally rendered images (`read` of an image file) keyed by
+/// their render-cache hash.
 ///
 /// `RENDER_CACHE` is an LRU bounded at `RENDER_CACHE_MAX` entries and it is the
 /// only thing that knows where an external image lives on disk. Inline pasted
@@ -722,7 +722,7 @@ const EXTERNAL_IMAGE_PATHS_MAX: usize = 8192;
 /// payload / `{hash}_inline.*` / `{hash}_w*.png` filenames), but an external
 /// image's cache file is named by content, not by hash, so an evicted entry
 /// used to be unrecoverable: the placeholder rows stayed reserved and the
-/// formula silently disappeared for the rest of the session. This side table
+/// image silently disappeared for the rest of the session. This side table
 /// keeps the hash -> path mapping alive so eviction is recoverable.
 type ExternalImagePaths = (HashMap<u64, PathBuf>, VecDeque<u64>);
 

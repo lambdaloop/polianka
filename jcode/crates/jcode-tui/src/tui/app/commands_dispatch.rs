@@ -26,7 +26,6 @@ pub(super) fn ssh_presentation_command(input: &str) -> bool {
             | "/keys"
             | "/keybindings"
             | "/alignment"
-            | "/latex"
             | "/reasoning"
             | "/thinking"
             | "/thinking-display"
@@ -89,7 +88,6 @@ pub(super) fn handle_ssh_presentation_command(app: &mut App, input: &str) -> boo
         || super::commands::handle_diff_command(app, input)
         || super::commands::handle_keys_command(app, input)
         || super::commands::handle_display_settings_command(app, input)
-        || super::commands::handle_latex_command(app, input)
         || super::commands_colors::handle_colors_command(app, input)
 }
 
@@ -280,7 +278,6 @@ fn dispatch_single_local_command(app: &mut App, trimmed: &str) -> bool {
         || super::commands::handle_extension_command(app, trimmed)
         || super::commands_desktop::handle_desktop_command(app, trimmed)
         || super::commands::handle_config_command(app, trimmed)
-        || super::commands::handle_latex_command(app, trimmed)
         || super::commands_colors::handle_colors_command(app, trimmed)
         || super::commands::handle_log_command(app, trimmed)
         || super::commands::handle_diff_command(app, trimmed)
@@ -485,7 +482,6 @@ mod tests {
             "/keys",
             "/keybindings",
             "/alignment left",
-            "/latex unicode",
             "/reasoning off",
             "/thinking full",
             "/thinking-display current",
@@ -538,7 +534,6 @@ mod tests {
         let mut app = crate::tui::app::tests::create_test_app();
         app.is_remote = true;
         for command in [
-            "/latex status",
             "/alignment",
             "/thinking-display",
             "/compact-notifications",

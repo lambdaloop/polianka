@@ -1,8 +1,8 @@
 pub use jcode_tui_markdown::{
     CopyTargetKind, IncrementalMarkdownRenderer, MERMAID_PENDING_PLACEHOLDER_TEXT,
     MarkdownDebugStats, MarkdownMemoryProfile, RawCopyTarget, center_code_blocks,
-    debug_memory_profile, debug_stats, debug_stats_json, encode_handterm_latex_apc,
-    extract_copy_targets_from_rendered_lines, handterm_native_latex_for_hash, highlight_file_lines,
+    debug_memory_profile, debug_stats, debug_stats_json, extract_copy_targets_from_rendered_lines,
+    highlight_file_lines,
     highlight_line, line_is_mermaid_pending_placeholder, mermaid_rendering_enabled, progress_bar,
     progress_line, recenter_structured_blocks_for_display, render_markdown, render_markdown_lazy,
     render_markdown_with_width, render_markdown_with_width_and_prose_color,
@@ -43,27 +43,7 @@ fn to_markdown_spacing_mode(
     }
 }
 
-fn to_markdown_latex_mode(
-    mode: crate::config::LatexRenderingMode,
-) -> jcode_tui_markdown::LatexRenderingMode {
-    match mode {
-        crate::config::LatexRenderingMode::None => jcode_tui_markdown::LatexRenderingMode::None,
-        crate::config::LatexRenderingMode::Unicode => {
-            jcode_tui_markdown::LatexRenderingMode::Unicode
-        }
-        crate::config::LatexRenderingMode::Image => jcode_tui_markdown::LatexRenderingMode::Image,
-    }
-}
-
 pub fn install_jcode_markdown_hooks() {
-    jcode_tui_markdown::set_latex_log_hook(|error| {
-        let message = format!("LaTeX image rendering fell back to Unicode: {error}");
-        if jcode_tui_markdown::latex_error_is_missing_toolchain(error) {
-            crate::logging::info(&message);
-        } else {
-            crate::logging::warn(&message);
-        }
-    });
     jcode_tui_markdown::set_config_snapshot_hook(|| {
         let cfg = crate::config::config();
         jcode_tui_markdown::MarkdownConfigSnapshot {
@@ -71,7 +51,6 @@ pub fn install_jcode_markdown_hooks() {
             markdown_spacing: to_markdown_spacing_mode(cfg.display.markdown_spacing),
             show_link_urls: cfg.display.show_link_urls,
             mermaid_enabled: cfg.features.mermaid,
-            latex_rendering: to_markdown_latex_mode(cfg.display.latex_rendering),
         }
     });
     jcode_tui_markdown::set_memory_snapshot_hook(|| {
