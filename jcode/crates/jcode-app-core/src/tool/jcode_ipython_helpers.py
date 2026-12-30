@@ -15,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 from typing import Any, Iterable
 
 __all__ = ["show_image", "rg_files", "rg_search", "read_lines", "swarm", "jcode_tool"]
@@ -82,23 +83,30 @@ def _globs(glob: str | Iterable[str] | None) -> list[str]:
     return [glob] if isinstance(glob, str) else list(glob)
 
 
-_in_helper = False
+_hint_tls = threading.local()
+
+
+def _hint_seen_set() -> set[str]:
+    seen = getattr(_hint_tls, "seen", None)
+    if seen is None:
+        seen = set()
+        _hint_tls.seen = seen
+    return seen
 
 
 def _run_rg(args: list[str], limit: int):
-    global _in_helper
     binary = shutil.which("rg")
     if not binary:
         raise RuntimeError("ripgrep (rg) is not installed or not on PATH")
     command = shlex.join([binary, *args])
-    _in_helper = True  # the shell hint must not fire on the helpers' own rg
+    _hint_tls.in_helper = True  # the shell hint must not fire on the helpers' own rg
     try:
         res = subprocess.run([binary, *args], capture_output=True, text=True, errors="replace",
                              timeout=_RG_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as e:
         raise RuntimeError(f"rg timed out after {_RG_TIMEOUT_SECONDS}s; narrow the search") from e
     finally:
-        _in_helper = False
+        _hint_tls.in_helper = False
     if res.returncode not in (0, 1):
         raise RuntimeError(res.stderr.strip() or f"rg exited with status {res.returncode}")
     raw = res.stdout.splitlines()
@@ -289,8 +297,8 @@ _HINT_ALT = {
     "sed": "read_lines('path', a, b)",
 }
 _HINT_SPLIT = re.compile(r"\|\||&&|;|\n|&(?!>)")
-_hint_seen: set[str] = set()
 _hint_state = {"n": 0, "last": -10**9}
+_hint_lock = threading.Lock()
 
 
 def _hint_command(segment: str) -> str | None:
@@ -325,11 +333,11 @@ def _hint_scan(text: str) -> None:
     for segment in _HINT_SPLIT.split(text):
         cmd = _hint_command(segment)
         if cmd:
-            _hint_seen.add(cmd)
+            _hint_seen_set().add(cmd)
 
 
 def _hint_audit(event, args):
-    if event != "subprocess.Popen" or _in_helper:
+    if event != "subprocess.Popen" or getattr(_hint_tls, "in_helper", False):
         return
     try:
         argv = args[1]
@@ -346,8 +354,10 @@ def _hint_audit(event, args):
 
 
 def _hint_pre(info) -> None:
-    _hint_seen.clear()
-    _hint_state["n"] += 1
+    _hint_tls.seen = set()
+    with _hint_lock:
+        _hint_state["n"] += 1
+        _hint_tls.n = _hint_state["n"]
     cell = getattr(info, "raw_cell", "") or ""
     if cell.lstrip().startswith(("%%bash", "%%sh")):
         _hint_scan(cell.split("\n", 1)[-1])
@@ -357,10 +367,17 @@ def _hint_pre(info) -> None:
 
 
 def _hint_post(result) -> None:
-    if _hint_seen and _hint_state["n"] - _hint_state["last"] >= _HINT_EVERY:
-        _hint_state["last"] = _hint_state["n"]
-        alts = "; ".join(sorted({_HINT_ALT[t] for t in _hint_seen}))
-        print(f"hint: use {alts} instead of shell {'/'.join(sorted(_hint_seen))} "
+    seen = getattr(_hint_tls, "seen", None) or set()
+    n = getattr(_hint_tls, "n", None)
+    if not seen or n is None:
+        return
+    with _hint_lock:
+        fire = n - _hint_state["last"] >= _HINT_EVERY
+        if fire:
+            _hint_state["last"] = n
+    if fire:
+        alts = "; ".join(sorted({_HINT_ALT[t] for t in seen}))
+        print(f"hint: use {alts} instead of shell {'/'.join(sorted(seen))} "
               "(bounded, scoped, no quoting).", file=sys.stderr)
 
 

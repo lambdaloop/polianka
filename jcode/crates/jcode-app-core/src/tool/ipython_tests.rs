@@ -401,6 +401,93 @@ async fn live_kernel_children_do_not_read_the_protocol_pipe() {
     assert_eq!(out.output.trim(), "second");
 }
 
+struct DelayedEcho;
+
+#[async_trait]
+impl Tool for DelayedEcho {
+    fn name(&self) -> &str {
+        "delayed_echo"
+    }
+    fn description(&self) -> &str {
+        "test delayed echo"
+    }
+    fn parameters_schema(&self) -> Value {
+        json!({"type": "object"})
+    }
+    async fn execute(&self, input: Value, _ctx: ToolContext) -> Result<ToolOutput> {
+        let value = input["value"].as_str().unwrap_or("").to_string();
+        let delay = input["delay_ms"].as_u64().unwrap_or(0);
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+        Ok(ToolOutput::new(format!("echo:{value}")))
+    }
+}
+
+/// Concurrent cells in one session share a kernel but not a queue: both run at
+/// once, and callbacks from each are routed back to the right cell.
+#[tokio::test]
+async fn live_concurrent_cells_run_in_parallel_and_route_callbacks() {
+    let Ok(py) = std::env::var("JCODE_IPYTHON_TEST_PYTHON") else {
+        return;
+    };
+    let _serial = LIVE_KERNEL_TESTS.lock().await;
+    let registry = Registry::empty();
+    registry
+        .register("delayed_echo".into(), Arc::new(DelayedEcho))
+        .await;
+    let tool = IpythonTool::new(registry.downgrade());
+    let session = format!("ipython-concurrent-test-{}", std::process::id());
+    let ctx = || ToolContext {
+        session_id: session.clone(),
+        message_id: "m".into(),
+        tool_call_id: "t".into(),
+        working_dir: Some(std::env::temp_dir()),
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::Direct,
+    };
+    let out = tool
+        .execute(
+            json!({"code": format!("%%kernel python {py}\nx = 1"), "timeout_seconds": 30.0}),
+            ctx(),
+        )
+        .await
+        .unwrap();
+    assert!(out.output.contains("Kernel switched"), "{}", out.output);
+
+    let started = Instant::now();
+    let a = tool.execute(
+        json!({
+            "code": "print(jcode_tool('delayed_echo', value='A', delay_ms=600))",
+            "timeout_seconds": 30.0
+        }),
+        ctx(),
+    );
+    let b = tool.execute(
+        json!({
+            "code": "print(jcode_tool('delayed_echo', value='B', delay_ms=600))",
+            "timeout_seconds": 30.0
+        }),
+        ctx(),
+    );
+    let (a, b) = tokio::join!(a, b);
+    let elapsed = started.elapsed();
+    let a = a.unwrap();
+    let b = b.unwrap();
+    assert!(a.output.contains("echo:A"), "{}", a.output);
+    assert!(b.output.contains("echo:B"), "{}", b.output);
+    assert!(
+        elapsed < Duration::from_millis(1100),
+        "concurrent cells serialized: {elapsed:?} ({} / {})",
+        a.output,
+        b.output
+    );
+    let out = tool
+        .execute(json!({"code": "print(x)"}), ctx())
+        .await
+        .unwrap();
+    assert!(out.output.contains('1'), "{}", out.output);
+}
+
 struct RecordingSwarm(Arc<StdMutex<Option<Value>>>);
 
 #[async_trait]

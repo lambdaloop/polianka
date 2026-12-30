@@ -16,11 +16,12 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::Mutex;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{Mutex, oneshot};
 
 const DRIVER_PY: &str = include_str!("ipython_driver.py");
 const HELPERS_PY: &str = include_str!("jcode_ipython_helpers.py");
@@ -624,20 +625,27 @@ fn spawn_command(spec: &KernelSpec, driver: &Path) -> Result<Command> {
 }
 
 struct Kernel {
-    child: Child,
-    stdin: ChildStdin,
-    lines: Lines<BufReader<ChildStdout>>,
+    child: StdMutex<Child>,
+    pid: Option<u32>,
+    stdin: Arc<Mutex<ChildStdin>>,
     stderr: Arc<StdMutex<String>>,
     spec: KernelSpec,
     python: String,
     version: String,
-    /// Id of the last `exec` sent; the driver echoes it so a late result of an earlier cell is never
-    /// mistaken for the current one.
-    exec_seq: u64,
+    /// Next `exec` id. Unique across concurrently running cells.
+    exec_seq: AtomicU64,
+    /// Waiting cells, keyed by exec id. The background reader dispatches each result to its waiter.
+    pending: Arc<StdMutex<HashMap<u64, oneshot::Sender<Value>>>>,
+    /// Tool context of each running cell, so callbacks from that cell use its call scope.
+    active_cells: Arc<StdMutex<HashMap<u64, ToolContext>>>,
 }
 
 impl Kernel {
-    async fn start(spec: KernelSpec, cwd: Option<&Path>) -> Result<Self> {
+    async fn start(
+        spec: KernelSpec,
+        cwd: Option<&Path>,
+        registry: WeakRegistry,
+    ) -> Result<Arc<Self>> {
         let dir = driver_dir()?;
         let mut cmd = spawn_command(&spec, &dir.join("ipython_driver.py"))?;
         if let Some(cwd) = cwd {
@@ -654,8 +662,9 @@ impl Kernel {
         let mut child = cmd
             .spawn()
             .with_context(|| format!("failed to start kernel ({})", spec.describe()))?;
+        let pid = child.id();
         let stdin = child.stdin.take().context("kernel stdin")?;
-        let mut lines = BufReader::new(child.stdout.take().context("kernel stdout")?).lines();
+        let lines = BufReader::new(child.stdout.take().context("kernel stdout")?).lines();
         let stderr = Arc::new(StdMutex::new(String::new()));
         let mut err_pipe = child.stderr.take().context("kernel stderr")?;
         let sink = stderr.clone();
@@ -674,6 +683,7 @@ impl Kernel {
                 }
             }
         });
+        let mut lines = lines;
         let ready = tokio::time::timeout(STARTUP_TIMEOUT, async {
             while let Some(line) = lines.next_line().await? {
                 if let Ok(v) = serde_json::from_str::<Value>(&line)
@@ -703,34 +713,111 @@ impl Kernel {
             }
         };
         stderr.lock().unwrap().clear();
-        Ok(Self {
-            child,
+        let stdin = Arc::new(Mutex::new(stdin));
+        let pending: Arc<StdMutex<HashMap<u64, oneshot::Sender<Value>>>> =
+            Arc::new(StdMutex::new(HashMap::new()));
+        let active_cells: Arc<StdMutex<HashMap<u64, ToolContext>>> =
+            Arc::new(StdMutex::new(HashMap::new()));
+        let pending_reader = pending.clone();
+        let active_reader = active_cells.clone();
+        let stdin_reader = stdin.clone();
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                match v["type"].as_str() {
+                    Some("result") => {
+                        let Some(id) = v["id"].as_u64() else {
+                            continue;
+                        };
+                        let waiter = pending_reader.lock().unwrap().remove(&id);
+                        if let Some(waiter) = waiter {
+                            let _ = waiter.send(v);
+                        }
+                    }
+                    Some("call") => {
+                        let ctx = v["exec_id"]
+                            .as_u64()
+                            .and_then(|id| active_reader.lock().unwrap().get(&id).cloned());
+                        let registry = registry.clone();
+                        let stdin = stdin_reader.clone();
+                        tokio::spawn(async move {
+                            let reply = match ctx {
+                                Some(ctx) => serve_call(&registry, &v, &ctx).await,
+                                None => json!({
+                                    "type": "reply",
+                                    "id": v["id"].clone(),
+                                    "ok": false,
+                                    "error": "ipython cell is no longer active"
+                                }),
+                            };
+                            let _ = send_json(&stdin, &reply).await;
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            // The kernel's stdout closed: wake every waiting cell with an error.
+            pending_reader.lock().unwrap().clear();
+        });
+        Ok(Arc::new(Self {
+            child: StdMutex::new(child),
+            pid,
             stdin,
-            lines,
             stderr,
             python: ready["python"].as_str().unwrap_or("").to_string(),
             version: ready["version"].as_str().unwrap_or("").to_string(),
             spec,
-            exec_seq: 0,
-        })
+            exec_seq: AtomicU64::new(0),
+            pending,
+            active_cells,
+        }))
     }
 
-    fn interrupt(&self) {
+    fn is_alive(&self) -> bool {
+        matches!(self.child.lock().unwrap().try_wait(), Ok(None))
+    }
+
+    fn kill(&self) {
         #[cfg(unix)]
-        if let Some(pid) = self.child.id() {
-            // SAFETY: plain kill(2) on our own child pid.
-            unsafe {
-                libc::kill(pid as i32, libc::SIGINT);
-            }
+        if let Some(pid) = self.pid {
+            kill_kernel_group(pid);
+        }
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.start_kill();
         }
     }
 
-    async fn send(&mut self, v: Value) -> Result<()> {
-        let mut s = serde_json::to_string(&v)?;
-        s.push('\n');
-        self.stdin.write_all(s.as_bytes()).await?;
-        self.stdin.flush().await?;
-        Ok(())
+    async fn send(&self, v: Value) -> Result<()> {
+        send_json(&self.stdin, &v).await
+    }
+
+    async fn interrupt(&self, exec_id: u64) -> Result<()> {
+        self.send(json!({"type": "interrupt", "id": exec_id})).await
+    }
+}
+
+async fn send_json(stdin: &Arc<Mutex<ChildStdin>>, v: &Value) -> Result<()> {
+    let mut s = serde_json::to_string(v)?;
+    s.push('\n');
+    let mut stdin = stdin.lock().await;
+    stdin.write_all(s.as_bytes()).await?;
+    stdin.flush().await?;
+    Ok(())
+}
+
+/// Removes a cell's pending waiter and context when execution ends or its future is dropped.
+struct ExecCleanup {
+    pending: Arc<StdMutex<HashMap<u64, oneshot::Sender<Value>>>>,
+    active: Arc<StdMutex<HashMap<u64, ToolContext>>>,
+    exec_id: u64,
+}
+
+impl Drop for ExecCleanup {
+    fn drop(&mut self) {
+        self.pending.lock().unwrap().remove(&self.exec_id);
+        self.active.lock().unwrap().remove(&self.exec_id);
     }
 }
 
@@ -745,7 +832,7 @@ fn tail(s: &str, max: usize) -> &str {
     &s[i..]
 }
 
-type KernelSlot = Arc<Mutex<Option<Kernel>>>;
+type KernelSlot = Arc<Mutex<Option<Arc<Kernel>>>>;
 static KERNELS: LazyLock<StdMutex<HashMap<String, KernelSlot>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
 /// Per-session environment chosen with `%%kernel`, reused on restarts.
@@ -776,28 +863,27 @@ impl IpythonTool {
     pub(super) fn new(registry: WeakRegistry) -> Self {
         Self { registry }
     }
+}
 
-    async fn serve_call(&self, v: &Value, ctx: &ToolContext) -> Value {
-        let id = v["id"].clone();
-        let tool = v["tool"].as_str().unwrap_or("").to_string();
-        let args = v["args"].clone();
-        let result: Result<String> = async {
-            if FORBIDDEN_CALLBACK_TOOLS.contains(&tool.as_str()) {
-                bail!("tool '{tool}' cannot be called from the ipython kernel");
-            }
-            let registry = self
-                .registry
-                .upgrade()
-                .ok_or_else(|| anyhow!("tool registry unavailable"))?;
-            let sub = ctx.for_subcall(format!("ipython-{tool}-{id}"));
-            let out = registry.execute(&tool, args, sub).await?;
-            Ok(out.output)
+async fn serve_call(registry: &WeakRegistry, v: &Value, ctx: &ToolContext) -> Value {
+    let id = v["id"].clone();
+    let tool = v["tool"].as_str().unwrap_or("").to_string();
+    let args = v["args"].clone();
+    let result: Result<String> = async {
+        if FORBIDDEN_CALLBACK_TOOLS.contains(&tool.as_str()) {
+            bail!("tool '{tool}' cannot be called from the ipython kernel");
         }
-        .await;
-        match result {
-            Ok(output) => json!({"type": "reply", "id": id, "ok": true, "output": output}),
-            Err(e) => json!({"type": "reply", "id": id, "ok": false, "error": format!("{e:#}")}),
-        }
+        let registry = registry
+            .upgrade()
+            .ok_or_else(|| anyhow!("tool registry unavailable"))?;
+        let sub = ctx.for_subcall(format!("ipython-{tool}-{id}"));
+        let out = registry.execute(&tool, args, sub).await?;
+        Ok(out.output)
+    }
+    .await;
+    match result {
+        Ok(output) => json!({"type": "reply", "id": id, "ok": true, "output": output}),
+        Err(e) => json!({"type": "reply", "id": id, "ok": false, "error": format!("{e:#}")}),
     }
 }
 
@@ -872,16 +958,17 @@ impl Tool for IpythonTool {
             .min(MAX_TIMEOUT_SECS as f64);
         let (directive, code) = parse_directive(&params.code, &cwd)?;
         let slot = slot(&ctx.session_id);
-        let mut guard = slot.lock().await;
         let mut preface = String::new();
+        let mut selected_kernel: Option<Arc<Kernel>> = None;
 
         match directive {
             Some(KernelDirective::List) => {
+                let guard = slot.lock().await;
                 preface = list_environments(&cwd, guard.as_ref().map(|k| &k.spec));
             }
             Some(KernelDirective::Switch(spec)) => {
                 // Verify the new env before replacing the old kernel.
-                let kernel = Kernel::start(spec.clone(), Some(&cwd)).await?;
+                let kernel = Kernel::start(spec.clone(), Some(&cwd), self.registry.clone()).await?;
                 preface = format!(
                     "Kernel switched to {} (Python {}, {}). Previous state discarded.\n",
                     spec.describe(),
@@ -892,7 +979,16 @@ impl Tool for IpythonTool {
                     .lock()
                     .unwrap()
                     .insert(ctx.session_id.clone(), spec);
-                *guard = Some(kernel);
+                let old = {
+                    let mut guard = slot.lock().await;
+                    guard.replace(kernel.clone())
+                };
+                if let Some(old) = old
+                    && !Arc::ptr_eq(&old, &kernel)
+                {
+                    old.kill();
+                }
+                selected_kernel = Some(kernel);
             }
             None => {}
         }
@@ -900,36 +996,52 @@ impl Tool for IpythonTool {
             return Ok(ToolOutput::new(preface.trim_end().to_string()).with_title("%%kernel"));
         }
 
-        let alive = guard
-            .as_mut()
-            .is_some_and(|k| matches!(k.child.try_wait(), Ok(None)));
-        if !alive {
-            let restarted = guard.is_some();
-            let spec = SESSION_SPECS
-                .lock()
-                .unwrap()
-                .get(&ctx.session_id)
-                .cloned()
-                .unwrap_or_else(|| default_spec(&cwd));
-            let kernel = Kernel::start(spec, Some(&cwd)).await?;
-            if restarted {
-                preface.push_str("[kernel restarted; previous state lost]\n");
+        let kernel = match selected_kernel {
+            Some(kernel) => kernel,
+            None => {
+                let mut guard = slot.lock().await;
+                let alive = guard.as_ref().is_some_and(|k| k.is_alive());
+                if !alive {
+                    let restarted = guard.is_some();
+                    let spec = SESSION_SPECS
+                        .lock()
+                        .unwrap()
+                        .get(&ctx.session_id)
+                        .cloned()
+                        .unwrap_or_else(|| default_spec(&cwd));
+                    let kernel = Kernel::start(spec, Some(&cwd), self.registry.clone()).await?;
+                    if restarted {
+                        preface.push_str("[kernel restarted; previous state lost]\n");
+                    }
+                    *guard = Some(kernel.clone());
+                    kernel
+                } else {
+                    guard.as_ref().expect("kernel present").clone()
+                }
             }
-            *guard = Some(kernel);
-        }
-        let kernel = guard.as_mut().expect("kernel started");
-        kernel.stderr.lock().unwrap().clear();
-        kernel.exec_seq += 1;
-        let exec_id = kernel.exec_seq;
-        // Dropping this future while the cell runs must not leave the cell running in the kernel.
-        let mut cell_kill = CellKillGuard {
-            pid: kernel.child.id(),
         };
+        // The slot lock is released here: concurrent cells share this kernel and each waits on
+        // its own result channel.
+        kernel.stderr.lock().unwrap().clear();
+        let exec_id = kernel.exec_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, rx) = oneshot::channel();
+        kernel.pending.lock().unwrap().insert(exec_id, tx);
+        kernel
+            .active_cells
+            .lock()
+            .unwrap()
+            .insert(exec_id, ctx.clone());
+        let _cleanup = ExecCleanup {
+            pending: kernel.pending.clone(),
+            active: kernel.active_cells.clone(),
+            exec_id,
+        };
+        // Dropping this future while the cell runs must not leave the cell running in the kernel.
+        let mut cell_kill = CellKillGuard { pid: kernel.pid };
         // Stop kills the kernel group at once through the foreground registry. The drop guard
         // above only runs after the tool future is aborted, which waits out the cooperative window.
         let cell_group = kernel
-            .child
-            .id()
+            .pid
             .map(|pid| crate::foreground_process_registry::register(&ctx.session_id, pid));
         kernel
             .send(json!({"type": "exec", "id": exec_id, "code": code}))
@@ -938,31 +1050,18 @@ impl Tool for IpythonTool {
         let started = Instant::now();
         let deadline = started + Duration::from_secs_f64(timeout_secs);
         let mut interrupted_at: Option<Instant> = None;
+        let mut rx = rx;
         let result: Option<Value> = loop {
             let wait_until = interrupted_at
                 .map(|t| t + INTERRUPT_GRACE)
                 .unwrap_or(deadline);
-            let next = tokio::time::timeout_at(wait_until.into(), kernel.lines.next_line()).await;
-            match next {
-                Ok(Ok(Some(line))) => {
-                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
-                        continue;
-                    };
-                    match v["type"].as_str() {
-                        // A result for another cell (or the id-less one the driver sends when an
-                        // interrupt lands between cells) is stale: never report it as this cell's.
-                        Some("result") if v["id"].as_u64() == Some(exec_id) => break Some(v),
-                        Some("result") => {}
-                        Some("call") => {
-                            let reply = self.serve_call(&v, &ctx).await;
-                            kernel.send(reply).await?;
-                        }
-                        _ => {}
-                    }
-                }
-                Ok(Ok(None)) | Ok(Err(_)) => break None,
+            match tokio::time::timeout_at(wait_until.into(), &mut rx).await {
+                Ok(Ok(v)) => break Some(v),
+                Ok(Err(_)) => break None,
                 Err(_) if interrupted_at.is_none() => {
-                    kernel.interrupt();
+                    if kernel.interrupt(exec_id).await.is_err() {
+                        break None;
+                    }
                     interrupted_at = Some(Instant::now());
                 }
                 Err(_) => break None,
@@ -976,9 +1075,13 @@ impl Tool for IpythonTool {
 
         let Some(res) = result else {
             // Kernel died or ignored the interrupt: drop it so the next call restarts.
-            if let Some(mut k) = guard.take() {
-                let _ = k.child.start_kill();
+            {
+                let mut guard = slot.lock().await;
+                if guard.as_ref().is_some_and(|k| Arc::ptr_eq(k, &kernel)) {
+                    guard.take();
+                }
             }
+            kernel.kill();
             let mut out = preface;
             out.push_str(&fd_output);
             out.push_str(&format!(
