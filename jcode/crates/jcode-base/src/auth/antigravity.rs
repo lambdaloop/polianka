@@ -72,7 +72,7 @@ fn scopes_for(auth_method: &str) -> Vec<&'static str> {
 }
 
 /// Environment variable naming the Antigravity CLI binary to read consumer
-/// OAuth client credentials from, mirroring the ACP transport's lookup.
+/// OAuth client credentials from.
 const AGY_BIN_ENV: &str = "JCODE_AGY_BIN";
 
 /// Suffix shared by every Google OAuth client id.

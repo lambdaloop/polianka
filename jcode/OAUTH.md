@@ -445,7 +445,7 @@ Cursor uses jcode's native HTTPS transport. Copilot uses GitHub device-flow auth
 - Runtime:
   - jcode authenticates directly and stores/refreshes Antigravity OAuth tokens itself
   - completions always go over the native HTTPS Cloud Code route, which authenticates with jcode's own Antigravity tokens and keeps a stable prompt prefix so the backend can reuse cached input
-  - the Antigravity CLI (`agy`) ACP transport is disabled by default. It spawns a fresh `agy` process per turn, so it opens a new conversation every turn, uses agy's own credentials, and the backend reports no cached input. Set `JCODE_ANTIGRAVITY_AGY_ACP=1` to ask for it explicitly (it then needs `agy` on `PATH` or `JCODE_AGY_BIN`). `agy` is still read for consumer OAuth client credentials on `PATH` when credentials are not otherwise available, which does not route turns through it
+  - there is no `agy` ACP transport: `agy` is only read for consumer OAuth client credentials on `PATH` (or `JCODE_AGY_BIN`) when credentials are not otherwise available, and it never routes turns through itself
   - a `gemini-4-*` model on a non-consumer (desktop) token fails with an HTTP 403/404 that now names the fix: re-run `jcode login --provider antigravity`
 - Env vars:
   - `JCODE_ANTIGRAVITY_CLIENT_ID` (optional override for OAuth client id)
@@ -453,12 +453,8 @@ Cursor uses jcode's native HTTPS transport. Copilot uses GitHub device-flow auth
   - `JCODE_ANTIGRAVITY_AUTH_METHOD` (`consumer` by default, or `desktop`)
   - `JCODE_ANTIGRAVITY_VERSION` (optional override for Antigravity request fingerprint/version)
   - `JCODE_ANTIGRAVITY_CLI_VERSION` (optional override for the Antigravity CLI version reported in the consumer User-Agent)
-  - `JCODE_ANTIGRAVITY_AGY_ACP` (opt in to the `agy` ACP transport; off by default)
-  - `JCODE_AGY_BIN` (path to `agy`, used for the ACP transport and for consumer OAuth client discovery)
-  - `JCODE_ANTIGRAVITY_CLI_PATH` (default: `antigravity`, runtime only)
+  - `JCODE_AGY_BIN` (path to `agy`, used for consumer OAuth client discovery)
   - `JCODE_ANTIGRAVITY_MODEL` (default: `default`)
-  - `JCODE_ANTIGRAVITY_PROMPT_FLAG` (default: `-p`)
-  - `JCODE_ANTIGRAVITY_MODEL_FLAG` (default: `--model`)
 
 ## Scriptable auth state lifecycle
 

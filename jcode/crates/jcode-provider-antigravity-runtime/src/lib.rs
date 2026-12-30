@@ -33,28 +33,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
-mod transport;
-
 const DEFAULT_MODEL: &str = "default";
-
-/// Opt-in for the legacy `agy` ACP transport. It is off by default: `agy` is
-/// spawned fresh for every turn and opens a new conversation each time, so the
-/// backend never sees a stable prompt prefix and never reports cached input.
-/// The native HTTPS route is the only one that lets jcode's conversation prefix
-/// be reused, so turns always take it unless someone asks for the ACP transport
-/// explicitly.
-const AGY_ACP_ENV: &str = "JCODE_ANTIGRAVITY_AGY_ACP";
-
-fn agy_acp_opt_in() -> bool {
-    std::env::var(AGY_ACP_ENV)
-        .map(|value| {
-            !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "" | "0" | "false" | "off" | "no"
-            )
-        })
-        .unwrap_or(false)
-}
 
 pub struct AntigravityProvider {
     client: reqwest::Client,
@@ -63,9 +42,6 @@ pub struct AntigravityProvider {
     /// Backend-advertised default agent model id (from `fetchAvailableModels`).
     /// Used to resolve the `"default"` alias to a real model for inference.
     backend_default_model: Arc<RwLock<Option<String>>>,
-    /// `agy` binary for the opt-in ACP transport. Always `None` unless
-    /// `JCODE_ANTIGRAVITY_AGY_ACP` asks for it.
-    agy_binary: Option<std::path::PathBuf>,
 }
 
 impl Clone for AntigravityProvider {
@@ -75,7 +51,6 @@ impl Clone for AntigravityProvider {
             model: self.model.clone(),
             fetched_catalog: self.fetched_catalog.clone(),
             backend_default_model: self.backend_default_model.clone(),
-            agy_binary: self.agy_binary.clone(),
         }
     }
 }
@@ -108,26 +83,6 @@ impl AntigravityProvider {
         }
     }
 
-    /// Whether turns and catalog fetches go over the native HTTPS Cloud Code
-    /// route rather than the opt-in `agy` ACP transport.
-    ///
-    /// This is the decision users care about: the native route is the one that
-    /// authenticates with jcode's own Antigravity tokens, so a `gemini-4-neon-*`
-    /// turn is always served by that auth unless the ACP transport was asked for
-    /// via `JCODE_ANTIGRAVITY_AGY_ACP`.
-    fn uses_native_route(&self) -> bool {
-        self.agy_binary.is_none()
-    }
-
-    /// The `agy` binary to drive, honoring the opt-in. Returning `None` keeps the
-    /// native route even when `agy` is installed and on `PATH`.
-    fn configured_agy_binary() -> Option<std::path::PathBuf> {
-        if !agy_acp_opt_in() {
-            return None;
-        }
-        transport::agy_binary()
-    }
-
     pub fn new() -> Self {
         let model =
             std::env::var("JCODE_ANTIGRAVITY_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
@@ -137,7 +92,6 @@ impl AntigravityProvider {
             model: Arc::new(RwLock::new(model)),
             fetched_catalog: Arc::new(RwLock::new(Vec::new())),
             backend_default_model: Arc::new(RwLock::new(None)),
-            agy_binary: Self::configured_agy_binary(),
         };
         provider.seed_cached_catalog();
         provider
@@ -278,10 +232,7 @@ impl AntigravityProvider {
     }
 
     async fn fetch_available_models(&self) -> Result<CatalogSnapshot> {
-        match &self.agy_binary {
-            Some(binary) => transport::fetch_catalog(binary).await,
-            None => jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await,
-        }
+        jcode_base::provider::antigravity::fetch_catalog_snapshot(&self.client).await
     }
 
     /// Recover from a tool-schema rejection by learning what the backend
@@ -1183,26 +1134,6 @@ impl Provider for AntigravityProvider {
         let (tx, rx) = mpsc::channel::<Result<jcode_message_types::StreamEvent>>(100);
 
         tokio::spawn(async move {
-            if let Some(binary) = provider.agy_binary.clone() {
-                let _ = tx
-                    .send(Ok(StreamEvent::ConnectionType {
-                        connection: "acp".to_string(),
-                    }))
-                    .await;
-                let requested = (model != DEFAULT_MODEL).then(|| model.clone());
-                if let Err(err) = transport::run_turn(
-                    &binary,
-                    requested.as_deref(),
-                    &system,
-                    &messages,
-                    tx.clone(),
-                )
-                .await
-                {
-                    let _ = tx.send(Err(err)).await;
-                }
-                return;
-            }
             let _ = tx
                 .send(Ok(StreamEvent::ConnectionType {
                     connection: "https".to_string(),
@@ -1483,10 +1414,7 @@ impl Provider for AntigravityProvider {
                             .map(|id| format!(" (default: {id})"))
                             .unwrap_or_default()
                     ));
-                    // The ACP catalog has no quota fields, so it must not replace the native cache.
-                    if self.uses_native_route() {
-                        Self::persist_catalog(&snapshot);
-                    }
+                    Self::persist_catalog(&snapshot);
                     if let Some(default_model_id) = snapshot.default_model_id.clone() {
                         *self
                             .backend_default_model
@@ -1537,14 +1465,9 @@ impl Provider for AntigravityProvider {
     }
 
     fn supports_image_input(&self) -> bool {
-        // The opt-in `agy` ACP transcript transport flattens non-text blocks to
-        // "[image omitted]", so images only survive on the native
-        // generateContent route. There, Gemini and Claude both accept
-        // `inlineData` image parts; the gpt-oss OpenAI-compatible bridge does
+        // Gemini and Claude both accept `inlineData` image parts on the
+        // generateContent route; the gpt-oss OpenAI-compatible bridge does
         // not, so clamping stays off for it.
-        if self.agy_binary.is_some() {
-            return false;
-        }
         let selected = self.model();
         let resolved = self.resolve_model_for_request(&selected);
         model_is_gemini(&resolved) || model_is_claude(&resolved)
@@ -1566,7 +1489,6 @@ impl Provider for AntigravityProvider {
             model: Arc::new(RwLock::new(self.model())),
             fetched_catalog: self.fetched_catalog.clone(),
             backend_default_model: self.backend_default_model.clone(),
-            agy_binary: self.agy_binary.clone(),
         })
     }
 }
