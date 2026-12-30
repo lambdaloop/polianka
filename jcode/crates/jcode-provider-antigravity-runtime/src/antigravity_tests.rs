@@ -1454,3 +1454,96 @@ fn native_route_streams_tool_calls_with_their_signature() {
         Some(StreamEvent::MessageEnd { stop_reason }) if stop_reason.as_deref() == Some("STOP")
     ));
 }
+
+#[test]
+fn supports_image_input_matches_resolved_model_family() {
+    for model in [
+        "gemini-3-flash",
+        "gemini-4-neon-high",
+        "claude-sonnet-4-6",
+        "claude-opus-4-6-thinking",
+        "default",
+    ] {
+        let provider = context_test_provider(model, None);
+        assert!(
+            provider.supports_image_input(),
+            "{model} is served by a vision-capable Gemini/Claude upstream"
+        );
+    }
+
+    // The gpt-oss models are served through an OpenAI-compatible bridge that
+    // does not accept Gemini inline image parts, so images must stay clamped.
+    for model in ["gpt-oss-120b-medium", "gpt-3"] {
+        let provider = context_test_provider(model, None);
+        assert!(
+            !provider.supports_image_input(),
+            "{model} routes through the non-vision bridge"
+        );
+    }
+}
+
+#[test]
+fn supports_image_input_is_false_on_the_agy_acp_transport() {
+    // The ACP transcript flattens image blocks to "[image omitted]", so
+    // advertising image support would silently drop user attachments.
+    let (_dir, binary) = fake_agy("agy_ok");
+    let provider = acp_provider(binary, "gemini-4-neon-high");
+    assert!(!provider.supports_image_input());
+}
+
+#[test]
+fn native_route_sends_image_attachments_as_inline_data() {
+    let _guard = jcode_base::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let previous_home = std::env::var_os("JCODE_HOME");
+    let previous_endpoint = std::env::var_os(jcode_provider_antigravity::ENDPOINT_ENV);
+    jcode_base::env::set_var("JCODE_HOME", home.path());
+    let (endpoint, request_rx) = serve_sse_once_capturing(SSE_TEXT_BODY);
+    jcode_base::env::set_var(jcode_provider_antigravity::ENDPOINT_ENV, endpoint);
+    seed_consumer_token();
+    let events = block_on(async {
+        let provider = context_test_provider("gemini-4-neon-high", None);
+        let messages = vec![Message::user_with_images(
+            "what is in this screenshot?",
+            vec![("image/png".to_string(), "iVBORw0KGgo=".to_string())],
+        )];
+        let mut stream = provider
+            .complete(&messages, &[], "Be terse.", None)
+            .await
+            .unwrap();
+        let mut events = Vec::new();
+        while let Some(event) = stream.next().await {
+            events.push(event.unwrap());
+        }
+        events
+    });
+    match previous_home {
+        Some(value) => jcode_base::env::set_var("JCODE_HOME", value),
+        None => jcode_base::env::remove_var("JCODE_HOME"),
+    }
+    match previous_endpoint {
+        Some(value) => jcode_base::env::set_var(jcode_provider_antigravity::ENDPOINT_ENV, value),
+        None => jcode_base::env::remove_var(jcode_provider_antigravity::ENDPOINT_ENV),
+    }
+
+    assert_eq!(reply_text(&events), "Hello world");
+    let request = request_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the mock server should have seen the request");
+    assert!(
+        request.contains("\"inlineData\""),
+        "the image must reach the backend as an inlineData part, got: {request}"
+    );
+    assert!(
+        request.contains("\"mimeType\":\"image/png\""),
+        "the image media type must survive, got: {request}"
+    );
+    assert!(
+        request.contains("iVBORw0KGgo="),
+        "the image bytes must survive, got: {request}"
+    );
+    assert!(
+        !request.contains("[image omitted]") && !request.contains("[Image]"),
+        "the image must not be replaced by a text marker, got: {request}"
+    );
+}

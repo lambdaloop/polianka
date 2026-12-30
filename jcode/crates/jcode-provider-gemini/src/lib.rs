@@ -972,6 +972,35 @@ mod tests {
     }
 
     #[test]
+    fn build_contents_emits_inline_data_for_image_blocks() {
+        let messages = vec![Message::user_with_images(
+            "describe this",
+            vec![("image/png".to_string(), "iVBORw0KGgo=".to_string())],
+        )];
+
+        let contents = build_contents(&messages);
+        let parts = &contents[0].parts;
+        let inline = parts
+            .iter()
+            .find_map(|part| part.inline_data.as_ref())
+            .expect("image block must serialize to an inlineData part");
+        assert_eq!(inline.mime_type, "image/png");
+        assert_eq!(inline.data, "iVBORw0KGgo=");
+        assert!(
+            parts
+                .iter()
+                .any(|part| part.text.as_deref() == Some("describe this")),
+            "the prompt text must stay alongside the image"
+        );
+
+        let encoded = serde_json::to_value(&parts[0]).unwrap();
+        assert!(
+            encoded.get("inlineData").is_some(),
+            "wire field must be camelCase inlineData: {encoded}"
+        );
+    }
+
+    #[test]
     fn candidate_content_decodes_without_parts() {
         // A bare `content: {}` (no `role`, no `parts`) must not abort the decode.
         let raw = json!({

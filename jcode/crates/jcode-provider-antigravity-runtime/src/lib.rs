@@ -13,13 +13,12 @@ use jcode_provider_antigravity::{
     CatalogSnapshot, DEFAULT_FALLBACK_MODEL, PersistedCatalog, X_GOOG_API_CLIENT,
     antigravity_cli_user_agent, antigravity_compatible_schema, antigravity_user_agent,
     catalog_is_stale, catalog_model_detail, client_metadata_header, is_retryable_empty_turn,
-    merge_antigravity_model_ids, remap_unsupported_model, requires_consumer_identity,
-    stream_generate_content_api_url,
+    merge_antigravity_model_ids, model_is_claude, model_is_gemini, remap_unsupported_model,
+    requires_consumer_identity, stream_generate_content_api_url,
 };
 #[cfg(test)]
 use jcode_provider_antigravity::{
-    flatten_schema_combiners, metadata_platform, model_is_claude, model_is_gemini,
-    strip_numeric_schema_bounds,
+    flatten_schema_combiners, metadata_platform, strip_numeric_schema_bounds,
 };
 use jcode_provider_core::{EventStream, Provider};
 use jcode_provider_gemini::{
@@ -1535,6 +1534,20 @@ impl Provider for AntigravityProvider {
                 )
             })
             .unwrap_or(jcode_provider_core::models::DEFAULT_CONTEXT_LIMIT)
+    }
+
+    fn supports_image_input(&self) -> bool {
+        // The opt-in `agy` ACP transcript transport flattens non-text blocks to
+        // "[image omitted]", so images only survive on the native
+        // generateContent route. There, Gemini and Claude both accept
+        // `inlineData` image parts; the gpt-oss OpenAI-compatible bridge does
+        // not, so clamping stays off for it.
+        if self.agy_binary.is_some() {
+            return false;
+        }
+        let selected = self.model();
+        let resolved = self.resolve_model_for_request(&selected);
+        model_is_gemini(&resolved) || model_is_claude(&resolved)
     }
 
     fn supports_compaction(&self) -> bool {
