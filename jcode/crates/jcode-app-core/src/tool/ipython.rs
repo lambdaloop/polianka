@@ -661,6 +661,7 @@ impl Kernel {
             .kill_on_drop(true);
         #[cfg(unix)]
         cmd.process_group(0);
+        cleanup_stale_spills();
         let mut child = cmd
             .spawn()
             .with_context(|| format!("failed to start kernel ({})", spec.describe()))?;
@@ -736,6 +737,22 @@ impl Kernel {
                         let waiter = pending_reader.lock().unwrap().remove(&id);
                         if let Some(waiter) = waiter {
                             let _ = waiter.send(v);
+                        }
+                    }
+                    Some("stream") => {
+                        let Some(text) = v["text"].as_str() else {
+                            continue;
+                        };
+                        let Some(id) = v["id"].as_u64() else {
+                            continue;
+                        };
+                        let sink = active_reader
+                            .lock()
+                            .unwrap()
+                            .get(&id)
+                            .and_then(|ctx| ctx.execution_control.output_sink.clone());
+                        if let Some(sink) = sink {
+                            sink.append(text);
                         }
                     }
                     Some("call") => {
@@ -870,13 +887,20 @@ fn truncate_output_with_spill(text: &str, session_id: &str, exec_id: u64) -> Str
         .collect();
     let name = format!("jcode-ipython-out-{safe}-{exec_id}.txt");
     let path = std::env::temp_dir().join(&name);
-    let spill_note = match std::fs::write(&path, text) {
+    let write_result = {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(&path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
+    };
+    let spill_note = match write_result {
         Ok(()) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-            }
             format!(
                 "\n... [truncated {} chars; full output saved to {} - inspect with read_lines()] ...\n",
                 omitted,
@@ -888,6 +912,33 @@ fn truncate_output_with_spill(text: &str, session_id: &str, exec_id: u64) -> Str
     let head: String = chars.iter().take(HEAD_CHARS).collect();
     let tail: String = chars.iter().skip(total - TAIL_CHARS).collect();
     format!("{head}{spill_note}{tail}")
+}
+
+/// Remove spill files from previous sessions once they are a day old.
+fn cleanup_stale_spills() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(24 * 60 * 60))
+        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with("jcode-ipython-out-") || !name.ends_with(".txt") {
+            continue;
+        }
+        let is_old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .map(|modified| modified < cutoff)
+            .unwrap_or(false);
+        if is_old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 type KernelSlot = Arc<Mutex<Option<Arc<Kernel>>>>;

@@ -471,6 +471,49 @@ async fn filtered_tasks(
     default_session_only: bool,
 ) -> Vec<background::TaskStatusFile> {
     let mut tasks = manager.list().await;
+    // Durable `swarm await_members` watchers are not OS tasks, but the agent
+    // should see them alongside background work instead of losing track of
+    // what it is still waiting on.
+    for watched in super::super::server::pending_await_members_for_session(&ctx.session_id) {
+        if !watched.background
+            || tasks
+                .iter()
+                .any(|task| task.task_id == watched.dependency_id())
+        {
+            continue;
+        }
+        let targets = if watched.requested_ids.is_empty() {
+            format!("{} swarm members", watched.target_status.join("/"))
+        } else {
+            format!("members {}", watched.requested_ids.join(", "))
+        };
+        let started_at = chrono::DateTime::from_timestamp_millis(watched.created_at_unix_ms as i64)
+            .map(|at| at.to_rfc3339())
+            .unwrap_or_default();
+        tasks.push(background::TaskStatusFile {
+            task_id: watched.dependency_id(),
+            tool_name: "swarm".to_string(),
+            display_name: Some(format!("await {targets}")),
+            session_id: watched.session_id.clone(),
+            status: BackgroundTaskStatus::Running,
+            exit_code: None,
+            error: None,
+            started_at,
+            completed_at: None,
+            duration_secs: None,
+            pid: None,
+            owner_pid: None,
+            owner_instance: None,
+            detached: false,
+            notify: watched.notify,
+            wake: watched.wake,
+            progress: None,
+            event_history: Vec::new(),
+            stall_wake_seconds: None,
+            supervisor_id: None,
+            delivery: background::DeliveryState::Pending,
+        });
+    }
     let session_only = params.session_only.unwrap_or(default_session_only);
     let filter = parse_status_filter(params.status_filter.as_ref());
     tasks.retain(|task| {

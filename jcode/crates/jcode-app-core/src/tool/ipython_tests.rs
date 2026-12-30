@@ -378,6 +378,14 @@ async fn live_kernel_persists_times_out_and_shows_images() {
         "sh timeout: {}",
         out.output
     );
+    let out = run("%%bash\necho magic-ok".into(), None).await;
+    assert!(
+        out.output.contains("magic-ok"),
+        "%%bash magic: {}",
+        out.output
+    );
+    let out = run("!echo bang-ok".into(), None).await;
+    assert!(out.output.contains("bang-ok"), "! command: {}", out.output);
     let out = run(
         "store['probe'] = {'a': 1}\nprint(store['probe'])".into(),
         None,

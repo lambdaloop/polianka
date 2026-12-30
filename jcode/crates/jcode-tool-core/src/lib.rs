@@ -135,7 +135,9 @@ pub struct CancellationToken {
 impl Default for CancellationToken {
     fn default() -> Self {
         let (tx, _) = tokio::sync::watch::channel(false);
-        Self { tx: std::sync::Arc::new(tx) }
+        Self {
+            tx: std::sync::Arc::new(tx),
+        }
     }
 }
 
@@ -168,6 +170,77 @@ impl CancellationToken {
 /// Sink for incremental tool output while a background task is still running.
 pub trait LiveOutputSink: Send + Sync {
     fn append(&self, chunk: &str);
+
+    /// Switch from the bounded foreground ring buffer to appending directly to
+    /// `path`. Returns the number of bytes flushed so far.
+    fn promote_to_file(&self, _path: &Path) -> std::io::Result<u64> {
+        Ok(0)
+    }
+}
+
+/// Zero-disk-I/O foreground output buffer that becomes a live file appender
+/// when the task is handed off to background execution.
+#[derive(Default)]
+pub struct TaskOutputSink {
+    state: std::sync::Mutex<TaskOutputSinkState>,
+}
+
+#[derive(Default)]
+struct TaskOutputSinkState {
+    ring: std::collections::VecDeque<u8>,
+    total_bytes: u64,
+    file: Option<std::fs::File>,
+}
+
+/// Foreground ring capacity per running tool.
+const TASK_OUTPUT_RING_CAP: usize = 64 * 1024;
+
+impl TaskOutputSink {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl LiveOutputSink for TaskOutputSink {
+    fn append(&self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        let mut state = match self.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state.total_bytes += chunk.len() as u64;
+        if let Some(file) = state.file.as_mut() {
+            use std::io::Write;
+            let _ = file.write_all(chunk.as_bytes());
+            return;
+        }
+        state.ring.extend(chunk.as_bytes());
+        let excess = state.ring.len().saturating_sub(TASK_OUTPUT_RING_CAP);
+        if excess > 0 {
+            state.ring.drain(..excess);
+        }
+    }
+
+    fn promote_to_file(&self, path: &Path) -> std::io::Result<u64> {
+        let mut state = match self.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if state.file.is_some() {
+            return Ok(state.total_bytes);
+        }
+        let mut file = std::fs::File::create(path)?;
+        use std::io::Write;
+        let (front, back) = state.ring.as_slices();
+        file.write_all(front)?;
+        file.write_all(back)?;
+        file.flush()?;
+        state.file = Some(file);
+        state.ring.clear();
+        Ok(state.total_bytes)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

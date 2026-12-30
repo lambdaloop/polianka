@@ -28,8 +28,8 @@ pub use model::{
     BackgroundCleanupResult, BackgroundTaskEventKind, BackgroundTaskEventRecord,
     BackgroundTaskInfo, BackgroundTaskWaitReason, BackgroundTaskWaitResult, DeliveryChannel,
     DeliveryState, RunningBackgroundProgress, SupervisedFinalize, SupervisedTaskOutcome,
-    SupervisedTaskState, TaskResult, TaskResultSidecar, TaskStatusFile, format_progress_display,
-    format_progress_summary, render_progress_bar,
+    SupervisedTaskState, TaskBackend, TaskResult, TaskResultSidecar, TaskStatusFile,
+    format_progress_display, format_progress_summary, render_progress_bar,
 };
 use model::{
     EXIT_MARKER_PREFIX, RunningTask, normalize_delivery, progress_equivalent,
@@ -122,8 +122,21 @@ pub struct BackgroundTaskManager {
     /// notice for such a task would only repeat that result, so delivery
     /// skips it.
     result_delivery: Arc<std::sync::Mutex<ResultDelivery>>,
+    /// Short-lived status read cache so frequent UI/status/list polls avoid
+    /// reparsing the same JSON files. Refreshed from disk after one second and
+    /// updated immediately on every local status write.
+    status_cache: Arc<RwLock<HashMap<String, CachedStatus>>>,
     output_dir: PathBuf,
 }
+
+#[derive(Clone)]
+struct CachedStatus {
+    status: TaskStatusFile,
+    at: Instant,
+}
+
+/// How long a cached status may be served before re-reading disk.
+const STATUS_CACHE_TTL: Duration = Duration::from_secs(1);
 
 /// Task ids whose results reached the agent through a tool call, and the
 /// count of tool calls currently blocked waiting on each task.
@@ -177,6 +190,7 @@ impl BackgroundTaskManager {
             settled: Arc::new(Mutex::new(std::collections::HashSet::new())),
             supervisor_id: std::sync::RwLock::new(None),
             result_delivery: Arc::new(std::sync::Mutex::new(ResultDelivery::default())),
+            status_cache: Arc::new(RwLock::new(HashMap::new())),
             output_dir,
         }
     }
@@ -377,6 +391,25 @@ impl BackgroundTaskManager {
         if let Ok(json) = serde_json::to_string_pretty(status) {
             let _ = fs::write(path, json).await;
         }
+        if status.status != BackgroundTaskStatus::Running {
+            if let Ok(mut reviews) = self.elapsed_reviews.lock()
+                && let Some(timer) = reviews.remove(&status.task_id)
+            {
+                timer.abort();
+            }
+            if let Ok(mut watchdogs) = self.stall_watchdogs.try_write()
+                && let Some(watchdog) = watchdogs.remove(&status.task_id)
+            {
+                watchdog.abort();
+            }
+        }
+        self.status_cache.write().await.insert(
+            status.task_id.clone(),
+            CachedStatus {
+                status: status.clone(),
+                at: Instant::now(),
+            },
+        );
     }
 
     async fn finalize_detached_status_if_needed(
@@ -947,6 +980,7 @@ impl BackgroundTaskManager {
         let started_at_rfc3339_for_task = started_at_rfc3339.clone();
         let (delivery_flags_tx, delivery_flags_rx) = watch::channel((notify, wake));
         let status_updates = Arc::clone(&self.progress_updates);
+        let status_cache = Arc::clone(&self.status_cache);
         let tasks_for_prune = Arc::clone(&self.tasks);
         let reviews_for_prune = Arc::clone(&self.elapsed_reviews);
         let (registered_tx, registered_rx) = tokio::sync::oneshot::channel::<()>();
@@ -1014,6 +1048,13 @@ impl BackgroundTaskManager {
             if let Ok(json) = serde_json::to_string_pretty(&final_status) {
                 let _ = tokio::fs::write(&status_path_clone, json).await;
             }
+            status_cache.write().await.insert(
+                final_status.task_id.clone(),
+                CachedStatus {
+                    status: final_status.clone(),
+                    at: Instant::now(),
+                },
+            );
 
             // Drop this task from the live map now that its terminal status is
             // persisted. Order matters: pruning only after the status-file
@@ -1143,6 +1184,34 @@ impl BackgroundTaskManager {
         handle: JoinHandle<Result<jcode_tool_types::ToolOutput>>,
         cancel: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> BackgroundTaskInfo {
+        self.adopt_with_output_control(
+            tool_name,
+            display_name,
+            session_id,
+            notify,
+            wake,
+            handle,
+            cancel,
+            None,
+        )
+        .await
+    }
+
+    /// Adopt a running task with a cooperative cancel callback and an optional
+    /// live output sink whose foreground ring buffer is promoted to the task's
+    /// `.output` file so output stays observable while the task runs.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn adopt_with_output_control(
+        &self,
+        tool_name: &str,
+        display_name: Option<String>,
+        session_id: &str,
+        notify: bool,
+        wake: bool,
+        handle: JoinHandle<Result<jcode_tool_types::ToolOutput>>,
+        cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+        output_sink: Option<Arc<dyn jcode_tool_core::LiveOutputSink>>,
+    ) -> BackgroundTaskInfo {
         let mut handle = model::AbortAdoptedTask(handle);
         // Reserve before the foreground caller can release its turn/tool guard.
         let runtime_activity = crate::runtime_activity::global()
@@ -1158,6 +1227,9 @@ impl BackgroundTaskManager {
         // when the wrapper below replaces this initially empty file. Create it
         // before spawning that wrapper so a fast completion cannot be truncated.
         let _ = std::fs::write(&output_path, "");
+        if let Some(sink) = output_sink.as_ref() {
+            let _ = sink.promote_to_file(&output_path);
+        }
 
         let initial_status = TaskStatusFile {
             task_id: task_id.clone(),
@@ -1203,6 +1275,7 @@ impl BackgroundTaskManager {
         let display_name_owned = initial_status.display_name.clone();
         let (delivery_flags_tx, delivery_flags_rx) = watch::channel((notify, wake));
         let status_updates = Arc::clone(&self.progress_updates);
+        let status_cache = Arc::clone(&self.status_cache);
         let tasks_for_prune = Arc::clone(&self.tasks);
         let reviews_for_prune = Arc::clone(&self.elapsed_reviews);
         let (registered_tx, registered_rx) = tokio::sync::oneshot::channel::<()>();
@@ -1302,6 +1375,13 @@ impl BackgroundTaskManager {
             if let Ok(json) = serde_json::to_string_pretty(&final_status) {
                 let _ = tokio::fs::write(&status_path_clone, json).await;
             }
+            status_cache.write().await.insert(
+                final_status.task_id.clone(),
+                CachedStatus {
+                    status: final_status.clone(),
+                    at: Instant::now(),
+                },
+            );
 
             // Prune the live-map entry only after the terminal status file is
             // persisted (and after registration below, so instant completions
@@ -1426,6 +1506,9 @@ impl BackgroundTaskManager {
                 self.settled.lock().await.insert(path);
             }
         }
+        // Lazily remove old task artifacts (outputs, sidecars, images) on the
+        // periodic sweep instead of requiring a separate cleanup call.
+        let _ = self.cleanup(24).await;
 
         paths.len()
     }
@@ -1438,13 +1521,43 @@ impl BackgroundTaskManager {
         if let Ok(mut entries) = fs::read_dir(&self.output_dir).await {
             while let Ok(Some(entry)) = entries.next_entry().await {
                 let path = entry.path();
-                if path.extension().map(|e| e == "json").unwrap_or(false)
-                    && let Some(status) = self.read_status_file(&path).await
-                {
+                if !path.extension().map(|e| e == "json").unwrap_or(false) {
+                    continue;
+                }
+                let task_id = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_suffix(".status.json"))
+                    .map(str::to_string);
+                let cached = match task_id.as_deref() {
+                    Some(task_id) => self
+                        .status_cache
+                        .read()
+                        .await
+                        .get(task_id)
+                        .filter(|cached| cached.at.elapsed() < STATUS_CACHE_TTL)
+                        .map(|cached| cached.status.clone()),
+                    None => None,
+                };
+                let reconciled = if let Some(status) = cached {
+                    Some(status)
+                } else if let Some(status) = self.read_status_file(&path).await {
                     let reconciled = self.finalize_detached_status_if_needed(status, &path).await;
                     let reconciled = self
                         .finalize_orphaned_status_if_needed(reconciled, &path)
                         .await;
+                    self.status_cache.write().await.insert(
+                        reconciled.task_id.clone(),
+                        CachedStatus {
+                            status: reconciled.clone(),
+                            at: Instant::now(),
+                        },
+                    );
+                    Some(reconciled)
+                } else {
+                    None
+                };
+                if let Some(reconciled) = reconciled {
                     results.push(reconciled);
                 }
             }
@@ -1457,15 +1570,27 @@ impl BackgroundTaskManager {
 
     /// Get status of a specific task
     pub async fn status(&self, task_id: &str) -> Option<TaskStatusFile> {
+        if let Some(cached) = self.status_cache.read().await.get(task_id).cloned()
+            && cached.at.elapsed() < STATUS_CACHE_TTL
+        {
+            return Some(cached.status);
+        }
         let status_path = self.status_path_for(task_id);
         let status = self.read_status_file(&status_path).await?;
         let status = self
             .finalize_detached_status_if_needed(status, &status_path)
             .await;
-        Some(
-            self.finalize_orphaned_status_if_needed(status, &status_path)
-                .await,
-        )
+        let status = self
+            .finalize_orphaned_status_if_needed(status, &status_path)
+            .await;
+        self.status_cache.write().await.insert(
+            task_id.to_string(),
+            CachedStatus {
+                status: status.clone(),
+                at: Instant::now(),
+            },
+        );
+        Some(status)
     }
 
     /// Best-effort synchronous check for whether a task is still live in this process.
@@ -1847,6 +1972,13 @@ impl BackgroundTaskManager {
             if let Ok(json) = serde_json::to_string_pretty(&final_status) {
                 let _ = fs::write(&task.status_path, json).await;
             }
+            self.status_cache.write().await.insert(
+                final_status.task_id.clone(),
+                CachedStatus {
+                    status: final_status.clone(),
+                    at: Instant::now(),
+                },
+            );
             let output_path = self.output_path_for(&final_status.task_id);
             Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
                 task_id: final_status.task_id,

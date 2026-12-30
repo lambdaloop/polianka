@@ -148,6 +148,7 @@ impl Agent {
         tool_start: Instant,
         tool_handle: tokio::task::JoinHandle<Result<crate::tool::ToolOutput>>,
         cancel: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+        output_sink: Option<std::sync::Arc<dyn jcode_tool_core::LiveOutputSink>>,
         inline_output_tap: bool,
         event_tx: &crate::stream_batching::BatchingSender,
     ) -> Result<SpawnedToolOutcome> {
@@ -313,7 +314,7 @@ impl Agent {
             ));
 
             let bg_info = crate::background::global()
-                .adopt_with_options_and_cancel(
+                .adopt_with_output_control(
                     &tc.name,
                     tool_handoff::handoff_display_name(&tc.input),
                     &self.session.id,
@@ -321,6 +322,7 @@ impl Agent {
                     automatic_background && crate::tool::auto_handoff_wake(),
                     tool_handle,
                     cancel,
+                    output_sink,
                 )
                 .await;
 
@@ -1978,7 +1980,9 @@ impl Agent {
                     let mut spawned = Vec::with_capacity(parallel_len);
                     for offset in 0..parallel_len {
                         let group_tc = &tool_calls[tool_index + offset];
-                        let ctx = ToolContext {
+                        let output_sink: std::sync::Arc<dyn jcode_tool_core::LiveOutputSink> =
+                            std::sync::Arc::new(jcode_tool_core::TaskOutputSink::new());
+                        let mut ctx = ToolContext {
                             session_id: self.session.id.clone(),
                             message_id: message_id.clone(),
                             tool_call_id: group_tc.id.clone(),
@@ -1988,6 +1992,8 @@ impl Agent {
                             execution_mode: ToolExecutionMode::AgentTurn,
                             execution_control: Default::default(),
                         };
+                        ctx.execution_control.output_sink = Some(output_sink.clone());
+                        let sink_for_finish = Some(output_sink.clone());
                         logging::info(&format!("Tool starting: {}", group_tc.name));
                         crate::session_metrics::record_activity(&self.session.id);
                         if inline_output_tap {
@@ -2015,11 +2021,12 @@ impl Agent {
                             Instant::now(),
                             handle,
                             cancel,
+                            sink_for_finish,
                         ));
                     }
                     parallel_skip_until = tool_index + parallel_len;
                     let mut handles = spawned.into_iter();
-                    while let Some((idx, id, start, handle, cancel)) = handles.next() {
+                    while let Some((idx, id, start, handle, cancel, output_sink)) = handles.next() {
                         let group_tc = &tool_calls[idx];
                         debug_assert_eq!(group_tc.id, id);
                         let outcome = self
@@ -2028,6 +2035,7 @@ impl Agent {
                                 start,
                                 handle,
                                 cancel,
+                                output_sink,
                                 inline_output_tap,
                                 &event_tx,
                             )
@@ -2037,7 +2045,7 @@ impl Agent {
                                 tool_results_dirty |= dirty;
                             }
                             SpawnedToolOutcome::Reload => {
-                                for (_, _, _, remaining, _) in handles.by_ref() {
+                                for (_, _, _, remaining, _, _) in handles.by_ref() {
                                     remaining.abort();
                                 }
                                 self.unlock_tools_if_needed(&group_tc.name);
@@ -2133,7 +2141,9 @@ impl Agent {
                     // Fall through to local execution for native tools with SDK errors
                 }
 
-                let ctx = ToolContext {
+                let output_sink: std::sync::Arc<dyn jcode_tool_core::LiveOutputSink> =
+                    std::sync::Arc::new(jcode_tool_core::TaskOutputSink::new());
+                let mut ctx = ToolContext {
                     session_id: self.session.id.clone(),
                     message_id: message_id.clone(),
                     tool_call_id: tc.id.clone(),
@@ -2143,6 +2153,7 @@ impl Agent {
                     execution_mode: ToolExecutionMode::AgentTurn,
                     execution_control: Default::default(),
                 };
+                ctx.execution_control.output_sink = Some(output_sink.clone());
 
                 if trace {
                     eprintln!("[trace] tool_exec_start name={} id={}", tc.name, tc.id);
@@ -2182,6 +2193,7 @@ impl Agent {
                         tool_start,
                         tool_handle,
                         cancel,
+                        Some(output_sink),
                         inline_output_tap,
                         &event_tx,
                     )

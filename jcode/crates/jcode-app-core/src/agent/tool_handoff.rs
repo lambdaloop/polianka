@@ -63,8 +63,14 @@ pub(in crate::agent) async fn execute_with_background(
     registry: Registry,
     name: String,
     input: serde_json::Value,
-    ctx: ToolContext,
+    mut ctx: ToolContext,
 ) -> Result<crate::tool::ToolOutput> {
+    let output_sink: std::sync::Arc<dyn jcode_tool_core::LiveOutputSink> = ctx
+        .execution_control
+        .output_sink
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(jcode_tool_core::TaskOutputSink::new()));
+    ctx.execution_control.output_sink = Some(output_sink);
     execute_with_background_budget(registry, name, input, ctx, foreground_budget()).await
 }
 
@@ -82,6 +88,7 @@ async fn execute_with_background_budget(
     let cancel_token = ctx.execution_control.cancel.clone();
     let cancel: Option<std::sync::Arc<dyn Fn() + Send + Sync>> =
         Some(std::sync::Arc::new(move || cancel_token.cancel()));
+    let output_sink = ctx.execution_control.output_sink.clone();
     let mut work = crate::runtime_activity::spawn_session(&session_id, async move {
         registry.execute(&tool_name, input, ctx).await
     })
@@ -91,7 +98,7 @@ async fn execute_with_background_budget(
         result = &mut work => result.map_err(|e| anyhow::anyhow!("Tool task panicked: {}", e))?,
         _ = tokio::time::sleep(budget), if auto_background && !budget.is_zero() => {
             let info = crate::background::global()
-                .adopt_with_options_and_cancel(
+                .adopt_with_output_control(
                     &name,
                     display_name,
                     &session_id,
@@ -99,6 +106,7 @@ async fn execute_with_background_budget(
                     crate::tool::auto_handoff_wake(),
                     work,
                     cancel,
+                    output_sink,
                 )
                 .await;
             Ok(crate::tool::ToolOutput::new(handoff_stub_message(

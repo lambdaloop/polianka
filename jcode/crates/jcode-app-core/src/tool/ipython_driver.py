@@ -70,6 +70,7 @@ class _Cell:
         self.done = False
         self.children = set()
         self.children_lock = threading.Lock()
+        self.streamed_bytes = 0
 
     def register_child(self, pgid):
         with self.children_lock:
@@ -122,7 +123,15 @@ class _ThreadStream:
         return ctx.stdout if self._name == "stdout" else ctx.stderr
 
     def write(self, s):
-        return self._target().write(s)
+        written = self._target().write(s)
+        ctx = getattr(_tls, "ctx", None)
+        if ctx is not None and s and ctx.id is not None and ctx.streamed_bytes < 1_048_576:
+            try:
+                ctx.streamed_bytes += len(s)
+                _send({"type": "stream", "id": ctx.id, "stream": self._name, "text": s})
+            except BaseException:
+                pass
+        return written
 
     def writelines(self, lines):
         target = self._target()
@@ -363,6 +372,50 @@ shell.user_ns["_jcode_host_call"] = _host_call
 shell.ex("from jcode_ipython_helpers import *")
 sys.modules["jcode_ipython_helpers"]._jcode_host_call = _host_call
 sys.modules["jcode_ipython_helpers"]._driver_cell = lambda: getattr(_tls, "ctx", None)
+
+
+def _jcode_run_shell(command, check=False):
+    res = sys.modules["jcode_ipython_helpers"].sh(command, timeout=None, check=check)
+    if res.stdout:
+        sys.stdout.write(res.stdout)
+    if res.stderr:
+        sys.stderr.write(res.stderr)
+    return res
+
+
+def _jcode_system(command):
+    try:
+        return _jcode_run_shell(command).returncode
+    except KeyboardInterrupt:
+        raise
+
+
+def _jcode_getoutput(command):
+    res = _jcode_run_shell(command)
+    return (res.stdout or "").splitlines()
+
+
+def _jcode_cell_shell_magic(line, cell):
+    options = (line or "").strip()
+    # Ignore simple options such as --out/--err while keeping script execution
+    # isolated in its own process group like `sh()` and `!cmd`.
+    if options and options.startswith("--"):
+        options = ""
+    script = cell if not options else options + "\n" + cell
+    try:
+        _jcode_run_shell(script, check=True)
+    except RuntimeError as exc:
+        raise RuntimeError(str(exc)) from None
+
+
+shell.system = _jcode_system
+shell.system_piped = _jcode_system
+shell.system_raw = _jcode_system
+shell.getoutput = _jcode_getoutput
+for _magic_name in ("bash", "sh"):
+    shell.magics_manager.magics.setdefault("cell", {})[_magic_name] = (
+        _jcode_cell_shell_magic
+    )
 
 _checkpoint_excluded = set(shell.user_ns)
 _checkpoint_lock = threading.Lock()

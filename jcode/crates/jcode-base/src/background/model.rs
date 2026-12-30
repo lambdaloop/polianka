@@ -107,6 +107,66 @@ pub struct TaskStatusFile {
     pub delivery: DeliveryState,
 }
 
+/// Where and how a task's process actually runs. Stored implicitly (derived
+/// from status metadata) so older status files need no migration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TaskBackend {
+    Supervised {
+        supervisor_id: String,
+        pid: Option<u32>,
+    },
+    DetachedProcess {
+        pid: u32,
+        pgid: Option<u32>,
+    },
+    InProcess {
+        owner_pid: u32,
+        owner_instance: String,
+        supports_live_output: bool,
+    },
+    AwaitWatcher {
+        await_id: String,
+    },
+}
+
+impl TaskStatusFile {
+    pub fn backend(&self) -> TaskBackend {
+        if self.tool_name == "swarm" {
+            return TaskBackend::AwaitWatcher {
+                await_id: self.task_id.clone(),
+            };
+        }
+        if let Some(supervisor_id) = self.supervisor_id.clone() {
+            return TaskBackend::Supervised {
+                supervisor_id,
+                pid: self.pid,
+            };
+        }
+        if self.detached {
+            return TaskBackend::DetachedProcess {
+                pid: self.pid.unwrap_or(0),
+                pgid: None,
+            };
+        }
+        let supports_live_output = matches!(
+            self.tool_name.as_str(),
+            "ipython" | "codemode" | "bash" | "remote_exec"
+        );
+        TaskBackend::InProcess {
+            owner_pid: self.owner_pid.or(self.pid).unwrap_or(0),
+            owner_instance: self.owner_instance.clone().unwrap_or_default(),
+            supports_live_output,
+        }
+    }
+
+    /// Cross-process backends can change state without this manager writing
+    /// the status file, so cached reads for them need periodic disk refresh.
+    pub fn is_cross_process(&self) -> bool {
+        self.detached || self.supervisor_id.is_some()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum DeliveryState {

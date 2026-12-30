@@ -79,7 +79,18 @@ impl BackgroundTaskManager {
                     continue;
                 }
 
-                if fired_this_episode || quiet_since.elapsed() < window {
+                // In-process backends without live output (for example a tool
+                // that only returns its output at completion) leave the output
+                // file empty by design; a silence heuristic would be a false
+                // stall, so only terminal status ends this watchdog.
+                let supports_stall = !matches!(
+                    status.backend(),
+                    TaskBackend::InProcess {
+                        supports_live_output: false,
+                        ..
+                    }
+                );
+                if !supports_stall || fired_this_episode || quiet_since.elapsed() < window {
                     continue;
                 }
                 fired_this_episode = true;
