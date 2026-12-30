@@ -23,10 +23,8 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(test)]
 use std::time::Duration;
-
-const AGENTGREP_FOREGROUND_BUDGET: Duration = Duration::from_secs(5);
-
 struct CancelSearchOnDrop(Arc<AtomicBool>);
 
 impl Drop for CancelSearchOnDrop {
@@ -229,6 +227,10 @@ impl Tool for AgentGrepTool {
         "agentgrep"
     }
 
+    fn concurrency_safety(&self) -> jcode_tool_core::ConcurrencySafety {
+        jcode_tool_core::ConcurrencySafety::Parallel
+    }
+
     fn description(&self) -> &str {
         "Search code and file names. Defaults to grep mode when mode is omitted."
     }
@@ -290,8 +292,6 @@ impl Tool for AgentGrepTool {
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let params: AgentGrepInput = serde_json::from_value(input)?;
-        let display_name = summarize_background_search(&params);
-        let session_id = ctx.session_id.clone();
         // The search shells out to ripgrep and walks/reads files (and for
         // trace/outline modes also loads the session and reads more files),
         // all of which is blocking work with no async yield points. Offload it
@@ -302,16 +302,19 @@ impl Tool for AgentGrepTool {
         // spinner and an unresponsive interrupt. This mirrors how the sibling
         // grep/glob/ls tools offload their work.
         let work_handle = spawn_cancellable_search(move || run_agentgrep_blocking(&params, &ctx));
-        await_or_background_search(
-            work_handle,
-            AGENTGREP_FOREGROUND_BUDGET,
-            display_name,
-            session_id,
-        )
-        .await
+        // The agent's unified foreground budget handles promotion; a search
+        // must not background itself behind the agent's back.
+        let mut owner = SearchTaskOwner(Some(work_handle));
+        owner
+            .0
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("agentgrep task owner is missing"))?
+            .await
+            .map_err(|err| anyhow::anyhow!("agentgrep task failed to join: {err}"))?
     }
 }
 
+#[cfg(test)]
 async fn await_or_background_search(
     work_handle: tokio::task::JoinHandle<Result<ToolOutput>>,
     foreground_budget: Duration,
@@ -364,25 +367,6 @@ async fn await_or_background_search(
             })))
         }
     }
-}
-
-fn summarize_background_search(params: &AgentGrepInput) -> String {
-    let subject = params
-        .query
-        .as_deref()
-        .or(params.file.as_deref())
-        .or_else(|| {
-            params
-                .terms
-                .as_ref()
-                .and_then(|terms| terms.first().map(String::as_str))
-        })
-        .unwrap_or("workspace");
-    format!(
-        "agentgrep {}: {}",
-        params.mode,
-        util::truncate_str(subject, 80)
-    )
 }
 
 fn run_agentgrep_blocking(params: &AgentGrepInput, ctx: &ToolContext) -> Result<ToolOutput> {

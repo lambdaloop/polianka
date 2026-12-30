@@ -294,6 +294,7 @@ async fn named_tool_execution_persists_ids_but_returns_public_names() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: crate::tool::ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
     let tool = TodoTool::new();
     tool.execute(hierarchy(vec![named("Implement")]), context())

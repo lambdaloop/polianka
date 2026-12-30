@@ -6,14 +6,18 @@ const REVIEW_AFTER: Duration = Duration::from_secs(5 * 60);
 impl BackgroundTaskManager {
     pub(super) fn arm_elapsed_review(&self, tool_name: &str, task_id: &str) {
         // Waiting on a worker or another task is not itself a slow command.
-        if !matches!(tool_name, "bash" | "selfdev-build") {
+        if !matches!(
+            tool_name,
+            "bash" | "selfdev-build" | "ipython" | "codemode" | "remote_exec"
+        ) {
             return;
         }
         let status_path = self.status_path_for(task_id);
         let output_path = self.output_path_for(task_id);
         let updates = self.progress_updates.clone();
         let deadline = TokioInstant::now() + REVIEW_AFTER;
-        tokio::spawn(async move {
+        let task_id_owned = task_id.to_string();
+        let handle = tokio::spawn(async move {
             tokio::time::sleep_until(deadline).await;
             let tail = bounded_tail(&output_path).await;
             let _guard = updates.lock().await;
@@ -25,6 +29,33 @@ impl BackgroundTaskManager {
             };
             if let Some(event) = review_event(status, output_path, tail) {
                 Bus::global().publish(BusEvent::BackgroundTaskStalled(event));
+            }
+        });
+        if let Some(prior) = self
+            .elapsed_reviews
+            .lock()
+            .unwrap()
+            .insert(task_id_owned.clone(), handle)
+        {
+            prior.abort();
+        }
+        // A task that finishes so fast it never left the review timer behind
+        // still cleans up through the completion wrappers. Guard the tiny
+        // race where completion removed the map entry before we inserted it.
+        let status_path = self.status_path_for(task_id);
+        let reviews_for_cleanup = self.elapsed_reviews.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let Ok(bytes) = fs::read(&status_path).await else {
+                return;
+            };
+            let Ok(status) = serde_json::from_slice::<TaskStatusFile>(&bytes) else {
+                return;
+            };
+            if status.status != BackgroundTaskStatus::Running
+                && let Some(timer) = reviews_for_cleanup.lock().unwrap().remove(&task_id_owned)
+            {
+                timer.abort();
             }
         });
     }

@@ -84,6 +84,7 @@ fn ctx(session: &str) -> ToolContext {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: super::super::ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     }
 }
 

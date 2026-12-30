@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 from typing import Any, Iterable
 
-__all__ = ["show_image", "rg_files", "rg_search", "read_lines", "swarm", "jcode_tool"]
+__all__ = ["show_image", "rg_files", "rg_search", "read_lines", "sh", "swarm", "jcode_tool", "tools", "store", "state", "reset_state"]
 
 _RG_TIMEOUT_SECONDS = 60
 _RG_MAX_LINE_CHARS = 400
@@ -116,6 +118,10 @@ def _run_rg(args: list[str], limit: int):
 def rg_files(glob: str | list[str] | None = None, path: str | list[str] = ".", *, hidden: bool = False,
              no_ignore: bool = False, max_files: int = 200) -> FileList:
     """List files with rg --files (bounded). glob first, then directory: rg_files('*.py', 'src')."""
+    # Forgiving swapped arguments: rg_files('crates', '*.rs').
+    if (isinstance(glob, str) and isinstance(path, str) and any(c in path for c in "*?[{")
+            and not any(c in glob for c in "*?[{") and os.path.isdir(os.path.expanduser(glob))):
+        glob, path = path, glob
     if (isinstance(glob, str) and path == "." and not any(c in glob for c in "*?[{")
             and os.path.isdir(os.path.expanduser(glob))):
         glob, path = None, glob  # rg_files('crates') meant the directory
@@ -278,6 +284,275 @@ def swarm(action: str, **kwargs: Any) -> str:
         swarm("message", to_session="auth-review", message="Check tests next.")
     """
     return jcode_tool("swarm", action=action, **kwargs)
+
+
+def _decode_tool_output(text: str) -> Any:
+    stripped = text.strip()
+    if stripped[:1] in ("{", "["):
+        try:
+            return json.loads(stripped)
+        except Exception:
+            pass
+    return text
+
+
+class _ToolsProxy:
+    """Pythonic access to jcode tools: tools.read(file_path=...), tools("read", ...)."""
+
+    def __getattr__(self, name: str):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return lambda *args, **kwargs: self(name, *args, **kwargs)
+
+    def __call__(self, name: str, args: dict | None = None, **kwargs: Any) -> Any:
+        if args:
+            kwargs = {**args, **kwargs}
+        text = jcode_tool(name, **kwargs)
+        return _decode_tool_output(text)
+
+    def list(self, filter: str | None = None) -> list:
+        args: dict[str, Any] = {"action": "list"}
+        if filter:
+            args["filter"] = filter
+        text = jcode_tool("__jcode_tools__", **args)
+        return _decode_tool_output(text)
+
+    def describe(self, name: str) -> Any:
+        return _decode_tool_output(jcode_tool("__jcode_tools__", action="describe", name=name))
+
+    def parallel(self, calls: list) -> list:
+        """Run independent calls concurrently: calls=[("read", {"file_path": p}), ...]."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def run(item):
+            if isinstance(item, dict):
+                return self(item.pop("name"), item)
+            name, args = item
+            return self(name, **(args or {}))
+
+        if not calls:
+            return []
+        with ThreadPoolExecutor(max_workers=min(len(calls), 8)) as pool:
+            futures = [pool.submit(run, item) for item in calls]
+            return [f.result() for f in futures]
+
+
+tools = _ToolsProxy()
+
+
+class _StoreProxy:
+    """Session-scoped JSON store shared with codemode (`~/.jcode/codemode/<session>.json`)."""
+
+    def _rpc(self, action: str, **args: Any) -> Any:
+        payload = {"action": action, **args}
+        text = _jcode_host_call("__jcode_store__", payload)  # noqa: F821
+        return _decode_tool_output(text)
+
+    @staticmethod
+    def _jsonable(value: Any) -> Any:
+        try:
+            json.dumps(value)
+        except (TypeError, ValueError) as exc:
+            raise TypeError(f"store values must be JSON-serializable: {exc}") from None
+        return value
+
+    def __getitem__(self, key: str) -> Any:
+        result = self._rpc("get", key=key)
+        if not isinstance(result, dict) or not result.get("found"):
+            raise KeyError(key)
+        return result.get("value")
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self._rpc("set", key=key, value=self._jsonable(value))
+
+    def __delitem__(self, key: str) -> None:
+        result = self._rpc("delete", key=key)
+        if not isinstance(result, dict) or not result.get("deleted"):
+            raise KeyError(key)
+
+    def __iter__(self):
+        return iter(self.keys())
+
+    def __len__(self) -> int:
+        keys = self.keys()
+        return len(keys) if isinstance(keys, list) else len(str(keys))
+
+    def __contains__(self, key: object) -> bool:
+        try:
+            self[key]
+            return True
+        except KeyError:
+            return False
+
+    def keys(self) -> list:
+        result = self._rpc("keys")
+        return result if isinstance(result, list) else []
+
+    def items(self) -> list:
+        result = self._rpc("items")
+        return list(result.items()) if isinstance(result, dict) else []
+
+    def clear(self) -> None:
+        self._rpc("clear")
+
+    def __repr__(self) -> str:
+        keys = self.keys()
+        preview = ", ".join(repr(k) for k in keys[:8])
+        if len(keys) > 8:
+            preview += ", ..."
+        return f"store({len(keys)} keys: {preview})"
+
+
+store = _StoreProxy()
+
+
+def _variable_preview(name: str, value: Any) -> dict:
+    info: dict[str, Any] = {"type": type(value).__name__}
+    shape = getattr(value, "shape", None)
+    if isinstance(shape, tuple) and shape:
+        info["shape"] = str(shape)
+    else:
+        try:
+            info["len"] = len(value)
+        except Exception:
+            pass
+    try:
+        text = repr(value).replace("\n", " ")
+        info["preview"] = text[:60] + ("…" if len(text) > 60 else "")
+    except Exception:
+        info["preview"] = "<unrepresentable>"
+    return info
+
+
+def state() -> dict:
+    """Summarize live kernel state: user variables, store keys, kernel environment."""
+    try:
+        from IPython import get_ipython
+        shell = get_ipython()
+    except Exception:
+        shell = None
+    ns = getattr(shell, "user_ns", {}) if shell else {}
+    ignored = {"In", "Out", "get_ipython", "exit", "quit", "open", "tools", "state",
+               "store", "reset_state", "sh", "swarm", "jcode_tool", "show_image",
+               "rg_files", "rg_search", "read_lines"}
+    variables = {
+        k: _variable_preview(k, v)
+        for k, v in ns.items()
+        if not k.startswith("_") and k not in ignored
+    }
+    try:
+        store_keys = store.keys()
+    except Exception:
+        store_keys = []
+    return {
+        "variables": variables,
+        "store_keys": store_keys,
+        "execution_count": getattr(shell, "execution_count", None),
+        "python": sys.executable,
+        "python_version": sys.version.split()[0],
+    }
+
+
+def reset_state(include_store: bool = False) -> str:
+    """Clear user-defined variables (and optionally the shared store, and checkpoint files)."""
+    try:
+        from IPython import get_ipython
+        shell = get_ipython()
+    except Exception:
+        shell = None
+    ns = getattr(shell, "user_ns", {}) if shell else {}
+    ignored = {"In", "Out", "get_ipython", "exit", "quit", "open", "tools", "state",
+               "store", "reset_state", "sh", "swarm", "jcode_tool", "show_image",
+               "rg_files", "rg_search", "read_lines"}
+    cleared = [k for k in list(ns) if not k.startswith("_") and k not in ignored]
+    for key in cleared:
+        ns.pop(key, None)
+    for name in ("In", "Out"):
+        value = ns.get(name)
+        if hasattr(value, "clear"):
+            try:
+                value.clear()
+            except Exception:
+                pass
+    if include_store:
+        try:
+            store.clear()
+        except Exception:
+            pass
+    try:
+        _jcode_host_call("__jcode_store__", {"action": "reset_checkpoints"})  # noqa: F821
+    except Exception:
+        pass
+    return f"cleared {len(cleared)} variable(s)" + (" and store" if include_store else "")
+
+
+def sh(command: str | Iterable[str], *, cwd: str | None = None, timeout: float | None = 60,
+       input: str | None = None, check: bool = False, env: dict | None = None):
+    """Run a shell command in its own process group; timeout or Ctrl-C kills only its children."""
+    argv = command if isinstance(command, (list, tuple)) else ["/bin/sh", "-c", command]
+    _hint_tls.in_helper = True
+    proc = subprocess.Popen(
+        argv, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+        cwd=cwd, env=env, start_new_session=True,
+    )
+    try:
+        cell = _driver_cell()  # noqa: F821
+    except Exception:
+        cell = None
+    if cell is not None:
+        cell.register_child(proc.pid)
+
+    def _kill_group():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    try:
+        if cell is not None and timeout is not None:
+            import time as _time
+            deadline = _time.monotonic() + float(timeout)
+            while True:
+                if cell.interrupted.is_set():
+                    _kill_group()
+                    raise KeyboardInterrupt
+                remaining = deadline - _time.monotonic()
+                if remaining <= 0:
+                    _kill_group()
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                try:
+                    stdout, stderr = proc.communicate(input=input, timeout=min(0.1, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        else:
+            stdout, stderr = proc.communicate(input=input, timeout=timeout)
+        if cell is not None and cell.interrupted.is_set():
+            raise KeyboardInterrupt
+    except subprocess.TimeoutExpired:
+        _kill_group()
+        proc.communicate()
+        raise RuntimeError(f"command timed out after {timeout}s") from None
+    except BaseException:
+        _kill_group()
+        try:
+            proc.communicate(timeout=1)
+        except Exception:
+            pass
+        raise
+    finally:
+        _hint_tls.in_helper = False
+        if cell is not None:
+            cell.unregister_child(proc.pid)
+    result = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+    if check:
+        result.check_returncode()
+    return result
 
 
 # --- shell hint -----------------------------------------------------------

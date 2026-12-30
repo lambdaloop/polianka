@@ -312,6 +312,8 @@ pub struct Agent {
     background_tool_signal: InterruptSignal,
     /// Signal to gracefully stop generation (checkpoint partial response and exit)
     graceful_shutdown: InterruptSignal,
+    /// Whether the most recent turn ended on a provider guardrail/refusal stop.
+    last_turn_guardrail_stop: std::sync::atomic::AtomicBool,
     /// Client-side cache tracking for detecting append-only violations
     cache_tracker: CacheTracker,
     /// Classifies provider-reported KV cache misses for every client.
@@ -489,6 +491,7 @@ impl Agent {
             provider_switches: provider_switch::ProviderSwitchQueue::default(),
             background_tool_signal: InterruptSignal::new(),
             graceful_shutdown: InterruptSignal::new(),
+            last_turn_guardrail_stop: std::sync::atomic::AtomicBool::new(false),
             cache_tracker: CacheTracker::new(),
             kv_cache_monitor: Default::default(),
             last_usage: TokenUsage::default(),

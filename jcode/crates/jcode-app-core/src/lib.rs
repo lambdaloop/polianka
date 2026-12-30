@@ -27,6 +27,7 @@ pub use jcode_base::*;
 pub mod agent;
 pub mod ambient;
 pub mod ambient_runner;
+pub mod auto_poke_errors;
 pub mod build;
 pub mod catchup;
 pub mod external_wake_notices;

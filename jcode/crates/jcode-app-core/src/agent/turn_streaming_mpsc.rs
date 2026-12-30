@@ -17,6 +17,10 @@ pub(super) enum NetworkRecoveryAction {
     GiveUp,
 }
 
+enum SpawnedToolOutcome {
+    Done { dirty: bool },
+    Reload,
+}
 impl Agent {
     async fn wait_for_network_recovery_mpsc(
         &mut self,
@@ -136,6 +140,221 @@ impl Agent {
         }
     }
 
+    /// Wait for a spawned tool call to finish or hand off, then record its
+    /// result and events. Used for both serial and parallel tool groups.
+    async fn finish_spawned_tool_call(
+        &mut self,
+        tc: &jcode_message_types::ToolCall,
+        tool_start: Instant,
+        tool_handle: tokio::task::JoinHandle<Result<crate::tool::ToolOutput>>,
+        cancel: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+        inline_output_tap: bool,
+        event_tx: &crate::stream_batching::BatchingSender,
+    ) -> Result<SpawnedToolOutcome> {
+        let mut dirty = false;
+        let _ = &mut dirty;
+        // All tools share the same default foreground budget, including
+        // tools without their own background execution support.
+        let bg_signal = self.background_tool_signal.clone();
+        let shutdown_signal = self.graceful_shutdown.clone();
+        let foreground_budget = tool_handoff::foreground_budget();
+        let allow_reload_handoff = tc.name == "bash";
+        let tool_result;
+        let mut automatic_background = false;
+        let mut tool_handle = tool_handle;
+        let running_tool_guard =
+            crate::running_tool_registry::register(self.session_id(), &tc.id, &tc.name);
+        tokio::select! {
+            biased;
+            res = &mut tool_handle => {
+                tool_result = Some(match res {
+                    Ok(r) => r,
+                    Err(e) => Err(anyhow::anyhow!("Tool task panicked: {}", e)),
+                });
+            }
+            automatic = wait_for_tool_handoff(&bg_signal, &shutdown_signal, auto_background_allowed(&tc.name, &tc.input, foreground_budget), foreground_budget) => {
+                automatic_background = automatic;
+                if self.is_graceful_shutdown() && allow_reload_handoff {
+                    tool_result = match tokio::time::timeout(
+                        Duration::from_millis(750),
+                        &mut tool_handle,
+                    )
+                    .await
+                    {
+                        Ok(res) => Some(match res {
+                            Ok(r) => r,
+                            Err(e) => Err(anyhow::anyhow!("Tool task panicked: {}", e)),
+                        }),
+                        Err(_) => None,
+                    };
+                } else {
+                    tool_result = None;
+                }
+            }
+        };
+        drop(running_tool_guard);
+
+        self.unlock_tools_if_needed(&tc.name);
+        let tool_elapsed = tool_start.elapsed();
+        crate::session_metrics::record_activity(&self.session.id);
+
+        if let Some(result) = tool_result {
+            // Normal tool completion
+            logging::info(&format!(
+                "Tool finished: {} in {:.2}s",
+                tc.name,
+                tool_elapsed.as_secs_f64()
+            ));
+            if inline_output_tap {
+                // Update the tool marker in place with duration/error.
+                self.inline_tail
+                    .finish_tool(tool_elapsed.as_secs_f64(), result.is_err());
+                self.publish_inline_tail();
+            }
+
+            match result {
+                Ok(output) => {
+                    let output = cap_tool_output_for_history(&tc.name, output);
+                    let _ = event_tx.send(ServerEvent::ToolDone {
+                        id: tc.id.clone(),
+                        name: tc.name.clone(),
+                        output: output.output.clone(),
+                        error: None,
+                    });
+
+                    let side_pane_images =
+                        tool_output_side_pane_images(&tc.id, &tc.name, &tc.input, &output);
+                    if !side_pane_images.is_empty() {
+                        logging::info(&format!(
+                            "SidePaneImages: emitting {} image(s) from tool '{}' (session={})",
+                            side_pane_images.len(),
+                            tc.name,
+                            self.session.id
+                        ));
+                        let _ = event_tx.send(ServerEvent::SidePaneImages {
+                            session_id: self.session.id.clone(),
+                            images: side_pane_images,
+                        });
+                    }
+
+                    let blocks = tool_output_to_content_blocks(tc.id.clone(), output);
+                    self.add_message_with_duration(
+                        Role::User,
+                        blocks,
+                        Some(tool_elapsed.as_millis() as u64),
+                    );
+                    dirty = true;
+                }
+                Err(e) => {
+                    let error_msg = format!("Error: {}", e);
+                    let _ = event_tx.send(ServerEvent::ToolDone {
+                        id: tc.id.clone(),
+                        name: tc.name.clone(),
+                        output: error_msg.clone(),
+                        error: Some(error_msg.clone()),
+                    });
+
+                    self.add_message_with_duration(
+                        Role::User,
+                        vec![ContentBlock::ToolResult {
+                            tool_use_id: tc.id.clone(),
+                            content: error_msg,
+                            is_error: Some(true),
+                        }],
+                        Some(tool_elapsed.as_millis() as u64),
+                    );
+                    dirty = true;
+                }
+            }
+        } else if self.is_graceful_shutdown() {
+            // Server reload - abort tool and save interrupted result
+            logging::info(&format!(
+                "Tool '{}' interrupted by server reload after {:.1}s",
+                tc.name,
+                tool_elapsed.as_secs_f64()
+            ));
+            tool_handle.abort();
+
+            // For selfdev reload and wait-like tools, the interruption is expected:
+            // selfdev initiated the restart, while wait-like tools should be resumed
+            // after reload rather than treated as failed work.
+            let (interrupted_msg, is_error) =
+                reload_interrupted_tool_result(tc, tool_elapsed.as_secs_f64());
+
+            let _ = event_tx.send(ServerEvent::ToolDone {
+                id: tc.id.clone(),
+                name: tc.name.clone(),
+                output: interrupted_msg.clone(),
+                error: if is_error {
+                    Some("interrupted by reload".to_string())
+                } else {
+                    None
+                },
+            });
+
+            self.add_message_with_duration(
+                Role::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: tc.id.clone(),
+                    content: interrupted_msg,
+                    is_error: Some(is_error),
+                }],
+                Some(tool_elapsed.as_millis() as u64),
+            );
+            self.session.save()?;
+
+            return Ok(SpawnedToolOutcome::Reload);
+        } else {
+            // Foreground budget expired or user pressed Alt+B.
+            logging::info(&format!(
+                "Tool '{}' moved to background after {:.1}s",
+                tc.name,
+                tool_elapsed.as_secs_f64()
+            ));
+
+            let bg_info = crate::background::global()
+                .adopt_with_options_and_cancel(
+                    &tc.name,
+                    tool_handoff::handoff_display_name(&tc.input),
+                    &self.session.id,
+                    true,
+                    automatic_background && crate::tool::auto_handoff_wake(),
+                    tool_handle,
+                    cancel,
+                )
+                .await;
+
+            let reason = if automatic_background {
+                tool_handoff::automatic_handoff_reason(foreground_budget)
+            } else {
+                "by the user".to_string()
+            };
+            let bg_msg = tool_handoff::handoff_stub_message(&tc.name, &bg_info.task_id, &reason);
+
+            let _ = event_tx.send(ServerEvent::ToolDone {
+                id: tc.id.clone(),
+                name: tc.name.clone(),
+                output: bg_msg.clone(),
+                error: None,
+            });
+
+            self.add_message_with_duration(
+                Role::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: tc.id.clone(),
+                    content: bg_msg,
+                    is_error: None,
+                }],
+                Some(tool_elapsed.as_millis() as u64),
+            );
+            self.session.save()?;
+
+            self.background_tool_signal.reset();
+        }
+
+        Ok(SpawnedToolOutcome::Done { dirty })
+    }
+
     pub(super) async fn run_turn_streaming_mpsc(
         &mut self,
         raw_event_tx: mpsc::UnboundedSender<ServerEvent>,
@@ -146,6 +365,7 @@ impl Agent {
             crate::stream_batching::BatchingSender::new(raw_event_tx, self.session.id.clone());
         let _runtime_activity =
             crate::runtime_activity::global().try_enter_session(&self.session.id)?;
+        self.clear_last_turn_guardrail_stop();
         self.ensure_session_lease()?;
         self.set_log_context();
         let usage_turn_id = self.model_usage_turn_id();
@@ -1185,6 +1405,7 @@ impl Agent {
                             stdin_request_tx: self.stdin_request_tx.clone(),
                             graceful_shutdown_signal: Some(self.graceful_shutdown.clone()),
                             execution_mode: ToolExecutionMode::AgentTurn,
+                            execution_control: Default::default(),
                         };
                         let tool_result = super::turn_streaming_mpsc::execute_with_background(
                             self.registry.clone(),
@@ -1622,6 +1843,7 @@ impl Agent {
                                 stop_reason,
                                 reasoning_content.len()
                             ));
+                            self.set_last_turn_guardrail_stop();
                             let _ = event_tx.send(ServerEvent::ProviderGuardrail {
                                 stop_reason: stop_reason.clone(),
                                 message: notice,
@@ -1687,7 +1909,11 @@ impl Agent {
             let mut malformed_calls: Vec<MalformedToolCallInfo> = Vec::new();
             let mut executed_valid_call = false;
             let mut tool_results_dirty = false;
+            let mut parallel_skip_until = 0usize;
             for tool_index in 0..tool_count {
+                if tool_index < parallel_skip_until {
+                    continue;
+                }
                 // === INJECTION POINT C (before): Check for urgent abort before each tool, including the first ===
                 // An urgent steer that arrived while the model was streaming must not wait for tool 0.
                 if self.has_urgent_interrupt() {
@@ -1730,6 +1956,108 @@ impl Agent {
                 let message_id = assistant_message_id
                     .clone()
                     .unwrap_or_else(|| self.session.id.clone());
+
+                // Batch contiguous concurrency-safe calls so independent reads
+                // and IPython cells overlap instead of serializing one by one.
+                let mut parallel_len = 0usize;
+                while tool_index + parallel_len < tool_count && parallel_len < 8 {
+                    let candidate = &tool_calls[tool_index + parallel_len];
+                    if candidate.validation_error().is_some()
+                        || sdk_tool_results.contains_key(&candidate.id)
+                        || self.validate_tool_allowed(&candidate.name).is_err()
+                        || self.registry.concurrency_safety(&candidate.name).await
+                            != jcode_tool_core::ConcurrencySafety::Parallel
+                    {
+                        break;
+                    }
+                    parallel_len += 1;
+                }
+                if parallel_len > 1 {
+                    executed_valid_call = true;
+                    self.background_tool_signal.reset();
+                    let mut spawned = Vec::with_capacity(parallel_len);
+                    for offset in 0..parallel_len {
+                        let group_tc = &tool_calls[tool_index + offset];
+                        let ctx = ToolContext {
+                            session_id: self.session.id.clone(),
+                            message_id: message_id.clone(),
+                            tool_call_id: group_tc.id.clone(),
+                            working_dir: self.working_dir().map(PathBuf::from),
+                            stdin_request_tx: self.stdin_request_tx.clone(),
+                            graceful_shutdown_signal: Some(self.graceful_shutdown.clone()),
+                            execution_mode: ToolExecutionMode::AgentTurn,
+                            execution_control: Default::default(),
+                        };
+                        logging::info(&format!("Tool starting: {}", group_tc.name));
+                        crate::session_metrics::record_activity(&self.session.id);
+                        if inline_output_tap {
+                            self.inline_tail.start_tool(&group_tc.name, &group_tc.input);
+                            self.publish_inline_tail();
+                        }
+                        let registry_clone = self.registry.clone();
+                        let tool_name_for_spawn = group_tc.name.clone();
+                        let tool_input_for_spawn = group_tc.input.clone();
+                        let cancel_token = ctx.execution_control.cancel.clone();
+                        let cancel: Option<std::sync::Arc<dyn Fn() + Send + Sync>> =
+                            Some(std::sync::Arc::new(move || cancel_token.cancel()));
+                        let handle =
+                            crate::runtime_activity::spawn_session(&self.session.id, async move {
+                                registry_clone
+                                    .execute(&tool_name_for_spawn, tool_input_for_spawn, ctx)
+                                    .await
+                            })
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("Session transfer in progress; tool not accepted")
+                            })?;
+                        spawned.push((
+                            tool_index + offset,
+                            group_tc.id.clone(),
+                            Instant::now(),
+                            handle,
+                            cancel,
+                        ));
+                    }
+                    parallel_skip_until = tool_index + parallel_len;
+                    let mut handles = spawned.into_iter();
+                    while let Some((idx, id, start, handle, cancel)) = handles.next() {
+                        let group_tc = &tool_calls[idx];
+                        debug_assert_eq!(group_tc.id, id);
+                        let outcome = self
+                            .finish_spawned_tool_call(
+                                group_tc,
+                                start,
+                                handle,
+                                cancel,
+                                inline_output_tap,
+                                &event_tx,
+                            )
+                            .await?;
+                        match outcome {
+                            SpawnedToolOutcome::Done { dirty } => {
+                                tool_results_dirty |= dirty;
+                            }
+                            SpawnedToolOutcome::Reload => {
+                                for (_, _, _, remaining, _) in handles.by_ref() {
+                                    remaining.abort();
+                                }
+                                self.unlock_tools_if_needed(&group_tc.name);
+                                for remaining_tc in &tool_calls[(idx + 1)..] {
+                                    self.add_message(
+                                        Role::User,
+                                        vec![ContentBlock::ToolResult {
+                                            tool_use_id: remaining_tc.id.clone(),
+                                            content: "[Skipped - server reloading]".to_string(),
+                                            is_error: Some(true),
+                                        }],
+                                    );
+                                }
+                                self.session.save()?;
+                                return Ok(());
+                            }
+                        }
+                    }
+                    continue;
+                }
 
                 if let Some(error_msg) = tc.validation_error() {
                     malformed_calls.push(MalformedToolCallInfo {
@@ -1813,6 +2141,7 @@ impl Agent {
                     stdin_request_tx: self.stdin_request_tx.clone(),
                     graceful_shutdown_signal: Some(self.graceful_shutdown.clone()),
                     execution_mode: ToolExecutionMode::AgentTurn,
+                    execution_control: Default::default(),
                 };
 
                 if trace {
@@ -1834,6 +2163,9 @@ impl Agent {
                 let registry_clone = self.registry.clone();
                 let tool_name_for_spawn = tc.name.clone();
                 let tool_input_for_spawn = tc.input.clone();
+                let cancel_token = ctx.execution_control.cancel.clone();
+                let cancel: Option<std::sync::Arc<dyn Fn() + Send + Sync>> =
+                    Some(std::sync::Arc::new(move || cancel_token.cancel()));
                 let tool_handle =
                     crate::runtime_activity::spawn_session(&self.session.id, async move {
                         registry_clone
@@ -1844,160 +2176,20 @@ impl Agent {
                         anyhow::anyhow!("Session transfer in progress; tool not accepted")
                     })?;
 
-                // Reset background signal before waiting
-                self.background_tool_signal.reset();
-
-                // All tools share the same default foreground budget, including
-                // tools without their own background execution support.
-                let bg_signal = self.background_tool_signal.clone();
-                let shutdown_signal = self.graceful_shutdown.clone();
-                let foreground_budget = tool_handoff::foreground_budget();
-                let allow_reload_handoff = tc.name == "bash";
-                let tool_result;
-                let mut automatic_background = false;
-                let mut tool_handle = tool_handle;
-                let running_tool_guard =
-                    crate::running_tool_registry::register(self.session_id(), &tc.id, &tc.name);
-                tokio::select! {
-                    biased;
-                    res = &mut tool_handle => {
-                        tool_result = Some(match res {
-                            Ok(r) => r,
-                            Err(e) => Err(anyhow::anyhow!("Tool task panicked: {}", e)),
-                        });
-                    }
-                    automatic = wait_for_tool_handoff(&bg_signal, &shutdown_signal, auto_background_allowed(&tc.name, &tc.input), foreground_budget) => {
-                        automatic_background = automatic;
-                        if self.is_graceful_shutdown() && allow_reload_handoff {
-                            tool_result = match tokio::time::timeout(
-                                Duration::from_millis(750),
-                                &mut tool_handle,
-                            )
-                            .await
-                            {
-                                Ok(res) => Some(match res {
-                                    Ok(r) => r,
-                                    Err(e) => Err(anyhow::anyhow!("Tool task panicked: {}", e)),
-                                }),
-                                Err(_) => None,
-                            };
-                        } else {
-                            tool_result = None;
-                        }
-                    }
-                };
-                drop(running_tool_guard);
-
-                self.unlock_tools_if_needed(&tc.name);
-                let tool_elapsed = tool_start.elapsed();
-                crate::session_metrics::record_activity(&self.session.id);
-
-                if let Some(result) = tool_result {
-                    // Normal tool completion
-                    logging::info(&format!(
-                        "Tool finished: {} in {:.2}s",
-                        tc.name,
-                        tool_elapsed.as_secs_f64()
-                    ));
-                    if inline_output_tap {
-                        // Update the tool marker in place with duration/error.
-                        self.inline_tail
-                            .finish_tool(tool_elapsed.as_secs_f64(), result.is_err());
-                        self.publish_inline_tail();
-                    }
-
-                    match result {
-                        Ok(output) => {
-                            let output = cap_tool_output_for_history(&tc.name, output);
-                            let _ = event_tx.send(ServerEvent::ToolDone {
-                                id: tc.id.clone(),
-                                name: tc.name.clone(),
-                                output: output.output.clone(),
-                                error: None,
-                            });
-
-                            let side_pane_images =
-                                tool_output_side_pane_images(&tc.id, &tc.name, &tc.input, &output);
-                            if !side_pane_images.is_empty() {
-                                logging::info(&format!(
-                                    "SidePaneImages: emitting {} image(s) from tool '{}' (session={})",
-                                    side_pane_images.len(),
-                                    tc.name,
-                                    self.session.id
-                                ));
-                                let _ = event_tx.send(ServerEvent::SidePaneImages {
-                                    session_id: self.session.id.clone(),
-                                    images: side_pane_images,
-                                });
-                            }
-
-                            let blocks = tool_output_to_content_blocks(tc.id.clone(), output);
-                            self.add_message_with_duration(
-                                Role::User,
-                                blocks,
-                                Some(tool_elapsed.as_millis() as u64),
-                            );
-                            tool_results_dirty = true;
-                        }
-                        Err(e) => {
-                            let error_msg = format!("Error: {}", e);
-                            let _ = event_tx.send(ServerEvent::ToolDone {
-                                id: tc.id.clone(),
-                                name: tc.name.clone(),
-                                output: error_msg.clone(),
-                                error: Some(error_msg.clone()),
-                            });
-
-                            self.add_message_with_duration(
-                                Role::User,
-                                vec![ContentBlock::ToolResult {
-                                    tool_use_id: tc.id.clone(),
-                                    content: error_msg,
-                                    is_error: Some(true),
-                                }],
-                                Some(tool_elapsed.as_millis() as u64),
-                            );
-                            tool_results_dirty = true;
-                        }
-                    }
-                } else if self.is_graceful_shutdown() {
-                    // Server reload - abort tool and save interrupted result
-                    logging::info(&format!(
-                        "Tool '{}' interrupted by server reload after {:.1}s",
-                        tc.name,
-                        tool_elapsed.as_secs_f64()
-                    ));
-                    tool_handle.abort();
-
-                    // For selfdev reload and wait-like tools, the interruption is expected:
-                    // selfdev initiated the restart, while wait-like tools should be resumed
-                    // after reload rather than treated as failed work.
-                    let (interrupted_msg, is_error) =
-                        reload_interrupted_tool_result(tc, tool_elapsed.as_secs_f64());
-
-                    let _ = event_tx.send(ServerEvent::ToolDone {
-                        id: tc.id.clone(),
-                        name: tc.name.clone(),
-                        output: interrupted_msg.clone(),
-                        error: if is_error {
-                            Some("interrupted by reload".to_string())
-                        } else {
-                            None
-                        },
-                    });
-
-                    self.add_message_with_duration(
-                        Role::User,
-                        vec![ContentBlock::ToolResult {
-                            tool_use_id: tc.id.clone(),
-                            content: interrupted_msg,
-                            is_error: Some(is_error),
-                        }],
-                        Some(tool_elapsed.as_millis() as u64),
-                    );
-                    self.session.save()?;
-
-                    // Add results for any remaining tools too
+                let outcome = self
+                    .finish_spawned_tool_call(
+                        tc,
+                        tool_start,
+                        tool_handle,
+                        cancel,
+                        inline_output_tap,
+                        &event_tx,
+                    )
+                    .await?;
+                if let SpawnedToolOutcome::Done { dirty } = outcome {
+                    tool_results_dirty |= dirty;
+                } else {
+                    self.unlock_tools_if_needed(&tc.name);
                     for remaining_tc in &tool_calls[(tool_index + 1)..] {
                         self.add_message(
                             Role::User,
@@ -2010,57 +2202,6 @@ impl Agent {
                     }
                     self.session.save()?;
                     return Ok(());
-                } else {
-                    // Foreground budget expired or user pressed Alt+B.
-                    logging::info(&format!(
-                        "Tool '{}' moved to background after {:.1}s",
-                        tc.name,
-                        tool_elapsed.as_secs_f64()
-                    ));
-
-                    let bg_info = crate::background::global()
-                        .adopt_with_options(
-                            &tc.name,
-                            tool_handoff::handoff_display_name(&tc.input),
-                            &self.session.id,
-                            true,
-                            automatic_background && crate::tool::auto_handoff_wake(),
-                            tool_handle,
-                        )
-                        .await;
-
-                    let reason = if automatic_background {
-                        tool_handoff::automatic_handoff_reason(foreground_budget)
-                    } else {
-                        "by the user".to_string()
-                    };
-                    let bg_msg = format!(
-                        "Tool '{}' was moved to background {} (task_id: {}).\n\n{}",
-                        tc.name,
-                        reason,
-                        bg_info.task_id,
-                        crate::tool::BACKGROUND_WAIT_GUIDANCE
-                    );
-
-                    let _ = event_tx.send(ServerEvent::ToolDone {
-                        id: tc.id.clone(),
-                        name: tc.name.clone(),
-                        output: bg_msg.clone(),
-                        error: None,
-                    });
-
-                    self.add_message_with_duration(
-                        Role::User,
-                        vec![ContentBlock::ToolResult {
-                            tool_use_id: tc.id.clone(),
-                            content: bg_msg,
-                            is_error: None,
-                        }],
-                        Some(tool_elapsed.as_millis() as u64),
-                    );
-                    self.session.save()?;
-
-                    self.background_tool_signal.reset();
                 }
 
                 // NOTE: We do NOT inject between tools (non-urgent) because that would

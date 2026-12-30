@@ -1232,14 +1232,18 @@ impl BashTool {
                 // as a background-task card, and the agent is told where to find it.
                 let display_name =
                     summarize_background_command(params.intent.as_deref(), &params.command);
+                let cancel_token = ctx.execution_control.cancel.clone();
+                let cancel: Option<std::sync::Arc<dyn Fn() + Send + Sync>> =
+                    Some(std::sync::Arc::new(move || cancel_token.cancel()));
                 let info = crate::background::global()
-                    .adopt_with_options(
+                    .adopt_with_options_and_cancel(
                         "bash",
                         Some(display_name.clone()),
                         &ctx.session_id,
                         params.notify,
                         params.wake || super::auto_handoff_wake(),
                         work_handle,
+                        cancel,
                     )
                     .await;
                 // Route progress parsed from the still-running command's output

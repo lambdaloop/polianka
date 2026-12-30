@@ -27,6 +27,13 @@ fn snapshot(todos: Vec<TodoItem>) -> TodoSnapshot {
     }
 }
 
+fn assert_no_followup(decision: &Decision) {
+    assert!(
+        decision.follow_up.is_none(),
+        "unexpected follow-up: {decision:?}"
+    );
+}
+
 fn kind(decision: &Decision) -> Option<FollowUpKind> {
     decision.follow_up.as_ref().map(|f| f.kind)
 }
@@ -42,7 +49,7 @@ fn completely_blocked_pauses_retries_but_not_independent_work() {
     state.long_session_review_due = true;
     let mut policy = FollowUpPolicy::new(true);
     for _ in 0..10 {
-        assert_eq!(policy.decide(&state), Decision::default());
+        assert_no_followup(&policy.decide(&state);
     }
     state.long_session_review_due = false;
     state.todos.push(todo("independent", "pending"));
@@ -139,7 +146,7 @@ fn goal_that_cannot_complete_stops_only_its_own_todos_without_spending_budget() 
     state.long_session_review_due = true;
     let mut policy = FollowUpPolicy::new(true);
     for _ in 0..10 {
-        assert_eq!(policy.decide(&state), Decision::default());
+        assert_no_followup(&policy.decide(&state);
     }
     assert!(is_incomplete_todo(&abandoned));
     assert!(todo_goal_cannot_complete(&abandoned, &state.goals));
@@ -201,11 +208,11 @@ fn running_dependencies_pause_without_consuming_budget_or_reviews() {
             Some(FollowUpKind::IncompleteTodos)
         );
     }
-    assert_eq!(policy.decide(&state), Decision::default());
+    assert_no_followup(&policy.decide(&state);
     state.running_background_tasks = vec!["build".into()];
     state.long_session_review_due = true;
     for _ in 0..10 {
-        assert_eq!(policy.decide(&state), Decision::default());
+        assert_no_followup(&policy.decide(&state);
     }
     state.running_background_tasks.clear();
     state.long_session_review_due = false;
@@ -262,10 +269,7 @@ fn dependencies_only_block_when_runtime_confirms_running() {
 #[test]
 fn disabled_policy_never_follows_up() {
     let mut policy = FollowUpPolicy::new(false);
-    assert_eq!(
-        policy.decide(&snapshot(vec![todo("a", "pending")])),
-        Decision::default()
-    );
+    assert_no_followup(&policy.decide(&snapshot(vec![todo("a", "pending")]));
     policy.enable();
     assert_eq!(
         kind(&policy.decide(&snapshot(vec![todo("a", "pending")]))),
@@ -289,8 +293,8 @@ fn pokes_open_work_three_times_per_distinct_state() {
         );
     }
     // Three attempts without progress exhaust the budget, without disabling it.
-    assert_eq!(policy.decide(&open), Decision::default());
-    assert_eq!(policy.decide(&open), Decision::default());
+    assert_no_followup(&policy.decide(&open);
+    assert_no_followup(&policy.decide(&open);
     assert!(policy.is_enabled());
     // Progress re-arms the poke.
     let progressed = snapshot(vec![todo("a", "completed"), todo("b", "in_progress")]);
@@ -314,7 +318,7 @@ fn incomplete_budget_resets_after_clear_and_explicit_cycle_reset() {
                 Some(FollowUpKind::IncompleteTodos)
             );
         }
-        assert_eq!(policy.decide(&open), Decision::default());
+        assert_no_followup(&policy.decide(&open);
         policy.decide(&clear);
     }
     for _ in 0..INCOMPLETE_TODO_MAX_ATTEMPTS {
@@ -323,7 +327,7 @@ fn incomplete_budget_resets_after_clear_and_explicit_cycle_reset() {
             Some(FollowUpKind::IncompleteTodos)
         );
     }
-    assert_eq!(policy.decide(&open), Decision::default());
+    assert_no_followup(&policy.decide(&open);
     policy.reset_cycle();
     assert_eq!(
         kind(&policy.decide(&open)),
@@ -331,9 +335,9 @@ fn incomplete_budget_resets_after_clear_and_explicit_cycle_reset() {
     );
     policy.disable();
     policy.reset_cycle();
-    assert_eq!(policy.decide(&open), Decision::default());
+    assert_no_followup(&policy.decide(&open);
     let changed = snapshot(vec![todo("changed", "pending")]);
-    assert_eq!(policy.decide(&changed), Decision::default());
+    assert_no_followup(&policy.decide(&changed);
 }
 
 #[test]
@@ -361,7 +365,7 @@ fn incomplete_budget_tracks_open_item_state_not_just_count() {
 #[test]
 fn no_todos_stays_armed_and_quiet() {
     let mut policy = FollowUpPolicy::new(true);
-    assert_eq!(policy.decide(&TodoSnapshot::default()), Decision::default());
+    assert_no_followup(&policy.decide(&TodoSnapshot::default());
     assert!(policy.is_enabled());
     assert_eq!(
         kind(&policy.decide(&snapshot(vec![todo("a", "pending")]))),
@@ -399,7 +403,7 @@ fn completed_work_skips_digest_and_runs_validation_then_final_response_once() {
     assert_eq!(kind(&final_response), Some(FollowUpKind::FinalResponse));
     assert!(final_response.follow_up.unwrap().notice.is_empty());
     // The final-response turn itself must not trigger another cycle.
-    assert_eq!(policy.decide(&state), Decision::default());
+    assert_no_followup(&policy.decide(&state);
     // New work starts a fresh cycle.
     state.todos.push(todo("follow-up", "pending"));
     assert_eq!(
@@ -423,8 +427,8 @@ fn default_policy_skips_all_quality_reviews_but_keeps_open_work_pokes() {
             ..Default::default()
         };
         let mut policy = FollowUpPolicy::new(true);
-        assert_eq!(policy.decide_after_turn(&state, true), Decision::default());
-        assert_eq!(policy.decide(&state), Decision::default());
+        assert_no_followup(&policy.decide_after_turn(&state, true);
+        assert_no_followup(&policy.decide(&state);
         let open = TodoSnapshot {
             todos: vec![todo("continue", "pending")],
             long_session_review_due: true,
@@ -462,7 +466,7 @@ fn weak_points_do_not_delay_completed_work() {
     assert_eq!(kind(&decision), Some(FollowUpKind::FinalResponse));
     assert!(decision.effects.clear_gate_observations);
     // Even an unacknowledged observation log cannot restart the cycle.
-    assert_eq!(policy.decide(&state), Decision::default());
+    assert_no_followup(&policy.decide(&state);
 }
 
 #[test]
@@ -510,12 +514,12 @@ fn opted_in_digest_runs_once_and_preserves_validation() {
         Some(FollowUpKind::IncompleteTodos)
     );
     assert_eq!(kind(&policy.decide(&state)), Some(FollowUpKind::GateDigest));
-    assert_eq!(policy.decide(&TodoSnapshot::default()), Decision::default());
+    assert_no_followup(&policy.decide(&TodoSnapshot::default());
     assert_eq!(kind(&policy.decide(&state)), Some(FollowUpKind::GateDigest));
     policy.reset_cycle();
     assert_eq!(kind(&policy.decide(&state)), Some(FollowUpKind::GateDigest));
     policy.disable();
-    assert_eq!(policy.decide(&state), Decision::default());
+    assert_no_followup(&policy.decide(&state);
     policy.enable();
     assert_eq!(kind(&policy.decide(&state)), Some(FollowUpKind::GateDigest));
     policy.set_gate_digest_enabled(false);
@@ -540,7 +544,7 @@ fn ownership_gate_asks_once_per_distinct_gap() {
     };
     assert_eq!(kind(&policy.decide(&state)), Some(FollowUpKind::Ownership));
     // Same assessment: stop instead of looping or claiming success.
-    assert_eq!(policy.decide(&state), Decision::default());
+    assert_no_followup(&policy.decide(&state);
 }
 
 #[test]
@@ -598,13 +602,10 @@ fn exhausted_gate_budget_disarms_with_notice_and_rearms_for_new_work() {
     }
     assert!(stopped, "breaker must trip");
     assert_eq!(sent, MAX_GATE_ATTEMPTS as usize);
-    assert_eq!(
-        policy.decide(&snapshot(vec![done(
+    assert_no_followup(&policy.decide(&snapshot(vec![done(
             "ship x",
             ConfidenceState::Speculative
-        )])),
-        Decision::default()
-    );
+        )]));
     assert_eq!(
         kind(&policy.decide(&snapshot(vec![todo("new", "pending")]))),
         Some(FollowUpKind::IncompleteTodos)
@@ -616,10 +617,7 @@ fn disable_sticks_until_enabled() {
     let mut policy = FollowUpPolicy::new(true);
     policy.disable();
     assert!(!policy.is_enabled());
-    assert_eq!(
-        policy.decide(&snapshot(vec![todo("a", "pending")])),
-        Decision::default()
-    );
+    assert_no_followup(&policy.decide(&snapshot(vec![todo("a", "pending")]));
 }
 
 #[test]
@@ -656,9 +654,9 @@ fn delivered_final_latches_completion_without_requesting_another_response() {
         Some((state.todos.clone(), state.plan.clone(), state.goals.clone()))
     );
     // A later turn without a response or with stale observations stays quiet.
-    assert_eq!(policy.decide_after_turn(&state, false), Decision::default());
-    assert_eq!(policy.decide_after_turn(&state, true), Decision::default());
-    assert_eq!(policy.decide(&state), Decision::default());
+    assert_no_followup(&policy.decide_after_turn(&state, false);
+    assert_no_followup(&policy.decide_after_turn(&state, true);
+    assert_no_followup(&policy.decide(&state);
 
     // Changed completed todos start a fresh cycle and can request a response.
     state
@@ -746,7 +744,7 @@ fn delivered_final_preserves_gate_breaker_and_disabled_policy() {
     assert!(!policy.final_response_requested);
     assert!(policy.final_response_fingerprint.is_none());
     policy.disable();
-    assert_eq!(policy.decide_after_turn(&state, true), Decision::default());
+    assert_no_followup(&policy.decide_after_turn(&state, true);
 }
 
 /// Field report: "Validate further: <todo>" kept firing every few seconds for
@@ -804,4 +802,47 @@ fn documented_stop_exempts_its_todos_from_validation_nudges() {
         "{}",
         followup.message
     );
+}
+
+
+#[test]
+fn incomplete_budget_exhaustion_emits_one_notice_and_resets_on_user_turn() {
+    let open = snapshot(vec![todo("a", "pending")]);
+    let mut policy = FollowUpPolicy::new(true);
+    for _ in 0..INCOMPLETE_TODO_MAX_ATTEMPTS {
+        assert!(policy.decide(&open).follow_up.is_some());
+    }
+    let exhausted = policy.decide(&open);
+    assert_no_followup(&exhausted);
+    assert!(matches!(
+        exhausted.skip_reason,
+        Some(SkipReason::IncompleteBudgetExhausted { .. })
+    ));
+    let notice = exhausted.notice.expect("one exhaustion notice");
+    assert!(notice.contains("Auto-poke paused"), "{notice}");
+    let repeat = policy.decide(&open);
+    assert_no_followup(&repeat);
+    assert!(repeat.notice.is_none(), "notice must not repeat every turn");
+    policy.reset_cycle_budgets();
+    assert!(policy.decide(&open).follow_up.is_some());
+}
+
+#[test]
+fn set_enabled_is_idempotent_and_does_not_reset_cycle_budgets() {
+    let open = snapshot(vec![todo("a", "pending")]);
+    let mut policy = FollowUpPolicy::new(true);
+    for _ in 0..INCOMPLETE_TODO_MAX_ATTEMPTS {
+        assert!(policy.decide(&open).follow_up.is_some());
+    }
+    policy.set_enabled(true);
+    assert_no_followup(&policy.decide(&open));
+    policy.set_enabled(false);
+    assert_eq!(
+        policy.decide(&open).skip_reason,
+        Some(SkipReason::Disabled)
+    );
+    policy.set_enabled(true);
+    assert_no_followup(&policy.decide(&open));
+    policy.reset_cycle_budgets();
+    assert!(policy.decide(&open).follow_up.is_some());
 }

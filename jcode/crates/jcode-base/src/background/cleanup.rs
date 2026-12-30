@@ -67,6 +67,37 @@ impl BackgroundTaskManager {
                 result.matched_files += 1;
                 if !dry_run {
                     fs::remove_file(&path).await?;
+                    // Remove persisted result metadata and image sidecars with their task file.
+                    let stem = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(|name| {
+                            name.strip_suffix(".output")
+                                .or_else(|| name.strip_suffix(".result.json"))
+                        });
+                    if let Some(task_id) = stem {
+                        let sidecar = task_result_sidecar_path(&self.output_dir, task_id);
+                        if sidecar != path {
+                            let _ = fs::remove_file(sidecar).await;
+                        }
+                        while let Ok(entries) = fs::read_dir(&self.output_dir).await {
+                            let mut removed_any = false;
+                            let prefix = format!("{task_id}.img");
+                            let mut entries = entries;
+                            while let Ok(Some(entry)) = entries.next_entry().await {
+                                if let Some(name) = entry.file_name().to_str()
+                                    && name.starts_with(&prefix)
+                                    && name.ends_with(".bin")
+                                {
+                                    let _ = fs::remove_file(entry.path()).await;
+                                    removed_any = true;
+                                }
+                            }
+                            if !removed_any {
+                                break;
+                            }
+                        }
+                    }
                     result.removed_files += 1;
                 }
             }

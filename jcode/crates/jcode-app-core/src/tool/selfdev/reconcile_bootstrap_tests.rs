@@ -19,6 +19,7 @@ fn reconcile_keeps_running_request_not_yet_registered_in_live_task_map() {
     storage::write_json(
         &status_path,
         &background::TaskStatusFile {
+            delivery: Default::default(),
             task_id: "racing-task-not-in-live-map".to_string(),
             tool_name: "selfdev-build".to_string(),
             display_name: Some("selfdev build".to_string()),

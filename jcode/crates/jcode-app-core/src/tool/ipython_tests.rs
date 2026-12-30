@@ -259,6 +259,7 @@ async fn live_kernel_persists_times_out_and_shows_images() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
     let run = |code: String, t: Option<f64>| {
         let tool = &tool;
@@ -352,6 +353,85 @@ async fn live_kernel_persists_times_out_and_shows_images() {
     assert_eq!(args["prompt"], "Review auth");
     let out = run("jcode_tool('ipython', code='1')".into(), None).await;
     assert!(out.output.contains("cannot be called"), "{}", out.output);
+    let out = run("print('x' in state()['variables'])".into(), None).await;
+    assert!(out.output.contains("True"), "state(): {}", out.output);
+    let out = run(
+        "print(tools.swarm(action='spawn', label='proxy'))".into(),
+        None,
+    )
+    .await;
+    assert!(
+        out.output.contains("spawned:proxy"),
+        "tools proxy: {}",
+        out.output
+    );
+    let out = run(
+        "r = sh('echo out; echo err >&2')\nprint(r.returncode, r.stdout.strip(), r.stderr.strip())"
+            .into(),
+        None,
+    )
+    .await;
+    assert!(out.output.contains("0 out err"), "sh(): {}", out.output);
+    let out = run("sh('sleep 5', timeout=0.2)".into(), None).await;
+    assert!(
+        out.output.contains("timed out"),
+        "sh timeout: {}",
+        out.output
+    );
+    let out = run(
+        "store['probe'] = {'a': 1}\nprint(store['probe'])".into(),
+        None,
+    )
+    .await;
+    assert!(out.output.contains("{'a': 1}"), "store: {}", out.output);
+    let out = run("print(list(store))".into(), None).await;
+    assert!(out.output.contains("probe"), "store keys: {}", out.output);
+    let _ = run(
+        "store.clear()\nreset_state(include_store=True)".into(),
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn live_variables_restore_after_kernel_switch() {
+    let Ok(py) = std::env::var("JCODE_IPYTHON_TEST_PYTHON") else {
+        return;
+    };
+    let _serial = LIVE_KERNEL_TESTS.lock().await;
+    let registry = Registry::empty();
+    let tool = IpythonTool::new(registry.downgrade());
+    let session = format!("ipython-checkpoint-{}", std::process::id());
+    let ctx = || ToolContext {
+        session_id: session.clone(),
+        message_id: "m".into(),
+        tool_call_id: "t".into(),
+        working_dir: Some(std::env::temp_dir()),
+        stdin_request_tx: None,
+        graceful_shutdown_signal: None,
+        execution_mode: ToolExecutionMode::Direct,
+        execution_control: Default::default(),
+    };
+    let out = tool
+        .execute(
+            json!({"code": format!("%%kernel python {py}\nrestored_value = {{'a': [1, 2]}}")}),
+            ctx(),
+        )
+        .await
+        .unwrap();
+    assert!(out.output.contains("Kernel switched"), "{}", out.output);
+    let out = tool
+        .execute(
+            json!({"code": format!("%%kernel python {py}\nprint(restored_value)")}),
+            ctx(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        out.output.contains("{'a': [1, 2]}"),
+        "variable checkpoint should restore after kernel restart: {}",
+        out.output
+    );
 }
 
 /// A subprocess started from a cell must not inherit the protocol pipe: `cat` (or `rg PATTERN` with no path)
@@ -375,6 +455,7 @@ async fn live_kernel_children_do_not_read_the_protocol_pipe() {
             stdin_request_tx: None,
             graceful_shutdown_signal: None,
             execution_mode: ToolExecutionMode::Direct,
+            execution_control: Default::default(),
         };
         let code = code.to_string();
         async move {
@@ -444,6 +525,7 @@ async fn live_concurrent_cells_run_in_parallel_and_route_callbacks() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
     let out = tool
         .execute(
@@ -541,6 +623,7 @@ async fn dropping_running_cell_kills_kernel_and_its_children() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
     let pidfile = std::env::temp_dir().join(format!("ipython-stop-{}.pids", std::process::id()));
     let _ = std::fs::remove_file(&pidfile);
@@ -622,6 +705,7 @@ async fn stop_kills_running_cell_at_once() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
     let out = tool
         .execute(

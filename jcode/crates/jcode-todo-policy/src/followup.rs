@@ -31,6 +31,8 @@ pub const INCOMPLETE_TODO_MAX_ATTEMPTS: u8 = 3;
 pub struct IncompleteTodoBudget {
     fingerprint: Option<Vec<TodoItem>>,
     attempts: u8,
+    #[serde(default)]
+    exhaustion_notice_sent: bool,
 }
 
 impl IncompleteTodoBudget {
@@ -50,11 +52,30 @@ impl IncompleteTodoBudget {
         if self.fingerprint.as_ref() != Some(&fingerprint) {
             self.fingerprint = Some(fingerprint);
             self.attempts = 0;
+            self.exhaustion_notice_sent = false;
         }
         if self.attempts >= INCOMPLETE_TODO_MAX_ATTEMPTS {
             return false;
         }
         self.attempts += 1;
+        true
+    }
+
+    pub fn attempts(&self) -> usize {
+        usize::from(self.attempts)
+    }
+
+    pub fn max_attempts(&self) -> usize {
+        usize::from(INCOMPLETE_TODO_MAX_ATTEMPTS)
+    }
+
+    /// Return true exactly once per exhausted unchanged-todo fingerprint so
+    /// callers can emit a single user-facing pause notice.
+    pub fn take_exhaustion_notice(&mut self) -> bool {
+        if self.exhaustion_notice_sent {
+            return false;
+        }
+        self.exhaustion_notice_sent = true;
         true
     }
 }
@@ -150,6 +171,56 @@ pub enum FollowUpKind {
     FinalResponse,
 }
 
+/// Why the policy chose not to emit a follow-up. Used for structured telemetry
+/// and distinct user-facing pause messaging.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    Disabled,
+    NoTodos,
+    AllCompleted,
+    WaitingOnBackgroundTasks {
+        count: usize,
+    },
+    RequiresUserAuth {
+        count: usize,
+    },
+    GoalCannotComplete {
+        count: usize,
+    },
+    SameFinalResponseFingerprint,
+    IncompleteBudgetExhausted {
+        attempts: usize,
+        remaining: usize,
+    },
+    GateBudgetExhausted {
+        attempts: usize,
+    },
+}
+
+impl SkipReason {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Disabled => "disabled".to_string(),
+            Self::NoTodos => "no_todos".to_string(),
+            Self::AllCompleted => "all_completed".to_string(),
+            Self::WaitingOnBackgroundTasks { count } => {
+                format!("waiting_on_background_tasks({count})")
+            }
+            Self::RequiresUserAuth { count } => format!("requires_user_auth({count})"),
+            Self::GoalCannotComplete { count } => format!("goal_cannot_complete({count})"),
+            Self::SameFinalResponseFingerprint => "same_final_response_fingerprint".to_string(),
+            Self::IncompleteBudgetExhausted {
+                attempts,
+                remaining,
+            } => format!("incomplete_budget_exhausted({attempts}, remaining={remaining})"),
+            Self::GateBudgetExhausted { attempts } => {
+                format!("gate_budget_exhausted({attempts})")
+            }
+        }
+    }
+}
+
 /// A synthetic continuation to send as the next user-role message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FollowUp {
@@ -167,9 +238,18 @@ pub struct Decision {
     /// A user-facing notice with no follow-up (for example, a circuit breaker).
     pub notice: Option<String>,
     pub effects: TodoEffects,
+    /// Structured explanation when no follow-up was produced.
+    pub skip_reason: Option<SkipReason>,
 }
 
 impl Decision {
+    fn skipped(reason: SkipReason) -> Self {
+        Self {
+            skip_reason: Some(reason),
+            ..Self::default()
+        }
+    }
+
     fn send(kind: FollowUpKind, message: String, notice: impl Into<String>) -> Self {
         Self {
             follow_up: Some(FollowUp {
@@ -200,6 +280,8 @@ pub struct FollowUpPolicy {
     incomplete_budget: IncompleteTodoBudget,
     gate_digest_enabled: bool,
     gate_digest_delivered: bool,
+    #[serde(default)]
+    gate_budget_exhausted: bool,
 }
 
 pub fn is_incomplete_todo(todo: &TodoItem) -> bool {
@@ -228,6 +310,20 @@ impl FollowUpPolicy {
         self.gate_digest_enabled = enabled;
     }
 
+    /// Configure whether automatic follow-ups are enabled without resetting
+    /// per-cycle progress. Idempotent.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled {
+            if !self.default_on {
+                self.default_on = true;
+                self.armed = true;
+            }
+        } else {
+            self.default_on = false;
+            self.armed = false;
+        }
+    }
+
     /// `/poke on`: arm, restore default-on re-arming, and start a fresh cycle.
     pub fn enable(&mut self) {
         self.default_on = true;
@@ -253,6 +349,20 @@ impl FollowUpPolicy {
         self.gate_digest_enabled = gate_digest_enabled;
     }
 
+    /// Forget per-cycle budgets and fingerprints without changing whether
+    /// poking is enabled or whether gate digests are configured. Called when a
+    /// user sends a new prompt or explicitly re-enables poking.
+    pub fn reset_cycle_budgets(&mut self) {
+        let gate_digest_enabled = self.gate_digest_enabled;
+        let default_on = self.default_on;
+        *self = Self::new(default_on);
+        self.gate_digest_enabled = gate_digest_enabled;
+    }
+
+    pub fn incomplete_budget(&self) -> &IncompleteTodoBudget {
+        &self.incomplete_budget
+    }
+
     /// Decide the next follow-up after a turn ended. The caller must already
     /// have checked that no user prompt or other follow-up is pending.
     pub fn decide(&mut self, snapshot: &TodoSnapshot) -> Decision {
@@ -275,15 +385,22 @@ impl FollowUpPolicy {
             self.armed = true;
         }
         if !self.armed {
-            return Decision::default();
+            return Decision::skipped(if self.gate_budget_exhausted {
+                SkipReason::GateBudgetExhausted {
+                    attempts: usize::from(MAX_GATE_ATTEMPTS),
+                }
+            } else {
+                SkipReason::Disabled
+            });
         }
+        self.gate_budget_exhausted = false;
 
         let fingerprint = Some((todos.clone(), snapshot.plan.clone(), goals.clone()));
         if self.final_response_fingerprint.is_some() {
             if self.final_response_fingerprint == fingerprint {
                 // Neither elapsed time nor a stale observation starts a new
                 // cycle; only a todo change does.
-                return Decision::default();
+                return Decision::skipped(SkipReason::SameFinalResponseFingerprint);
             }
             self.final_response_fingerprint = None;
             self.final_response_requested = false;
@@ -312,7 +429,33 @@ impl FollowUpPolicy {
             // Waiting is not resistance or completion. A completion wake will
             // re-enter the policy with fresh runtime facts and a fresh budget.
             self.incomplete_budget = IncompleteTodoBudget::default();
-            return Decision::default();
+            let waiting = incomplete
+                .iter()
+                .filter(|todo| {
+                    todo_waits_on_running_task(todo, |id| {
+                        snapshot
+                            .running_background_tasks
+                            .iter()
+                            .any(|running| running == id)
+                    })
+                })
+                .count();
+            let auth = incomplete
+                .iter()
+                .filter(|todo| todo_requires_user_auth(todo))
+                .count();
+            let impossible = incomplete
+                .iter()
+                .filter(|todo| todo_goal_cannot_complete(todo, goals))
+                .count();
+            let reason = if waiting > 0 {
+                SkipReason::WaitingOnBackgroundTasks { count: waiting }
+            } else if auth > 0 {
+                SkipReason::RequiresUserAuth { count: auth }
+            } else {
+                SkipReason::GoalCannotComplete { count: impossible }
+            };
+            return Decision::skipped(reason);
         }
 
         if self.gate_digest_enabled && !todos.is_empty() && snapshot.long_session_review_due {
@@ -339,7 +482,7 @@ impl FollowUpPolicy {
             self.final_response_requested = false;
             self.last_ownership_fingerprint = None;
             self.gate_digest_delivered = false;
-            return Decision::default();
+            return Decision::skipped(SkipReason::NoTodos);
         }
 
         // Observations are diagnostic by default. Explicit opt-in allows one
@@ -414,6 +557,7 @@ impl FollowUpPolicy {
             // The gate keeps failing without progress. Nudging again would
             // loop forever, so stop and surface the stall.
             self.armed = false;
+            self.gate_budget_exhausted = true;
             self.spike_challenged = false;
             self.gate_attempts = 0;
             return Decision {
@@ -421,6 +565,9 @@ impl FollowUpPolicy {
                     "⚠️ We nudged the agent several times but its validation still isn't holding up. We stopped poking; review the remaining todos yourself."
                         .to_string(),
                 ),
+                skip_reason: Some(SkipReason::GateBudgetExhausted {
+                    attempts: usize::from(MAX_GATE_ATTEMPTS),
+                }),
                 ..Decision::default()
             }
             .with_effects(effects);
@@ -435,6 +582,7 @@ impl FollowUpPolicy {
             if final_response_delivered {
                 return Decision {
                     effects,
+                    skip_reason: Some(SkipReason::AllCompleted),
                     ..Decision::default()
                 };
             }
@@ -459,7 +607,21 @@ impl FollowUpPolicy {
         if !self.incomplete_budget.allow_follow_up(&todos) {
             // Stop after three automatic retries without progress. Keep the
             // configured enablement so changed work can start a fresh budget.
-            return Decision::default();
+            let attempts = self.incomplete_budget.attempts();
+            let notice = self.incomplete_budget.take_exhaustion_notice().then(|| {
+                format!(
+                    "Auto-poke paused: {} incomplete todo(s) unchanged after {attempts} consecutive attempts. Send a message or run `/poke` to continue.",
+                    todos.len()
+                )
+            });
+            return Decision {
+                notice,
+                skip_reason: Some(SkipReason::IncompleteBudgetExhausted {
+                    attempts,
+                    remaining: todos.len(),
+                }),
+                ..Decision::default()
+            };
         }
         // Open todos mean the model is iterating; gate exhaustion only trips
         // when the gate itself stops moving.

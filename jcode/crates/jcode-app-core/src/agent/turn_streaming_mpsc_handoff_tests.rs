@@ -47,6 +47,7 @@ async fn callback_paths_honor_custom_and_disabled_budgets() {
             stdin_request_tx: None,
             graceful_shutdown_signal: None,
             execution_mode: ToolExecutionMode::Direct,
+            execution_control: Default::default(),
         };
         let start = tokio::time::Instant::now();
         let result = execute_with_background_budget(
@@ -67,7 +68,7 @@ async fn callback_paths_honor_custom_and_disabled_budgets() {
                 .split("task_id: ")
                 .nth(1)
                 .unwrap()
-                .split(')')
+                .split(|c| c == ',' || c == ')')
                 .next()
                 .unwrap();
             let finished = crate::background::global()
@@ -110,6 +111,7 @@ async fn ask_user_waits_past_budget_and_returns_its_answer() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
     let start = tokio::time::Instant::now();
     let result = execute_with_background_budget(
@@ -130,13 +132,19 @@ async fn hub_tool_waits_past_budget_without_background_wake() {
     // A hub_* call past the budget must return its own reply, not a "moved to background" handoff.
     assert!(!auto_background_allowed(
         "hub_watch",
-        &serde_json::json!({"op": "register"})
+        &serde_json::json!({"op": "register"}),
+        Duration::from_secs(3)
     ));
     assert!(!auto_background_allowed(
         "hub_worktree",
-        &serde_json::json!({"op": "create"})
+        &serde_json::json!({"op": "create"}),
+        Duration::from_secs(3)
     ));
-    assert!(auto_background_allowed("bash", &serde_json::json!({})));
+    assert!(auto_background_allowed(
+        "bash",
+        &serde_json::json!({}),
+        Duration::from_secs(3)
+    ));
     let registry = Registry::empty();
     registry
         .register("hub_watch".into(), Arc::new(WaitProbe))
@@ -149,6 +157,7 @@ async fn hub_tool_waits_past_budget_without_background_wake() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
     let start = tokio::time::Instant::now();
     let result = execute_with_background_budget(
@@ -170,12 +179,16 @@ async fn streaming_ask_user_wait_is_not_automatically_backgrounded() {
         serde_json::json!({}),
         serde_json::json!({"action": "choose"}),
     ] {
-        assert!(!auto_background_allowed("ask_user", &input));
+        assert!(!auto_background_allowed(
+            "ask_user",
+            &input,
+            Duration::from_secs(3)
+        ));
         let bg = InterruptSignal::new();
         let shutdown = InterruptSignal::new();
         tokio::select! {
             biased;
-            _ = wait_for_tool_handoff(&bg, &shutdown, auto_background_allowed("ask_user", &input), Duration::from_secs(3)) => {
+            _ = wait_for_tool_handoff(&bg, &shutdown, auto_background_allowed("ask_user", &input, Duration::from_secs(3)), Duration::from_secs(3)) => {
                 panic!("human decision was automatically backgrounded");
             }
             _ = tokio::time::sleep(Duration::from_secs(30)) => {}
@@ -218,6 +231,7 @@ async fn nonstreaming_background_wait_returns_original_result_after_budget() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
     let start = tokio::time::Instant::now();
     let result = execute_with_background(
@@ -235,17 +249,26 @@ async fn nonstreaming_background_wait_returns_original_result_after_budget() {
 #[tokio::test(start_paused = true)]
 async fn background_wait_is_not_automatically_backgrounded() {
     let input = serde_json::json!({"action": "wait", "task_id": "task"});
-    assert!(!auto_background_allowed("bg", &input));
+    assert!(!auto_background_allowed(
+        "bg",
+        &input,
+        Duration::from_secs(3)
+    ));
     assert!(auto_background_allowed(
         "bg",
-        &serde_json::json!({"action": "status"})
+        &serde_json::json!({"action": "status"}),
+        Duration::from_secs(3)
     ));
-    assert!(auto_background_allowed("bash", &input));
+    assert!(auto_background_allowed(
+        "bash",
+        &input,
+        Duration::from_secs(3)
+    ));
     let bg = InterruptSignal::new();
     let shutdown = InterruptSignal::new();
     tokio::select! {
         biased;
-        _ = wait_for_tool_handoff(&bg, &shutdown, auto_background_allowed("bg", &input), Duration::from_secs(3)) => {
+        _ = wait_for_tool_handoff(&bg, &shutdown, auto_background_allowed("bg", &input, Duration::from_secs(3)), Duration::from_secs(3)) => {
             panic!("bg wait was backgrounded while waiting for its dependency");
         }
         _ = tokio::time::sleep(Duration::from_secs(30)) => {}
@@ -302,8 +325,10 @@ async fn manual_background_and_shutdown_do_not_wait_for_budget() {
 }
 
 #[test]
-fn automatic_handoff_wakes_only_external_hosts() {
+fn automatic_handoff_wakes_both_internal_and_external_hosts() {
     use crate::config::WakeMode;
+    // Auto-handoff must deliver its result in the live turn for TUI/daemon
+    // sessions too, not only externally hosted ones.
     assert!(crate::tool::auto_handoff_wake_for(WakeMode::External));
-    assert!(!crate::tool::auto_handoff_wake_for(WakeMode::Internal));
+    assert!(crate::tool::auto_handoff_wake_for(WakeMode::Internal));
 }

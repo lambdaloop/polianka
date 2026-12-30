@@ -50,6 +50,10 @@ impl Tool for ConversationSearchTool {
         "conversation_search"
     }
 
+    fn concurrency_safety(&self) -> jcode_tool_core::ConcurrencySafety {
+        jcode_tool_core::ConcurrencySafety::Parallel
+    }
+
     fn description(&self) -> &str {
         "Search conversation history."
     }
@@ -386,6 +390,7 @@ mod tests {
             stdin_request_tx: None,
             graceful_shutdown_signal: None,
             execution_mode: crate::tool::ToolExecutionMode::Direct,
+            execution_control: Default::default(),
         };
 
         (ctx, base, previous_home)

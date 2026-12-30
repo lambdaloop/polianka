@@ -26,15 +26,76 @@ mod stall_watchdog;
 
 pub use model::{
     BackgroundCleanupResult, BackgroundTaskEventKind, BackgroundTaskEventRecord,
-    BackgroundTaskInfo, BackgroundTaskWaitReason, BackgroundTaskWaitResult,
-    RunningBackgroundProgress, SupervisedFinalize, SupervisedTaskOutcome, SupervisedTaskState,
-    TaskResult, TaskStatusFile, format_progress_display, format_progress_summary,
-    render_progress_bar,
+    BackgroundTaskInfo, BackgroundTaskWaitReason, BackgroundTaskWaitResult, DeliveryChannel,
+    DeliveryState, RunningBackgroundProgress, SupervisedFinalize, SupervisedTaskOutcome,
+    SupervisedTaskState, TaskResult, TaskResultSidecar, TaskStatusFile, format_progress_display,
+    format_progress_summary, render_progress_bar,
 };
 use model::{
     EXIT_MARKER_PREFIX, RunningTask, normalize_delivery, progress_equivalent,
     progress_event_record, progress_wait_reason, push_task_event, task_dir, terminal_event_record,
 };
+
+pub fn task_result_sidecar_path(output_dir: &std::path::Path, task_id: &str) -> std::path::PathBuf {
+    output_dir.join(format!("{task_id}.result.json"))
+}
+
+fn write_private(path: &std::path::Path, bytes: &[u8]) {
+    if std::fs::write(path, bytes).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
+fn write_task_result_sidecar(
+    output_path: &std::path::Path,
+    title: Option<String>,
+    metadata: Option<serde_json::Value>,
+    images: &[jcode_tool_types::ToolImage],
+    output_bytes: usize,
+) {
+    let Some(dir) = output_path.parent() else {
+        return;
+    };
+    let Some(task_id) = output_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".output"))
+    else {
+        return;
+    };
+    let mut persisted = Vec::new();
+    let mut used_bytes = 0usize;
+    for (index, image) in images
+        .iter()
+        .take(model::MAX_TASK_RESULT_IMAGES)
+        .enumerate()
+    {
+        if used_bytes + image.data.len() > model::MAX_TASK_RESULT_IMAGE_BYTES {
+            break;
+        }
+        used_bytes += image.data.len();
+        let file_name = format!("{task_id}.img{index}.bin");
+        write_private(&dir.join(&file_name), image.data.as_bytes());
+        persisted.push(model::PersistedTaskImage {
+            media_type: image.media_type.clone(),
+            file: file_name,
+            label: image.label.clone(),
+        });
+    }
+    let sidecar = TaskResultSidecar {
+        title,
+        metadata,
+        images: persisted,
+        output_bytes: output_bytes as u64,
+    };
+    if let Ok(json) = serde_json::to_vec_pretty(&sidecar) {
+        write_private(&task_result_sidecar_path(dir, task_id), &json);
+    }
+}
 
 /// Manages background task execution
 pub struct BackgroundTaskManager {
@@ -46,6 +107,9 @@ pub struct BackgroundTaskManager {
     /// fires a [`BusEvent::BackgroundTaskStalled`] after its task produces no
     /// output bytes and no progress events for the configured window.
     stall_watchdogs: Arc<RwLock<HashMap<String, JoinHandle<()>>>>,
+    /// Abortable delayed elapsed-review timers, keyed by task id, so finished
+    /// or cancelled tasks do not leave multi-minute timers behind.
+    elapsed_reviews: Arc<std::sync::Mutex<HashMap<String, JoinHandle<()>>>>,
     /// Status files already seen in a terminal state by [`Self::sweep`]. A
     /// finished task never runs again, so the periodic sweep skips them.
     settled: Arc<Mutex<std::collections::HashSet<PathBuf>>>,
@@ -109,6 +173,7 @@ impl BackgroundTaskManager {
             tasks: Arc::new(RwLock::new(HashMap::new())),
             progress_updates: Arc::new(Mutex::new(())),
             stall_watchdogs: Arc::new(RwLock::new(HashMap::new())),
+            elapsed_reviews: Arc::new(std::sync::Mutex::new(HashMap::new())),
             settled: Arc::new(Mutex::new(std::collections::HashSet::new())),
             supervisor_id: std::sync::RwLock::new(None),
             result_delivery: Arc::new(std::sync::Mutex::new(ResultDelivery::default())),
@@ -153,6 +218,61 @@ impl BackgroundTaskManager {
         self.result_delivery.lock().is_ok_and(|delivery| {
             delivery.observed.contains(task_id) || delivery.waiting.contains_key(task_id)
         })
+    }
+
+    /// Atomically claim delivery of a terminal task's actual output. Only one
+    /// caller (a tool wait/output or completion dispatcher) can win.
+    pub async fn claim_delivery(&self, task_id: &str, channel: model::DeliveryChannel) -> bool {
+        let _guard = self.progress_updates.lock().await;
+        let status_path = self.output_dir.join(format!("{}.status.json", task_id));
+        let Some(mut status) = self.read_status_file(&status_path).await else {
+            return false;
+        };
+        if status.status == BackgroundTaskStatus::Running {
+            return false;
+        }
+        match status.delivery {
+            model::DeliveryState::Delivered { .. } => return false,
+            model::DeliveryState::Pending | model::DeliveryState::Unseen => {}
+        }
+        status.delivery = model::DeliveryState::Delivered {
+            channel,
+            at: chrono::Utc::now().to_rfc3339(),
+        };
+        let via_tool = matches!(
+            channel,
+            model::DeliveryChannel::BgWait | model::DeliveryChannel::BgOutput
+        );
+        self.write_status_file(&status_path, &status).await;
+        if via_tool {
+            self.mark_result_observed(task_id);
+        }
+        true
+    }
+
+    pub fn result_sidecar(&self, task_id: &str) -> Option<TaskResultSidecar> {
+        let path = task_result_sidecar_path(&self.output_dir, task_id);
+        let content = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&content).ok()
+    }
+
+    pub fn result_images(&self, task_id: &str) -> Vec<jcode_tool_types::ToolImage> {
+        let Some(sidecar) = self.result_sidecar(task_id) else {
+            return Vec::new();
+        };
+        sidecar
+            .images
+            .into_iter()
+            .filter(|image| !image.file.contains('/') && !image.file.contains('\\'))
+            .filter_map(|image| {
+                let data = std::fs::read_to_string(self.output_dir.join(&image.file)).ok()?;
+                Some(jcode_tool_types::ToolImage {
+                    media_type: image.media_type,
+                    data,
+                    label: image.label,
+                })
+            })
+            .collect()
     }
 
     /// Create a new background task manager
@@ -728,6 +848,7 @@ impl BackgroundTaskManager {
             event_history: Vec::new(),
             stall_wake_seconds: None,
             supervisor_id,
+            delivery: Default::default(),
         };
         self.write_status_file(&info.status_file, &status).await;
         self.arm_elapsed_review(tool_name, &info.task_id);
@@ -803,6 +924,7 @@ impl BackgroundTaskManager {
             event_history: Vec::new(),
             stall_wake_seconds: None,
             supervisor_id: None,
+            delivery: Default::default(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&initial_status) {
             let _ = std::fs::write(&status_path, json);
@@ -826,6 +948,7 @@ impl BackgroundTaskManager {
         let (delivery_flags_tx, delivery_flags_rx) = watch::channel((notify, wake));
         let status_updates = Arc::clone(&self.progress_updates);
         let tasks_for_prune = Arc::clone(&self.tasks);
+        let reviews_for_prune = Arc::clone(&self.elapsed_reviews);
         let (registered_tx, registered_rx) = tokio::sync::oneshot::channel::<()>();
 
         // Spawn the background task
@@ -882,6 +1005,7 @@ impl BackgroundTaskManager {
                 event_history: prior_event_history,
                 stall_wake_seconds: None,
                 supervisor_id: None,
+                delivery: Default::default(),
             };
             push_task_event(
                 &mut final_status,
@@ -906,6 +1030,9 @@ impl BackgroundTaskManager {
                 ));
             }
             tasks_for_prune.write().await.remove(&task_id_clone);
+            if let Some(timer) = reviews_for_prune.lock().unwrap().remove(&task_id_clone) {
+                timer.abort();
+            }
 
             // Read output preview for notification
             let output_preview = tokio::fs::read_to_string(&output_path_clone)
@@ -948,6 +1075,7 @@ impl BackgroundTaskManager {
             started_at_rfc3339,
             delivery_flags: delivery_flags_tx,
             handle,
+            cancel: None,
         };
 
         self.tasks
@@ -991,6 +1119,30 @@ impl BackgroundTaskManager {
         wake: bool,
         handle: JoinHandle<Result<jcode_tool_types::ToolOutput>>,
     ) -> BackgroundTaskInfo {
+        self.adopt_with_options_and_cancel(
+            tool_name,
+            display_name,
+            session_id,
+            notify,
+            wake,
+            handle,
+            None,
+        )
+        .await
+    }
+
+    /// Adopt an already-spawned task and optionally register a cooperative
+    /// cancellation callback that fires before the task handle is aborted.
+    pub async fn adopt_with_options_and_cancel(
+        &self,
+        tool_name: &str,
+        display_name: Option<String>,
+        session_id: &str,
+        notify: bool,
+        wake: bool,
+        handle: JoinHandle<Result<jcode_tool_types::ToolOutput>>,
+        cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> BackgroundTaskInfo {
         let mut handle = model::AbortAdoptedTask(handle);
         // Reserve before the foreground caller can release its turn/tool guard.
         let runtime_activity = crate::runtime_activity::global()
@@ -1028,6 +1180,7 @@ impl BackgroundTaskManager {
             event_history: Vec::new(),
             stall_wake_seconds: None,
             supervisor_id: None,
+            delivery: Default::default(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&initial_status) {
             let _ = std::fs::write(&status_path, json);
@@ -1051,35 +1204,60 @@ impl BackgroundTaskManager {
         let (delivery_flags_tx, delivery_flags_rx) = watch::channel((notify, wake));
         let status_updates = Arc::clone(&self.progress_updates);
         let tasks_for_prune = Arc::clone(&self.tasks);
+        let reviews_for_prune = Arc::clone(&self.elapsed_reviews);
         let (registered_tx, registered_rx) = tokio::sync::oneshot::channel::<()>();
         let wrapper_handle = tokio::spawn(runtime_activity.scope(async move {
             let tool_result = (&mut handle.0).await;
             let duration_secs = started_at.elapsed().as_secs_f64();
 
-            let (status, exit_code, error, output_text) = match tool_result {
+            let (
+                status,
+                exit_code,
+                error,
+                output_text,
+                output_title,
+                output_metadata,
+                output_images,
+            ) = match tool_result {
                 Ok(Ok(output)) => (
                     BackgroundTaskStatus::Completed,
                     Some(0),
                     None,
                     output.output,
+                    output.title,
+                    output.metadata,
+                    output.images,
                 ),
                 Ok(Err(e)) => (
                     BackgroundTaskStatus::Failed,
                     None,
                     Some(e.to_string()),
                     e.to_string(),
+                    None,
+                    None,
+                    Vec::new(),
                 ),
                 Err(e) => (
                     BackgroundTaskStatus::Failed,
                     None,
                     Some(e.to_string()),
                     format!("Task panicked: {}", e),
+                    None,
+                    None,
+                    Vec::new(),
                 ),
             };
 
             if let Ok(mut file) = File::create(&output_path_clone).await {
                 let _ = file.write_all(output_text.as_bytes()).await;
             }
+            write_task_result_sidecar(
+                &output_path_clone,
+                output_title,
+                output_metadata,
+                &output_images,
+                output_text.len(),
+            );
 
             let status_guard = status_updates.lock().await;
             let (notify_flag, wake_flag) = *delivery_flags_rx.borrow();
@@ -1115,6 +1293,7 @@ impl BackgroundTaskManager {
                 event_history: prior_event_history,
                 stall_wake_seconds: None,
                 supervisor_id: None,
+                delivery: Default::default(),
             };
             push_task_event(
                 &mut final_status,
@@ -1134,6 +1313,9 @@ impl BackgroundTaskManager {
                 ));
             }
             tasks_for_prune.write().await.remove(&task_id_clone);
+            if let Some(timer) = reviews_for_prune.lock().unwrap().remove(&task_id_clone) {
+                timer.abort();
+            }
 
             let output_preview = if output_text.len() > 500 {
                 format!("{}...", crate::util::truncate_str(&output_text, 500))
@@ -1165,13 +1347,14 @@ impl BackgroundTaskManager {
         let running_task = RunningTask {
             task_id: task_id.clone(),
             tool_name: tool_name.to_string(),
-            display_name: None,
+            display_name: display_name,
             session_id: session_id.to_string(),
             status_path: status_path.clone(),
             started_at,
             started_at_rfc3339: initial_status.started_at.clone(),
             delivery_flags: delivery_flags_tx,
             handle: wrapper_handle,
+            cancel,
         };
 
         self.tasks
@@ -1311,13 +1494,7 @@ impl BackgroundTaskManager {
         return_on_progress: bool,
     ) -> Option<BackgroundTaskWaitResult> {
         let _waiting = self.begin_result_wait(&[task_id.to_string()]);
-        let result = self.wait_inner(task_id, max_wait, return_on_progress).await;
-        if let Some(result) = &result
-            && result.task.status != BackgroundTaskStatus::Running
-        {
-            self.mark_result_observed(task_id);
-        }
-        result
+        self.wait_inner(task_id, max_wait, return_on_progress).await
     }
 
     async fn wait_inner(
@@ -1608,14 +1785,31 @@ impl BackgroundTaskManager {
     pub async fn cancel_with_grace(
         &self,
         task_id: &str,
-        _graceful_timeout: std::time::Duration,
+        graceful_timeout: std::time::Duration,
     ) -> Result<bool> {
         // Never hold the map or status lock while awaiting the task: completion
         // needs both locks before it can exit.
         let task = self.tasks.write().await.remove(task_id);
         if let Some(mut task) = task {
-            task.handle.abort();
-            let _ = (&mut task.handle).await;
+            if let Some(timer) = self.elapsed_reviews.lock().unwrap().remove(task_id) {
+                timer.abort();
+            }
+            if let Some(cancel) = task.cancel.take() {
+                cancel();
+                if tokio::time::timeout(graceful_timeout, &mut task.handle)
+                    .await
+                    .is_ok()
+                {
+                    // The tool observed cancellation and returned cleanly; the
+                    // terminal status below still records the user's cancel.
+                } else {
+                    task.handle.abort();
+                    let _ = (&mut task.handle).await;
+                }
+            } else {
+                task.handle.abort();
+                let _ = (&mut task.handle).await;
+            }
             let _status_guard = self.progress_updates.lock().await;
 
             // Update status file
@@ -1641,6 +1835,7 @@ impl BackgroundTaskManager {
                 event_history: Vec::new(),
                 stall_wake_seconds: None,
                 supervisor_id: None,
+                delivery: Default::default(),
             };
             let event_status = final_status.status.clone();
             let event_exit_code = final_status.exit_code;
@@ -1690,7 +1885,7 @@ impl BackgroundTaskManager {
             #[cfg(unix)]
             {
                 let _ = crate::platform::signal_detached_process_group(pid, libc::SIGTERM);
-                tokio::time::sleep(_graceful_timeout).await;
+                tokio::time::sleep(graceful_timeout).await;
                 if crate::platform::is_process_running(pid) {
                     let _ = crate::platform::signal_detached_process_group(pid, libc::SIGKILL);
                 }
@@ -1753,6 +1948,9 @@ impl BackgroundTaskManager {
         let mut finalized = 0;
 
         for task in tasks {
+            if let Some(timer) = self.elapsed_reviews.lock().unwrap().remove(&task.task_id) {
+                timer.abort();
+            }
             task.handle.abort();
             // Wait (bounded) for the aborted future to actually drop, so
             // kill_on_drop children are killed before the upcoming exec.
@@ -1797,6 +1995,7 @@ impl BackgroundTaskManager {
                     .unwrap_or_default(),
                 stall_wake_seconds: None,
                 supervisor_id: None,
+                delivery: Default::default(),
             };
             push_task_event(
                 &mut final_status,

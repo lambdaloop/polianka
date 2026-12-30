@@ -99,6 +99,10 @@ impl Tool for ContextFoldingTool {
         }
     }
 
+    fn background_policy(&self) -> jcode_tool_core::BackgroundPolicy {
+        jcode_tool_core::BackgroundPolicy::Never
+    }
+
     fn description(&self) -> &str {
         match self.action {
             FoldAction::Compress => {
@@ -274,6 +278,7 @@ mod tests {
             stdin_request_tx: None,
             graceful_shutdown_signal: None,
             execution_mode: super::super::ToolExecutionMode::Direct,
+            execution_control: Default::default(),
         }
     }
 

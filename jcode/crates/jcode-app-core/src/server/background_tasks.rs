@@ -83,6 +83,9 @@ pub(super) async fn dispatch_background_task_completion(
     event_counter: &Arc<AtomicU64>,
     swarm_event_tx: &broadcast::Sender<SwarmEvent>,
 ) {
+    if let Some(update) = super::runtime_ssh_loops::on_external_unblock(&task.session_id) {
+        fanout_session_event(swarm_members, &task.session_id, update.event()).await;
+    }
     let notification = format_background_task_notification_markdown(task);
 
     if fanout_session_event(
@@ -126,16 +129,24 @@ pub(super) async fn dispatch_background_task_completion(
         ));
     }
 
-    if task.wake
-        && !result_already_delivered
-        && !emit_external_wake(
-            &task.session_id,
-            "background_task_completed",
-            &notification,
-            swarm_members,
-        )
-        .await
-        && !run_live_turn_if_idle(
+    if result_already_delivered {
+        return;
+    }
+    if emit_external_wake(
+        &task.session_id,
+        "background_task_completed",
+        &notification,
+        swarm_members,
+    )
+    .await
+    {
+        let _ = crate::background::global()
+            .claim_delivery(&task.task_id, crate::background::DeliveryChannel::WakeTurn)
+            .await;
+        return;
+    }
+    let delivered = if task.wake {
+        run_live_turn_if_idle(
             &task.session_id,
             &notification,
             Some(
@@ -152,7 +163,17 @@ pub(super) async fn dispatch_background_task_completion(
             ),
         )
         .await
-        && !queue_soft_interrupt_for_session(
+            || queue_soft_interrupt_for_session(
+                &task.session_id,
+                notification.clone(),
+                false,
+                SoftInterruptSource::BackgroundTask,
+                soft_interrupt_queues,
+                sessions,
+            )
+            .await
+    } else if task.notify && crate::turn_cancel_registry::has_active_turn(&task.session_id) {
+        queue_soft_interrupt_for_session(
             &task.session_id,
             notification.clone(),
             false,
@@ -161,7 +182,17 @@ pub(super) async fn dispatch_background_task_completion(
             sessions,
         )
         .await
-    {
+    } else {
+        false
+    };
+    if delivered {
+        let _ = crate::background::global()
+            .claim_delivery(
+                &task.task_id,
+                crate::background::DeliveryChannel::SoftInterrupt,
+            )
+            .await;
+    } else if task.wake || task.notify {
         crate::logging::warn(&format!(
             "Failed to deliver background task completion to session {}",
             task.session_id

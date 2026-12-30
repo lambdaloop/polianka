@@ -3,6 +3,7 @@ use anyhow::Result;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -100,7 +101,56 @@ pub struct TaskStatusFile {
     /// finalized by the supervisor's `deliver`, not by local pid polling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supervisor_id: Option<String>,
+    /// Whether this task's terminal output has reached the model. Persisted so
+    /// a completion delivered right before a reload is not delivered again.
+    #[serde(default)]
+    pub delivery: DeliveryState,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DeliveryState {
+    #[default]
+    Pending,
+    Unseen,
+    Delivered {
+        channel: DeliveryChannel,
+        at: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryChannel {
+    BgWait,
+    BgOutput,
+    SoftInterrupt,
+    WakeTurn,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskResultSidecar {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub metadata: Option<serde_json::Value>,
+    #[serde(default)]
+    pub images: Vec<PersistedTaskImage>,
+    #[serde(default)]
+    pub output_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersistedTaskImage {
+    pub media_type: String,
+    pub file: String,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+pub const MAX_TASK_RESULT_IMAGES: usize = 16;
+pub const MAX_TASK_RESULT_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 /// Terminal state reported by a jcode-supervisor `deliver` of kind `task_done`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,6 +334,8 @@ pub(super) struct RunningTask {
     pub(super) started_at_rfc3339: String,
     pub(super) delivery_flags: watch::Sender<(bool, bool)>,
     pub(super) handle: JoinHandle<Result<TaskResult>>,
+    /// Cooperative cancellation callback fired before aborting an adopted tool.
+    pub(super) cancel: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Result from a background task execution

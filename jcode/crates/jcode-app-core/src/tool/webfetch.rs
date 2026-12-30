@@ -103,6 +103,10 @@ impl Tool for WebFetchTool {
         "webfetch"
     }
 
+    fn concurrency_safety(&self) -> jcode_tool_core::ConcurrencySafety {
+        jcode_tool_core::ConcurrencySafety::Parallel
+    }
+
     fn description(&self) -> &str {
         "Fetch a URL."
     }

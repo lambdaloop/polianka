@@ -211,7 +211,16 @@ pub(super) async fn process_reserved_message_with_server_failover(
     if !enabled && result.is_err() {
         return result;
     }
-    retry_turn_with_server_failover(&mut guard, lease, result, reminder, event_tx.clone()).await?;
+    if let Err(error) =
+        retry_turn_with_server_failover(&mut guard, lease, result, reminder, event_tx.clone()).await
+    {
+        if let Some(update) =
+            super::runtime_ssh_loops::pause_after_turn_error(guard.session_id(), &guard, &error)
+        {
+            let _ = event_tx.send(update.event());
+        }
+        return Err(error);
+    }
     super::runtime_ssh_loops::run_reserved_followups(&mut guard, lease, event_tx).await
 }
 
@@ -257,7 +266,16 @@ pub(super) async fn process_reserved_locked_message_with_server_failover(
         event_tx.clone(),
     )
     .await;
-    retry_turn_with_server_failover(agent, lease, result, reminder, event_tx.clone()).await?;
+    if let Err(error) =
+        retry_turn_with_server_failover(agent, lease, result, reminder, event_tx.clone()).await
+    {
+        if let Some(update) =
+            super::runtime_ssh_loops::pause_after_turn_error(agent.session_id(), agent, &error)
+        {
+            let _ = event_tx.send(update.event());
+        }
+        return Err(error);
+    }
     super::runtime_ssh_loops::run_reserved_followups(agent, lease, event_tx).await
 }
 
@@ -299,7 +317,16 @@ pub(super) async fn process_reserved_locked_context_with_server_failover(
             std::time::Duration::from_secs(30),
         );
     }
-    retry_turn_with_server_failover(agent, lease, result, reminder, event_tx.clone()).await?;
+    if let Err(error) =
+        retry_turn_with_server_failover(agent, lease, result, reminder, event_tx.clone()).await
+    {
+        if let Some(update) =
+            super::runtime_ssh_loops::pause_after_turn_error(agent.session_id(), agent, &error)
+        {
+            let _ = event_tx.send(update.event());
+        }
+        return Err(error);
+    }
     super::runtime_ssh_loops::run_reserved_followups(agent, lease, event_tx).await
 }
 

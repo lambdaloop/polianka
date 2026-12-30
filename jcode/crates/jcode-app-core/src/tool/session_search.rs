@@ -293,6 +293,10 @@ impl Tool for SessionSearchTool {
         "session_search"
     }
 
+    fn concurrency_safety(&self) -> jcode_tool_core::ConcurrencySafety {
+        jcode_tool_core::ConcurrencySafety::Parallel
+    }
+
     fn description(&self) -> &str {
         "Search past chat sessions. Current session and tool noise hidden by default."
     }

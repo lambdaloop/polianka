@@ -42,7 +42,8 @@ fn selected_provider_oauth_email(
     provider: &dyn Provider,
     resolve: impl FnOnce() -> Option<String>,
 ) -> Option<crate::protocol::ProviderOAuthEmail> {
-    if provider.active_resolved_credential() == Some(jcode_provider_core::ResolvedCredential::ApiKey)
+    if provider.active_resolved_credential()
+        == Some(jcode_provider_core::ResolvedCredential::ApiKey)
     {
         return None;
     }
@@ -346,6 +347,7 @@ async fn build_model_catalog(
         agent_model_overrides: Default::default(),
         autoreview_enabled: None,
         autojudge_enabled: None,
+        auto_poke: super::runtime_ssh_loops::auto_poke_status(session_id),
         compaction_mode: Default::default(),
         activity: None,
         side_panel: Default::default(),
@@ -832,6 +834,7 @@ async fn send_history_from_persisted_session(
         agent_model_overrides,
         autoreview_enabled,
         autojudge_enabled,
+        auto_poke: super::runtime_ssh_loops::auto_poke_status(session_id),
         available_models: Vec::new(),
         available_model_routes: Vec::new(),
         available_service_tiers: Some(
@@ -1163,6 +1166,7 @@ async fn send_history_with_guard(
         agent_model_overrides,
         autoreview_enabled,
         autojudge_enabled,
+        auto_poke: super::runtime_ssh_loops::auto_poke_status(session_id),
         available_models,
         available_model_routes,
         available_service_tiers,

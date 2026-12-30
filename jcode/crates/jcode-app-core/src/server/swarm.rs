@@ -1881,6 +1881,12 @@ pub(super) async fn update_member_status_with_report_tldr(
                 // which wakes idle owners and queues reports for busy ones.
                 // Explicit stops are cancellation, not permission to restart.
                 if report_back_to_session_id.is_some() && status != "stopped" {
+                    if let Some(update) =
+                        super::runtime_ssh_loops::on_external_unblock(&recipient_session_id)
+                    {
+                        fanout_session_event(swarm_members, &recipient_session_id, update.event())
+                            .await;
+                    }
                     crate::bus::Bus::global().publish(crate::bus::BusEvent::SwarmWorkerReported(
                         crate::bus::SwarmWorkerReported {
                             session_id: recipient_session_id.clone(),

@@ -127,6 +127,7 @@ impl Agent {
 
     /// Run turns until no more tool calls
     pub(super) async fn run_turn(&mut self, print_output: bool) -> Result<String> {
+        self.clear_last_turn_guardrail_stop();
         let _runtime_activity =
             crate::runtime_activity::global().try_enter_session(&self.session.id)?;
         self.ensure_session_lease()?;
@@ -901,6 +902,7 @@ impl Agent {
                             stdin_request_tx: self.stdin_request_tx.clone(),
                             graceful_shutdown_signal: Some(self.graceful_shutdown.clone()),
                             execution_mode: ToolExecutionMode::AgentTurn,
+                            execution_control: Default::default(),
                         };
                         let tool_result = super::turn_streaming_mpsc::execute_with_background(
                             self.registry.clone(),
@@ -1241,6 +1243,7 @@ impl Agent {
                         Self::empty_turn_log_event(stop_reason.as_deref()),
                         stop_reason
                     ));
+                    self.set_last_turn_guardrail_stop();
                     if print_output {
                         println!("\n[provider guardrail] {}", notice);
                     }
@@ -1435,6 +1438,7 @@ impl Agent {
                     stdin_request_tx: self.stdin_request_tx.clone(),
                     graceful_shutdown_signal: Some(self.graceful_shutdown.clone()),
                     execution_mode: ToolExecutionMode::AgentTurn,
+                    execution_control: Default::default(),
                 };
 
                 if trace {

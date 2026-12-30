@@ -804,21 +804,11 @@ pub(super) async fn handle_remote_key_internal(
                     Some(Instant::now() + std::time::Duration::from_secs(3));
                 app.set_status_notice("Interrupting... sending your next prompt");
             } else if app.is_processing {
-                let disabled_auto_poke = app.auto_poke_incomplete_todos
-                    || app
-                        .queued_messages
-                        .iter()
-                        .any(|message| app_mod::commands::is_poke_message(message));
-                // Esc without a redirect stops daemon-owned continuation too.
-                // Send the control before cancellation reaches a turn boundary.
-                remote.runtime_command("poke", vec!["off".into()]).await?;
+                // Esc cancels the active turn. The daemon records it as a
+                // user-cancel pause for auto-poke without disabling the
+                // user's preference; the next message resumes continuation.
                 remote.cancel_with_reason("keyboard_escape").await?;
-                if disabled_auto_poke {
-                    app_mod::commands::disable_auto_poke(app);
-                    app.set_status_notice("Interrupting... Auto-poke OFF");
-                } else {
-                    app.set_status_notice("Interrupting...");
-                }
+                app.set_status_notice("Interrupting...");
             } else {
                 app.follow_chat_bottom();
                 input::clear_input_for_escape(app);

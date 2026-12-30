@@ -39,6 +39,7 @@ fn create_test_context(session_id: &str, working_dir: Option<std::path::PathBuf>
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: crate::tool::ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     }
 }
 
@@ -1202,6 +1203,7 @@ async fn build_ignores_stale_pending_requests_when_computing_queue_position() {
     storage::write_json(
         &stale_status_path,
         &background::TaskStatusFile {
+            delivery: Default::default(),
             task_id: "stale-task".to_string(),
             tool_name: "selfdev-build".to_string(),
             display_name: Some("selfdev build".to_string()),
@@ -1305,6 +1307,7 @@ fn reconcile_pending_state_maps_superseded_background_status() {
     storage::write_json(
         &status_path,
         &background::TaskStatusFile {
+            delivery: Default::default(),
             task_id: "superseded-task".to_string(),
             tool_name: "selfdev-build".to_string(),
             display_name: Some("selfdev build".to_string()),

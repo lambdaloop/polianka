@@ -173,6 +173,10 @@ impl Tool for AskUserTool {
         ASK_USER_TOOL_NAME
     }
 
+    fn background_policy(&self) -> jcode_tool_core::BackgroundPolicy {
+        jcode_tool_core::BackgroundPolicy::Never
+    }
+
     fn description(&self) -> &str {
         "Ask the user questions and wait for the answers."
     }
@@ -277,6 +281,7 @@ mod tests {
             stdin_request_tx: tx,
             graceful_shutdown_signal: None,
             execution_mode: ToolExecutionMode::AgentTurn,
+            execution_control: Default::default(),
         }
     }
 

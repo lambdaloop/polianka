@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::time::Duration;
 
 const MAX_PARALLEL: usize = 10;
 
@@ -275,7 +276,9 @@ impl Tool for BatchTool {
                 let parameters = parameters.clone();
                 let sub_ctx = ctx.for_subcall(format!("batch-{}-{}", i + 1, tool_name.clone()));
                 async move {
-                    let result = registry.execute(&tool_name, parameters, sub_ctx).await;
+                    let result =
+                        execute_batch_subcall(registry, tool_name.clone(), parameters, sub_ctx)
+                            .await;
                     (i, tool_name, result)
                 }
             })
@@ -357,6 +360,89 @@ impl Tool for BatchTool {
         let mut result = ToolOutput::new(output);
         result.images = images;
         Ok(result)
+    }
+}
+
+/// Each subcall gets its own foreground budget. Fast siblings finish inline;
+/// slow ones are adopted as background tasks so the batch can return without
+/// holding up the turn (their completion wakes the agent later).
+async fn execute_batch_subcall(
+    registry: Registry,
+    tool_name: String,
+    parameters: Value,
+    ctx: ToolContext,
+) -> Result<ToolOutput> {
+    let budget = Duration::from_millis(crate::config::config().tools.auto_background_timeout_ms);
+    let excluded = matches!(
+        tool_name.as_str(),
+        "ask_user" | "todo" | "compress" | "decompress" | "context_status" | "selfdev"
+    ) || tool_name.starts_with("hub_")
+        || (tool_name == "bg" && parameters.get("action").and_then(Value::as_str) == Some("wait"))
+        || (tool_name == "swarm"
+            && parameters.get("action").and_then(Value::as_str) == Some("await_members"));
+    let explicit_ms = parameters
+        .get("timeout_ms")
+        .or_else(|| parameters.get("timeout"))
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            parameters
+                .get("timeout_seconds")
+                .and_then(Value::as_f64)
+                .map(|s| (s * 1000.0) as u64)
+        });
+    let can_handoff = !excluded
+        && budget > Duration::ZERO
+        && !explicit_ms.is_some_and(|ms| ms <= budget.as_millis() as u64 + 2_000);
+    if !can_handoff {
+        return registry.execute(&tool_name, parameters, ctx).await;
+    }
+    let session = ctx.session_id.clone();
+    let display_name = parameters
+        .get("intent")
+        .and_then(Value::as_str)
+        .map(|intent| {
+            crate::util::truncate_str(&intent.split_whitespace().collect::<Vec<_>>().join(" "), 28)
+                .to_string()
+        })
+        .filter(|name| !name.is_empty());
+    let running_registry = registry.clone();
+    let running_name = tool_name.clone();
+    let cancel_token = ctx.execution_control.cancel.clone();
+    let cancel: Option<std::sync::Arc<dyn Fn() + Send + Sync>> =
+        Some(std::sync::Arc::new(move || cancel_token.cancel()));
+    let mut handle = match crate::runtime_activity::spawn_session(&session, async move {
+        running_registry
+            .execute(&running_name, parameters, ctx)
+            .await
+    }) {
+        Some(handle) => handle,
+        None => {
+            return Err(anyhow::anyhow!(
+                "Session transfer in progress; subcall not accepted"
+            ));
+        }
+    };
+    tokio::select! {
+        biased;
+        result = &mut handle => result.map_err(|e| anyhow::anyhow!("Batch subcall panicked: {e}"))?,
+        _ = tokio::time::sleep(budget) => {
+            let info = crate::background::global()
+                .adopt_with_options_and_cancel(
+                    &tool_name,
+                    display_name,
+                    &session,
+                    true,
+                    true,
+                    handle,
+                    cancel,
+                )
+                .await;
+            Ok(ToolOutput::new(format!(
+                "Moved to background (task_id: {}, wake: on) after {}s. Its result will be delivered automatically when it finishes.",
+                info.task_id,
+                budget.as_secs_f64()
+            )))
+        }
     }
 }
 

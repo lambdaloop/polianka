@@ -1213,9 +1213,21 @@ pub(super) async fn handle_client(
                     )
                     .await;
                 }
+                if processing_message_id == Some(id)
+                    && let Some(update) =
+                        super::runtime_ssh_loops::on_user_message(&client_session_id)
+                {
+                    super::state::fanout_session_event(
+                        &swarm_members,
+                        &client_session_id,
+                        update.event(),
+                    )
+                    .await;
+                }
             }
 
             Request::Cancel { id } => {
+                let was_processing = client_is_processing;
                 cancel_processing_message(
                     &mut ProcessingState {
                         client_is_processing: &mut client_is_processing,
@@ -1243,6 +1255,18 @@ pub(super) async fn handle_client(
                         info.is_processing = false;
                         info.current_tool_name = None;
                     }
+                }
+                if was_processing
+                    && !client_is_processing
+                    && let Some(update) =
+                        super::runtime_ssh_loops::on_user_cancel(&client_session_id)
+                {
+                    super::state::fanout_session_event(
+                        &swarm_members,
+                        &client_session_id,
+                        update.event(),
+                    )
+                    .await;
                 }
             }
 
@@ -1323,6 +1347,17 @@ pub(super) async fn handle_client(
                             client_ids: client_id.into_iter().collect(),
                         });
                     }
+                    if processing_message_id == Some(id)
+                        && let Some(update) =
+                            super::runtime_ssh_loops::on_user_message(&client_session_id)
+                    {
+                        super::state::fanout_session_event(
+                            &swarm_members,
+                            &client_session_id,
+                            update.event(),
+                        )
+                        .await;
+                    }
                     if !client_is_processing {
                         let mut connections = client_connections.write().await;
                         if let Some(info) = connections.get_mut(&client_connection_id) {
@@ -1339,6 +1374,16 @@ pub(super) async fn handle_client(
                         &session_control,
                         &client_event_tx,
                     );
+                    if let Some(update) =
+                        super::runtime_ssh_loops::on_user_message(&client_session_id)
+                    {
+                        super::state::fanout_session_event(
+                            &swarm_members,
+                            &client_session_id,
+                            update.event(),
+                        )
+                        .await;
+                    }
                 }
             }
 

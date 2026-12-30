@@ -1,11 +1,9 @@
 pub(crate) const BACKGROUND_WAIT_GUIDANCE: &str = "While this task runs, try to make progress on other useful work that does not depend on its result. If nothing independent remains, wait for completion rather than repeatedly polling. Do not duplicate the running task or change inputs it is still using.";
 
-/// Whether an automatic (budget-expired) handoff should wake the session when
-/// the task finishes. External hosts only resume an idle session on
-/// `wake_requested`, so without this the result of any call over the budget is
-/// never seen. Interactive clients keep the notify-only default.
-pub(crate) fn auto_handoff_wake_for(mode: crate::config::WakeMode) -> bool {
-    mode == crate::config::WakeMode::External
+/// Automatic handoffs deliver their result by waking an idle session and
+/// injecting a soft interrupt into a busy one, in every wake mode.
+pub(crate) fn auto_handoff_wake_for(_mode: crate::config::WakeMode) -> bool {
+    true
 }
 
 pub(crate) fn auto_handoff_wake() -> bool {
@@ -885,6 +883,16 @@ impl Registry {
         } else {
             Self::resolve_tool_name(unqualified_name)
         }
+    }
+
+    /// Whether adjacent calls to this tool may execute concurrently.
+    pub async fn concurrency_safety(&self, name: &str) -> jcode_tool_core::ConcurrencySafety {
+        let tools = self.tools.read().await;
+        let resolved = Self::resolve_tool_name(name);
+        tools
+            .get(resolved)
+            .map(|tool| tool.concurrency_safety())
+            .unwrap_or(jcode_tool_core::ConcurrencySafety::Barrier)
     }
 
     /// Execute a tool by name

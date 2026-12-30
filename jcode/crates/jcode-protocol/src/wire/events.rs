@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Auto-poke status for one session, shown in the client and sent on changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoPokeStatus {
+    /// User/config preference for automatic todo continuation.
+    #[serde(default)]
+    pub preference_enabled: bool,
+    /// Whether the daemon will currently continue incomplete work on its own.
+    #[serde(default)]
+    pub effective_enabled: bool,
+    /// Why continuation is paused, when it is disabled by a circuit breaker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_reason: Option<String>,
+    /// Whether a multi-turn `/improve` or `/refactor` workflow is active.
+    #[serde(default)]
+    pub workflow_active: bool,
+}
+
 /// A provider-reported account limit beyond the two legacy quota slots.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountUsageWindow {
@@ -738,6 +755,9 @@ pub enum ServerEvent {
         /// Current live processing state for this session, if known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activity: Option<SessionActivitySnapshot>,
+        /// Daemon-owned automatic continuation status for this session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto_poke: Option<AutoPokeStatus>,
         /// Session-scoped side panel pages and active focus state
         #[serde(default, skip_serializing_if = "snapshot_is_empty")]
         side_panel: SidePanelSnapshot,
@@ -759,6 +779,17 @@ pub enum ServerEvent {
         compacted_remaining: usize,
         #[serde(default)]
         compacted_hidden_prompts: usize,
+    },
+
+    /// Automatic continuation status changed for a session.
+    #[serde(rename = "auto_poke_changed")]
+    AutoPokeChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        status: AutoPokeStatus,
+        /// Optional one-line notice to display in the transcript.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
     },
 
     /// Side panel state changed for the active session

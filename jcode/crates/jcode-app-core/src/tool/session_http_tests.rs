@@ -124,6 +124,7 @@ fn context(session: &str) -> crate::tool::ToolContext {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: jcode_tool_core::ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     }
 }
 

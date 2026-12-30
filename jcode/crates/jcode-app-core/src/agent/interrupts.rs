@@ -252,6 +252,21 @@ impl Agent {
         self.graceful_shutdown.fire();
     }
 
+    pub fn last_turn_guardrail_stop(&self) -> bool {
+        self.last_turn_guardrail_stop
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(super) fn set_last_turn_guardrail_stop(&self) {
+        self.last_turn_guardrail_stop
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(super) fn clear_last_turn_guardrail_stop(&self) {
+        self.last_turn_guardrail_stop
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
     pub(super) fn is_graceful_shutdown(&self) -> bool {
         self.graceful_shutdown.is_set()
     }

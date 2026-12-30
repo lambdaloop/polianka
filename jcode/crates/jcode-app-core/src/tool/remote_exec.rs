@@ -275,15 +275,19 @@ async fn execute_background(mut input: Value, ctx: &ToolContext) -> Result<ToolO
         fields.insert("timeout".into(), BACKGROUND_COMMAND_TIMEOUT_MS.into());
     }
     let task_ctx = ctx.clone();
+    let cancel_token = ctx.execution_control.cancel.clone();
+    let cancel: Option<std::sync::Arc<dyn Fn() + Send + Sync>> =
+        Some(std::sync::Arc::new(move || cancel_token.cancel()));
     let handle = tokio::spawn(async move { call("bash", input, &task_ctx).await });
     let info = crate::background::global()
-        .adopt_with_options(
+        .adopt_with_options_and_cancel(
             "bash",
             Some(display_name.clone()),
             &ctx.session_id,
             notify,
             wake,
             handle,
+            cancel,
         )
         .await;
     let delivery = if wake {
@@ -409,6 +413,7 @@ where
                             stdin_request_tx: None,
                             graceful_shutdown_signal: None,
                             execution_mode: ToolExecutionMode::AgentTurn,
+                            execution_control: Default::default(),
                         };
                         registry.execute_local(&name, input, ctx).await
                     } else {

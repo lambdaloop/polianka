@@ -1,6 +1,6 @@
 use super::{
-    Config, DiffDisplayMode, DisplayConfig, HookCommands, McpToolsMode,
-    ProviderConfig, SessionPickerResumeAction, SwarmSpawnMode, ToolConfig, config_env_fingerprint,
+    Config, DiffDisplayMode, DisplayConfig, HookCommands, McpToolsMode, ProviderConfig,
+    SessionPickerResumeAction, SwarmSpawnMode, ToolConfig, config_env_fingerprint,
     populate_context_limits_from_config_ref,
 };
 use std::ffi::OsString;
@@ -161,7 +161,6 @@ fn auto_poke_environment_override_uses_standard_boolean_values() {
 
     restore_env_var("JCODE_AUTO_POKE", previous);
 }
-
 
 #[test]
 fn swarm_max_concurrent_agents_parses_and_allows_zero_for_unbounded() {
@@ -1757,10 +1756,10 @@ fn removed_overscroll_status_key_still_loads_config() {
 }
 #[test]
 fn tool_auto_background_timeout_configuration() {
-    assert_eq!(ToolConfig::default().auto_background_timeout_ms, 3_000);
+    assert_eq!(ToolConfig::default().auto_background_timeout_ms, 12_000);
     for contents in ["", "[tools]\n"] {
         let config: Config = toml::from_str(contents).unwrap();
-        assert_eq!(config.tools.auto_background_timeout_ms, 3_000);
+        assert_eq!(config.tools.auto_background_timeout_ms, 12_000);
     }
     for timeout in [0_u64, 1, 1250, 60_000, u64::MAX / 2] {
         let config: Config = toml::from_str(&format!(

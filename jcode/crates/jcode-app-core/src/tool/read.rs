@@ -121,6 +121,10 @@ impl Tool for ReadTool {
         "read"
     }
 
+    fn concurrency_safety(&self) -> jcode_tool_core::ConcurrencySafety {
+        jcode_tool_core::ConcurrencySafety::Parallel
+    }
+
     fn description(&self) -> &str {
         "Read a file. Supports text files, image files, and PDFs."
     }

@@ -149,12 +149,38 @@ pub(super) fn disable_auto_poke(app: &mut App) -> usize {
     app.auto_poke_attempts = 0;
     app.last_todo_ownership_fingerprint = None;
     app.todo_gate_digest_delivered = false;
+    app.auto_poke_pause_reason = None;
     cleared
 }
 
-#[path = "commands_auto_poke_errors.rs"]
-mod auto_poke_errors;
-pub(super) use auto_poke_errors::is_non_retryable_auto_poke_error;
+/// Pause automatic pokes for the current work cycle without turning the
+/// user's preference off. A new user prompt or `/poke on` resumes it.
+pub(super) fn pause_auto_poke_cycle(app: &mut App, reason: &str) -> usize {
+    let cleared = clear_queued_poke_messages(app);
+    app.auto_poke_pause_reason = Some(reason.to_string());
+    app.todo_confidence_spike_challenged = false;
+    app.todo_completion_gate_attempts = 0;
+    app.last_todo_ownership_fingerprint = None;
+    app.todo_gate_digest_delivered = false;
+    cleared
+}
+
+/// A fresh user turn (or explicit `/poke on`) resumes a paused cycle.
+pub(super) fn resume_auto_poke_cycle(app: &mut App) {
+    app.auto_poke_pause_reason = None;
+    app.last_auto_poke_fingerprint = None;
+    app.auto_poke_attempts = 0;
+    app.todo_confidence_spike_challenged = false;
+    app.todo_completion_gate_attempts = 0;
+    app.last_todo_ownership_fingerprint = None;
+    app.todo_gate_digest_delivered = false;
+    app.consecutive_guardrail_stops = 0;
+    app.turn_guardrail_stopped = false;
+}
+
+pub(super) use crate::auto_poke_errors::{
+    is_fatal_model_endpoint_error, is_non_retryable_auto_poke_error,
+};
 
 /// Whether `error` is a transient connectivity failure (DNS, name resolution,
 /// routing, unreachable host) that the agent itself cannot repair by resending
@@ -184,45 +210,16 @@ pub(super) fn is_auto_poke_connectivity_error(error: &str) -> bool {
         .any(|marker| lower.contains(marker))
 }
 
-/// Whether `error` is a deterministic model/endpoint-capability failure that can
-/// never succeed by resending the identical request: the configured model is not
-/// valid for the configured endpoint (e.g. Volcengine Ark's coding-plan endpoint
-/// returning `404 UnsupportedModel` for a model that lacks the coding plan
-/// feature, or a plain model-not-found). Unlike the broader
-/// [`is_non_retryable_auto_poke_error`] set (which also covers billing, payload
-/// size, auth, etc.), this is narrow enough that we can fail fast *regardless of
-/// auto-poke* during reconnect/recovery continuation instead of burning the
-/// retry budget on a request that is structurally guaranteed to 4xx. See #387.
-pub(super) fn is_fatal_model_endpoint_error(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-
-    let model_endpoint_markers = [
-        "unsupportedmodel",
-        "unsupported model",
-        "does not support the coding plan",
-        "coding plan feature",
-        "model_not_found",
-        "model_not_supported",
-        "invalid model",
-        "the model does not exist",
-        "model does not exist",
-    ];
-
-    model_endpoint_markers
-        .iter()
-        .any(|marker| lower.contains(marker))
-}
-
 pub(super) fn stop_auto_poke_for_non_retryable_error(app: &mut App, error: &str) -> bool {
     if !app.auto_poke_incomplete_todos || !is_non_retryable_auto_poke_error(error) {
         return false;
     }
 
-    let cleared = disable_auto_poke(app);
+    let cleared = pause_auto_poke_cycle(app, "non_retryable_error");
     app.rate_limit_pending_message = None;
     app.rate_limit_reset = None;
     app.push_display_message(DisplayMessage::system(format!(
-        "🛑 The last request failed in a way that retrying won't fix, so we stopped poking.{} Fix the request or session, then /poke to resume.",
+        "🛑 The last request failed in a way that retrying won't fix, so we paused poking.{} Fix the request or session, then send a message or /poke to resume.",
         if cleared == 0 {
             String::new()
         } else {
@@ -282,6 +279,7 @@ pub(super) fn activate_auto_poke(app: &mut App) -> PokeActivation {
     app.last_auto_poke_fingerprint = None;
     app.auto_poke_attempts = 0;
     app.last_todo_ownership_fingerprint = None;
+    app.auto_poke_pause_reason = None;
     // Re-arming starts a fresh review cycle, so the deferred quality digest is
     // eligible to be delivered again for the upcoming work.
     app.todo_gate_digest_delivered = false;
@@ -607,6 +605,9 @@ pub(super) fn poke_status_message(app: &App) -> String {
     );
     if queued_followup {
         message.push_str(" A follow-up poke is queued.");
+    }
+    if let Some(reason) = app.auto_poke_pause_reason.as_deref() {
+        message.push_str(&format!(" Paused: {reason}."));
     }
     if app.is_processing {
         message.push_str(" A turn is currently running.");

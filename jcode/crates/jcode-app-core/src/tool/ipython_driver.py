@@ -24,6 +24,9 @@ import signal
 import sys
 import threading
 import time
+import types
+import pickle
+import builtins
 
 _proto = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
 os.dup2(2, 1)
@@ -65,11 +68,41 @@ class _Cell:
         self.compiler = None
         self.in_interruptible = False
         self.done = False
+        self.children = set()
+        self.children_lock = threading.Lock()
+
+    def register_child(self, pgid):
+        with self.children_lock:
+            self.children.add(pgid)
+
+    def unregister_child(self, pgid):
+        with self.children_lock:
+            self.children.discard(pgid)
 
 
 _cells_lock = threading.Lock()
 _cells = {}
 _next_exec_count = 1
+
+
+class _ThreadBytesBuffer:
+    """Binary `.buffer` view over a per-thread text stream."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, data):
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            text = bytes(data).decode("utf-8", errors="replace")
+        else:
+            text = str(data)
+        return self._stream.write(text)
+
+    def flush(self):
+        self._stream.flush()
+
+    def writable(self):
+        return True
 
 
 class _ThreadStream:
@@ -107,7 +140,7 @@ class _ThreadStream:
 
     @property
     def buffer(self):
-        return self._target().buffer
+        return _ThreadBytesBuffer(self)
 
     def writable(self):
         return True
@@ -137,6 +170,7 @@ def _deliver_reply(msg):
     box["ok"] = bool(msg.get("ok"))
     box["output"] = msg.get("output", "")
     box["error"] = msg.get("error") or "jcode tool call failed"
+    box["images"] = msg.get("images") or []
     event.set()
 
 
@@ -161,6 +195,19 @@ def _host_call(tool, args):
                 raise KeyboardInterrupt
         if not box.get("ok"):
             raise RuntimeError(box.get("error") or "jcode tool call failed")
+        images = box.get("images") or []
+        if images:
+            try:
+                from IPython.display import publish_display_data
+                for image in images:
+                    mime = image.get("mime") or "image/png"
+                    label = image.get("label") or "tool image"
+                    publish_display_data({
+                        mime: image.get("data", ""),
+                        "text/plain": f"[{label}: {mime}]",
+                    })
+            except Exception:
+                pass
         return box.get("output", "")
     finally:
         with _pending_lock:
@@ -179,6 +226,15 @@ from IPython.core.interactiveshell import InteractiveShell  # noqa: E402
 
 
 class _ConcurrentDisplayHook(DisplayHook):
+    # The host already renders the expression result once as `Out: ...`.
+    # Keep the hook's bookkeeping (_ / __ / _oh / exec_result / history), but
+    # don't print `Out[N]: ...` into the cell's stdout as well.
+    def write_output_prompt(self):
+        return
+
+    def write_format_data(self, format_dict, md_dict=None):
+        return
+
     @property
     def exec_result(self):
         return getattr(_tls, "exec_result", None)
@@ -306,6 +362,85 @@ shell.ex(
 shell.user_ns["_jcode_host_call"] = _host_call
 shell.ex("from jcode_ipython_helpers import *")
 sys.modules["jcode_ipython_helpers"]._jcode_host_call = _host_call
+sys.modules["jcode_ipython_helpers"]._driver_cell = lambda: getattr(_tls, "ctx", None)
+
+_checkpoint_excluded = set(shell.user_ns)
+_checkpoint_lock = threading.Lock()
+_checkpoint_restored = False
+_SAFE_PICKLE_BUILTINS = {
+    "dict", "list", "tuple", "set", "frozenset", "int", "float", "complex",
+    "str", "bytes", "bytearray", "bool", "range",
+}
+
+
+class _RestrictedCheckpointUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        if module == "builtins" and name in _SAFE_PICKLE_BUILTINS:
+            return getattr(builtins, name)
+        if module == "collections" and name in {"OrderedDict", "defaultdict", "deque"}:
+            return getattr(__import__("collections"), name)
+        raise pickle.UnpicklingError(f"unsupported checkpoint type {module}.{name}")
+
+
+def _checkpoint_candidate(value):
+    if isinstance(value, (type, types.ModuleType, types.FunctionType, types.BuiltinFunctionType,
+                          types.MethodType, types.LambdaType)):
+        return False
+    return True
+
+
+def _restore_checkpoint_once():
+    global _checkpoint_restored
+    with _checkpoint_lock:
+        if _checkpoint_restored:
+            return
+        _checkpoint_restored = True
+        try:
+            text = _host_call("__jcode_checkpoint__", {"action": "load"})
+            payload = json.loads(text or "{}").get("data")
+            if not payload:
+                return
+            raw = base64.b64decode(payload)
+            values = _RestrictedCheckpointUnpickler(io.BytesIO(raw)).load()
+            if isinstance(values, dict):
+                for key, value in values.items():
+                    if isinstance(key, str) and key.isidentifier() and not key.startswith("_") \
+                            and key not in _checkpoint_excluded and _checkpoint_candidate(value):
+                        shell.user_ns[key] = value
+        except Exception:
+            pass
+
+
+def _save_checkpoint():
+    try:
+        values = {}
+        budget = 3 * 1024 * 1024
+        started = time.monotonic()
+        for key, value in list(shell.user_ns.items()):
+            if time.monotonic() - started > 0.15:
+                break
+            nbytes = getattr(value, "nbytes", None)
+            if isinstance(nbytes, int) and nbytes > 512 * 1024:
+                continue
+            if (not isinstance(key, str) or not key.isidentifier() or key.startswith("_")
+                    or key in _checkpoint_excluded or not _checkpoint_candidate(value)):
+                continue
+            try:
+                size = len(pickle.dumps(value, protocol=4))
+            except Exception:
+                continue
+            if size > budget:
+                continue
+            budget -= size
+            values[key] = value
+        raw = pickle.dumps(values, protocol=4)
+        if len(raw) <= 4 * 1024 * 1024:
+            _host_call("__jcode_checkpoint__", {
+                "action": "save",
+                "data": base64.b64encode(raw).decode("ascii"),
+            })
+    except Exception:
+        pass
 try:
     import matplotlib
 
@@ -369,6 +504,17 @@ def _interrupt(exec_id):
     if ctx is None or ctx.done or ctx.interrupted.is_set():
         return
     ctx.interrupted.set()
+    with ctx.children_lock:
+        children = list(ctx.children)
+    if children:
+        def _kill_children():
+            for pgid in children:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_kill_children, daemon=True).start()
     if not ctx.in_interruptible:
         _raise_async(ctx.thread_ident, KeyboardInterrupt)
 
@@ -421,10 +567,16 @@ def _run_cell(ctx):
         if ctx.interrupted.is_set():
             internal = KeyboardInterrupt()
         else:
+            _restore_checkpoint_once()
             try:
                 res = shell.run_cell(ctx.code, store_history=True)
             except BaseException as exc:
                 internal = exc
+            try:
+                with _checkpoint_lock:
+                    _save_checkpoint()
+            except BaseException:
+                pass
         ctx.done = True
         try:
             msg = _build_result(ctx, res, internal)

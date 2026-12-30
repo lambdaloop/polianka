@@ -170,6 +170,10 @@ impl Tool for WebSearchTool {
         "websearch"
     }
 
+    fn concurrency_safety(&self) -> jcode_tool_core::ConcurrencySafety {
+        jcode_tool_core::ConcurrencySafety::Parallel
+    }
+
     fn description(&self) -> &str {
         jcode_message_types::provider_native::LOCAL_WEBSEARCH_DESCRIPTION
     }

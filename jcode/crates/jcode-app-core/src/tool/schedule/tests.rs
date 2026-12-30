@@ -169,6 +169,7 @@ async fn test_schedule_tool_defaults_to_resuming_originating_session() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: crate::tool::ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
 
     let output = tool
@@ -226,6 +227,7 @@ async fn test_schedule_tool_requires_time() {
         stdin_request_tx: None,
         graceful_shutdown_signal: None,
         execution_mode: crate::tool::ToolExecutionMode::Direct,
+        execution_control: Default::default(),
     };
 
     let err = tool

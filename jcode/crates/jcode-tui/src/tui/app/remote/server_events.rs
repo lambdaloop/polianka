@@ -120,6 +120,12 @@ use history_fingerprint::{
 #[path = "server_events/history_dedup_tests.rs"]
 mod history_dedup_tests;
 
+fn apply_auto_poke_status(app: &mut App, status: crate::protocol::AutoPokeStatus) {
+    app.auto_poke_incomplete_todos = status.preference_enabled;
+    app.auto_poke_default_on = status.preference_enabled;
+    app.auto_poke_pause_reason = status.pause_reason;
+}
+
 fn handle_server_event_inner(
     app: &mut App,
     event: ServerEvent,
@@ -185,13 +191,27 @@ fn handle_server_event_inner(
     } = event
     {
         remote.finish_runtime_command(id);
-        if command == "poke"
-            && let Some(enabled) = data["poke_enabled"].as_bool()
-        {
-            app.auto_poke_incomplete_todos = enabled;
-            app.auto_poke_default_on = enabled;
+        if command == "poke" {
+            if let Ok(status) =
+                serde_json::from_value::<crate::protocol::AutoPokeStatus>(data["auto_poke"].clone())
+            {
+                apply_auto_poke_status(app, status);
+            } else if let Some(enabled) = data["poke_enabled"].as_bool() {
+                app.auto_poke_incomplete_todos = enabled;
+                app.auto_poke_default_on = enabled;
+            }
         }
         app.push_display_message(DisplayMessage::system(message));
+        return true;
+    }
+    if let ServerEvent::AutoPokeChanged {
+        status, notice, ..
+    } = &event
+    {
+        apply_auto_poke_status(app, status.clone());
+        if let Some(notice) = notice.clone() {
+            app.push_display_message(DisplayMessage::system(notice));
+        }
         return true;
     }
 
@@ -1246,7 +1266,6 @@ fn handle_server_event_inner(
                 )
             {
                 app.clear_pending_remote_retry();
-                crate::tui::app::commands::disable_auto_poke(app);
                 app.overnight_auto_poke = None;
                 if app.pending_provider_failover.is_none()
                     && app.pending_automatic_failover_route.is_none()
@@ -1348,11 +1367,6 @@ fn handle_server_event_inner(
             // auto-retry budget on guaranteed 4xx responses (#387).
             if crate::tui::app::commands::is_fatal_model_endpoint_error(&message) {
                 app.clear_pending_remote_retry();
-                if app.auto_poke_incomplete_todos {
-                    crate::tui::app::commands::stop_auto_poke_for_non_retryable_error(
-                        app, &message,
-                    );
-                }
                 app.push_display_message(DisplayMessage::system(
                     "🛑 Not retrying: the model is not valid for the configured endpoint (e.g. an Ark coding-plan endpoint rejecting a model without the coding plan feature, or a model-not-found). Check the model name and base URL (the coding endpoint `/api/coding/v3` only accepts coding-plan models; use `/api/v3` otherwise), then send again.".to_string(),
                 ));
@@ -1375,7 +1389,6 @@ fn handle_server_event_inner(
                 ) {
                     return false;
                 }
-                crate::tui::app::commands::stop_auto_poke_for_non_retryable_error(app, &message);
                 // Terminal: no retry will fire. Offer a one-keypress switch to
                 // the next best model/auth-method (e.g. an expired OAuth login
                 // -> a working provider) with the failed payload staged.
@@ -1519,6 +1532,7 @@ fn handle_server_event_inner(
             agent_model_overrides,
             autoreview_enabled,
             autojudge_enabled,
+            auto_poke,
             available_models,
             available_model_routes,
             mcp_servers,
@@ -1548,6 +1562,9 @@ fn handle_server_event_inner(
             side_panel,
             ..
         } => {
+            if let Some(status) = auto_poke {
+                apply_auto_poke_status(app, status);
+            }
             if let Some(base_count) = messages_base_count {
                 // Delta History: the server verified our advertised prefix and
                 // sent only the messages after it. Rebuild the full list so the

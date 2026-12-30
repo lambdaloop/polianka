@@ -5,7 +5,7 @@
 
 use super::{Tool, ToolContext, ToolOutput};
 use crate::background;
-use crate::bus::BackgroundTaskStatus;
+use crate::bus::{BackgroundTaskStatus, Bus, BusEvent};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -111,7 +111,7 @@ fn default_watch_wake() -> bool {
 }
 
 fn default_wait_return_on_progress() -> bool {
-    true
+    false
 }
 
 const DEFAULT_WAIT_SECONDS: u64 = 60;
@@ -432,6 +432,27 @@ fn output_preview(output: &str, tail: Option<usize>) -> (String, bool) {
     }
 }
 
+/// Head+tail preview for wait responses: keep the initial failure/summary
+/// lines as well as the final outcome instead of discarding everything but the
+/// last `lines` lines.
+fn head_tail_preview(output: &str, lines: usize) -> (String, bool) {
+    if lines == 0 {
+        return (String::new(), !output.is_empty());
+    }
+    let all: Vec<&str> = output.lines().collect();
+    if all.len() <= lines {
+        return (output.to_string(), false);
+    }
+    let head_len = (lines / 3).max(1).min(lines.saturating_sub(1));
+    let tail_len = lines.saturating_sub(head_len);
+    let omitted = all.len() - head_len - tail_len;
+    let mut rendered = String::new();
+    rendered.push_str(&all[..head_len].join("\n"));
+    rendered.push_str(&format!("\n... ({omitted} lines omitted) ...\n"));
+    rendered.push_str(&all[all.len().saturating_sub(tail_len)..].join("\n"));
+    (rendered, true)
+}
+
 fn wait_reason_label(reason: background::BackgroundTaskWaitReason) -> &'static str {
     match reason {
         background::BackgroundTaskWaitReason::AlreadyFinished => "already_finished",
@@ -527,7 +548,7 @@ async fn wait_many_polling(
     mode: &str,
 ) -> Result<(String, Vec<background::TaskStatusFile>)> {
     let _waiting = manager.begin_result_wait(task_ids);
-    let result = wait_many_polling_inner(
+    wait_many_polling_inner(
         manager,
         session_id,
         task_ids,
@@ -535,22 +556,7 @@ async fn wait_many_polling(
         return_on_progress,
         mode,
     )
-    .await;
-    if let Ok((_, tasks)) = &result {
-        mark_terminal_results_observed(manager, tasks);
-    }
-    result
-}
-
-/// Record every terminal task a tool call shows the agent, so its completion
-/// notice is not delivered again as a separate message.
-fn mark_terminal_results_observed(
-    manager: &background::BackgroundTaskManager,
-    tasks: &[background::TaskStatusFile],
-) {
-    for task in tasks.iter().filter(|task| is_terminal(&task.status)) {
-        manager.mark_result_observed(&task.task_id);
-    }
+    .await
 }
 
 async fn wait_many_polling_inner(
@@ -561,7 +567,12 @@ async fn wait_many_polling_inner(
     return_on_progress: bool,
     mode: &str,
 ) -> Result<(String, Vec<background::TaskStatusFile>)> {
+    let mut bus_rx = Bus::global().subscribe();
     let deadline = Instant::now() + max_wait;
+    let deadline_instant = tokio::time::Instant::from_std(deadline);
+    let mut poll = tokio::time::interval(Duration::from_secs(5));
+    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    poll.tick().await;
     let mut last_progress = std::collections::HashMap::new();
     let mut wait_guard = None;
     for task_id in task_ids {
@@ -625,7 +636,36 @@ async fn wait_many_polling_inner(
             };
             crate::wait_registry::register(session_id, &reason)
         });
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        if Instant::now() >= deadline {
+            return Ok(("timeout".to_string(), tasks));
+        }
+        let watched: HashSet<&str> = task_ids.iter().map(String::as_str).collect();
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline_instant) => {}
+            _ = poll.tick() => {}
+            event = bus_rx.recv() => {
+                match event {
+                    Ok(BusEvent::BackgroundTaskCompleted(event))
+                        if watched.contains(event.task_id.as_str()) => {}
+                    Ok(BusEvent::BackgroundTaskStalled(event))
+                        if watched.contains(event.task_id.as_str()) => {
+                        // Surface the stall as a documented return reason so
+                        // callers can decide whether to keep waiting.
+                        let mut tasks = Vec::new();
+                        for task_id in task_ids {
+                            if let Some(task) = manager.status(task_id).await {
+                                tasks.push(task);
+                            }
+                        }
+                        return Ok(("stalled".to_string(), tasks));
+                    }
+                    Ok(BusEvent::BackgroundTaskProgress(event))
+                        if return_on_progress
+                            && watched.contains(event.task_id.as_str()) => {}
+                    _ => {}
+                }
+            }
+        }
     }
 }
 
@@ -633,6 +673,10 @@ async fn wait_many_polling_inner(
 impl Tool for BgTool {
     fn name(&self) -> &str {
         "bg"
+    }
+
+    fn background_policy(&self) -> jcode_tool_core::BackgroundPolicy {
+        jcode_tool_core::BackgroundPolicy::Never
     }
 
     fn description(&self) -> &str {
@@ -671,7 +715,7 @@ impl Tool for BgTool {
                 "wake": { "type": "boolean", "description": "delivery: default true." },
                 "stall_wake_seconds": { "type": "integer", "description": "delivery: also wake after N seconds without output (min 30)." },
                 "max_wait_seconds": { "type": "integer", "description": "wait: default 60, cap 3600, 0 checks without blocking." },
-                "return_on_progress": { "type": "boolean", "description": "wait: also return on first progress event. Default true." },
+                "return_on_progress": { "type": "boolean", "description": "wait: also return on first progress event. Default false." },
                 "wait_mode": { "type": "string", "enum": ["any", "all", "first_failure"], "description": "Multi-task wait. Default any." },
                 "tail_lines": { "type": "integer", "description": "Last N lines for output/tail/wait preview." },
                 "include_output_preview": { "type": "boolean", "description": "wait: include recent output. Failed tasks always do." }
@@ -757,7 +801,6 @@ impl Tool for BgTool {
                     }
                     tasks.push(task);
                 }
-                mark_terminal_results_observed(manager, &tasks);
                 Ok(ToolOutput::new(output).with_title("bg status").with_metadata(json!({
                     "tasks": tasks.iter().map(|task| task_metadata(manager, task)).collect::<Vec<_>>(),
                     "task": tasks.first().map(|task| task_metadata(manager, task)),
@@ -786,10 +829,14 @@ impl Tool for BgTool {
                 })?;
                 let (rendered, truncated) = output_preview(&output, tail);
                 let status = manager.status(&task_id).await;
-                if let Some(task) = &status {
-                    mark_terminal_results_observed(manager, std::slice::from_ref(task));
+                if let Some(task) = &status
+                    && is_terminal(&task.status)
+                {
+                    manager
+                        .claim_delivery(&task_id, background::DeliveryChannel::BgOutput)
+                        .await;
                 }
-                Ok(ToolOutput::new(rendered)
+                let mut result = ToolOutput::new(rendered)
                     .with_title(format!("bg {} {}", action, task_id))
                     .with_metadata(json!({
                         "task_id": task_id,
@@ -797,7 +844,9 @@ impl Tool for BgTool {
                         "tail_lines": tail,
                         "truncated": truncated,
                         "output_bytes": output.len(),
-                    })))
+                    }));
+                result.images = manager.result_images(&task_id);
+                Ok(result)
             }
 
             "cancel" => {
@@ -910,6 +959,12 @@ impl Tool for BgTool {
                     .await?;
                     let mut output =
                         format!("Multi-task wait returned: {}\nMode: {}\n\n", reason, mode);
+                    let preview_lines = params
+                        .tail_lines
+                        .or(params.lines)
+                        .unwrap_or(DEFAULT_WAIT_PREVIEW_LINES);
+                    let include_preview = params.include_output_preview.unwrap_or(true);
+                    let mut observed = Vec::new();
                     for task in &tasks {
                         output.push_str(&format!(
                             "- {} · {} · {}\n",
@@ -920,14 +975,45 @@ impl Tool for BgTool {
                             ),
                             status_label(&task.status)
                         ));
+                        if include_preview
+                            && is_terminal(&task.status)
+                            && let Some(full_output) = manager.output(&task.task_id).await
+                        {
+                            let (preview, truncated) =
+                                head_tail_preview(&full_output, preview_lines);
+                            if !preview.trim().is_empty() {
+                                output.push_str("```text\n");
+                                output.push_str(&preview);
+                                if !preview.ends_with('\n') {
+                                    output.push('\n');
+                                }
+                                output.push_str("```\n");
+                                if truncated {
+                                    output.push_str(&format!(
+                                        "(preview truncated; full output: {})\n",
+                                        manager.output_path_for(&task.task_id).display()
+                                    ));
+                                }
+                                observed.push(task.task_id.clone());
+                            }
+                        }
                     }
-                    return Ok(ToolOutput::new(output).with_title("bg wait multiple").with_metadata(json!({
+                    for task_id in observed {
+                        manager
+                            .claim_delivery(&task_id, background::DeliveryChannel::BgWait)
+                            .await;
+                    }
+                    let mut result = ToolOutput::new(output).with_title("bg wait multiple").with_metadata(json!({
                         "wait_reason": reason,
                         "wait_mode": mode,
                         "timed_out": reason == "timeout",
                         "max_wait_seconds": capped_wait,
                         "tasks": tasks.iter().map(|task| task_metadata(manager, task)).collect::<Vec<_>>(),
-                    })));
+                    }));
+                    for task in tasks.iter().filter(|task| is_terminal(&task.status)) {
+                        result.images.extend(manager.result_images(&task.task_id));
+                    }
+                    return Ok(result);
                 }
 
                 let Some(task_id) = task_ids.into_iter().next() else {
@@ -992,7 +1078,11 @@ impl Tool for BgTool {
 
                         let include_preview = params.include_output_preview.unwrap_or({
                             matches!(task.status, BackgroundTaskStatus::Failed)
-                                || matches!(reason, background::BackgroundTaskWaitReason::Finished)
+                                || matches!(
+                                    reason,
+                                    background::BackgroundTaskWaitReason::Finished
+                                        | background::BackgroundTaskWaitReason::AlreadyFinished
+                                )
                         });
                         let mut preview_meta = Value::Null;
                         if include_preview
@@ -1004,7 +1094,10 @@ impl Tool for BgTool {
                                     .or(params.lines)
                                     .unwrap_or(DEFAULT_WAIT_PREVIEW_LINES),
                             );
-                            let (preview, truncated) = output_preview(&full_output, tail);
+                            let (preview, truncated) = match tail {
+                                Some(lines) => head_tail_preview(&full_output, lines),
+                                None => output_preview(&full_output, None),
+                            };
                             if !preview.trim().is_empty() {
                                 output.push_str("\nOutput preview:\n```text\n");
                                 output.push_str(&preview);
@@ -1018,9 +1111,17 @@ impl Tool for BgTool {
                                 "truncated": truncated,
                                 "output_bytes": full_output.len(),
                             });
+                            if is_terminal(&task.status) && preview_meta != Value::Null {
+                                manager
+                                    .claim_delivery(
+                                        &task.task_id,
+                                        background::DeliveryChannel::BgWait,
+                                    )
+                                    .await;
+                            }
                         }
 
-                        Ok(ToolOutput::new(output)
+                        let mut result = ToolOutput::new(output)
                             .with_title(format!("bg wait {}", task_id))
                             .with_metadata(json!({
                                 "task_id": task.task_id,
@@ -1036,7 +1137,11 @@ impl Tool for BgTool {
                                 "progress_event": wait_result.progress_event,
                                 "event_record": wait_result.event_record,
                                 "output_preview": preview_meta,
-                            })))
+                            }));
+                        if is_terminal(&task.status) {
+                            result.images = manager.result_images(&task.task_id);
+                        }
+                        Ok(result)
                     }
                     None => Err(anyhow::anyhow!("Task not found: {}", task_id)),
                 }

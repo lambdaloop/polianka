@@ -109,6 +109,10 @@ impl Tool for InitiativeTool {
         "initiative"
     }
 
+    fn background_policy(&self) -> jcode_tool_core::BackgroundPolicy {
+        jcode_tool_core::BackgroundPolicy::Never
+    }
+
     fn description(&self) -> &str {
         "Manage durable initiatives."
     }

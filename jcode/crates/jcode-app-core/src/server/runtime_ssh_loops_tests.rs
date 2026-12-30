@@ -22,7 +22,7 @@ fn open_snapshot() -> todo::followup::TodoSnapshot {
 
 fn enabled_state() -> LoopState {
     LoopState {
-        poke_enabled: true,
+        preference: PokePreference::Enabled,
         policy: todo::followup::FollowUpPolicy::new(true),
         ..Default::default()
     }
@@ -52,7 +52,7 @@ fn paused_plan_and_unregistered_sessions_never_continue() {
             .follow_up
             .is_none()
     );
-    for (active, plan_only) in [(false, false), (true, true)] {
+    for (active, plan_only, expected) in [(false, false, true), (true, true, false)] {
         let mut state = enabled_state();
         state.workflow = Some(Workflow {
             kind: "improve".into(),
@@ -60,8 +60,23 @@ fn paused_plan_and_unregistered_sessions_never_continue() {
             plan_only,
             focus: None,
         });
-        assert!(next_followup(&mut state, &snapshot).follow_up.is_none());
+        assert_eq!(
+            next_followup(&mut state, &snapshot).follow_up.is_some(),
+            expected
+        );
     }
+    let mut disabled = LoopState {
+        preference: PokePreference::Disabled,
+        policy: todo::followup::FollowUpPolicy::new(false),
+        workflow: Some(Workflow {
+            kind: "improve".into(),
+            active: false,
+            plan_only: false,
+            focus: None,
+        }),
+        ..Default::default()
+    };
+    assert!(next_followup(&mut disabled, &snapshot).follow_up.is_none());
 }
 
 #[test]
@@ -96,8 +111,8 @@ fn state_files_are_session_scoped_and_invalid_ids_cannot_escape() {
     let first = state_path_at(root.path(), "session_remote-a").unwrap();
     let second = state_path_at(root.path(), "session_remote-b").unwrap();
     crate::storage::write_json(&first, &enabled_state()).unwrap();
-    assert!(read_state(&first).unwrap().poke_enabled);
-    assert!(!read_state(&second).unwrap().poke_enabled);
+    assert!(read_state(&first).unwrap().preference == PokePreference::Enabled);
+    assert!(read_state(&second).unwrap().preference != PokePreference::Enabled);
     for bad in [
         "",
         "..",
@@ -231,7 +246,11 @@ async fn productive_remote_campaign_exceeds_old_turn_cap_then_stops_on_no_progre
     run_followups(&mut agent, tx.clone()).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 43);
     let state = read_state(&state_path(&session_id).unwrap()).unwrap();
-    assert!(state.poke_enabled, "productive work must not disable poke");
+    assert!(
+        state.preference == PokePreference::Enabled
+            && matches!(state.paused, Some(PokePauseReason::BudgetExhausted { .. })),
+        "productive work must not disable poke; exhausted budget pauses the cycle"
+    );
     assert_eq!(state.turns, 43);
     initialize_remote_session(&session_id, true).unwrap();
     run_followups(&mut agent, tx).await.unwrap();
@@ -282,9 +301,10 @@ async fn ordinary_session_enables_real_followups_without_client_opt_in() {
         .unwrap();
     initialize_remote_session(&session_id, true).unwrap();
     assert!(
-        !read_state(&state_path(&session_id).unwrap())
+        read_state(&state_path(&session_id).unwrap())
             .unwrap()
-            .poke_enabled
+            .preference
+            != PokePreference::Enabled
     );
     run_followups(&mut agent, tx.clone()).await.unwrap();
     assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
@@ -301,9 +321,10 @@ async fn ordinary_session_enables_real_followups_without_client_opt_in() {
     initialize_remote_session("remote-disabled", false).unwrap();
     initialize_remote_session("remote-disabled", true).unwrap();
     assert!(
-        !read_state(&state_path("remote-disabled").unwrap())
+        read_state(&state_path("remote-disabled").unwrap())
             .unwrap()
-            .poke_enabled
+            .preference
+            != PokePreference::Enabled
     );
 }
 
@@ -331,9 +352,10 @@ async fn ordinary_session_respects_host_default_off_and_explicit_on() {
     run_followups(&mut agent, tx.clone()).await.unwrap();
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     assert!(
-        !read_state(&state_path(&session_id).unwrap())
+        read_state(&state_path(&session_id).unwrap())
             .unwrap()
-            .poke_enabled
+            .preference
+            != PokePreference::Enabled
     );
     assert!(rx.try_recv().is_err(), "disabled continuation is silent");
 
@@ -354,7 +376,10 @@ async fn ordinary_session_respects_host_default_off_and_explicit_on() {
             _ => {}
         }
     }
-    assert_eq!(notices, 3, "observers see every daemon-owned continuation");
+    assert!(
+        notices >= 3,
+        "observers see every daemon-owned continuation (got {notices})"
+    );
 }
 
 #[tokio::test]
@@ -531,4 +556,223 @@ async fn remote_loop_runtime_executes_turns_persists_controls_and_recovers_actua
     let (other_status, _) = control(other, "poke", &["status".into()]).unwrap().unwrap();
     assert_eq!(other_status["poke_enabled"], false);
     assert!(!state_path(other).unwrap().exists(), "status is read-only");
+}
+
+#[test]
+fn legacy_v1_state_migrates_transient_error_pause_without_losing_preference() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.json");
+    crate::storage::write_json(
+        &path,
+        &json!({
+            "version": 1,
+            "poke_enabled": false,
+            "workflow": null,
+            "turns": 2,
+            "last_notice": "Paused after runtime error: 429 Too Many Requests"
+        }),
+    )
+    .unwrap();
+    let migrated = read_state(&path).unwrap();
+    assert_eq!(migrated.preference, PokePreference::Enabled);
+    assert!(matches!(
+        migrated.paused,
+        Some(PokePauseReason::TransientError { .. })
+    ));
+    assert_eq!(migrated.turns, 2);
+
+    crate::storage::write_json(
+        &path,
+        &json!({
+            "version": 1,
+            "poke_enabled": false,
+            "workflow": null,
+            "turns": 0,
+            "last_notice": null
+        }),
+    )
+    .unwrap();
+    let disabled = read_state(&path).unwrap();
+    assert_eq!(disabled.preference, PokePreference::Disabled);
+    assert!(disabled.paused.is_none());
+}
+
+#[tokio::test]
+async fn hooks_pause_cancel_resume_and_explicit_off_stays_off() {
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = RestoreHome(std::env::var_os("JCODE_HOME"));
+    crate::env::set_var("JCODE_HOME", home.path());
+    crate::config::Config::invalidate_cache();
+    let session_id = "hook-session";
+    initialize_remote_session(session_id, true).unwrap();
+
+    let cancelled = on_user_cancel(session_id).expect("cancel pauses the cycle");
+    assert!(cancelled.status.preference_enabled);
+    assert!(!cancelled.status.effective_enabled);
+    assert_eq!(cancelled.status.pause_reason.as_deref(), Some("cancelled"));
+    let state = read_state(&state_path(session_id).unwrap()).unwrap();
+    assert_eq!(state.preference, PokePreference::Enabled);
+    assert_eq!(state.paused, Some(PokePauseReason::UserCancelled));
+
+    let resumed = on_user_message(session_id).expect("user message re-arms the cycle");
+    assert!(resumed.status.effective_enabled);
+    assert!(resumed.status.pause_reason.is_none());
+    assert_eq!(
+        read_state(&state_path(session_id).unwrap())
+            .unwrap()
+            .policy
+            .incomplete_budget()
+            .attempts(),
+        0
+    );
+
+    // Explicit /poke off is sticky across user prompts.
+    control(session_id, "poke", &["off".into()])
+        .unwrap()
+        .unwrap();
+    assert!(on_user_message(session_id).is_none());
+    let state = read_state(&state_path(session_id).unwrap()).unwrap();
+    assert_eq!(state.preference, PokePreference::Disabled);
+    assert!(!state.policy.is_enabled());
+
+    // Stopping a workflow must not disable an independent todo preference.
+    control(session_id, "poke", &["on".into()])
+        .unwrap()
+        .unwrap();
+    let mut state = read_state(&state_path(session_id).unwrap()).unwrap();
+    state.workflow = Some(Workflow {
+        kind: "improve".into(),
+        plan_only: false,
+        focus: None,
+        active: true,
+    });
+    state.sync_policy_enabled();
+    crate::storage::write_json(&state_path(session_id).unwrap(), &state).unwrap();
+    control(session_id, "improve", &["stop".into()])
+        .unwrap()
+        .unwrap();
+    let state = read_state(&state_path(session_id).unwrap()).unwrap();
+    assert!(!state.workflow.unwrap().active);
+    assert!(
+        state.policy.is_enabled(),
+        "workflow stop must not disable poke"
+    );
+}
+
+#[tokio::test]
+async fn turn_errors_pause_cycle_without_flipping_preference() {
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = RestoreHome(std::env::var_os("JCODE_HOME"));
+    crate::env::set_var("JCODE_HOME", home.path());
+    crate::config::Config::invalidate_cache();
+    let session_id = "error-session";
+    initialize_remote_session(session_id, true).unwrap();
+    let agent = Agent::new_with_initial_working_dir(
+        Arc::new(RecordingProvider::default()),
+        crate::tool::Registry::empty(),
+        home.path().to_str(),
+    );
+
+    let transient = anyhow::anyhow!("429 Too Many Requests");
+    let update = pause_after_turn_error(session_id, &agent, &transient).unwrap();
+    assert_eq!(
+        update
+            .status
+            .pause_reason
+            .as_deref()
+            .map(|r| r.split(':').next().unwrap()),
+        Some("transient_error")
+    );
+    let state = read_state(&state_path(session_id).unwrap()).unwrap();
+    assert_eq!(state.preference, PokePreference::Enabled);
+    assert!(!state.policy.is_enabled());
+
+    on_user_message(session_id).unwrap();
+    let non_retryable = anyhow::anyhow!("401 invalid api key");
+    let update = pause_after_turn_error(session_id, &agent, &non_retryable).unwrap();
+    assert_eq!(
+        update
+            .status
+            .pause_reason
+            .as_deref()
+            .map(|r| r.split(':').next().unwrap()),
+        Some("non_retryable_error")
+    );
+    assert_eq!(
+        read_state(&state_path(session_id).unwrap())
+            .unwrap()
+            .preference,
+        PokePreference::Enabled
+    );
+
+    agent.request_graceful_shutdown();
+    let cancelled = pause_after_turn_error(
+        session_id,
+        &agent,
+        &anyhow::anyhow!("request cancelled by stop"),
+    )
+    .unwrap();
+    assert_eq!(cancelled.status.pause_reason.as_deref(), Some("cancelled"));
+}
+
+#[tokio::test]
+async fn followups_wait_for_await_dependency_then_resume_after_resolution() {
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _restore = RestoreHome(std::env::var_os("JCODE_HOME"));
+    crate::env::set_var("JCODE_HOME", home.path());
+    crate::config::Config::invalidate_cache();
+    let provider = RecordingProvider::default();
+    let mut agent = Agent::new_with_initial_working_dir(
+        Arc::new(provider.clone()),
+        crate::tool::Registry::empty(),
+        home.path().to_str(),
+    );
+    let session_id = agent.session_id().to_string();
+    let key = format!("runtime-await-{}", uuid::Uuid::new_v4());
+    let id = crate::todo::await_dependency::dependency_id(&key, 1);
+    let await_dir = crate::storage::runtime_dir().join(crate::todo::await_dependency::STATE_DIR);
+    std::fs::create_dir_all(&await_dir).unwrap();
+    let await_path = await_dir.join(format!("{key}.json"));
+    let mut state = json!({
+        "key": key,
+        "session_id": session_id,
+        "swarm_id": "swarm",
+        "target_status": ["completed"],
+        "requested_ids": ["worker"],
+        "created_at_unix_ms": 1,
+        "deadline_unix_ms": u64::MAX,
+        "background": true,
+        "notify": true,
+        "wake": true,
+        "final_response": null
+    });
+    crate::storage::write_json_fast(&await_path, &state).unwrap();
+    let mut todos = open_snapshot().todos;
+    todos[0].waiting_on = vec![id.clone()];
+    todo::save_todos(&session_id, &todos).unwrap();
+    initialize_remote_session(&session_id, true).unwrap();
+    let (tx, rx) = mpsc::unbounded_channel();
+    drop(rx);
+    run_followups(&mut agent, tx.clone()).await.unwrap();
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        0,
+        "an active await_members dependency must defer todo follow-up"
+    );
+    state["final_response"] = json!({
+        "completed": true,
+        "members": [],
+        "summary": "done",
+        "resolved_at_unix_ms": crate::todo::await_dependency::now_unix_ms()
+    });
+    crate::storage::write_json_fast(&await_path, &state).unwrap();
+    run_followups(&mut agent, tx).await.unwrap();
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        3,
+        "resolved dependency allows follow-up to resume"
+    );
 }

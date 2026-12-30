@@ -24,6 +24,10 @@ impl Tool for UserResponseTool {
         "user_response"
     }
 
+    fn background_policy(&self) -> jcode_tool_core::BackgroundPolicy {
+        jcode_tool_core::BackgroundPolicy::Never
+    }
+
     fn description(&self) -> &str {
         "Respond to the user with Markdown rendered inline in Jcode Desktop. Use this for user-visible answers, explanations, and completion summaries. Put the full response in content, with an optional title. Do not duplicate this response in a normal assistant message. This is a response, not a separate panel or an applet."
     }
@@ -62,6 +66,7 @@ mod tests {
             stdin_request_tx: None,
             graceful_shutdown_signal: None,
             execution_mode: crate::tool::ToolExecutionMode::AgentTurn,
+            execution_control: Default::default(),
         }
     }
 

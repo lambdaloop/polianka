@@ -1392,16 +1392,19 @@ impl App {
     /// request on every turn end.
     pub(super) fn stop_auto_continuation_after_guardrail(&mut self) {
         let had_overnight = self.overnight_auto_poke.take().is_some();
-        if !self.auto_poke_incomplete_todos && !had_overnight {
+        if !self.auto_poke_incomplete_todos
+            && !had_overnight
+            && self.auto_poke_pause_reason.is_none()
+        {
             return;
         }
-        let cleared = super::commands::disable_auto_poke(self);
+        let cleared = super::commands::pause_auto_poke_cycle(self, "guardrail_stop");
         crate::logging::warn(&format!(
             "Stopping auto-poke after {} consecutive provider guardrail stops (cleared {} queued poke message(s), overnight={})",
             self.consecutive_guardrail_stops, cleared, had_overnight
         ));
         self.push_display_message(DisplayMessage::system(format!(
-            "🛑 The provider refused {} turns in a row, so we stopped poking. The same request will keep getting refused. Rephrase or narrow the task, then /poke to resume.",
+            "🛑 The provider refused {} turns in a row, so we paused poking. The same request will keep getting refused. Rephrase or narrow the task, then send a message or /poke to resume.",
             self.consecutive_guardrail_stops
         )));
         self.set_status_notice("Poke stopped: provider guardrail");
@@ -1421,6 +1424,9 @@ impl App {
         // Playback observes recorded turns. It must never create new work from
         // the current machine's todos, guardrails, or overnight configuration.
         if self.is_replay {
+            return false;
+        }
+        if self.auto_poke_pause_reason.is_some() {
             return false;
         }
         // SSH campaign state and todo reads belong to the remote daemon.
@@ -1667,7 +1673,7 @@ impl App {
                 self.push_display_message(DisplayMessage::system(
                     "⚠️ We nudged the agent several times but its validation still isn't holding up. We stopped poking; review the remaining todos yourself.",
                 ));
-                self.auto_poke_incomplete_todos = false;
+                super::commands::pause_auto_poke_cycle(self, "budget_exhausted");
                 self.todo_confidence_spike_challenged = false;
                 self.todo_completion_gate_attempts = 0;
                 self.todo_gate_digest_delivered = false;
@@ -1717,6 +1723,11 @@ impl App {
             self.auto_poke_attempts = 0;
         }
         if self.auto_poke_attempts >= crate::todo::INCOMPLETE_TODO_MAX_ATTEMPTS {
+            let attempts = self.auto_poke_attempts;
+            super::commands::pause_auto_poke_cycle(self, "budget_exhausted");
+            self.push_display_message(DisplayMessage::system(format!(
+                "⚠️ The todo list stayed unchanged after {attempts} consecutive pokes, so we paused poking. Send a message or run /poke to continue."
+            )));
             crate::logging::info(&format!(
                 "AUTO_POKE_DECISION action=idle reason=unchanged_todos incomplete={}",
                 incomplete.len()
@@ -2918,7 +2929,7 @@ pub(super) fn handle_basic_key(app: &mut App, code: KeyCode) -> bool {
                 app.queued_messages = followups;
                 app.set_status_notice("Interrupting... sending your next prompt");
             } else if app.is_processing {
-                let disabled_auto_poke = app.auto_poke_incomplete_todos
+                let paused_auto_poke = app.auto_poke_incomplete_todos
                     || app
                         .queued_messages
                         .iter()
@@ -2929,12 +2940,12 @@ pub(super) fn handle_basic_key(app: &mut App, code: KeyCode) -> bool {
                 app.pending_soft_interrupts.clear();
                 app.pending_soft_interrupt_requests.clear();
                 let cancelled_overnight = app.cancel_overnight_for_interrupt();
-                if disabled_auto_poke {
-                    super::commands::disable_auto_poke(app);
+                if paused_auto_poke {
+                    super::commands::pause_auto_poke_cycle(app, "user_cancelled");
                     if cancelled_overnight {
-                        app.set_status_notice("Interrupting... Auto-poke OFF, overnight cancelled");
+                        app.set_status_notice("Interrupting... Auto-poke paused, overnight cancelled");
                     } else {
-                        app.set_status_notice("Interrupting... Auto-poke OFF");
+                        app.set_status_notice("Interrupting... Auto-poke paused");
                     }
                 } else if cancelled_overnight {
                     app.set_status_notice("Interrupting... Overnight cancelled");
@@ -3851,6 +3862,7 @@ impl App {
 
         // Leaving the preview should happen as soon as the user acts on it.
         self.onboarding_preview_mode = false;
+        super::commands::resume_auto_poke_cycle(self);
 
         // Add the expanded user message to the transcript. The composer remains compact
         // while editing, but sent turns should show the actual pasted content.

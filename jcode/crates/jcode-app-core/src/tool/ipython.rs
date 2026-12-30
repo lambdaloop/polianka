@@ -60,7 +60,9 @@ interrupted after 20s by default: set timeout_seconds for slower cells (git, car
 Preloaded: show_image(path|fig|PIL|bytes) attaches an image to the result; \
 swarm(action, **kwargs) calls the native swarm tool with its exact schema, e.g. \
 swarm(\"spawn\", label=\"auth-review\", prompt=\"Review auth\") or swarm(\"await_members\", mode=\"all\"); \
-jcode_tool(name, **args) calls any tool. \
+jcode_tool(name, **args) or tools.<name>(**args) calls any tool; tools.list()/describe()/parallel([...]) \
+inspect and fan out calls. sh(cmd) runs a shell command in its own process group. store[k]=v is a \
+JSON session store shared with codemode; state() summarizes variables and reset_state() clears them. \
 Put `%%kernel` on the first line to list environments, or `%%kernel pixi [-e ENV]`, \
 `%%kernel uv [--with PKG ...] [--no-default-packages]`, `%%kernel python /path/to/python` to \
 restart in another interpreter (state is discarded); code after the directive runs in the new kernel. \
@@ -776,7 +778,22 @@ impl Kernel {
     }
 
     fn is_alive(&self) -> bool {
-        matches!(self.child.lock().unwrap().try_wait(), Ok(None))
+        let running = matches!(self.child.lock().unwrap().try_wait(), Ok(None));
+        if !running {
+            return false;
+        }
+        // A killed child can briefly stay unreaped from `try_wait`'s perspective while its
+        // `/proc` entry is already a zombie. Treat that as dead so the next cell restarts.
+        #[cfg(target_os = "linux")]
+        if let Some(pid) = self.pid {
+            let state = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|s| s.get(s.rfind(')')? + 2..)?.chars().next());
+            if !state.is_some_and(|c| c != 'Z' && c != 'X') {
+                return false;
+            }
+        }
+        true
     }
 
     fn kill(&self) {
@@ -832,6 +849,47 @@ fn tail(s: &str, max: usize) -> &str {
     &s[i..]
 }
 
+/// Keep a readable head and tail of oversized cell output and save the full text
+/// to a private temp file so callers can inspect the middle with `read_lines`.
+fn truncate_output_with_spill(text: &str, session_id: &str, exec_id: u64) -> String {
+    const HEAD_CHARS: usize = 12_000;
+    const TAIL_CHARS: usize = 16_000;
+    let chars: Vec<char> = text.chars().collect();
+    let total = chars.len();
+    let omitted = total.saturating_sub(HEAD_CHARS + TAIL_CHARS);
+    let safe: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let name = format!("jcode-ipython-out-{safe}-{exec_id}.txt");
+    let path = std::env::temp_dir().join(&name);
+    let spill_note = match std::fs::write(&path, text) {
+        Ok(()) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
+            format!(
+                "\n... [truncated {} chars; full output saved to {} - inspect with read_lines()] ...\n",
+                omitted,
+                path.display()
+            )
+        }
+        Err(_) => format!("\n... [truncated {omitted} chars] ...\n"),
+    };
+    let head: String = chars.iter().take(HEAD_CHARS).collect();
+    let tail: String = chars.iter().skip(total - TAIL_CHARS).collect();
+    format!("{head}{spill_note}{tail}")
+}
+
 type KernelSlot = Arc<Mutex<Option<Arc<Kernel>>>>;
 static KERNELS: LazyLock<StdMutex<HashMap<String, KernelSlot>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
@@ -869,7 +927,53 @@ async fn serve_call(registry: &WeakRegistry, v: &Value, ctx: &ToolContext) -> Va
     let id = v["id"].clone();
     let tool = v["tool"].as_str().unwrap_or("").to_string();
     let args = v["args"].clone();
-    let result: Result<String> = async {
+    let result: Result<(String, Vec<jcode_tool_types::ToolImage>)> = async {
+        if tool == "__jcode_store__" {
+            let text = session_store_call(&ctx.session_id, &args)?;
+            return Ok((text, Vec::new()));
+        }
+        if tool == "__jcode_checkpoint__" {
+            let text = session_checkpoint_call(&ctx.session_id, &args)?;
+            return Ok((text, Vec::new()));
+        }
+        if tool == "__jcode_tools__" {
+            let registry = registry
+                .upgrade()
+                .ok_or_else(|| anyhow!("tool registry unavailable"))?;
+            let defs = registry.definitions(None).await;
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("list");
+            let text = if action == "describe" {
+                let wanted = args.get("name").and_then(Value::as_str).unwrap_or("");
+                match defs.iter().find(|def| def.name == wanted) {
+                    Some(def) => serde_json::to_string_pretty(&json!({
+                        "name": def.name,
+                        "description": def.description,
+                        "parameters": def.input_schema,
+                    }))?,
+                    None => {
+                        let names: Vec<_> = defs.iter().map(|d| d.name.as_str()).collect();
+                        bail!("Unknown tool '{wanted}'. Available: {}", names.join(", "))
+                    }
+                }
+            } else {
+                let filter = args
+                    .get("filter")
+                    .and_then(Value::as_str)
+                    .map(|s| s.to_lowercase());
+                let mut list = Vec::new();
+                for def in &defs {
+                    let hay = format!("{} {}", def.name, def.description).to_lowercase();
+                    if filter.as_ref().is_none_or(|f| hay.contains(f)) {
+                        list.push(json!({
+                            "name": def.name,
+                            "description": def.description.lines().next().unwrap_or(""),
+                        }));
+                    }
+                }
+                serde_json::to_string_pretty(&list)?
+            };
+            return Ok((text, Vec::new()));
+        }
         if FORBIDDEN_CALLBACK_TOOLS.contains(&tool.as_str()) {
             bail!("tool '{tool}' cannot be called from the ipython kernel");
         }
@@ -878,12 +982,220 @@ async fn serve_call(registry: &WeakRegistry, v: &Value, ctx: &ToolContext) -> Va
             .ok_or_else(|| anyhow!("tool registry unavailable"))?;
         let sub = ctx.for_subcall(format!("ipython-{tool}-{id}"));
         let out = registry.execute(&tool, args, sub).await?;
-        Ok(out.output)
+        Ok((out.output, out.images))
     }
     .await;
     match result {
-        Ok(output) => json!({"type": "reply", "id": id, "ok": true, "output": output}),
+        Ok((output, images)) => {
+            let images: Vec<Value> = images
+                .into_iter()
+                .map(|image| {
+                    json!({
+                        "mime": image.media_type,
+                        "data": image.data,
+                        "label": image.label,
+                    })
+                })
+                .collect();
+            json!({"type": "reply", "id": id, "ok": true, "output": output, "images": images})
+        }
         Err(e) => json!({"type": "reply", "id": id, "ok": false, "error": format!("{e:#}")}),
+    }
+}
+
+static STORE_WRITE_LOCK: LazyLock<std::sync::Mutex<()>> =
+    LazyLock::new(|| std::sync::Mutex::new(()));
+
+fn session_store_path(session_id: &str) -> Result<PathBuf> {
+    let safe: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.is_empty() {
+        bail!("session id is empty");
+    }
+    Ok(crate::storage::jcode_dir()?
+        .join("codemode")
+        .join(format!("{safe}.json")))
+}
+
+fn load_session_store(path: &Path) -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_session_store(path: &Path, map: &serde_json::Map<String, Value>) -> Result<()> {
+    if map.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, Value::Object(map.clone()).to_string())?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn ipython_state_dir(session_id: &str) -> Option<std::path::PathBuf> {
+    let safe: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    crate::storage::jcode_dir()
+        .ok()
+        .map(|d| d.join("ipython-checkpoints").join(safe))
+}
+
+fn session_checkpoint_path(session_id: &str) -> Option<std::path::PathBuf> {
+    ipython_state_dir(session_id).map(|dir| dir.join("checkpoint.bin"))
+}
+
+fn session_checkpoint_call(session_id: &str, args: &Value) -> Result<String> {
+    const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+    use base64::Engine as _;
+    let action = args.get("action").and_then(Value::as_str).unwrap_or("load");
+    let path = session_checkpoint_path(session_id);
+    match action {
+        "load" => {
+            let Some(path) = path else {
+                return Ok(json!({"data": null}).to_string());
+            };
+            match std::fs::read(&path) {
+                Ok(bytes) if bytes.len() <= MAX_CHECKPOINT_BYTES => {
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    Ok(json!({"data": data}).to_string())
+                }
+                _ => Ok(json!({"data": null}).to_string()),
+            }
+        }
+        "save" => {
+            let Some(path) = path else {
+                return Ok("{}".into());
+            };
+            let encoded = args.get("data").and_then(Value::as_str).unwrap_or("");
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .context("checkpoint payload is not valid base64")?;
+            if bytes.len() > MAX_CHECKPOINT_BYTES {
+                bail!(
+                    "checkpoint is {} bytes; max is {MAX_CHECKPOINT_BYTES}",
+                    bytes.len()
+                );
+            }
+            let _guard = STORE_WRITE_LOCK.lock().unwrap();
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+                }
+            }
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, &bytes)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+            std::fs::rename(&tmp, &path)?;
+            Ok("{}".into())
+        }
+        "reset" => {
+            if let Some(dir) = ipython_state_dir(session_id) {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            Ok("{}".into())
+        }
+        other => bail!("unknown checkpoint action '{other}'"),
+    }
+}
+
+fn session_store_call(session_id: &str, args: &Value) -> Result<String> {
+    const MAX_VALUE_BYTES: usize = 4 * 1024 * 1024;
+    const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("items");
+    if action == "reset_checkpoints" {
+        if let Some(dir) = ipython_state_dir(session_id) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        return Ok("{}".into());
+    }
+    let path = session_store_path(session_id)?;
+    let _guard = STORE_WRITE_LOCK.lock().unwrap();
+    let mut map = load_session_store(&path);
+    match action {
+        "get" => {
+            let key = args.get("key").and_then(Value::as_str).unwrap_or("");
+            match map.get(key) {
+                Some(value) => Ok(json!({"found": true, "value": value}).to_string()),
+                None => Ok(json!({"found": false}).to_string()),
+            }
+        }
+        "set" => {
+            let key = args
+                .get("key")
+                .and_then(Value::as_str)
+                .filter(|k| !k.is_empty())
+                .context("store key must be a non-empty string")?;
+            let value = args.get("value").cloned().unwrap_or(Value::Null);
+            let encoded = value.to_string();
+            if encoded.len() > MAX_VALUE_BYTES {
+                bail!(
+                    "store value for '{key}' is {} bytes; max is {MAX_VALUE_BYTES}",
+                    encoded.len()
+                );
+            }
+            map.insert(key.to_string(), value);
+            let total: usize = map.values().map(|v| v.to_string().len()).sum();
+            if total > MAX_TOTAL_BYTES {
+                bail!("session store exceeds {MAX_TOTAL_BYTES} bytes");
+            }
+            save_session_store(&path, &map)?;
+            Ok("{}".into())
+        }
+        "delete" => {
+            let key = args.get("key").and_then(Value::as_str).unwrap_or("");
+            let deleted = map.remove(key).is_some();
+            if deleted {
+                save_session_store(&path, &map)?;
+            }
+            Ok(json!({"deleted": deleted}).to_string())
+        }
+        "keys" => {
+            let keys: Vec<_> = map.keys().cloned().collect();
+            Ok(serde_json::to_string(&keys)?)
+        }
+        "items" => Ok(Value::Object(map.clone()).to_string()),
+        "clear" => {
+            save_session_store(&path, &serde_json::Map::new())?;
+            Ok("{}".into())
+        }
+        other => bail!("unknown store action '{other}'"),
     }
 }
 
@@ -929,6 +1241,10 @@ impl Tool for IpythonTool {
         "ipython"
     }
 
+    fn concurrency_safety(&self) -> jcode_tool_core::ConcurrencySafety {
+        jcode_tool_core::ConcurrencySafety::Parallel
+    }
+
     fn description(&self) -> &str {
         DESCRIPTION
     }
@@ -970,7 +1286,7 @@ impl Tool for IpythonTool {
                 // Verify the new env before replacing the old kernel.
                 let kernel = Kernel::start(spec.clone(), Some(&cwd), self.registry.clone()).await?;
                 preface = format!(
-                    "Kernel switched to {} (Python {}, {}). Previous state discarded.\n",
+                    "Kernel switched to {} (Python {}, {}). Previous state discarded; saved variables are restored automatically.\n",
                     spec.describe(),
                     kernel.version,
                     kernel.python
@@ -1050,12 +1366,19 @@ impl Tool for IpythonTool {
         let started = Instant::now();
         let deadline = started + Duration::from_secs_f64(timeout_secs);
         let mut interrupted_at: Option<Instant> = None;
+        let mut cancelled = false;
+        let cancel = ctx.execution_control.cancel.clone();
+        let cancel_fut = cancel.cancelled();
+        tokio::pin!(cancel_fut);
         let mut rx = rx;
         let result: Option<Value> = loop {
             let wait_until = interrupted_at
                 .map(|t| t + INTERRUPT_GRACE)
                 .unwrap_or(deadline);
-            match tokio::time::timeout_at(wait_until.into(), &mut rx).await {
+            let wait = tokio::time::timeout_at(wait_until.into(), &mut rx);
+            tokio::select! {
+                biased;
+                res = wait => match res {
                 Ok(Ok(v)) => break Some(v),
                 Ok(Err(_)) => break None,
                 Err(_) if interrupted_at.is_none() => {
@@ -1065,6 +1388,16 @@ impl Tool for IpythonTool {
                     interrupted_at = Some(Instant::now());
                 }
                 Err(_) => break None,
+                },
+                _ = &mut cancel_fut, if !cancelled => {
+                    cancelled = true;
+                    if interrupted_at.is_none() {
+                        let _ = kernel
+                            .send(json!({"type": "interrupt", "id": exec_id, "force_children": true}))
+                            .await;
+                        interrupted_at = Some(Instant::now());
+                    }
+                }
             }
         };
         cell_kill.disarm();
@@ -1118,8 +1451,7 @@ impl Tool for IpythonTool {
             }
         }
         if out.chars().count() > MAX_OUTPUT_CHARS {
-            let kept = tail(&out, MAX_OUTPUT_CHARS).to_string();
-            out = format!("[output truncated to last {MAX_OUTPUT_CHARS} bytes]\n{kept}");
+            out = truncate_output_with_spill(&out, &ctx.session_id, exec_id);
         }
         if out.trim().is_empty() {
             out = "(no output)".into();

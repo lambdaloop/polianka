@@ -1070,6 +1070,8 @@ pub struct App {
     /// otherwise the default-on feature would silently switch itself off after
     /// the first turn and never poke again. Explicit `/poke off` still wins.
     auto_poke_default_on: bool,
+    /// Daemon-reported reason continuation is paused (shown in status/notices).
+    auto_poke_pause_reason: Option<String>,
     /// Whether the current auto-poke cycle has already challenged an abrupt
     /// final confidence increase. Low or missing completion confidence keeps
     /// retrying, but a spike gets one dedicated independent-validation turn.

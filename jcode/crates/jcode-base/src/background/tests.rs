@@ -673,6 +673,7 @@ async fn wait_returns_on_timeout() -> Result<()> {
 
 fn running_status_fixture(task_id: &str, session_id: &str) -> TaskStatusFile {
     TaskStatusFile {
+        delivery: Default::default(),
         task_id: task_id.to_string(),
         tool_name: "swarm".to_string(),
         display_name: None,
@@ -1371,6 +1372,12 @@ async fn wait_marks_a_finished_result_observed_but_not_a_running_one() -> Result
         .await
         .ok_or_else(|| anyhow!("task should exist"))?;
     assert_ne!(finished.task.status, BackgroundTaskStatus::Running);
+    assert!(!manager.result_reaches_agent_via_tool(&info.task_id));
+    assert!(
+        manager
+            .claim_delivery(&info.task_id, crate::background::DeliveryChannel::BgWait)
+            .await
+    );
     assert!(manager.result_reaches_agent_via_tool(&info.task_id));
     Ok(())
 }

@@ -17,6 +17,26 @@ use std::path::{Path, PathBuf};
 /// it is only shown when it is relevant.
 pub const ACCEPT_LARGE_OUTPUT_KEY: &str = "accept_large_output";
 
+/// Whether a tool may run concurrently with adjacent tool calls in one turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConcurrencySafety {
+    /// Safe alongside other calls; the turn runner may batch contiguous calls.
+    Parallel,
+    /// Must run alone, in order relative to surrounding calls.
+    Barrier,
+}
+
+/// How a long-running call should be handed off to background execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundPolicy {
+    /// Always run inline; never auto-background.
+    Never,
+    /// Use the configured foreground budget, or a tool-provided default.
+    Auto { default_budget_ms: Option<u64> },
+    /// Only background calls that explicitly ask for it; respect caller timeouts.
+    Custom,
+}
+
 /// Kept to a few words: the description is repeated in every tool schema on
 /// every request.
 pub fn intent_schema_property() -> Value {
@@ -96,6 +116,58 @@ pub struct ToolContext {
     pub stdin_request_tx: Option<tokio::sync::mpsc::UnboundedSender<StdinInputRequest>>,
     pub graceful_shutdown_signal: Option<InterruptSignal>,
     pub execution_mode: ToolExecutionMode,
+    pub execution_control: ExecutionControl,
+}
+
+/// Cancellation and live-output hooks for a running tool call.
+#[derive(Clone, Default)]
+pub struct ExecutionControl {
+    pub cancel: CancellationToken,
+    pub output_sink: Option<std::sync::Arc<dyn LiveOutputSink>>,
+}
+
+/// Cooperative cancellation token shared between a tool call and its owner.
+#[derive(Clone)]
+pub struct CancellationToken {
+    tx: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl Default for CancellationToken {
+    fn default() -> Self {
+        let (tx, _) = tokio::sync::watch::channel(false);
+        Self { tx: std::sync::Arc::new(tx) }
+    }
+}
+
+impl CancellationToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        let _ = self.tx.send(true);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.tx.borrow()
+    }
+
+    pub async fn cancelled(&self) {
+        let mut rx = self.tx.subscribe();
+        if *rx.borrow() {
+            return;
+        }
+        while rx.changed().await.is_ok() {
+            if *rx.borrow() {
+                return;
+            }
+        }
+    }
+}
+
+/// Sink for incremental tool output while a background task is still running.
+pub trait LiveOutputSink: Send + Sync {
+    fn append(&self, chunk: &str);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +195,7 @@ impl ToolContext {
             stdin_request_tx: self.stdin_request_tx.clone(),
             graceful_shutdown_signal: self.graceful_shutdown_signal.clone(),
             execution_mode: self.execution_mode,
+            execution_control: self.execution_control.clone(),
         }
     }
 
@@ -142,6 +215,18 @@ impl ToolContext {
 pub trait Tool: Send + Sync {
     /// Tool name (must match what's sent to the API).
     fn name(&self) -> &str;
+
+    /// Whether adjacent calls may execute concurrently.
+    fn concurrency_safety(&self) -> ConcurrencySafety {
+        ConcurrencySafety::Barrier
+    }
+
+    /// How long this tool may run in the foreground before auto-backgrounding.
+    fn background_policy(&self) -> BackgroundPolicy {
+        BackgroundPolicy::Auto {
+            default_budget_ms: None,
+        }
+    }
 
     /// Original MCP identity, independent of the provider-facing registry alias.
     fn mcp_identity(&self) -> Option<(&str, &str)> {
@@ -188,6 +273,7 @@ mod tests {
             stdin_request_tx: None,
             graceful_shutdown_signal: None,
             execution_mode: ToolExecutionMode::AgentTurn,
+            execution_control: Default::default(),
         };
         let label = "batch-1-compile_remote".to_string();
         let first = context.for_subcall(label.clone());
