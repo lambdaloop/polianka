@@ -116,9 +116,13 @@ impl Provider for OpenRouterProvider {
         // not synthesize the field when the prior turn did not return one.
         let direct_deepseek_model =
             !self.supports_provider_features && Self::model_is_deepseek_family(&model);
-        let allow_reasoning =
-            (self.supports_provider_features || kimi_coding_endpoint || direct_deepseek_model)
-                && thinking_enabled != Some(false);
+        let is_architect = self.profile_id.as_deref() == Some("architect")
+            || self.api_base.contains("inference.ai.exchange");
+        let allow_reasoning = (self.supports_provider_features
+            || kimi_coding_endpoint
+            || direct_deepseek_model
+            || is_architect)
+            && thinking_enabled != Some(false);
 
         // Some OpenAI-compatible providers (e.g. Mistral) strictly enforce the
         // OpenAI schema and reject the non-standard `reasoning_content` message
@@ -136,11 +140,9 @@ impl Provider for OpenRouterProvider {
         // `reasoning_content`, and strict OpenAI-schema endpoints still reject
         // the non-standard field.
         let replay_reasoning = thinking_enabled != Some(false) && !strict_openai_schema;
-        let is_architect = self.profile_id.as_deref() == Some("architect")
-            || self.api_base.contains("inference.ai.exchange");
         let replay_reasoning_details =
             replay_reasoning && (self.supports_provider_features || is_architect);
-        let inline_unsourced_reasoning_fallback = replay_reasoning && is_architect;
+        let inline_reasoning_fallback = replay_reasoning && is_architect;
         let allow_image_input = self.supports_image_input();
 
         let mut effective_messages: Vec<Message> = messages.to_vec();
@@ -158,7 +160,7 @@ impl Provider for OpenRouterProvider {
                 replay_reasoning,
                 synthesize_reasoning_content: allow_reasoning,
                 replay_reasoning_details,
-                inline_unsourced_reasoning_fallback,
+                inline_reasoning_fallback,
                 allow_image_input,
             },
         );

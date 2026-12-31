@@ -540,6 +540,7 @@ impl OpenRouterStream {
                         if let Some(reasoning_content) = delta
                             .get("reasoning_content")
                             .or_else(|| delta.get("reasoning"))
+                            .or_else(|| delta.get("thinking_chunk"))
                             .and_then(|c| c.as_str())
                             && !reasoning_content.is_empty()
                         {

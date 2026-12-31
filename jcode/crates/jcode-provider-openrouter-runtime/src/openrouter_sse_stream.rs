@@ -534,6 +534,13 @@ fn retryable_stream_failure(error: &anyhow::Error) -> bool {
     if let Some(failure) = error.downcast_ref::<AzureResponseFailure>() {
         return failure.retryable;
     }
+    // A provider-blocked refusal is a request-exclusion problem, not a
+    // transient market condition. The retry loop already handles our own
+    // reasoning-drop exclusions by retrying once without them; if that did not
+    // apply, the user's own exclusions are permanent and retrying would spin.
+    if error.downcast_ref::<ProviderExclusionRefusal>().is_some() {
+        return false;
+    }
     // Preserve the existing classifier and full transport context for every
     // non-Azure failure, including HTTP errors and reqwest body errors.
     is_retryable_error(&format!("{error:#}").to_lowercase())
@@ -624,6 +631,16 @@ fn is_exhausted_quota_error(error_str: &str) -> bool {
 }
 
 fn is_retryable_error(error_str: &str) -> bool {
+    // Architect exchange answers `no_eligible_offer` with HTTP 400 when no
+    // resting offer satisfies the routing request (e.g. all matching providers
+    // are temporarily busy, rate-limited, or too slow). It is not a malformed
+    // request: the provider market can recover, so retry with the normal
+    // exponential backoff even though the status is 400.
+    if error_str.contains("no_eligible_offer")
+        || error_str.contains("no offer met the requirements")
+    {
+        return true;
+    }
     // Explicit non-retryable HTTP statuses take precedence over the loose
     // substring heuristics below. These are deterministic client-side failures
     // (auth, billing, malformed request) where retrying is futile and just
@@ -764,6 +781,23 @@ mod tests {
                 "status {status} should not be retryable"
             );
         }
+    }
+
+    #[test]
+    fn no_eligible_offer_is_retryable_despite_bad_request_status() {
+        let error = r#"openai-compatible chat request failed
+  endpoint: https://router.inference.ai.exchange/v1/chat/completions
+  model: deepseek-v4.1-flash-1214
+  auth: ARCHITECT_API_KEY
+  status: 400 bad request
+  response: {"error":{"message":"no offer met the requirements","code":"no_eligible_offer","retryable":false,"eligibility":{"excluded":[{"provider":"boundless","reason":"service_too_slow"}]}}}"#
+            .to_lowercase();
+        assert!(is_retryable_error(&error));
+        assert!(is_retryable_error(
+            "status: 400 bad request no offer met the requirements"
+        ));
+        let plain = "openai-compatible chat request failed\n  status: 400 bad request\n  response: invalid assistant message";
+        assert!(!is_retryable_error(plain));
     }
 
     #[test]

@@ -53,13 +53,13 @@ pub struct ChatMessageOptions {
     /// Replay stored structured `reasoning_details` verbatim (carrying upstream
     /// `source`, `signature`, or encrypted blocks for OpenRouter / Architect).
     pub replay_reasoning_details: bool,
-    /// When an assistant turn has readable reasoning but no `reasoning_details`
-    /// carrying a `source` object (as happens on Architect upstream providers
-    /// that omit `source`, causing Architect's router to strip
-    /// `reasoning_content` and unsourced `reasoning_details`), also inline the
-    /// reasoning in assistant `content` wrapped in `<think>...</think>` so the
-    /// model still sees its prior chain of thought.
-    pub inline_unsourced_reasoning_fallback: bool,
+    /// Also inline readable reasoning in assistant `content` wrapped in
+    /// `<think>...</think>`. Architect upstream providers disagree on which
+    /// reasoning fields they preserve: some strip `reasoning_content`, some
+    /// strip unsourced `reasoning_details`, and plain assistant `content` is
+    /// preserved by every provider probed, so Architect requests carry the
+    /// reasoning in content as a transport-independent fallback.
+    pub inline_reasoning_fallback: bool,
     pub allow_image_input: bool,
 }
 
@@ -86,7 +86,7 @@ pub fn build_chat_messages(
             replay_reasoning,
             synthesize_reasoning_content,
             replay_reasoning_details: false,
-            inline_unsourced_reasoning_fallback: false,
+            inline_reasoning_fallback: false,
             allow_image_input,
         },
     )
@@ -100,7 +100,7 @@ pub fn build_chat_messages_with_options(
     let replay_reasoning = options.replay_reasoning;
     let synthesize_reasoning_content = options.synthesize_reasoning_content;
     let replay_reasoning_details = options.replay_reasoning_details;
-    let inline_unsourced_reasoning_fallback = options.inline_unsourced_reasoning_fallback;
+    let inline_reasoning_fallback = options.inline_reasoning_fallback;
     let allow_image_input = options.allow_image_input;
     // Build messages in OpenAI format
     let mut api_messages = Vec::new();
@@ -307,15 +307,10 @@ pub fn build_chat_messages_with_options(
 
                 let has_reasoning_content = !reasoning_content.is_empty();
                 let has_reasoning_details = !reasoning_details.is_empty();
-                let has_sourced_reasoning_details = reasoning_details
-                    .iter()
-                    .any(|detail| detail.get("source").and_then(Value::as_object).is_some());
-
                 let mut effective_text_content = text_content;
                 if replay_reasoning
-                    && inline_unsourced_reasoning_fallback
+                    && inline_reasoning_fallback
                     && has_reasoning_content
-                    && !has_sourced_reasoning_details
                     && !effective_text_content.trim_start().starts_with("<think>")
                 {
                     if effective_text_content.is_empty() {
@@ -851,7 +846,7 @@ mod request_tests {
     }
 
     #[test]
-    fn sourced_reasoning_details_replay_verbatim_and_skip_think_fallback() {
+    fn sourced_reasoning_details_replay_verbatim_and_inline_think_fallback() {
         let details = vec![
             json!({
                 "index": 0,
@@ -899,7 +894,7 @@ mod request_tests {
                 replay_reasoning: true,
                 synthesize_reasoning_content: false,
                 replay_reasoning_details: true,
-                inline_unsourced_reasoning_fallback: true,
+                inline_reasoning_fallback: true,
                 allow_image_input: false,
             },
         );
@@ -910,12 +905,9 @@ mod request_tests {
 
         assert_eq!(assistant["reasoning_details"], json!(details));
         assert_eq!(assistant["reasoning_content"], "prior thought");
-        assert!(
-            !assistant["content"]
-                .as_str()
-                .unwrap_or("")
-                .contains("<think>"),
-            "sourced reasoning_details must not be duplicated in content: {assistant}"
+        assert_eq!(
+            assistant["content"], "<think>\nprior thought\n</think>",
+            "Architect fallback must inline readable reasoning even when details are sourced: {assistant}"
         );
     }
 
@@ -960,7 +952,7 @@ mod request_tests {
             replay_reasoning: true,
             synthesize_reasoning_content: false,
             replay_reasoning_details: true,
-            inline_unsourced_reasoning_fallback: true,
+            inline_reasoning_fallback: true,
             allow_image_input: false,
         };
         let api_messages = build_chat_messages_with_options(&messages, "", options);
@@ -979,7 +971,7 @@ mod request_tests {
             &messages,
             "",
             ChatMessageOptions {
-                inline_unsourced_reasoning_fallback: false,
+                inline_reasoning_fallback: false,
                 ..options
             },
         );

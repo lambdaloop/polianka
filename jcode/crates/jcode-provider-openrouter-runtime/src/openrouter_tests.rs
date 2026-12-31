@@ -1975,6 +1975,90 @@ fn architect_reasoning_exclusion_refusal_retries_without_exclusions() {
 }
 
 #[test]
+fn architect_no_eligible_offer_retries_with_exponential_backoff() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let model = "deepseek-v4.1-flash-1214-no-eligible-offer-test";
+    let refusal_body = r#"{"error":{"message":"no offer met the requirements","type":"architect_error","code":"no_eligible_offer","param":"exchange.max_output_usd_per_mtok","retryable":false,"eligibility":{"excluded":[{"provider":"boundless","reason":"service_too_slow","count":1}]}}}"#;
+    let (api_base, request_rx) =
+        spawn_exclusion_refusal_then_stream_server(refusal_body, "data: [DONE]\n\n");
+    let provider = OpenRouterProvider {
+        api_base: api_base.clone(),
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new(model.to_string())),
+        reasoning_effort: Arc::new(RwLock::new(Some("high".to_string()))),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"}
+            }
+        })
+        .as_object()
+        .cloned(),
+        ..make_custom_compatible_provider()
+    };
+
+    let messages = vec![Message::user("continue")];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let started_at = std::time::Instant::now();
+    let result = rt.block_on(async {
+        let mut stream = provider.complete(&messages, &[], "", None).await?;
+        while let Some(event) = stream.next().await {
+            if let Err(err) = event {
+                return Err(err);
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+    let elapsed = started_at.elapsed();
+    assert!(
+        result.is_ok(),
+        "market refusal without an eligible offer must retry until an offer is available: {result:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(700),
+        "retry must wait for the exponential backoff instead of hammering the exchange: {elapsed:?}"
+    );
+
+    let first = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture first request"),
+    );
+    let second = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture retried request"),
+    );
+    for (label, body) in [("first", &first), ("retried", &second)] {
+        assert_eq!(body["model"], model, "{label} request model: {body}");
+        assert_eq!(
+            body["reasoning_effort"],
+            serde_json::json!("high"),
+            "{label} request keeps reasoning on retry: {body}"
+        );
+        assert_eq!(
+            body["exchange"]["candidates"]["service_tier"],
+            serde_json::json!("standard"),
+            "{label} request keeps exchange routing on retry: {body}"
+        );
+        assert!(
+            body["exchange"]["candidates"]
+                .get("providers")
+                .and_then(|providers| providers.get("exclude"))
+                .is_none(),
+            "{label} request must not add reasoning-drop exclusions for a market refusal: {body}"
+        );
+    }
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
 fn direct_deepseek_profile_exposes_max_reasoning_effort() {
     let provider = OpenRouterProvider {
         profile_id: Some("deepseek".to_string()),
@@ -4569,7 +4653,7 @@ fn run_architect_capture(messages: Vec<Message>, session_id: &str) -> serde_json
 }
 
 #[test]
-fn architect_wire_request_replays_sourced_reasoning_details_and_session_id() {
+fn architect_wire_request_replays_sourced_reasoning_details_and_inlines_think_fallback() {
     let _lock = ENV_LOCK.lock();
     let details = serde_json::json!([{
         "index": 0,
@@ -4594,12 +4678,9 @@ fn architect_wire_request_replays_sourced_reasoning_details_and_session_id() {
     );
     assert_eq!(assistant["reasoning_details"], details);
     assert_eq!(assistant["reasoning_content"], "prior thought");
-    assert!(
-        !assistant["content"]
-            .as_str()
-            .unwrap_or("")
-            .contains("<think>"),
-        "sourced reasoning_details are replayed in their own field: {assistant}"
+    assert_eq!(
+        assistant["content"], "<think>\nprior thought\n</think>",
+        "Architect subproviders disagree on replayed reasoning fields, so the readable text is also inlined: {assistant}"
     );
 }
 
