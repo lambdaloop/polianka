@@ -499,6 +499,14 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// How this provider's token usage reports relate to the effective prompt.
+    ///
+    /// Declared per provider instead of inferred from counter shapes: the
+    /// accounting rule is a property of the wire format.
+    fn usage_accounting(&self) -> jcode_compaction_core::UsageAccounting {
+        jcode_compaction_core::usage_accounting_for(self.name())
+    }
+
     /// Returns true if jcode should proactively run its own summary-based compaction.
     fn uses_jcode_compaction(&self) -> bool {
         self.supports_compaction()

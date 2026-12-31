@@ -18,6 +18,7 @@ zstd = { version = "0.14", default-features = false }
 futures = "0.3"
 httpdate = "1"
 jcode-logging = { path = "../jcode-logging" }
+jcode-compaction-core = { path = "../jcode-compaction-core" }
 jcode-schema-dialect = { path = "../jcode-schema-dialect" }
 jcode-message-types = { path = "../jcode-message-types" }
 jcode-usage-types = { path = "../jcode-usage-types" }

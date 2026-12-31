@@ -134,7 +134,7 @@ fn noop_image_recovery_preserves_shared_content_allocations() {
 
 #[test]
 fn reusable_cache_boundary_excludes_only_split_uncached_tail() {
-    for provider in ["Claude", "anthropic", "unknown"] {
+    for provider in ["Claude", "anthropic", "bedrock"] {
         assert_eq!(
             reusable_cache_tokens_from_usage(provider, 2_482, Some(615_629), Some(1_375)),
             617_004
@@ -146,6 +146,11 @@ fn reusable_cache_boundary_excludes_only_split_uncached_tail() {
             619_486
         );
     }
+    // Unknown providers use inclusive accounting, so input is the boundary.
+    assert_eq!(
+        reusable_cache_tokens_from_usage("unknown", 2_482, Some(615_629), Some(1_375)),
+        2_482
+    );
     assert_eq!(
         reusable_cache_tokens_from_usage("Claude", 2_482, Some(0), Some(0)),
         0
@@ -216,17 +221,35 @@ fn effective_context_subset_accounting_does_not_double_count() {
 }
 
 #[test]
-fn effective_context_infers_split_accounting_from_counter_shape() {
-    // cache_read > input implies input can't already contain it.
+fn effective_context_uses_declared_provider_accounting_not_counter_shape() {
+    // Accounting is declared per provider, never inferred from counter shapes.
+    // Unknown providers (e.g. OpenRouter passthrough) default to inclusive so
+    // the cached prefix is never counted twice.
     assert_eq!(
         effective_context_tokens_from_usage("unknown", 10_000, Some(500_000), None),
-        510_000
+        10_000
     );
-    // Any cache_creation implies split accounting.
     assert_eq!(
-        effective_context_tokens_from_usage("unknown", 10_000, Some(2_000), Some(1_000)),
+        effective_context_tokens_from_usage("openrouter", 10_000, Some(2_000), Some(1_000)),
+        10_000
+    );
+    // Bedrock reports disjoint counters like Anthropic.
+    assert_eq!(
+        effective_context_tokens_from_usage("bedrock", 10_000, Some(2_000), Some(1_000)),
         13_000
     );
+}
+
+#[test]
+fn usage_accounting_is_declared_per_provider() {
+    assert_eq!(usage_accounting_for("anthropic"), UsageAccounting::Split);
+    assert_eq!(usage_accounting_for("Claude"), UsageAccounting::Split);
+    assert_eq!(usage_accounting_for("bedrock"), UsageAccounting::Split);
+    assert_eq!(usage_accounting_for("openai"), UsageAccounting::Inclusive);
+    assert_eq!(usage_accounting_for("openai-codex"), UsageAccounting::Inclusive);
+    assert_eq!(usage_accounting_for("openrouter"), UsageAccounting::Inclusive);
+    assert_eq!(usage_accounting_for(""), UsageAccounting::Inclusive);
+    assert_eq!(UsageAccounting::default(), UsageAccounting::Inclusive);
 }
 
 #[test]

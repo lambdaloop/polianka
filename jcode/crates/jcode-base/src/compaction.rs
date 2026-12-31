@@ -45,7 +45,7 @@ pub use jcode_compaction_core::{
     is_image_rejection_error, is_request_payload_too_large_error, mean_embedding,
     message_char_count, reusable_cache_tokens_from_usage, safe_compaction_cutoff,
     semantic_cache_key, semantic_goal_text, semantic_message_text, strip_large_images_in_contents,
-    summary_payload_char_count,
+    summary_payload_char_count, usage_accounting_for, UsageAccounting,
 };
 
 const HARD_THRESHOLD_PENDING_WAIT_MS: u64 = 15_000;

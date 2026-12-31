@@ -1273,7 +1273,11 @@ struct SessionMessageSummaryData {
     visible_message_count: usize,
     user_message_count: usize,
     assistant_message_count: usize,
-    estimated_tokens: usize,
+    /// Input + output tokens; cache counters are tracked separately because
+    /// whether they add to input depends on the provider's accounting.
+    input_output_tokens: usize,
+    cache_read_tokens: usize,
+    cache_creation_tokens: usize,
     first_user_prompt: Option<String>,
     /// A fork boundary overrides the opening intent of earlier snapshot/journal data.
     saw_fork_marker: bool,
@@ -1283,6 +1287,20 @@ struct SessionMessageSummaryData {
 }
 
 impl SessionMessageSummaryData {
+    /// Token total for the picker, using the session's declared provider
+    /// accounting so cached tokens are never added on top of an inclusive
+    /// input count.
+    fn estimated_tokens(&self, provider_key: Option<&str>) -> usize {
+        let accounting = crate::compaction::usage_accounting_for(provider_key.unwrap_or_default());
+        let cache_tokens = match accounting {
+            crate::compaction::UsageAccounting::Split => {
+                self.cache_read_tokens.saturating_add(self.cache_creation_tokens)
+            }
+            crate::compaction::UsageAccounting::Inclusive => 0,
+        };
+        self.input_output_tokens.saturating_add(cache_tokens)
+    }
+
     fn add_message(&mut self, message: &SessionMessageSummary) {
         if let Some(ts) = message.timestamp {
             self.last_message_at = Some(self.last_message_at.map_or(ts, |cur| cur.max(ts)));
@@ -1306,9 +1324,15 @@ impl SessionMessageSummaryData {
             Role::Assistant => self.assistant_message_count += 1,
         }
         if let Some(usage) = &message.token_usage {
-            self.estimated_tokens = self
-                .estimated_tokens
-                .saturating_add(usage.total_tokens() as usize);
+            self.input_output_tokens = self
+                .input_output_tokens
+                .saturating_add(usage.input_tokens.saturating_add(usage.output_tokens) as usize);
+            self.cache_read_tokens = self
+                .cache_read_tokens
+                .saturating_add(usage.cache_read_input_tokens.unwrap_or(0) as usize);
+            self.cache_creation_tokens = self
+                .cache_creation_tokens
+                .saturating_add(usage.cache_creation_input_tokens.unwrap_or(0) as usize);
         }
         if let Some(content) = &message.content_search {
             self.search_text
@@ -1330,7 +1354,13 @@ impl SessionMessageSummaryData {
         self.assistant_message_count = self
             .assistant_message_count
             .saturating_add(other.assistant_message_count);
-        self.estimated_tokens = self.estimated_tokens.saturating_add(other.estimated_tokens);
+        self.input_output_tokens = self
+            .input_output_tokens
+            .saturating_add(other.input_output_tokens);
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(other.cache_read_tokens);
+        self.cache_creation_tokens = self
+            .cache_creation_tokens
+            .saturating_add(other.cache_creation_tokens);
         if other.saw_fork_marker || self.first_user_prompt.is_none() {
             self.first_user_prompt = other.first_user_prompt;
         }
@@ -1569,15 +1599,6 @@ struct SessionTokenUsageSummary {
     cache_creation_input_tokens: Option<u64>,
 }
 
-impl SessionTokenUsageSummary {
-    fn total_tokens(&self) -> u64 {
-        self.input_tokens
-            + self.output_tokens
-            + self.cache_read_input_tokens.unwrap_or(0)
-            + self.cache_creation_input_tokens.unwrap_or(0)
-    }
-}
-
 #[derive(Deserialize)]
 struct SessionJournalSummaryMeta {
     #[serde(default)]
@@ -1779,7 +1800,7 @@ fn parse_jcode_session_info(
 
     let user_message_count = session.messages.user_message_count;
     let assistant_message_count = session.messages.assistant_message_count;
-    let estimated_tokens = session.messages.estimated_tokens;
+    let estimated_tokens = session.messages.estimated_tokens(session.provider_key.as_deref());
 
     let status = session.status.clone();
     let needs_catchup = catchup_seen.needs_catchup(stem, session.updated_at, &status);

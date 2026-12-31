@@ -3561,6 +3561,7 @@ dependencies = [
  "flate2",
  "futures",
  "httpdate",
+ "jcode-compaction-core",
  "jcode-logging",
  "jcode-message-types",
  "jcode-schema-dialect",

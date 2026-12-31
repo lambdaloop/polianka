@@ -389,47 +389,98 @@ pub fn estimate_compaction_tokens(
     estimate_compaction_tokens_from_chars(summary_chars + active_message_chars, token_budget)
 }
 
+/// How a provider reports cached tokens relative to its input count.
+///
+/// - `Split`: `input_tokens` is only the uncached remainder (Anthropic-family,
+///   Bedrock); the effective prompt is `input + cache_read + cache_creation`.
+/// - `Inclusive`: `input_tokens` already contains the cached prefix
+///   (OpenAI-style, OpenRouter passthrough); the effective prompt is `input`.
+///
+/// Accounting is a property of the wire format a provider speaks, not of the
+/// numbers in one response, so it is declared per provider instead of inferred
+/// from counter shapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UsageAccounting {
+    /// Disjoint counters: add cache reads and cache creations to input.
+    Split,
+    /// Inclusive counters: input is already the total prompt size.
+    #[default]
+    Inclusive,
+}
+
+impl UsageAccounting {
+    /// Effective prompt size (context filled) for one usage report.
+    pub fn effective_tokens(
+        self,
+        input_tokens: u64,
+        cache_read_input_tokens: Option<u64>,
+        cache_creation_input_tokens: Option<u64>,
+    ) -> u64 {
+        match self {
+            UsageAccounting::Split => input_tokens
+                .saturating_add(cache_read_input_tokens.unwrap_or(0))
+                .saturating_add(cache_creation_input_tokens.unwrap_or(0)),
+            UsageAccounting::Inclusive => input_tokens,
+        }
+    }
+
+    /// Prefix tokens a later request can expect to read from cache.
+    ///
+    /// With split accounting the uncached input tail was never written and
+    /// cannot be reused, but cache creations are reusable.
+    pub fn reusable_cache_tokens(
+        self,
+        input_tokens: u64,
+        cache_read_input_tokens: Option<u64>,
+        cache_creation_input_tokens: Option<u64>,
+    ) -> u64 {
+        match self {
+            UsageAccounting::Split => cache_read_input_tokens
+                .unwrap_or(0)
+                .saturating_add(cache_creation_input_tokens.unwrap_or(0)),
+            UsageAccounting::Inclusive => input_tokens,
+        }
+    }
+}
+
+/// Declared accounting for a provider name.
+///
+/// Unknown providers default to `Inclusive`: over-counting a context window
+/// falsely triggers compaction, so we never add cache counters we did not
+/// declare as disjoint.
+pub fn usage_accounting_for(provider_name: &str) -> UsageAccounting {
+    let provider = provider_name.to_lowercase();
+    if provider.is_empty() {
+        return UsageAccounting::Inclusive;
+    }
+    if provider.contains("anthropic")
+        || provider.contains("claude")
+        || provider.contains("bedrock")
+    {
+        UsageAccounting::Split
+    } else {
+        UsageAccounting::Inclusive
+    }
+}
+
 /// Best-effort context size (tokens) from a provider usage report.
 ///
-/// Providers disagree on what `input_tokens` means:
-/// - **Split accounting** (Anthropic-style): `input_tokens` is only the
-///   *uncached* remainder; cache reads/writes are separate counters, so the
-///   real context size is `input + cache_read + cache_creation`.
-/// - **Subset accounting** (OpenAI-style): `input_tokens` (`prompt_tokens`)
-///   already includes cached tokens; `cached_tokens` is a subset and must NOT
-///   be added again.
-///
-/// This is the single source of truth for that heuristic. Both the sidebar
-/// context figure and the compaction manager's observed-token feed must use it
-/// so the two never disagree (issue #441). When in doubt, avoid over-counting
-/// unless there is strong evidence of split accounting.
+/// Thin wrapper over [`usage_accounting_for`]: the accounting rule lives in
+/// [`UsageAccounting`] and is declared per provider rather than inferred from
+/// counter shapes. Both the sidebar context figure and the compaction
+/// manager's observed-token feed use this so the two never disagree
+/// (issue #441).
 pub fn effective_context_tokens_from_usage(
     provider_name: &str,
     input_tokens: u64,
     cache_read_input_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
 ) -> u64 {
-    let cache_read = cache_read_input_tokens.unwrap_or(0);
-    let cache_creation = cache_creation_input_tokens.unwrap_or(0);
-    let provider_name = provider_name.to_lowercase();
-
-    // OpenAI cache writes, like reads, are subsets of the inclusive input count.
-    if provider_name.contains("openai") || provider_name.contains("codex") {
-        return input_tokens;
-    }
-
-    let split_cache_accounting = provider_name.contains("anthropic")
-        || provider_name.contains("claude")
-        || cache_creation > 0
-        || cache_read > input_tokens;
-
-    if split_cache_accounting {
-        input_tokens
-            .saturating_add(cache_read)
-            .saturating_add(cache_creation)
-    } else {
-        input_tokens
-    }
+    usage_accounting_for(provider_name).effective_tokens(
+        input_tokens,
+        cache_read_input_tokens,
+        cache_creation_input_tokens,
+    )
 }
 
 /// Previously reusable cache boundary, not the full context size. With split
@@ -441,23 +492,11 @@ pub fn reusable_cache_tokens_from_usage(
     cache_read_input_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
 ) -> u64 {
-    let effective = effective_context_tokens_from_usage(
-        provider_name,
+    usage_accounting_for(provider_name).reusable_cache_tokens(
         input_tokens,
         cache_read_input_tokens,
         cache_creation_input_tokens,
-    );
-    let provider = provider_name.to_lowercase();
-    if provider.contains("openai") || provider.contains("codex") {
-        return input_tokens;
-    }
-    if provider.contains("anthropic") || provider.contains("claude") || effective > input_tokens {
-        cache_read_input_tokens
-            .unwrap_or(0)
-            .saturating_add(cache_creation_input_tokens.unwrap_or(0))
-    } else {
-        input_tokens
-    }
+    )
 }
 
 pub fn estimate_compaction_tokens_from_chars(total_chars: usize, token_budget: usize) -> usize {
