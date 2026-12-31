@@ -97,7 +97,7 @@ impl App {
                 format!(
                     "~{} tokens ({:.1}%)",
                     Self::format_compaction_number(tokens),
-                    tokens as f64 / context_limit as f64 * 100.0,
+                    crate::tui::info_widget::context_fill_ratio(tokens, context_limit) * 100.0,
                 )
             } else {
                 format!("~{} tokens", Self::format_compaction_number(tokens))

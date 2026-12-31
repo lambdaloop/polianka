@@ -247,7 +247,11 @@ fn overscroll_context_shows_small_bar_and_counts_and_compacts_when_narrow() {
         dir: Some("~/jcode".into()),
         branch: None,
         git: None,
-        context: Some((74_000, 256_000)),
+        context: Some(OverscrollContext {
+            used: 74_000,
+            limit: 256_000,
+            estimated: false,
+        }),
         cache_pct: None,
         account_remaining: None,
         auth: None,
@@ -277,6 +281,51 @@ fn overscroll_context_shows_small_bar_and_counts_and_compacts_when_narrow() {
         assert_eq!(span.content, expected);
         assert_eq!(span.style.fg, Some(color));
     }
+}
+
+#[test]
+fn overscroll_context_words_over_limit_and_marks_estimates() {
+    let context = |used, limit, estimated| OverscrollFacts {
+        machine: None,
+        dir: Some("~/jcode".into()),
+        branch: None,
+        git: None,
+        context: Some(OverscrollContext {
+            used,
+            limit,
+            estimated,
+        }),
+        cache_pct: None,
+        account_remaining: None,
+        auth: None,
+        provider: None,
+        model: Some("Opus".into()),
+        effort: None,
+    };
+    let text = |facts: &OverscrollFacts| {
+        let (spans, _) = overscroll_fit_facts(facts, 200);
+        spans.iter().map(|s| s.content.as_ref()).collect::<String>()
+    };
+
+    // An estimate is marked with `~`, an observed count is not.
+    let estimated = text(&context(74_000, 256_000, true));
+    assert!(estimated.contains("~74k/256k"), "{estimated}");
+    let observed = text(&context(74_000, 256_000, false));
+    assert!(observed.contains("74k/256k"), "{observed}");
+    assert!(!observed.contains("~74k"), "{observed}");
+
+    // Over-limit says so in words and never prints a percent above 100.
+    let over = text(&context(2_500_000, 1_000_000, false));
+    assert!(over.contains("2.5M/1.0M over limit"), "{over}");
+    assert!(over.contains("100% used"), "{over}");
+    assert!(!over.contains("250%"), "{over}");
+
+    // The clamp is shared, so the helper itself cannot exceed 100.
+    assert_eq!(
+        crate::tui::info_widget::context_fill_percent(2_500_000, 1_000_000),
+        100
+    );
+    assert_eq!(crate::tui::info_widget::context_fill_percent(50, 0), 0);
 }
 
 #[test]
@@ -865,7 +914,11 @@ fn overscroll_shows_cache_hit_percent_after_context_and_drops_first_when_narrow(
         dir: Some("~/jcode".into()),
         branch: None,
         git: None,
-        context: Some((74_000, 256_000)),
+        context: Some(OverscrollContext {
+            used: 74_000,
+            limit: 256_000,
+            estimated: false,
+        }),
         cache_pct: Some(87),
         account_remaining: None,
         auth: None,

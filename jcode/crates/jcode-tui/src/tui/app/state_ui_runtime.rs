@@ -259,7 +259,10 @@ impl App {
 
     /// Check if approaching context limit and show warning
     pub(super) fn check_context_warning(&mut self, input_tokens: u64) {
-        let usage_percent = (input_tokens as f64 / self.context_limit as f64) * 100.0;
+        // Use the shared clamped ratio so a bad estimate can never announce
+        // "254% full"; the raw token counts still appear in the message.
+        let usage_percent =
+            crate::tui::info_widget::context_fill_ratio(input_tokens, self.context_limit) * 100.0;
 
         // Warn at 70%, 80%, 90%
         if !self.context_warning_shown && usage_percent >= 70.0 {
@@ -286,7 +289,9 @@ impl App {
     /// Get context usage as percentage
     pub fn context_usage_percent(&self) -> f64 {
         self.current_stream_context_tokens()
-            .map(|tokens| (tokens as f64 / self.context_limit as f64) * 100.0)
+            .map(|tokens| {
+                crate::tui::info_widget::context_fill_ratio(tokens, self.context_limit) * 100.0
+            })
             .unwrap_or(0.0)
     }
 

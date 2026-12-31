@@ -69,6 +69,23 @@ pub(crate) use usage_render::render_labeled_bar as render_usage_limit_bar;
 pub(crate) use usage_render::{LimitBar, limit_color as usage_limit_color};
 use usage_render::{render_usage_compact, render_usage_widget};
 
+/// Clamped context fill ratio shared by every context meter.
+///
+/// A bad estimate must never render as "254% full": the ratio is pinned to
+/// `0..=1`, and callers that want to say the prompt exceeded the window print
+/// the words `over limit` next to the raw counts instead.
+pub fn context_fill_ratio(used: u64, limit: u64) -> f64 {
+    if limit == 0 {
+        return 0.0;
+    }
+    (used as f64 / limit as f64).clamp(0.0, 1.0)
+}
+
+/// Rounded, clamped percentage for a context meter.
+pub fn context_fill_percent(used: u64, limit: u64) -> u16 {
+    (context_fill_ratio(used, limit) * 100.0).round() as u16
+}
+
 /// Overview rows used by the Changes section, mirroring [`render_sections`].
 pub(super) fn changes_section_height(data: &InfoWidgetData) -> u16 {
     data.git_info.as_ref().map(changes_height).unwrap_or(0)

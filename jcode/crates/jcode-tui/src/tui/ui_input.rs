@@ -1132,7 +1132,7 @@ struct OverscrollFacts {
     dir: Option<String>,
     branch: Option<String>,
     git: Option<crate::tui::info_widget::GitInfo>,
-    context: Option<(usize, usize)>,
+    context: Option<OverscrollContext>,
     /// Prompt-cache hit rate in percent (see `cache_hit_percent`).
     cache_pct: Option<u8>,
     account_remaining: Option<u8>,
@@ -1246,27 +1246,23 @@ fn overscroll_fact_spans(
         out.push(spans);
     }
 
-    if let Some((used, limit)) = facts.context {
+    if let Some(ctx) = facts.context {
         let mut spans = Vec::new();
         if levels.context == 0 {
-            spans.push(Span::styled(
-                format!(
-                    "{}/{} ",
-                    overscroll_format_tokens(used),
-                    overscroll_format_tokens(limit)
-                ),
-                muted,
-            ));
+            spans.push(Span::styled(format!("{} ", ctx.counts_label()), muted));
         }
         if levels.context == 0 && levels.context_bar == 0 {
-            let pct = ((used as f64 / limit.max(1) as f64).clamp(0.0, 1.0) * 100.0).round() as u8;
+            let pct = crate::tui::info_widget::context_fill_percent(
+                ctx.used as u64,
+                ctx.limit as u64,
+            ) as u8;
             spans.extend(crate::tui::info_widget::render_inline_limit_bar(
                 100 - pct,
                 4,
                 true,
             ));
         } else {
-            spans.push(overscroll_context_percentage(used, limit));
+            spans.push(overscroll_context_percentage(ctx.used, ctx.limit));
         }
         out.push(spans);
     }
@@ -1568,23 +1564,60 @@ fn overscroll_short_reasoning<'a>(effort: &'a str, model: &str) -> Option<&'a st
     })
 }
 
+/// Context meter facts for the status line.
+///
+/// `estimated` marks a number that came from the char estimate instead of the
+/// provider's reported usage, so the status line can prefix it with `~`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OverscrollContext {
+    used: usize,
+    limit: usize,
+    estimated: bool,
+}
+
+impl OverscrollContext {
+    /// Human-readable counts, e.g. `74k/256k`, `~74k/256k`, or
+    /// `2.5M/1.0M over limit`. The percent next to it is always clamped, so an
+    /// over-limit prompt is only ever described in words here.
+    fn counts_label(&self) -> String {
+        let mark = if self.estimated { "~" } else { "" };
+        if self.used > self.limit {
+            format!(
+                "{mark}{}/{} over limit",
+                overscroll_format_tokens(self.used),
+                overscroll_format_tokens(self.limit)
+            )
+        } else {
+            format!(
+                "{mark}{}/{}",
+                overscroll_format_tokens(self.used),
+                overscroll_format_tokens(self.limit)
+            )
+        }
+    }
+}
+
 fn overscroll_context_usage(
     data: &crate::tui::info_widget::InfoWidgetData,
-) -> Option<(usize, usize)> {
-    let used_tokens = if let Some(observed) = data.observed_context_tokens {
-        observed as usize
+) -> Option<OverscrollContext> {
+    let (used_tokens, estimated) = if let Some(observed) = data.observed_context_tokens {
+        (observed as usize, false)
     } else {
         let info = data.context_info.as_ref()?;
         if info.total_chars == 0 {
             return None;
         }
-        info.estimated_tokens()
+        (info.estimated_tokens(), true)
     };
     let limit = data
         .context_limit
         .unwrap_or(crate::provider::DEFAULT_CONTEXT_LIMIT)
         .max(1);
-    Some((used_tokens, limit))
+    Some(OverscrollContext {
+        used: used_tokens,
+        limit,
+        estimated,
+    })
 }
 
 /// The tightest subscription window determines the remaining account allowance.
@@ -1627,9 +1660,7 @@ fn overscroll_format_tokens(tokens: usize) -> String {
 
 /// Render the colored percentage alongside the context token counts.
 fn overscroll_context_percentage(used: usize, limit: usize) -> Span<'static> {
-    let limit = limit.max(1);
-    let ratio = (used as f64 / limit as f64).clamp(0.0, 1.0);
-    let pct = (ratio * 100.0).round() as u16;
+    let pct = crate::tui::info_widget::context_fill_percent(used as u64, limit.max(1) as u64);
 
     // Match the info widget usage bar palette (based on remaining context).
     let left_pct = 100u16.saturating_sub(pct);
