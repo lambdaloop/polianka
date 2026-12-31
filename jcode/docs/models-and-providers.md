@@ -83,6 +83,13 @@ these defaults per key; for example set `exchange.candidates.service_tier` to
 back to `200` to trade cost for speed. A top-level `service_tier` field is
 honored instead of the built-in candidate tier.
 
+jcode also defaults to zero-data-retention offers: `exchange.privacy` is
+`{retention: "none", requirements: {require: ["zero_retention"]}}`. Offers
+whose provider makes no zero-retention claim are filtered out. Set
+`exchange.privacy.requirements.checked_only` to `true` to accept only
+reviewer-checked claims, or set `exchange.privacy.retention` to `allowed` to
+opt out of the ZDR default entirely.
+
 If you call many times per day, compare plans: paid plans raise the daily
 free-request allowance (Lite 2,000, Plus 10,000, Pro 100,000) and add a monthly
 discount. Above the free-request allowance, promoted offers still work at a

@@ -1236,6 +1236,31 @@ impl OpenRouterProvider {
                         rank.entry("latency_nanos_per_ms")
                             .or_insert_with(|| Value::from(0));
                     }
+                    // Default to zero-data-retention offers only. A user-supplied
+                    // `privacy.retention` takes full control of the policy, so
+                    // `retention: "allowed"` opts back out of both defaults.
+                    let has_user_retention = exchange
+                        .get("privacy")
+                        .and_then(Value::as_object)
+                        .is_some_and(|privacy| privacy.contains_key("retention"));
+                    if !has_user_retention {
+                        let privacy = exchange
+                            .entry("privacy")
+                            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                        if let Some(privacy) = privacy.as_object_mut() {
+                            privacy
+                                .entry("retention")
+                                .or_insert_with(|| Value::String("none".to_string()));
+                            let requirements = privacy
+                                .entry("requirements")
+                                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                            if let Some(requirements) = requirements.as_object_mut() {
+                                requirements
+                                    .entry("require")
+                                    .or_insert_with(|| serde_json::json!(["zero_retention"]));
+                            }
+                        }
+                    }
                 }
                 Some(merged)
             }

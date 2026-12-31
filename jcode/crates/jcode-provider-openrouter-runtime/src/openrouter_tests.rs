@@ -3720,6 +3720,14 @@ fn architect_profile_defaults_rank_by_price_without_wait_penalty_and_allow_overr
         body["exchange"]["rank"]["latency_nanos_per_ms"],
         serde_json::json!(0)
     );
+    assert_eq!(
+        body["exchange"]["privacy"]["retention"],
+        serde_json::json!("none")
+    );
+    assert_eq!(
+        body["exchange"]["privacy"]["requirements"]["require"],
+        serde_json::json!(["zero_retention"])
+    );
 
     // Explicit user values win over the built-in cost-minimizing defaults.
     let user = serde_json::json!({
@@ -3761,6 +3769,37 @@ fn architect_profile_defaults_rank_by_price_without_wait_penalty_and_allow_overr
         OpenRouterProvider::with_profile_default_extra_body(Some("architect"), user).unwrap();
     assert_eq!(body["service_tier"], serde_json::json!("flex"));
     assert!(body["exchange"].get("candidates").is_none(), "{body:?}");
+
+    // A user-supplied retention policy opts out of the ZDR-only default.
+    let user = serde_json::json!({"exchange": {"privacy": {"retention": "allowed"}}})
+        .as_object()
+        .cloned();
+    let body =
+        OpenRouterProvider::with_profile_default_extra_body(Some("architect"), user).unwrap();
+    assert_eq!(
+        body["exchange"]["privacy"]["retention"],
+        serde_json::json!("allowed")
+    );
+    assert!(
+        body["exchange"]["privacy"].get("requirements").is_none(),
+        "{body:?}"
+    );
+
+    // Requiring reviewer-checked claims keeps the ZDR requirement.
+    let user =
+        serde_json::json!({"exchange": {"privacy": {"requirements": {"checked_only": true}}}})
+            .as_object()
+            .cloned();
+    let body =
+        OpenRouterProvider::with_profile_default_extra_body(Some("architect"), user).unwrap();
+    assert_eq!(
+        body["exchange"]["privacy"]["requirements"]["require"],
+        serde_json::json!(["zero_retention"])
+    );
+    assert_eq!(
+        body["exchange"]["privacy"]["requirements"]["checked_only"],
+        serde_json::json!(true)
+    );
 }
 
 #[test]
@@ -3813,6 +3852,14 @@ fn architect_profile_sends_cost_minimizing_exchange_object_on_wire() {
     assert_eq!(
         body["exchange"]["rank"]["latency_nanos_per_ms"],
         serde_json::json!(0)
+    );
+    assert_eq!(
+        body["exchange"]["privacy"]["retention"],
+        serde_json::json!("none")
+    );
+    assert_eq!(
+        body["exchange"]["privacy"]["requirements"]["require"],
+        serde_json::json!(["zero_retention"])
     );
     assert!(body.get("service_tier").is_none(), "{body}");
 }
