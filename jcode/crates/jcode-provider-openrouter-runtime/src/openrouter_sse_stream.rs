@@ -330,6 +330,8 @@ async fn stream_response(
     let idle_timeout_secs = stream_idle_timeout.as_secs();
 
     let mut saw_message_end = false;
+    let mut saw_reasoning = false;
+    let mut upstream_provider: Option<String> = None;
     loop {
         let event = match tokio::time::timeout(stream_idle_timeout, stream.next()).await {
             Ok(Some(Ok(event))) => event,
@@ -356,6 +358,15 @@ async fn stream_response(
                 );
             }
         };
+        match &event {
+            StreamEvent::ThinkingDelta(text) if !text.trim().is_empty() => {
+                saw_reasoning = true;
+            }
+            StreamEvent::UpstreamProvider { provider } => {
+                upstream_provider = Some(provider.clone());
+            }
+            _ => {}
+        }
         if azure_responses {
             if let StreamEvent::Error {
                 message,
@@ -383,6 +394,21 @@ async fn stream_response(
                 "Azure OpenAI Responses stream ended before response.completed"
             ),
         }));
+    }
+
+    if !saw_reasoning
+        && let Some(provider) = upstream_provider.as_deref()
+        && jcode_provider_openrouter::reasoning_feedback::request_expects_reasoning(request)
+        && jcode_provider_openrouter::reasoning_feedback::record_reasoning_drop(
+            &api_base, &model, provider,
+        )
+    {
+        jcode_base::logging::warn(&format!(
+            "Upstream provider {} finished model {} without reasoning although reasoning was requested; excluding it from future requests for {}s",
+            provider,
+            model,
+            jcode_provider_openrouter::reasoning_feedback::REASONING_DROP_TTL_SECS
+        ));
     }
 
     Ok(())

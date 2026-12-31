@@ -1495,6 +1495,290 @@ fn spawn_single_response_chat_server() -> (String, mpsc::Receiver<String>) {
     (format!("http://{addr}/v1"), request_rx)
 }
 
+fn spawn_sse_sequence_server(bodies: Vec<&'static str>) -> (String, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake provider server");
+    let addr = listener.local_addr().expect("fake provider addr");
+    let (request_tx, request_rx) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        for body in bodies {
+            let (mut stream, _) = listener.accept().expect("accept fake provider request");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("set read timeout");
+            let mut request = vec![0u8; 65536];
+            let n = stream.read(&mut request).unwrap_or(0);
+            let request = String::from_utf8_lossy(&request[..n]).into_owned();
+            let _ = request_tx.send(request);
+
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write fake provider response");
+        }
+    });
+
+    (format!("http://{addr}/v1"), request_rx)
+}
+
+fn drain_provider_stream(provider: &OpenRouterProvider) {
+    let messages = vec![Message::user("continue")];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let mut stream = provider
+            .complete(&messages, &[], "", None)
+            .await
+            .expect("fake chat request should start");
+        while let Some(event) = stream.next().await {
+            if event.is_err() {
+                break;
+            }
+        }
+    });
+}
+
+#[test]
+fn architect_reasoning_drop_excludes_upstream_on_next_request() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let (api_base, request_rx) = spawn_sse_sequence_server(vec![
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"exchange\":{\"provider_slug\":\"alpha-sh\",\"offer_id\":\"offer-1\"}}\n\n",
+            "data: [DONE]\n\n",
+        ),
+        "data: [DONE]\n\n",
+    ]);
+    let provider = OpenRouterProvider {
+        api_base: api_base.clone(),
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new(
+            "deepseek-v4.1-flash-1214-reasoning-drop-test".to_string(),
+        )),
+        reasoning_effort: Arc::new(RwLock::new(Some("high".to_string()))),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"}
+            }
+        })
+        .as_object()
+        .cloned(),
+        ..make_custom_compatible_provider()
+    };
+
+    drain_provider_stream(&provider);
+    drain_provider_stream(&provider);
+
+    let first = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture first request"),
+    );
+    assert_eq!(
+        first["reasoning_effort"],
+        serde_json::json!("high"),
+        "test request must ask for reasoning: {first}"
+    );
+    let second = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture second request"),
+    );
+    assert_eq!(
+        second["exchange"]["candidates"]["providers"]["exclude"],
+        serde_json::json!(["alpha-sh"]),
+        "dropped reasoning upstream must be excluded on the next request: {second}"
+    );
+    assert_eq!(
+        second["exchange"]["candidates"]["service_tier"],
+        serde_json::json!("standard"),
+        "existing exchange routing fields must be preserved: {second}"
+    );
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
+fn architect_reasoning_present_does_not_exclude_upstream() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let (api_base, request_rx) = spawn_sse_sequence_server(vec![
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning\":\"planning the step\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"exchange\":{\"provider_slug\":\"alpha-sh\",\"offer_id\":\"offer-1\"}}\n\n",
+            "data: [DONE]\n\n",
+        ),
+        "data: [DONE]\n\n",
+    ]);
+    let provider = OpenRouterProvider {
+        api_base: api_base.clone(),
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new(
+            "deepseek-v4.1-flash-1214-reasoning-present-test".to_string(),
+        )),
+        reasoning_effort: Arc::new(RwLock::new(Some("high".to_string()))),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"}
+            }
+        })
+        .as_object()
+        .cloned(),
+        ..make_custom_compatible_provider()
+    };
+
+    drain_provider_stream(&provider);
+    drain_provider_stream(&provider);
+
+    let _first = request_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("capture first request");
+    let second = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture second request"),
+    );
+    assert!(
+        second["exchange"]["candidates"]
+            .get("providers")
+            .and_then(|providers| providers.get("exclude"))
+            .is_none(),
+        "a healthy reasoning response must not quarantine its upstream: {second}"
+    );
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
+fn architect_missing_reasoning_without_reasoning_request_is_not_excluded() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let (api_base, request_rx) = spawn_sse_sequence_server(vec![
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"exchange\":{\"provider_slug\":\"alpha-sh\",\"offer_id\":\"offer-1\"}}\n\n",
+            "data: [DONE]\n\n",
+        ),
+        "data: [DONE]\n\n",
+    ]);
+    let provider = OpenRouterProvider {
+        api_base: api_base.clone(),
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new(
+            "architect.auto:cheapest-no-reasoning-test".to_string(),
+        )),
+        reasoning_effort: Arc::new(RwLock::new(None)),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"}
+            }
+        })
+        .as_object()
+        .cloned(),
+        ..make_custom_compatible_provider()
+    };
+
+    drain_provider_stream(&provider);
+    drain_provider_stream(&provider);
+
+    let first = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture first request"),
+    );
+    assert!(
+        first.get("reasoning_effort").is_none(),
+        "alias request must not ask for reasoning: {first}"
+    );
+    let second = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture second request"),
+    );
+    assert!(
+        second["exchange"]["candidates"]
+            .get("providers")
+            .and_then(|providers| providers.get("exclude"))
+            .is_none(),
+        "requests that did not ask for reasoning must not quarantine an upstream: {second}"
+    );
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
+fn openrouter_reasoning_drop_ignores_pinned_upstream_on_next_request() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let (api_base, request_rx) = spawn_sse_sequence_server(vec![
+        concat!(
+            "data: {\"provider\":\"bad-upstream\",\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ),
+        "data: [DONE]\n\n",
+    ]);
+    let provider = OpenRouterProvider {
+        api_base: api_base.clone(),
+        profile_id: None,
+        supports_provider_features: true,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new(
+            "deepseek-v4.1-flash-1214-openrouter-drop-test".to_string(),
+        )),
+        reasoning_effort: Arc::new(RwLock::new(Some("high".to_string()))),
+        ..make_custom_compatible_provider()
+    };
+
+    drain_provider_stream(&provider);
+    drain_provider_stream(&provider);
+
+    let first = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture first request"),
+    );
+    assert_eq!(first["reasoning_effort"], serde_json::json!("high"));
+    let second = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture second request"),
+    );
+    let ignore = second["provider"]["ignore"]
+        .as_array()
+        .expect("second request should carry provider.ignore");
+    assert!(
+        ignore
+            .iter()
+            .any(|provider| provider.as_str() == Some("bad-upstream")),
+        "dropped upstream must be ignored: {second}"
+    );
+    assert!(
+        second["provider"].get("order").is_none(),
+        "stale observed pin order must be removed so fallbacks can route: {second}"
+    );
+    assert_eq!(
+        second["provider"]["allow_fallbacks"],
+        serde_json::json!(true),
+        "fallbacks must reopen after dropping the pinned upstream: {second}"
+    );
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
 #[test]
 fn direct_deepseek_profile_exposes_max_reasoning_effort() {
     let provider = OpenRouterProvider {

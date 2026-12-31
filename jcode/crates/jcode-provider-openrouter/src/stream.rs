@@ -380,9 +380,20 @@ impl OpenRouterStream {
             }
 
             // Extract upstream provider info (only emit once)
-            // OpenRouter returns "provider" field indicating which provider handled the request
+            // OpenRouter returns "provider", while Architect-style exchanges
+            // report the serving handle in the final `exchange.provider_slug`.
             if !self.provider_emitted
-                && let Some(provider) = parsed.get("provider").and_then(|p| p.as_str())
+                && let Some(provider) = parsed
+                    .get("provider")
+                    .and_then(Value::as_str)
+                    .or_else(|| {
+                        parsed
+                            .get("exchange")
+                            .and_then(|exchange| exchange.get("provider_slug"))
+                            .and_then(Value::as_str)
+                    })
+                    .map(str::trim)
+                    .filter(|provider| !provider.is_empty())
             {
                 self.provider_emitted = true;
                 self.observe_provider(provider);

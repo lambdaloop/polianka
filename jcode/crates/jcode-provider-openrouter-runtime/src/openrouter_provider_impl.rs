@@ -270,6 +270,13 @@ impl Provider for OpenRouterProvider {
             }
         }
 
+        super::reasoning_drop_routing::apply_reasoning_drop_exclusions(
+            &mut request,
+            &self.api_base,
+            &model,
+            self.supports_provider_features,
+        );
+
         let (message_items, system_value, tools_value, tool_count) =
             canonical_input_parts(&request);
         jcode_provider_core::fingerprint::log_provider_canonical_input(

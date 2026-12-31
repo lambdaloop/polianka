@@ -805,3 +805,21 @@ fn positional_fallback_tool_call_ids_are_unique_across_responses() {
 
     assert_ne!(first_turn_id, second_turn_id);
 }
+
+#[test]
+fn architect_exchange_provider_slug_is_reported_as_upstream_provider() {
+    let mut stream = test_stream();
+    stream.buffer = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"exchange\":{\"provider_slug\":\"alpha-sh\",\"offer_id\":\"offer-1\"}}\n\n",
+        "data: [DONE]\n\n",
+    )
+    .to_string();
+    let mut providers = Vec::new();
+    while let Some(event) = stream.parse_next_event() {
+        if let StreamEvent::UpstreamProvider { provider } = event {
+            providers.push(provider);
+        }
+    }
+    assert_eq!(providers, vec!["alpha-sh".to_string()]);
+}
