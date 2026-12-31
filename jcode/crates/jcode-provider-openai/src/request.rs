@@ -315,6 +315,26 @@ pub fn build_responses_input_with_logger(
                 }
             }
             Role::Assistant => {
+                let comparable_reasoning =
+                    |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let native_reasoning: std::collections::HashSet<String> = msg
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::OpenAIReasoning { summary, .. } => {
+                            let joined = summary
+                                .iter()
+                                .map(|part| part.trim())
+                                .filter(|part| !part.is_empty())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            (!joined.is_empty()).then(|| comparable_reasoning(&joined))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let mut seen_readable_reasoning: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
                 for block in &msg.content {
                     match block {
                         ContentBlock::ProviderNative { provider, item } => {
@@ -341,6 +361,35 @@ pub fn build_responses_input_with_logger(
                                 "role": "assistant",
                                 "content": [{ "type": "output_text", "text": text }]
                             }));
+                        }
+                        ContentBlock::Reasoning { text }
+                        | ContentBlock::ReasoningTrace { text } => {
+                            let trimmed = text.trim();
+                            let key = comparable_reasoning(trimmed);
+                            if !trimmed.is_empty()
+                                && !native_reasoning.contains(&key)
+                                && seen_readable_reasoning.insert(key)
+                            {
+                                items.push(serde_json::json!({
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "content": [{ "type": "output_text", "text": trimmed }]
+                                }));
+                            }
+                        }
+                        ContentBlock::AnthropicThinking { thinking, .. } => {
+                            let trimmed = thinking.trim();
+                            let key = comparable_reasoning(trimmed);
+                            if !trimmed.is_empty()
+                                && !native_reasoning.contains(&key)
+                                && seen_readable_reasoning.insert(key)
+                            {
+                                items.push(serde_json::json!({
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "content": [{ "type": "output_text", "text": trimmed }]
+                                }));
+                            }
                         }
                         ContentBlock::OpenAIReasoning {
                             id,
@@ -877,6 +926,68 @@ mod tests {
             items[0]["summary"],
             json!([{ "type": "summary_text", "text": "Checked constraints." }])
         );
+    }
+
+    #[test]
+    fn readable_reasoning_replays_as_assistant_output_text() {
+        let messages = vec![
+            msg(
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "question".into(),
+                    cache_control: None,
+                }],
+            ),
+            msg(
+                Role::Assistant,
+                vec![
+                    ContentBlock::ReasoningTrace {
+                        text: "thought".into(),
+                    },
+                    ContentBlock::Text {
+                        text: "answer".into(),
+                        cache_control: None,
+                    },
+                ],
+            ),
+        ];
+
+        let items = build_responses_input(&messages);
+        let assistant: Vec<_> = items
+            .iter()
+            .filter(|item| item["role"] == json!("assistant"))
+            .collect();
+        assert_eq!(assistant.len(), 2);
+        assert_eq!(
+            assistant[0]["content"],
+            json!([{ "type": "output_text", "text": "thought" }])
+        );
+        assert_eq!(
+            assistant[1]["content"],
+            json!([{ "type": "output_text", "text": "answer" }])
+        );
+    }
+
+    #[test]
+    fn readable_reasoning_does_not_duplicate_native_reasoning_summary() {
+        let messages = vec![msg(
+            Role::Assistant,
+            vec![
+                ContentBlock::OpenAIReasoning {
+                    id: "rs_1".to_string(),
+                    summary: vec!["thought".to_string()],
+                    encrypted_content: None,
+                    status: None,
+                },
+                ContentBlock::ReasoningTrace {
+                    text: "thought".to_string(),
+                },
+            ],
+        )];
+
+        let items = build_responses_input(&messages);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["type"], json!("reasoning"));
     }
 
     #[test]

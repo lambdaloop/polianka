@@ -391,6 +391,26 @@ pub fn format_content_blocks_with_native(
     // while synthesized cross-provider inputs stay owned by this local map.
     let mut native_call_inputs: std::collections::HashMap<String, std::borrow::Cow<'_, Value>> =
         std::collections::HashMap::new();
+    let comparable_reasoning = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut seen_readable_reasoning: std::collections::HashSet<String> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::AnthropicThinking { thinking, .. } => {
+                Some(comparable_reasoning(thinking))
+            }
+            _ => None,
+        })
+        .filter(|text| !text.is_empty())
+        .collect();
+    let mut push_readable_reasoning = |text: &str, result: &mut Vec<ApiContentBlock>| {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() && seen_readable_reasoning.insert(comparable_reasoning(trimmed)) {
+            result.push(ApiContentBlock::Text {
+                text: trimmed.to_string(),
+                cache_control: None,
+            });
+        }
+    };
     for block in blocks {
         match block {
             ContentBlock::ProviderNative { provider, item } => {
@@ -478,6 +498,18 @@ pub fn format_content_blocks_with_native(
                     thinking: thinking.clone(),
                     signature: signature.clone(),
                 });
+            }
+            ContentBlock::Reasoning { text } | ContentBlock::ReasoningTrace { text } => {
+                push_readable_reasoning(text, &mut result);
+            }
+            ContentBlock::OpenAIReasoning { summary, .. } => {
+                let joined = summary
+                    .iter()
+                    .map(|part| part.trim())
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                push_readable_reasoning(&joined, &mut result);
             }
             ContentBlock::ToolUse {
                 id, name, input, ..
@@ -946,6 +978,43 @@ mod cache_prefix_invariant_tests {
             "{json}"
         );
         assert!(out.iter().all(|m| !m.content.is_empty()));
+    }
+
+    #[test]
+    fn readable_reasoning_is_replayed_as_assistant_text() {
+        let messages = vec![
+            text_msg(Role::User, "question"),
+            Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::ReasoningTrace {
+                        text: "thought".to_string(),
+                    },
+                    ContentBlock::Text {
+                        text: "answer".to_string(),
+                        cache_control: None,
+                    },
+                ]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            },
+            text_msg(Role::User, "follow-up"),
+        ];
+        let out = format_messages(&messages, false);
+        let assistant = out
+            .iter()
+            .find(|message| message.role == "assistant")
+            .expect("assistant message");
+        let texts: Vec<&str> = assistant
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                ApiContentBlock::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec!["thought", "answer"]);
     }
 
     /// A realistic warm conversation: user/assistant turns ending on a user message.

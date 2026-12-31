@@ -64,6 +64,15 @@ fn build_cli_prompt(system: &str, messages: &[Message]) -> String {
         out.push_str(role);
         out.push_str(":\n");
 
+        if matches!(message.role, Role::Assistant) {
+            let reasoning = message.readable_reasoning_text();
+            if !reasoning.is_empty() {
+                out.push_str("[reasoning]\n");
+                out.push_str(&reasoning);
+                out.push('\n');
+            }
+        }
+
         for block in &message.content {
             match block {
                 ContentBlock::Text { text, .. } => {

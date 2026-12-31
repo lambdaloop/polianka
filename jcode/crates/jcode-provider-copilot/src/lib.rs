@@ -142,6 +142,7 @@ pub fn build_messages(system: &str, messages: &[ChatMessage]) -> Vec<Value> {
                 let mut tool_calls = Vec::new();
                 let mut post_tool_outputs: Vec<(String, String)> = Vec::new();
                 let mut missing_tool_outputs: Vec<String> = Vec::new();
+                let reasoning_content = msg.readable_reasoning_text();
 
                 for block in &msg.content {
                     match block {
@@ -193,8 +194,17 @@ pub fn build_messages(system: &str, messages: &[ChatMessage]) -> Vec<Value> {
                 if !tool_calls.is_empty() {
                     assistant_msg["tool_calls"] = json!(tool_calls);
                 }
+                if !reasoning_content.is_empty() {
+                    assistant_msg["reasoning_content"] = json!(reasoning_content);
+                }
 
-                if !content_text.is_empty() || !tool_calls.is_empty() {
+                if !content_text.is_empty()
+                    || !tool_calls.is_empty()
+                    || !reasoning_content.is_empty()
+                {
+                    if content_text.is_empty() && tool_calls.is_empty() {
+                        assistant_msg["content"] = json!("");
+                    }
                     result.push(assistant_msg);
 
                     for (tool_call_id, output) in post_tool_outputs {
@@ -290,6 +300,33 @@ mod tests {
             wire.last().unwrap()["content"],
             format!("[Error] {TOOL_OUTPUT_MISSING_TEXT}")
         );
+    }
+
+    #[test]
+    fn assistant_reasoning_is_replayed_in_messages() {
+        let message = ChatMessage {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::ReasoningTrace {
+                    text: "thought".to_string(),
+                },
+                ContentBlock::Text {
+                    text: "answer".to_string(),
+                    cache_control: None,
+                },
+            ]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        };
+
+        let wire = build_messages("fixture system", &[message]);
+        let assistant = wire
+            .iter()
+            .find(|item| item["role"] == "assistant")
+            .expect("assistant message");
+        assert_eq!(assistant["reasoning_content"], "thought");
+        assert_eq!(assistant["content"], "answer");
     }
 
     fn swarm_shaped_tool() -> ToolDefinition {

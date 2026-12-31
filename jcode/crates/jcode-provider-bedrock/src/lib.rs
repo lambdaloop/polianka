@@ -495,6 +495,12 @@ impl BedrockProvider {
                     JRole::Assistant => ConversationRole::Assistant,
                 };
                 let mut content = Vec::new();
+                if matches!(msg.role, JRole::Assistant) {
+                    let reasoning = msg.readable_reasoning_text();
+                    if !reasoning.is_empty() {
+                        content.push(ContentBlock::Text(reasoning));
+                    }
+                }
                 for block in &msg.content {
                     match block {
                         JContentBlock::Text { text, .. } => {

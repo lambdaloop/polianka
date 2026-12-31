@@ -506,8 +506,8 @@ impl Agent {
                         if print_output && crate::config::config().display.show_thinking {
                             crate::terminal_println!("💭 {}", thinking_text);
                         }
-                        // Always capture reasoning text so it can be persisted as a
-                        // history-only trace, regardless of provider replay support.
+                        // Always capture reasoning text so it can be persisted
+                        // and replayed as assistant history context.
                         reasoning_content.push_str(&thinking_text);
                     }
                     StreamEvent::ThinkingSignatureDelta(signature) => {

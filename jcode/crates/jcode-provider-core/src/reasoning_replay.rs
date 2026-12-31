@@ -9,8 +9,8 @@
 /// Wire format used to replay an assistant turn's reasoning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ReasoningReplay {
-    /// The provider cannot take reasoning back: keep a readable history trace
-    /// only.
+    /// No provider-specific reasoning replay block is stored. The readable
+    /// `ReasoningTrace` is still recorded and replayed as assistant text.
     #[default]
     None,
     /// Anthropic native signed thinking blocks (`ContentBlock::AnthropicThinking`).

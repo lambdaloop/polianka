@@ -212,8 +212,8 @@ pub enum ServerEvent {
     /// raw text deltas so the client can render the in-progress line live
     /// (token-by-token) rather than waiting for a whole line to complete. The
     /// client is responsible for the dim+italic styling. Clients that predate
-    /// this event simply ignore it (reasoning is still persisted as a
-    /// history-only trace and shown when the message commits).
+    /// this event simply ignore it (reasoning is still persisted in history
+    /// and shown when the message commits).
     #[serde(rename = "reasoning_delta")]
     ReasoningDelta { text: String },
 

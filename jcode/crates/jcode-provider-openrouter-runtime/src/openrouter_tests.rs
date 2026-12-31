@@ -463,12 +463,12 @@ fn parse_captured_request_body(request: &str) -> serde_json::Value {
 }
 
 /// Regression for issue #321: when an assistant turn is interrupted mid-thinking
-/// on a direct OpenAI-compatible provider that does not support reasoning replay
-/// (e.g. DeepSeek), the persisted assistant message contains only a `Reasoning`
-/// block. The request builder must not emit an assistant message that has
-/// neither `content` nor `tool_calls`, otherwise the provider rejects the whole
-/// request with 400 "Invalid assistant message: content or tool_calls must be
-/// set" and the session can never recover.
+/// on a direct OpenAI-compatible provider, the persisted assistant message
+/// contains only a `Reasoning` block. The request builder must not emit an
+/// assistant message that has neither `content`, `tool_calls`, nor replayed
+/// `reasoning_content`, otherwise the provider rejects the whole request with
+/// 400 "Invalid assistant message: content or tool_calls must be set" and the
+/// session can never recover.
 #[test]
 fn interrupted_reasoning_only_assistant_message_is_not_sent_empty() {
     let _lock = ENV_LOCK.lock();
@@ -553,9 +553,13 @@ fn interrupted_reasoning_only_assistant_message_is_not_sent_empty() {
             .and_then(|v| v.as_array())
             .map(|calls| !calls.is_empty())
             .unwrap_or(false);
+        let has_reasoning = msg
+            .get("reasoning_content")
+            .and_then(|v| v.as_str())
+            .is_some_and(|reasoning| !reasoning.is_empty());
         assert!(
-            has_content || has_tool_calls,
-            "assistant message must carry content or tool_calls (issue #321); got: {msg}"
+            has_content || has_tool_calls || has_reasoning,
+            "assistant message must carry content, tool_calls, or reasoning (issue #321); got: {msg}"
         );
     }
 }
@@ -852,6 +856,79 @@ fn direct_compatible_deepseek_tool_call_replays_reasoning_content() {
     assert!(
         body.get("thinking").is_none(),
         "server-managed thinking must not add OpenRouter's top-level thinking field: {body}"
+    );
+}
+
+/// Architect aliases such as `architect.auto:cheapest` are routed by the
+/// exchange and do not name a model family, so the request builder must replay
+/// stored reasoning for them instead of gating it on model-name detection.
+#[test]
+fn architect_alias_replays_stored_reasoning_in_history() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    let (api_base, request_rx) = spawn_single_response_chat_server();
+    let provider = OpenRouterProvider {
+        api_base,
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new("architect.auto:cheapest".to_string())),
+        ..make_custom_compatible_provider()
+    };
+
+    let messages = vec![
+        Message::user("inspect the workspace"),
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Reasoning {
+                    text: "I already inspected this workspace.".to_string(),
+                },
+                ContentBlock::Text {
+                    text: "The workspace has two files.".to_string(),
+                    cache_control: None,
+                },
+            ]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        },
+        Message::user("what is the next step?"),
+    ];
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let mut stream = provider
+            .complete(&messages, &[], "", None)
+            .await
+            .expect("fake chat request should start");
+        while let Some(event) = stream.next().await {
+            if event.is_err() {
+                break;
+            }
+        }
+    });
+
+    let request = request_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("capture fake provider request");
+    let body = parse_captured_request_body(&request);
+    let assistant = body["messages"]
+        .as_array()
+        .expect("request should contain messages array")
+        .iter()
+        .find(|message| message.get("role").and_then(|value| value.as_str()) == Some("assistant"))
+        .expect("request should retain the assistant turn");
+
+    assert_eq!(
+        assistant
+            .get("reasoning_content")
+            .and_then(|value| value.as_str()),
+        Some("I already inspected this workspace."),
+        "Architect alias requests must replay stored reasoning: {assistant}"
     );
 }
 

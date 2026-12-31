@@ -384,14 +384,15 @@ pub const GENERATED_IMAGE_MAX_AUTO_VISION_BYTES: u64 = 20 * 1024 * 1024;
 
 /// Persist the model's reasoning for an assistant turn.
 ///
-/// This always keeps a readable, history-only copy of the reasoning in the
-/// transcript (`ContentBlock::ReasoningTrace`) so the thinking can be recalled
-/// or debugged later. When the provider can take reasoning back
+/// This always keeps a readable copy of the reasoning in the transcript
+/// (`ContentBlock::ReasoningTrace`) and request builders replay it as assistant
+/// context for every provider. When the provider can take reasoning back
 /// (`ReasoningReplay::stores_context`), it *additionally* stores the
-/// provider-specific replay block (`AnthropicThinking` / `Reasoning`) that the
-/// provider needs echoed back on subsequent turns. To avoid storing the same
-/// readable text twice, the history trace is skipped when the replay block
-/// already captured the identical readable reasoning.
+/// provider-specific replay block (`AnthropicThinking` / `Reasoning`) when
+/// provider-native context preservation is enabled. Otherwise the readable
+/// history trace is always stored. To avoid storing the same readable text
+/// twice, the history trace is skipped when the replay block already captured
+/// the identical readable reasoning.
 ///
 /// Replay blocks are prepended: providers that sign thinking expect them before
 /// the text and tool_use blocks of the same assistant turn, which is also the
@@ -447,8 +448,8 @@ pub fn push_reasoning_blocks(
 ///
 /// Signed Anthropic thinking (`AnthropicThinking`) and OpenAI encrypted
 /// reasoning items (`OpenAIReasoning`) are only valid for their own provider
-/// family. Blocks that `replay` cannot take back are turned into history-only
-/// `ReasoningTrace` blocks (readable text kept, never sent). A block with no
+/// family. Blocks that `replay` cannot take back are turned into readable
+/// `ReasoningTrace` blocks (replayed as ordinary assistant context). A block with no
 /// readable text is dropped unless it is the message's only content, so a
 /// message is never emptied. Returns how many blocks were converted or dropped.
 pub fn drop_foreign_replay_blocks(messages: &mut [Message], replay: ReasoningReplay) -> usize {

@@ -926,8 +926,8 @@ impl Agent {
                             hidden_activity_last = Instant::now();
                             send_stream_keepalive_mpsc(event_tx.raw());
                         }
-                        // Always capture reasoning text so it can be persisted as a
-                        // history-only trace, regardless of provider replay support.
+                        // Always capture reasoning text so it can be persisted
+                        // and replayed as assistant history context.
                         reasoning_content.push_str(&thinking_text);
                     }
                     StreamEvent::ThinkingDone { duration_secs } => {

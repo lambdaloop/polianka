@@ -46,11 +46,15 @@ fn orphan_tool_output_to_user_message(
 /// This stays in the OpenRouter leaf crate so provider-specific message normalization,
 /// tool-call repair, and reasoning-content compatibility do not type-check inside
 /// `jcode-base` on every provider edit.
+///
+/// `replay_reasoning` emits stored readable reasoning as `reasoning_content`.
+/// `synthesize_reasoning_content` additionally adds placeholder content for
+/// tool-call turns that have none stored (needed by some upstream providers).
 pub fn build_chat_messages(
     messages: &[Message],
     system: &str,
-    allow_reasoning: bool,
-    include_reasoning_content: bool,
+    replay_reasoning: bool,
+    synthesize_reasoning_content: bool,
     allow_image_input: bool,
 ) -> Vec<Value> {
     // Build messages in OpenAI format
@@ -186,7 +190,7 @@ pub fn build_chat_messages(
             }
             Role::Assistant => {
                 let mut text_content = String::new();
-                let mut reasoning_content = String::new();
+                let reasoning_content = msg.readable_reasoning_text();
                 let mut tool_calls = Vec::new();
                 let mut post_tool_outputs: Vec<(String, String)> = Vec::new();
                 let mut missing_tool_outputs: Vec<String> = Vec::new();
@@ -195,9 +199,6 @@ pub fn build_chat_messages(
                     match block {
                         ContentBlock::Text { text, .. } => {
                             text_content.push_str(text);
-                        }
-                        ContentBlock::Reasoning { text } => {
-                            reasoning_content.push_str(text);
                         }
                         ContentBlock::ToolUse {
                             id,
@@ -256,16 +257,10 @@ pub fn build_chat_messages(
                 }
 
                 let has_reasoning_content = !reasoning_content.is_empty();
-                if allow_reasoning
-                    && (include_reasoning_content || has_reasoning_content)
-                    && (has_reasoning_content || !tool_calls.is_empty())
-                {
-                    let reasoning_payload = if has_reasoning_content {
-                        reasoning_content.clone()
-                    } else {
-                        " ".to_string()
-                    };
-                    assistant_msg["reasoning_content"] = serde_json::json!(reasoning_payload);
+                if has_reasoning_content && replay_reasoning {
+                    assistant_msg["reasoning_content"] = serde_json::json!(reasoning_content);
+                } else if synthesize_reasoning_content && !tool_calls.is_empty() {
+                    assistant_msg["reasoning_content"] = serde_json::json!(" ");
                 }
 
                 let has_text_content = !text_content.is_empty();
@@ -366,8 +361,9 @@ pub fn build_chat_messages(
         ));
     }
 
-    // Safety pass: ensure tool-call messages include reasoning_content (when allowed)
-    // and that every tool call has a matching tool output after it.
+    // Safety pass: ensure tool-call messages include a placeholder
+    // reasoning_content where the endpoint requires the field, and that every
+    // tool call has a matching tool output after it.
     let mut outputs_after: HashSet<String> = HashSet::new();
     let mut missing_by_index: Vec<Vec<String>> = vec![Vec::new(); api_messages.len()];
 
@@ -401,7 +397,7 @@ pub fn build_chat_messages(
     for (idx, mut msg) in api_messages.into_iter().enumerate() {
         let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("");
         if role == "assistant"
-            && allow_reasoning
+            && synthesize_reasoning_content
             && msg.get("tool_calls").and_then(|v| v.as_array()).is_some()
         {
             let needs_reasoning = match msg.get("reasoning_content") {
@@ -669,6 +665,102 @@ mod request_tests {
             assistant_calls[1]["extra_content"]["google"]["thought_signature"],
             "signature-two"
         );
+    }
+
+    #[test]
+    fn readable_reasoning_blocks_replay_as_reasoning_content() {
+        let messages = vec![
+            Message::user("first"),
+            Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::AnthropicThinking {
+                        thinking: "signed thought".to_string(),
+                        signature: "sig".to_string(),
+                    },
+                    ContentBlock::Reasoning {
+                        text: "readable thought".to_string(),
+                    },
+                    ContentBlock::OpenAIReasoning {
+                        id: "rs_1".to_string(),
+                        summary: vec!["summary thought".to_string()],
+                        encrypted_content: Some("enc".to_string()),
+                        status: None,
+                    },
+                    ContentBlock::ToolUse {
+                        id: "call_1".to_string(),
+                        name: "read".to_string(),
+                        input: json!({"path": "a.txt"}),
+                        thought_signature: None,
+                    },
+                ]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            },
+            Message::tool_result("call_1", "file body", false),
+        ];
+
+        let api_messages = build_chat_messages(&messages, "", true, false, false);
+        let assistant = api_messages
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("assistant turn should be replayed");
+
+        assert_eq!(
+            assistant["reasoning_content"],
+            "signed thought\nreadable thought\nsummary thought"
+        );
+    }
+
+    #[test]
+    fn reasoning_only_assistant_turn_is_kept_when_replay_is_enabled() {
+        let messages = vec![
+            Message::user("first"),
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentBlock::ReasoningTrace {
+                    text: "interrupted thought".to_string(),
+                }]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            },
+            Message::user("second"),
+        ];
+
+        let replayed = build_chat_messages(&messages, "", true, false, false);
+        let assistant = replayed
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("reasoning-only assistant turn should stay in history");
+        assert_eq!(assistant["reasoning_content"], "interrupted thought");
+        assert_eq!(assistant["content"], "");
+
+        let stripped = build_chat_messages(&messages, "", false, false, false);
+        assert!(
+            !stripped
+                .iter()
+                .any(|message| message["role"] == "assistant")
+        );
+    }
+
+    #[test]
+    fn placeholder_reasoning_is_only_synthesized_explicitly() {
+        let messages = tool_call("call_1", "result");
+        let replayed = build_chat_messages(&messages, "", true, false, false);
+        let assistant = replayed
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("assistant turn");
+        assert!(assistant.get("reasoning_content").is_none());
+
+        let synthesized = build_chat_messages(&messages, "", false, true, false);
+        let assistant = synthesized
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("assistant turn");
+        assert_eq!(assistant["reasoning_content"], " ");
     }
 }
 

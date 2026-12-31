@@ -351,6 +351,15 @@ pub fn build_contents_with_signature_policy(
                 Role::Assistant => "model",
             };
             let mut parts = Vec::new();
+            if matches!(message.role, Role::Assistant) {
+                let reasoning = message.readable_reasoning_text();
+                if !reasoning.is_empty() {
+                    parts.push(GeminiPart {
+                        text: Some(reasoning),
+                        ..Default::default()
+                    });
+                }
+            }
             for block in &message.content {
                 match block {
                     ContentBlock::Text { text, .. } => {
@@ -359,10 +368,6 @@ pub fn build_contents_with_signature_policy(
                             ..Default::default()
                         });
                     }
-                    ContentBlock::Reasoning { .. }
-                    | ContentBlock::ReasoningTrace { .. }
-                    | ContentBlock::AnthropicThinking { .. }
-                    | ContentBlock::OpenAIReasoning { .. } => {}
                     ContentBlock::ToolUse {
                         id,
                         name,
@@ -444,7 +449,13 @@ pub fn build_contents_with_signature_policy(
                             ..Default::default()
                         });
                     }
-                    ContentBlock::OpenAICompaction { .. }
+                    // Readable reasoning is already emitted as an ordinary text
+                    // part above so Gemini keeps it in conversation history.
+                    ContentBlock::Reasoning { .. }
+                    | ContentBlock::ReasoningTrace { .. }
+                    | ContentBlock::AnthropicThinking { .. }
+                    | ContentBlock::OpenAIReasoning { .. }
+                    | ContentBlock::OpenAICompaction { .. }
                     | ContentBlock::ToolReference { .. }
                     | ContentBlock::ProviderNative { .. } => {}
                 }
@@ -797,6 +808,32 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reasoning_trace_replays_as_model_text_part() {
+        use jcode_message_types::{ContentBlock, Message, Role};
+        let messages = vec![Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::ReasoningTrace {
+                    text: "thought".to_string(),
+                },
+                ContentBlock::Text {
+                    text: "answer".to_string(),
+                    cache_control: None,
+                },
+            ]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        }];
+
+        let contents = build_contents(&messages);
+        assert_eq!(contents.len(), 1);
+        assert_eq!(contents[0].parts.len(), 2);
+        assert_eq!(contents[0].parts[0].text.as_deref(), Some("thought"));
+        assert_eq!(contents[0].parts[1].text.as_deref(), Some("answer"));
+    }
 
     #[test]
     fn response_usage_counts_tool_use_prompts_without_inventing_input() {

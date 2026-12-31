@@ -96,9 +96,6 @@ impl Provider for OpenRouterProvider {
         let allow_reasoning =
             (self.supports_provider_features || kimi_coding_endpoint || direct_deepseek_model)
                 && thinking_enabled != Some(false);
-        let include_reasoning_content = thinking_enabled == Some(true)
-            || (allow_reasoning && Self::is_kimi_model(&model))
-            || kimi_coding_endpoint;
 
         // Some OpenAI-compatible providers (e.g. Mistral) strictly enforce the
         // OpenAI schema and reject the non-standard `reasoning_content` message
@@ -108,7 +105,14 @@ impl Provider for OpenRouterProvider {
         let strict_openai_schema =
             Self::strict_openai_schema_endpoint(self.profile_id.as_deref(), &self.api_base);
         let allow_reasoning = allow_reasoning && !strict_openai_schema;
-        let include_reasoning_content = include_reasoning_content && !strict_openai_schema;
+        // Replay stored reasoning on every profile/model, including routes
+        // without OpenRouter provider features (for example Architect exchange
+        // aliases like `architect.auto:cheapest`). Dropping reasoning from
+        // follow-up tool turns made models repeat their earlier thinking and
+        // loop. Placeholder synthesis stays limited to endpoints that require
+        // `reasoning_content`, and strict OpenAI-schema endpoints still reject
+        // the non-standard field.
+        let replay_reasoning = thinking_enabled != Some(false) && !strict_openai_schema;
         let allow_image_input = self.supports_image_input();
 
         let mut effective_messages: Vec<Message> = messages.to_vec();
@@ -122,8 +126,8 @@ impl Provider for OpenRouterProvider {
         let api_messages = jcode_provider_openrouter::request::build_chat_messages(
             &effective_messages,
             system,
+            replay_reasoning,
             allow_reasoning,
-            include_reasoning_content,
             allow_image_input,
         );
 

@@ -149,11 +149,10 @@ pub enum ContentBlock {
     Reasoning {
         text: String,
     },
-    /// History-only reasoning trace. Captured purely so the model's thinking is
-    /// preserved in the transcript for later recall/debugging. Unlike
-    /// `Reasoning`/`AnthropicThinking`/`OpenAIReasoning`, this block is never
-    /// replayed back to any provider, so it carries no token cost on later turns
-    /// and cannot trigger provider-side "unsigned thinking" rejections.
+    /// Provider-neutral readable reasoning trace. Captured so the model's
+    /// thinking stays in context across every provider and model, including
+    /// routes that have no native reasoning-replay field. Request builders
+    /// replay it as ordinary assistant text/reasoning context.
     ReasoningTrace {
         text: String,
     },
@@ -410,6 +409,42 @@ impl Message {
         message_metadata::Metadata::new(self)
     }
 
+    /// Readable reasoning text from every reasoning block variant, in order,
+    /// without duplicate copies of the same text (some providers persist both
+    /// a native reasoning item and a readable trace of its summary).
+    pub fn readable_reasoning_text(&self) -> String {
+        fn comparable(text: &str) -> String {
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        }
+        let mut parts = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for block in &self.content {
+            let text = match block {
+                ContentBlock::Reasoning { text } | ContentBlock::ReasoningTrace { text } => {
+                    std::borrow::Cow::Borrowed(text.as_str())
+                }
+                ContentBlock::AnthropicThinking { thinking, .. } => {
+                    std::borrow::Cow::Borrowed(thinking.as_str())
+                }
+                ContentBlock::OpenAIReasoning { summary, .. } => {
+                    let joined = summary
+                        .iter()
+                        .map(|part| part.trim())
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    std::borrow::Cow::Owned(joined)
+                }
+                _ => continue,
+            };
+            let trimmed = text.trim();
+            if !trimmed.is_empty() && seen.insert(comparable(trimmed)) {
+                parts.push(trimmed.to_string());
+            }
+        }
+        parts.join("\n")
+    }
+
     /// Exact JSON length without rescanning a shared immutable payload.
     pub fn serialized_json_bytes(&self) -> usize {
         message_metadata::json_bytes(&self.metadata_only())
@@ -474,9 +509,9 @@ pub fn stable_message_hash(message: &Message) -> u64 {
 /// Project a message down to the fields that actually influence a provider's
 /// KV-cache key, dropping harness-only / volatile metadata.
 ///
-/// Providers never receive `Message.timestamp`, `Message.tool_duration_ms`,
-/// history-only `ReasoningTrace` blocks, or the positional `cache_control`
-/// ephemeral breakpoint markers. Hashing the raw `Message` therefore reports
+/// Providers never receive `Message.timestamp`, `Message.tool_duration_ms`, or
+/// the positional `cache_control` ephemeral breakpoint markers. Hashing the raw
+/// `Message` therefore reports
 /// spurious `harness:_prefix_changed` cache misses whenever one of those
 /// fields differs on an already-sent boundary message even though the bytes
 /// sent upstream are unchanged. A confirmed production instance: persisted
@@ -495,11 +530,6 @@ pub fn cache_relevant_message_value(message: &Message) -> serde_json::Value {
         map.remove("timestamp");
         map.remove("tool_duration_ms");
         if let Some(serde_json::Value::Array(blocks)) = map.get_mut("content") {
-            // `ReasoningTrace` is documented as history-only and is never
-            // replayed to any provider, so it must not affect the cache key.
-            blocks.retain(|block| {
-                block.get("type").and_then(|kind| kind.as_str()) != Some("reasoning_trace")
-            });
             for block in blocks.iter_mut() {
                 if let serde_json::Value::Object(block) = block
                     && block.get("type").and_then(|kind| kind.as_str()) == Some("text")
@@ -1075,9 +1105,9 @@ mod tests {
     fn cache_relevant_hashes_ignore_non_transmitted_metadata() {
         // A persisted memory-injection message is re-serialized on the next
         // turn with a later struct-level timestamp (and possibly a backfilled
-        // tool_duration_ms, a hopped cache_control breakpoint, or a
-        // history-only ReasoningTrace block). None of that is sent upstream,
-        // so the cache-relevant hash must be identical across both copies.
+        // tool_duration_ms, or a hopped cache_control breakpoint). None of that
+        // is sent upstream, so the cache-relevant hash must be identical across
+        // both copies.
         let sent = Message {
             role: Role::User,
             content: vec![ContentBlock::Text {
@@ -1090,15 +1120,10 @@ mod tests {
         };
         let persisted = Message {
             role: Role::User,
-            content: vec![
-                ContentBlock::Text {
-                    text: "<system-reminder>\n# Memory\n</system-reminder>".to_string(),
-                    cache_control: Some(CacheControl::ephemeral(None)),
-                },
-                ContentBlock::ReasoningTrace {
-                    text: "history-only scratch".to_string(),
-                },
-            ]
+            content: vec![ContentBlock::Text {
+                text: "<system-reminder>\n# Memory\n</system-reminder>".to_string(),
+                cache_control: Some(CacheControl::ephemeral(None)),
+            }]
             .into(),
             timestamp: Some(chrono::Utc::now() + chrono::Duration::seconds(7)),
             tool_duration_ms: Some(42),
@@ -1117,6 +1142,41 @@ mod tests {
     }
 
     #[test]
+    fn cache_relevant_hashes_include_replayed_reasoning_trace() {
+        let without = Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::Text {
+                text: "answer".to_string(),
+                cache_control: None,
+            }]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        };
+        let with_reasoning = Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::ReasoningTrace {
+                    text: "reasoning replayed as context".to_string(),
+                },
+                ContentBlock::Text {
+                    text: "answer".to_string(),
+                    cache_control: None,
+                },
+            ]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        };
+
+        assert_ne!(
+            cache_relevant_message_hashes(std::slice::from_ref(&without)),
+            cache_relevant_message_hashes(std::slice::from_ref(&with_reasoning)),
+            "replayed reasoning must affect the cache-relevant hash"
+        );
+    }
+
+    #[test]
     fn cache_relevant_hashes_detect_real_content_change() {
         let original = Message::user("original prompt");
         let mut edited = original.clone();
@@ -1128,6 +1188,32 @@ mod tests {
             cache_relevant_message_hashes(&[original]),
             cache_relevant_message_hashes(&[edited]),
             "real content edits must still change the hash"
+        );
+    }
+
+    #[test]
+    fn readable_reasoning_text_dedupes_summary_and_trace_copies() {
+        let message = Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::ReasoningTrace {
+                    text: "first thought\nsecond thought".to_string(),
+                },
+                ContentBlock::OpenAIReasoning {
+                    id: "rs_1".to_string(),
+                    summary: vec!["first thought".to_string(), "second thought".to_string()],
+                    encrypted_content: None,
+                    status: None,
+                },
+            ]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        };
+
+        assert_eq!(
+            message.readable_reasoning_text(),
+            "first thought\nsecond thought"
         );
     }
 }
