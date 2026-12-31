@@ -47,6 +47,10 @@ pub use jcode_compaction_core::{
     semantic_cache_key, semantic_goal_text, semantic_message_text, strip_large_images_in_contents,
     summary_payload_char_count, usage_accounting_for, UsageAccounting,
 };
+pub use jcode_compaction_core::context::{
+    CALIBRATION_SEED, ContextBuckets, ContextInput, ContextSnapshot, ContextSource, StaticPrefix,
+    next_calibration,
+};
 
 const HARD_THRESHOLD_PENDING_WAIT_MS: u64 = 15_000;
 const HARD_THRESHOLD_PENDING_POLL_MS: u64 = 50;
@@ -224,6 +228,19 @@ pub struct CompactionManager {
 
     /// Monotonic recency counter for the semantic embedding cache LRU.
     semantic_embed_cache_counter: u64,
+
+    // ── Context accounting ─────────────────────────────────────────────────
+    /// Static prefix (system prompt + tool definitions) measured from the real
+    /// request. Replaces the flat `SYSTEM_OVERHEAD_TOKENS` fallback once known.
+    static_prefix: StaticPrefix,
+
+    /// EWMA factor applied to the raw character estimate so it tracks the
+    /// provider's reported prompt size instead of assuming prose `chars / 4`.
+    estimate_calibration: f32,
+
+    /// Revision for context-shape changes (folds, summaries, boundary, model
+    /// prefix). Display caches and stream reports key on it.
+    context_revision: u64,
 }
 
 impl CompactionManager {
@@ -261,6 +278,9 @@ impl CompactionManager {
             embedding_history: VecDeque::with_capacity(EMBEDDING_HISTORY_WINDOW + 1),
             semantic_embed_cache: HashMap::with_capacity(SEMANTIC_EMBED_CACHE_CAPACITY),
             semantic_embed_cache_counter: 0,
+            static_prefix: StaticPrefix::unmeasured(),
+            estimate_calibration: CALIBRATION_SEED,
+            context_revision: 0,
         }
     }
 
@@ -416,6 +436,7 @@ impl CompactionManager {
             original_turn_count: state.original_turn_count,
         });
         self.suppress_compaction_until_new_message = total_messages > 0;
+        self.bump_context_revision();
     }
 
     /// Restore persisted compaction state and compute the active-suffix char
@@ -773,6 +794,7 @@ impl CompactionManager {
         ));
         self.compacted_count = all_messages.len();
         self.active_chars.set_exact(0);
+        self.bump_context_revision();
         true
     }
 
@@ -844,14 +866,70 @@ impl CompactionManager {
         }
     }
 
-    /// Get current token estimate using the caller's message list
+    /// Get current token estimate using the caller's message list.
+    ///
+    /// This is the single source of truth for "how big is the next request":
+    /// fold-aware, including the measured static prefix, scaled by the
+    /// observed/estimate calibration.
     pub fn token_estimate_with(&self, all_messages: &[Message]) -> usize {
-        estimate_compaction_tokens(
-            self.active_summary.as_ref(),
-            self.active_message_chars_with(all_messages)
-                .saturating_sub(self.folded_chars_saved()),
-            self.token_budget,
-        )
+        let estimated = self.context_snapshot_with(all_messages).estimated_tokens;
+        usize::try_from(estimated).unwrap_or(usize::MAX)
+    }
+
+    /// Raw, uncalibrated character estimate (chars / CHARS_PER_TOKEN).
+    fn raw_token_estimate_with(&self, all_messages: &[Message]) -> u64 {
+        jcode_compaction_core::context::context_snapshot(&ContextInput {
+            messages: all_messages,
+            folds: &self.folding.folds,
+            compacted_count: self.compacted_count,
+            summary: self.active_summary.as_ref(),
+            prefix: self.static_prefix,
+            token_budget: self.token_budget,
+            calibration: 1.0,
+            observed_tokens: None,
+            revision: self.context_revision,
+        })
+        .estimated_tokens
+    }
+
+    /// Full fold-aware context measurement for the next request.
+    pub fn context_snapshot_with(&self, all_messages: &[Message]) -> ContextSnapshot {
+        jcode_compaction_core::context::context_snapshot(&ContextInput {
+            messages: all_messages,
+            folds: &self.folding.folds,
+            compacted_count: self.compacted_count,
+            summary: self.active_summary.as_ref(),
+            prefix: self.static_prefix,
+            token_budget: self.token_budget,
+            calibration: self.estimate_calibration,
+            observed_tokens: self.observed_input_tokens,
+            revision: self.context_revision,
+        })
+    }
+
+    /// Record the static prefix measured from the real request so the estimate
+    /// charges actual system prompt and tool definition chars.
+    pub fn set_static_prefix(&mut self, system_chars: u64, tools_chars: u64) {
+        let prefix = StaticPrefix::measured(system_chars, tools_chars);
+        if self.static_prefix != prefix {
+            self.static_prefix = prefix;
+            self.bump_context_revision();
+        }
+    }
+
+    /// Revision of the context shape (folds, summary, boundary, prefix).
+    pub fn context_revision(&self) -> u64 {
+        self.context_revision
+    }
+
+    /// Mark the context shape as changed so caches keyed on it go stale.
+    pub fn bump_context_revision(&mut self) {
+        self.context_revision = self.context_revision.wrapping_add(1);
+    }
+
+    /// Calibration factor currently applied to character estimates.
+    pub fn estimate_calibration(&self) -> f32 {
+        self.estimate_calibration
     }
 
     /// Get current token estimate (backward compat — uses 0 messages, only summary + observed)
@@ -861,6 +939,19 @@ impl CompactionManager {
 
     /// Store provider-reported input token usage for compaction decisions.
     pub fn update_observed_input_tokens(&mut self, tokens: u64) {
+        self.observed_input_tokens = Some(tokens);
+    }
+
+    /// Store a provider report and re-calibrate the estimator from it.
+    ///
+    /// Called on the request path where the message list is at hand, so the
+    /// `observed / raw estimate` ratio tracks the real tokenizer per session.
+    pub fn observe_input_tokens_with(&mut self, tokens: u64, all_messages: &[Message]) {
+        if tokens > 0 {
+            let raw = self.raw_token_estimate_with(all_messages);
+            self.estimate_calibration =
+                next_calibration(self.estimate_calibration, tokens, raw);
+        }
         self.observed_input_tokens = Some(tokens);
     }
 
@@ -1290,15 +1381,21 @@ impl CompactionManager {
                 if !all_messages.is_empty() {
                     self.compacted_count = self.compacted_count.min(all_messages.len());
                 }
+                // Recompute from the remaining active slice. `compacted_count`
+                // has already advanced, so reading the cached estimate and
+                // subtracting `compacted_chars` subtracted the summary twice.
                 self.active_chars.set_exact(
-                    self.active_message_chars_with(all_messages)
-                        .saturating_sub(compacted_chars),
+                    self.active_messages(all_messages)
+                        .iter()
+                        .map(message_char_count)
+                        .sum(),
                 );
 
                 // Store summary
                 self.active_summary = Some(summary);
                 self.discard_oversized_openai_native_compaction();
                 self.observed_input_tokens = None;
+                self.bump_context_revision();
                 let post_tokens = self.effective_token_count_with(all_messages) as u64;
                 self.last_compaction = Some(CompactionEvent {
                     trigger: trigger.clone(),
@@ -1593,6 +1690,7 @@ impl CompactionManager {
         self.active_chars.set_exact(remaining_suffix_chars[cutoff]);
         self.active_summary = Some(summary);
         self.observed_input_tokens = None;
+        self.bump_context_revision();
         let post_tokens = self.effective_token_count_with(all_messages) as u64;
         self.last_compaction = Some(CompactionEvent {
             trigger: "hard_compact".to_string(),
@@ -1640,6 +1738,7 @@ impl CompactionManager {
         if truncated > 0 {
             self.observed_input_tokens = None;
             self.active_chars.invalidate();
+            self.bump_context_revision();
         }
         truncated
     }

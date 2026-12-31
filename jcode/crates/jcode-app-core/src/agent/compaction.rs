@@ -535,7 +535,7 @@ impl Agent {
         );
         let compaction = self.registry.compaction();
         if let Ok(mut manager) = compaction.try_write() {
-            manager.update_observed_input_tokens(observed);
+            manager.observe_input_tokens_from_snapshot(observed);
             manager.push_token_snapshot(observed);
         };
     }

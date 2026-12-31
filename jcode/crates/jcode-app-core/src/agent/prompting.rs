@@ -82,6 +82,12 @@ impl Agent {
         let system_tokens = split.estimated_tokens();
         let tool_tokens = ToolDefinition::aggregate_prompt_token_estimate(tools);
         let prefix_tokens = system_tokens + tool_tokens;
+        // Feed the real static prefix into the shared estimator so context
+        // numbers charge measured system/tool chars instead of a flat guess.
+        let compaction = self.registry.compaction();
+        if let Ok(mut manager) = compaction.try_write() {
+            manager.set_static_prefix(split.chars() as u64, ToolDefinition::aggregate_prompt_chars(tools) as u64);
+        }
         logging::info(&format!(
             "Prompt prefix estimate: total={} tokens (system={} tools={})",
             prefix_tokens, system_tokens, tool_tokens

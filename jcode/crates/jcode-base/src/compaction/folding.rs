@@ -194,8 +194,20 @@ impl CompactionManager {
         Ok(())
     }
 
+    /// Record a provider-reported prompt size, calibrating the character
+    /// estimate against the manager's own transcript snapshot. Used when the
+    /// caller has no message slice (stream usage arrives between turns).
+    pub fn observe_input_tokens_from_snapshot(&mut self, tokens: u64) {
+        if tokens > 0 && !self.folding.history.is_empty() {
+            let raw = self.raw_token_estimate_with(&self.folding.history);
+            self.estimate_calibration = next_calibration(self.estimate_calibration, tokens, raw);
+        }
+        self.observed_input_tokens = Some(tokens);
+    }
+
     fn fold_changed(&mut self, trigger: &str) {
         self.observed_input_tokens = None;
+        self.bump_context_revision();
         if trigger != "decompress" {
             self.folding.fold_baseline = self.folding.history.len();
             self.folding.nudge_baseline = self.folding.history.len();

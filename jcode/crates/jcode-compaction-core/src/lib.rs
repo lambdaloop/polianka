@@ -1,6 +1,7 @@
 use jcode_message_types::{ContentBlock, Message, Role};
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
+pub mod context;
 pub mod folding;
 
 /// Default token budget (200k tokens - matches Claude's actual context limit)
@@ -333,43 +334,45 @@ pub fn message_char_count(msg: &Message) -> usize {
 }
 
 pub fn content_char_count(content: &[ContentBlock]) -> usize {
-    content
-        .iter()
-        .map(|block| match block {
-            ContentBlock::Text { text, .. } => text.len(),
-            ContentBlock::Reasoning { text } => text.len(),
-            ContentBlock::ReasoningTrace { text } => text.len(),
-            ContentBlock::AnthropicThinking {
-                thinking,
-                signature,
-            } => thinking.len() + signature.len(),
-            ContentBlock::OpenAIReasoning {
-                id,
-                summary,
-                encrypted_content,
-                status,
-            } => {
-                id.len()
-                    + summary.iter().map(String::len).sum::<usize>()
-                    + encrypted_content.as_ref().map(String::len).unwrap_or(0)
-                    + status.as_ref().map(String::len).unwrap_or(0)
-            }
-            ContentBlock::ToolUse { input, .. } => input.to_string().len() + 50,
-            ContentBlock::ToolResult { content, .. } => content.len() + 20,
-            // Charge a flat token cost for images instead of the raw base64
-            // payload length. See IMAGE_TOKEN_COST: counting base64 length here
-            // overestimates context by ~100x and triggers spurious repeated
-            // compactions.
-            ContentBlock::Image { .. } => IMAGE_TOKEN_COST * CHARS_PER_TOKEN,
-            ContentBlock::OpenAICompaction { .. } => OPENAI_COMPACTION_TOKEN_COST * CHARS_PER_TOKEN,
-            // The provider expands a reference into the full definition, but
-            // that definition is already accounted for by the tool catalog.
-            ContentBlock::ToolReference { tool_name, .. } => tool_name.len() + 20,
-            // Search results are billed as input tokens on replay; the raw JSON
-            // (mostly encrypted page content) is a reasonable size proxy.
-            ContentBlock::ProviderNative { item, .. } => item.to_string().len(),
-        })
-        .sum()
+    content.iter().map(content_block_char_count).sum()
+}
+
+/// Characters charged for one content block by the context estimator.
+pub fn content_block_char_count(block: &ContentBlock) -> usize {
+    match block {
+        ContentBlock::Text { text, .. } => text.len(),
+        ContentBlock::Reasoning { text } => text.len(),
+        ContentBlock::ReasoningTrace { text } => text.len(),
+        ContentBlock::AnthropicThinking {
+            thinking,
+            signature,
+        } => thinking.len() + signature.len(),
+        ContentBlock::OpenAIReasoning {
+            id,
+            summary,
+            encrypted_content,
+            status,
+        } => {
+            id.len()
+                + summary.iter().map(String::len).sum::<usize>()
+                + encrypted_content.as_ref().map(String::len).unwrap_or(0)
+                + status.as_ref().map(String::len).unwrap_or(0)
+        }
+        ContentBlock::ToolUse { input, .. } => input.to_string().len() + 50,
+        ContentBlock::ToolResult { content, .. } => content.len() + 20,
+        // Charge a flat token cost for images instead of the raw base64
+        // payload length. See IMAGE_TOKEN_COST: counting base64 length here
+        // overestimates context by ~100x and triggers spurious repeated
+        // compactions.
+        ContentBlock::Image { .. } => IMAGE_TOKEN_COST * CHARS_PER_TOKEN,
+        ContentBlock::OpenAICompaction { .. } => OPENAI_COMPACTION_TOKEN_COST * CHARS_PER_TOKEN,
+        // The provider expands a reference into the full definition, but
+        // that definition is already accounted for by the tool catalog.
+        ContentBlock::ToolReference { tool_name, .. } => tool_name.len() + 20,
+        // Search results are billed as input tokens on replay; the raw JSON
+        // (mostly encrypted page content) is a reasonable size proxy.
+        ContentBlock::ProviderNative { item, .. } => item.to_string().len(),
+    }
 }
 
 pub fn summary_payload_char_count(summary: &Summary) -> usize {
