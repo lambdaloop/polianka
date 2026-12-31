@@ -67,6 +67,7 @@ impl Provider for OpenRouterProvider {
         let model = self.model.read().await.clone();
         let responses_api =
             model_uses_responses_api(&self.api_base, self.profile_id.as_deref(), &model);
+        let extra_body = self.request_extra_body(&model);
         let reasoning_effort = self.reasoning_effort();
         let thinking_override = Self::thinking_override();
         // Moonshot's dedicated Kimi coding endpoint enables thinking server-side
@@ -238,7 +239,7 @@ impl Provider for OpenRouterProvider {
         // satisfy non-standard backend requirements (e.g. NVIDIA NIM
         // DeepSeek-V4 `chat_template_kwargs`) and intentionally override any
         // jcode-generated field with the same key (issue #341).
-        if let Some(extra) = self.extra_body.as_ref()
+        if let Some(extra) = extra_body.as_ref()
             && let Some(request_obj) = request.as_object_mut()
         {
             for (key, value) in extra {
@@ -260,7 +261,7 @@ impl Provider for OpenRouterProvider {
                 self.max_tokens,
                 jcode_provider_openrouter::request::sanitize_tool_parameters_schema,
             );
-            if let Some(extra) = self.extra_body.as_ref()
+            if let Some(extra) = extra_body.as_ref()
                 && let Some(request_obj) = request.as_object_mut()
             {
                 for (key, value) in extra {
@@ -886,6 +887,34 @@ impl Provider for OpenRouterProvider {
 }
 
 impl OpenRouterProvider {
+    /// Extra request-body fields for this one request on top of the configured
+    /// extra body. The built-in Architect profile defaults to DeepSeek Flash
+    /// 1214, and Architect's exchange price ranking still sometimes picks a
+    /// faster, pricier supplier for this buyer, so cap the published rates
+    /// that may win for that model only. Other models keep the plain exchange
+    /// defaults, and a user-supplied `exchange.limits.price` wins.
+    pub(crate) fn request_extra_body(&self, model: &str) -> Option<serde_json::Map<String, Value>> {
+        let mut extra = self.extra_body.clone();
+        if self.profile_id.as_deref() != Some("architect") || model != "deepseek-v4.1-flash-1214" {
+            return extra;
+        }
+        if let Some(exchange) = extra
+            .get_or_insert_with(serde_json::Map::new)
+            .entry("exchange")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+            && let Some(limits) = exchange
+                .entry("limits")
+                .or_insert_with(|| Value::Object(serde_json::Map::new()))
+                .as_object_mut()
+        {
+            limits.entry("price").or_insert_with(
+                || serde_json::json!({"input_usd_per_mtok": 0.045, "output_usd_per_mtok": 0.15}),
+            );
+        }
+        extra
+    }
+
     async fn complete_azure_responses(
         &self,
         messages: &[Message],
@@ -897,6 +926,7 @@ impl OpenRouterProvider {
         };
 
         let model = self.model.read().await.clone();
+        let extra_body = self.request_extra_body(&model);
         let mut input = build_responses_input(messages);
         insert_additional_tools(&mut input, messages, tools);
         downgrade_web_search_calls(&mut input);
@@ -921,7 +951,7 @@ impl OpenRouterProvider {
                 jcode_base::prompt::swarm_root_reasoning_effort(&effort, &model).unwrap_or(effort);
             request["reasoning"] = serde_json::json!({"effort": effort});
         }
-        if let Some(extra) = self.extra_body.as_ref()
+        if let Some(extra) = extra_body.as_ref()
             && let Some(request_obj) = request.as_object_mut()
         {
             for (key, value) in extra {

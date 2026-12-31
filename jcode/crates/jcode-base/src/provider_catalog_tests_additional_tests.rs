@@ -84,6 +84,7 @@ fn architect_static_fallback_exposes_router_aliases_and_isolated_limits() {
     assert_eq!(
         models,
         vec![
+            "deepseek-v4.1-flash-1214",
             "architect.auto:cheapest",
             "architect.auto:economy",
             "architect.auto",
@@ -92,6 +93,7 @@ fn architect_static_fallback_exposes_router_aliases_and_isolated_limits() {
     );
 
     let limits = openai_compatible_profile_static_context_limits(profile);
+    assert_eq!(limits.get("deepseek-v4.1-flash-1214"), Some(&1_048_576));
     assert_eq!(limits.get("architect.auto:cheapest"), Some(&1_048_576));
     assert_eq!(limits.get("architect.free"), Some(&1_048_576));
     assert_eq!(

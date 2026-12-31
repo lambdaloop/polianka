@@ -63,25 +63,50 @@ jcode login architect
 ```
 
 `architect.ai` and `architect-inference` are accepted aliases, and the
-`ARCHITECT_API_KEY` environment variable is honored. The default model is the
-price-ranked `architect.auto:cheapest` router. Use `/model` to choose
-`architect.auto` for score-and-price routing or another axis such as
-`architect.auto:fastest`; `architect.free` targets free models when offers are
-available.
+`ARCHITECT_API_KEY` environment variable is honored. The default model is
+`deepseek-v4.1-flash-1214`, a low-cost DeepSeek Flash release served by several
+providers on the exchange. Use `/model` to choose another model, including the
+price-ranked `architect.auto:cheapest` router alias, `architect.auto` for
+score-and-price routing or another axis such as `architect.auto:fastest`, or
+`architect.free` for free models when offers are available.
 
 By default jcode asks the exchange to minimize cost on every request:
 `exchange.candidates.service_tier` is `standard` and
 `exchange.rank` is `{kind: price}` with `latency_nanos_per_ms: 0`. Ranking on
 price alone matters because the exchange normally adds a wait penalty for
 predicted latency, which makes faster paid offers beat cheaper or free ones.
-This also covers exact model IDs such as `deepseek-v4.1-flash-1214`, which then
+jcode also skips offers that promise a slow first token
+(`exchange.limits.ttft_ms: 15000`), dropping 60-second first-token tail
+deployments while keeping the sub-10-second offers that win on price. This
+also covers exact model IDs such as `deepseek-v4.1-flash-1214`, which then
 routes to the cheapest eligible standard offer, including free-promotion
-offers while your plan's daily free-request allowance lasts. Your own
-`JCODE_OPENAI_EXTRA_BODY` (or `extra_body` in a named provider config) overrides
-these defaults per key; for example set `exchange.candidates.service_tier` to
-`flex` for slower but cheaper offers, or `exchange.rank.latency_nanos_per_ms`
-back to `200` to trade cost for speed. A top-level `service_tier` field is
-honored instead of the built-in candidate tier.
+offers while your plan's daily free-request allowance lasts.
+
+For the default `deepseek-v4.1-flash-1214` model only, jcode also caps the
+published rates that may win: `exchange.limits.price` is
+`{input_usd_per_mtok: 0.045, output_usd_per_mtok: 0.15}`. Architect's exchange
+can rank a faster, pricier supplier ahead of cheaper offers for a buyer, and
+this ceiling keeps cheap eligible offers (such as free promotions or
+low-rate suppliers) in front while still allowing failover between them. Other
+models do not get the ceiling so a premium model is never excluded.
+
+jcode does not set `min_tps` by default: it is judged against the requested
+output bound (`max_tokens`), so it rejects small-output requests. If you want a
+different price ceiling for the default model, a budget ceiling on every
+model, or a throughput floor, set it yourself through
+`JCODE_OPENAI_EXTRA_BODY` (or `extra_body` in a named provider config); your
+values override the built-in defaults per key:
+
+```bash
+JCODE_OPENAI_EXTRA_BODY='{"exchange":{"limits":{"price":{"input_usd_per_mtok":0.03,"output_usd_per_mtok":0.1},"min_tps":100}}}'
+```
+
+Prices are in USD per million tokens. Set `exchange.limits.ttft_ms` to `null`
+to remove the built-in first-token filter, `exchange.candidates.service_tier`
+to `flex` for slower but cheaper offers, or
+`exchange.rank.latency_nanos_per_ms` back to `200` to trade cost for speed. A
+top-level `service_tier` field is honored instead of the built-in candidate
+tier.
 
 jcode also defaults to zero-data-retention offers: `exchange.privacy` is
 `{retention: "none", requirements: {require: ["zero_retention"]}}`. Offers

@@ -980,7 +980,7 @@ fn openai_compatible_profiles_with_unverified_live_catalogs_have_static_fallback
         (jcode_provider_metadata::BASETEN_PROFILE, "zai-org/GLM-4.7"),
         (
             jcode_provider_metadata::ARCHITECT_PROFILE,
-            "architect.auto:cheapest",
+            "deepseek-v4.1-flash-1214",
         ),
         (jcode_provider_metadata::CORTECS_PROFILE, "kimi-k2.5"),
         (jcode_provider_metadata::KIMI_PROFILE, "kimi-for-coding"),
@@ -2323,9 +2323,13 @@ fn architect_profile_discovers_future_chat_models_and_filters_non_text_live_cata
         provider
     };
     let provider = make_provider();
-    assert_eq!(provider.model(), "architect.auto:cheapest");
+    assert_eq!(provider.model(), "deepseek-v4.1-flash-1214");
     assert_eq!(provider.context_window(), 1_048_576);
-    for model in ["architect.auto", "architect.free"] {
+    for model in [
+        "deepseek-v4.1-flash-1214",
+        "architect.auto",
+        "architect.free",
+    ] {
         assert!(
             provider
                 .static_models
@@ -3798,6 +3802,10 @@ fn architect_profile_defaults_rank_by_price_without_wait_penalty_and_allow_overr
         serde_json::json!(0)
     );
     assert_eq!(
+        body["exchange"]["limits"]["ttft_ms"],
+        serde_json::json!(15000)
+    );
+    assert_eq!(
         body["exchange"]["privacy"]["retention"],
         serde_json::json!("none")
     );
@@ -3811,7 +3819,7 @@ fn architect_profile_defaults_rank_by_price_without_wait_penalty_and_allow_overr
         "exchange": {
             "candidates": {"service_tier": "flex"},
             "rank": {"strategy": {"kind": "fastest"}, "latency_nanos_per_ms": 200},
-            "limits": {"cap_usd": 0.01}
+            "limits": {"cap_usd": 0.01, "ttft_ms": 30000}
         },
         "service_tier": "standard"
     })
@@ -3830,6 +3838,10 @@ fn architect_profile_defaults_rank_by_price_without_wait_penalty_and_allow_overr
     assert_eq!(
         body["exchange"]["rank"]["latency_nanos_per_ms"],
         serde_json::json!(200)
+    );
+    assert_eq!(
+        body["exchange"]["limits"]["ttft_ms"],
+        serde_json::json!(30000)
     );
     assert_eq!(
         body["exchange"]["limits"]["cap_usd"],
@@ -3898,7 +3910,7 @@ fn architect_profile_sends_cost_minimizing_exchange_object_on_wire() {
     .expect("Architect provider");
     provider.api_base = api_base;
     provider.supports_model_catalog = false;
-    assert_eq!(provider.model(), "architect.auto:cheapest");
+    assert_eq!(provider.model(), "deepseek-v4.1-flash-1214");
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -3917,7 +3929,7 @@ fn architect_profile_sends_cost_minimizing_exchange_object_on_wire() {
     assert!(raw.starts_with("POST /v1/chat/completions "), "{raw}");
     let body: serde_json::Value =
         serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-    assert_eq!(body["model"], "architect.auto:cheapest");
+    assert_eq!(body["model"], "deepseek-v4.1-flash-1214");
     assert_eq!(
         body["exchange"]["candidates"]["service_tier"],
         serde_json::json!("standard")
@@ -3931,6 +3943,19 @@ fn architect_profile_sends_cost_minimizing_exchange_object_on_wire() {
         serde_json::json!(0)
     );
     assert_eq!(
+        body["exchange"]["limits"]["ttft_ms"],
+        serde_json::json!(15000)
+    );
+    assert_eq!(
+        body["exchange"]["limits"]["price"],
+        serde_json::json!({"input_usd_per_mtok": 0.045, "output_usd_per_mtok": 0.15}),
+        "the default DeepSeek Flash 1214 route caps rates so cheap offers win: {body}"
+    );
+    assert!(
+        body["exchange"]["limits"].get("min_tps").is_none(),
+        "no min_tps default: it depends on the requested output bound: {body}"
+    );
+    assert_eq!(
         body["exchange"]["privacy"]["retention"],
         serde_json::json!("none")
     );
@@ -3939,6 +3964,82 @@ fn architect_profile_sends_cost_minimizing_exchange_object_on_wire() {
         serde_json::json!(["zero_retention"])
     );
     assert!(body.get("service_tier").is_none(), "{body}");
+}
+
+#[test]
+fn architect_price_ceiling_is_scoped_to_the_default_model_and_respects_user_overrides() {
+    let _lock = ENV_LOCK.lock();
+    let temp = TempDir::new().expect("create temp home");
+    let _jcode_home = EnvVarGuard::set("JCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set("HOME", temp.path());
+    let _appdata = EnvVarGuard::set("APPDATA", temp.path().join("AppData").join("Roaming"));
+    let _env = isolate_openrouter_autodetect_env();
+    let _key = EnvVarGuard::set("ARCHITECT_API_KEY", "test-architect-ceiling");
+    let _catalog = EnvVarGuard::set("JCODE_OPENROUTER_MODEL_CATALOG", "0");
+
+    let provider_user_ceiling = {
+        let _extra = EnvVarGuard::set(
+            "JCODE_OPENAI_EXTRA_BODY",
+            r#"{"exchange":{"limits":{"price":{"input_usd_per_mtok":0.09,"output_usd_per_mtok":0.3}}}}"#,
+        );
+        OpenRouterProvider::new_openai_compatible_profile_runtime(
+            jcode_base::provider_catalog::ARCHITECT_PROFILE,
+        )
+        .expect("Architect provider with user ceiling")
+    };
+    let body = provider_user_ceiling
+        .request_extra_body("deepseek-v4.1-flash-1214")
+        .unwrap();
+    assert_eq!(
+        body["exchange"]["limits"]["price"],
+        serde_json::json!({"input_usd_per_mtok": 0.09, "output_usd_per_mtok": 0.3}),
+        "a user-provided price ceiling wins"
+    );
+
+    let provider = {
+        let _no_extra = EnvVarGuard::remove("JCODE_OPENAI_EXTRA_BODY");
+        OpenRouterProvider::new_openai_compatible_profile_runtime(
+            jcode_base::provider_catalog::ARCHITECT_PROFILE,
+        )
+        .expect("Architect provider")
+    };
+    let default = provider
+        .request_extra_body("deepseek-v4.1-flash-1214")
+        .unwrap();
+    assert_eq!(
+        default["exchange"]["limits"]["price"],
+        serde_json::json!({"input_usd_per_mtok": 0.045, "output_usd_per_mtok": 0.15})
+    );
+    assert_eq!(
+        default["exchange"]["limits"]["ttft_ms"],
+        serde_json::json!(15000)
+    );
+    assert_eq!(
+        default["exchange"]["candidates"]["service_tier"],
+        serde_json::json!("standard")
+    );
+    assert_eq!(
+        default["exchange"]["privacy"]["requirements"]["require"],
+        serde_json::json!(["zero_retention"])
+    );
+
+    // Other models on the same exchange keep the plain defaults so a premium
+    // model is never excluded by the cheap-model rate ceiling.
+    for model in ["kimi-k3.1-pro", "architect.auto:cheapest"] {
+        let body = provider.request_extra_body(model).unwrap();
+        assert!(
+            body["exchange"]["limits"].get("price").is_none(),
+            "{model} must not inherit the DeepSeek rate ceiling: {body:?}"
+        );
+        assert_eq!(
+            body["exchange"]["limits"]["ttft_ms"],
+            serde_json::json!(15000)
+        );
+        assert_eq!(
+            body["exchange"]["candidates"]["service_tier"],
+            serde_json::json!("standard")
+        );
+    }
 }
 
 #[path = "catalog_auth_tests.rs"]

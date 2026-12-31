@@ -14,6 +14,20 @@ pub(super) fn rank_newest_released_model(
         return None;
     }
 
+    // Architect Inference serves an aggregated multi-vendor catalog under one
+    // router, and every entry carries the catalog fetch time as `created`.
+    // Recency ranking over that is meaningless (it would promote an arbitrary
+    // flagship such as `abliterated-model-large` over the curated default), so
+    // keep the profile's default model when the catalog serves it.
+    if profile_id == "architect" {
+        let default = resolved.default_model.as_deref()?.trim();
+        return cache
+            .models
+            .iter()
+            .any(|model| model.id.trim() == default)
+            .then(|| default.to_string());
+    }
+
     // Proxies with a curated flagship order (OpenRouter carries Claude/GPT
     // under vendor prefixes) rank by quality first. Plain recency picks
     // whatever shipped last; live, that put OpenRouter on

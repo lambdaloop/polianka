@@ -1191,6 +1191,57 @@ fn newest_release_picker_uses_recency_within_a_tier() {
     );
 }
 
+/// Architect's aggregated exchange catalog stamps every entry with the catalog
+/// fetch time, so recency ranking would promote an arbitrary flagship (such as
+/// `abliterated-model-large`) over the curated default. The curated DeepSeek
+/// Flash default must survive a cached catalog that lists stronger-tier ids.
+#[test]
+fn architect_default_model_is_not_displaced_by_aggregated_catalog_recency() {
+    use jcode_provider_openrouter::ModelInfo;
+    let _lock = crate::storage::lock_test_env();
+    let _env = EnvGuard::save(&["JCODE_HOME"]);
+    let temp = tempfile::tempdir().expect("tempdir");
+    crate::env::set_var("JCODE_HOME", temp.path());
+
+    let mk = |id: &str| ModelInfo {
+        id: id.to_string(),
+        name: String::new(),
+        context_length: None,
+        pricing: Default::default(),
+        // Every Architect catalog entry shares the fetch timestamp.
+        created: Some(1_900_000_000),
+        ..Default::default()
+    };
+
+    jcode_provider_openrouter::save_disk_cache_with_source_for_namespace(
+        "architect",
+        &[
+            mk("abliterated-model-large"),
+            mk("claude-opus-5"),
+            mk("deepseek-v4.1-flash-1214"),
+            mk("architect.auto"),
+        ],
+        Some("https://router.inference.ai.exchange/v1"),
+    );
+
+    assert_eq!(
+        newest_released_model_for_openai_compatible_profile("architect").as_deref(),
+        Some("deepseek-v4.1-flash-1214")
+    );
+
+    // A catalog that does not serve the curated default yields no override, so
+    // the profile's own default stays in place rather than picking a random id.
+    jcode_provider_openrouter::save_disk_cache_with_source_for_namespace(
+        "architect",
+        &[mk("abliterated-model-large")],
+        Some("https://router.inference.ai.exchange/v1"),
+    );
+    assert_eq!(
+        newest_released_model_for_openai_compatible_profile("architect"),
+        None
+    );
+}
+
 /// Exhaustiveness guard: every model shipped in a profile's static catalog must
 /// resolve to a concrete context window. Open-weight gateways frequently omit
 /// `context_length` from `/v1/models`, so a missing entry here means that model

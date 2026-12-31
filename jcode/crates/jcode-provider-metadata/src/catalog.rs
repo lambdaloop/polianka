@@ -91,7 +91,7 @@ pub const ARCHITECT_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfile {
     api_key_env: "ARCHITECT_API_KEY",
     env_file: "architect.env",
     setup_url: "https://architect.co/inference/docs/quickstart",
-    default_model: Some("architect.auto:cheapest"),
+    default_model: Some("deepseek-v4.1-flash-1214"),
     requires_api_key: true,
 };
 

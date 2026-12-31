@@ -637,7 +637,7 @@ mod tests {
         );
         assert_eq!(
             ARCHITECT_PROFILE.default_model,
-            Some("architect.auto:cheapest")
+            Some("deepseek-v4.1-flash-1214")
         );
         const { assert!(ARCHITECT_PROFILE.requires_api_key) };
 

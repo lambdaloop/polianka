@@ -1236,6 +1236,27 @@ impl OpenRouterProvider {
                         rank.entry("latency_nanos_per_ms")
                             .or_insert_with(|| Value::from(0));
                     }
+                    // Skip offers that promise a slow first token so an
+                    // interactive request does not wait 60s on the cheapest
+                    // tail deployment. 15s still admits the sub-10s offers
+                    // that win on price. No price ceiling or `min_tps` default
+                    // here: an absolute rate ceiling excludes every offer of a
+                    // premium model and turns a cheap-offer outage into a hard
+                    // `no_eligible_offer` error, and `min_tps` is judged
+                    // against the requested output bound (`max_tokens`), so it
+                    // rejects small-output requests. The profile's default
+                    // DeepSeek Flash 1214 model gets a model-scoped rate
+                    // ceiling at request time instead (see
+                    // `request_extra_body`); a user can set or replace either
+                    // via `JCODE_OPENAI_EXTRA_BODY` or `extra_body`.
+                    let limits = exchange
+                        .entry("limits")
+                        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                    if let Some(limits) = limits.as_object_mut() {
+                        limits
+                            .entry("ttft_ms")
+                            .or_insert_with(|| Value::from(15000));
+                    }
                     // Default to zero-data-retention offers only. A user-supplied
                     // `privacy.retention` takes full control of the policy, so
                     // `retention: "allowed"` opts back out of both defaults.

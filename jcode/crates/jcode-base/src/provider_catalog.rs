@@ -372,9 +372,10 @@ pub fn openai_compatible_profile_static_models(profile: OpenAiCompatibleProfile)
             push("deepseek-ai/DeepSeek-V4-Pro");
         }
         // Architect Inference publishes its full `/v1/models` catalog publicly,
-        // so these router aliases only cover the window before the first
-        // catalog refresh.
+        // so these entries only cover the window before the first catalog
+        // refresh. The concrete DeepSeek Flash model is the profile default.
         "architect" => {
+            push("deepseek-v4.1-flash-1214");
             push("architect.auto:cheapest");
             push("architect.auto:economy");
             push("architect.auto");
@@ -700,9 +701,11 @@ pub fn openai_compatible_profile_context_limit(profile_id: &str, model: &str) ->
         // compatible-provider context budget for the Belvedir auto router.
         "belvedir" if model == "auto" => Some(128_000),
         // Architect's router aliases advertise a 1M-token window. Axis routing
-        // suffixes change offer ranking, not the router's context budget.
+        // suffixes change offer ranking, not the router's context budget. The
+        // default DeepSeek Flash model is also served with a 1M window there.
         "architect"
             if model == "architect.free"
+                || model == "deepseek-v4.1-flash-1214"
                 || (model.strip_prefix("architect.auto").is_some_and(|suffix| {
                     match suffix.split_once(':') {
                         None => suffix.is_empty(),
