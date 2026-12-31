@@ -344,7 +344,9 @@ update_channel = "stable"
 # scraped engine. Routing overview: docs/web-search-routing.md
 # Other engines are opt-in: "openai", "anthropic" (provider-hosted search run
 # with your jcode login), "deepseek", "duckduckgo", "bing", "kagi", "searxng",
-# "custom", or "native".
+# "custom", or "native". Provider-hosted engines (openai, anthropic, deepseek)
+# only run when this machine has their login or API key; without one they are
+# skipped and the search result says so.
 engine = "exa"
 # Engines to try after the engine above errors or returns nothing. Empty by
 # default so a failure is reported instead of silently switching to a scraper

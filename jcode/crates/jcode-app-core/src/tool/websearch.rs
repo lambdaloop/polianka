@@ -229,7 +229,26 @@ impl Tool for WebSearchTool {
         let filters = Filters::new(params.recency, &params.domains);
 
         let config = crate::config::config();
-        let engines = routed_engines(&config.websearch, crate::sidecar::openai_login_available());
+        let credentials = EngineCredentials::detect(&config.websearch);
+        let route = routed_engines(&config.websearch, &credentials);
+        let engines = route.engines();
+        if engines.is_empty() {
+            return Err(anyhow::anyhow!(
+                "no web search engine can run: {}",
+                route.skip_notes(&config.websearch).join("; ")
+            ));
+        }
+        let steps = route.steps.clone();
+        let fallback_names = fallback_engine_names(&credentials).join(", ");
+        let fallback_advice = if route.skip_notes(&config.websearch).is_empty() {
+            format!(
+                "no fallback engine is configured: add one to [websearch] fallback_engines ({fallback_names})"
+            )
+        } else {
+            format!(
+                "no other configured engine can run: add one to [websearch] fallback_engines ({fallback_names})"
+            )
+        };
 
         let mut profiles = vec![Profile::Shared];
         if engines.contains(&WebSearchEngine::Custom) {
@@ -253,16 +272,33 @@ impl Tool for WebSearchTool {
         let market = &config.websearch.bing_market;
         let run = |query: &str| {
             let query = query.to_string();
-            let engines = engines.clone();
-            let engines_len = engines.len();
+            let steps = steps.clone();
+            let engines_len = steps
+                .iter()
+                .filter(|step| matches!(step, RouteStep::Run(_)))
+                .count();
             let filters = filters.clone();
+            let fallback_advice = fallback_advice.clone();
             let tool = &tool;
             async move {
                 let mut last_error = None;
                 // Why earlier engines did not answer, so a fallback is never silent.
                 let mut skipped: Vec<String> = Vec::new();
-                for (index, engine) in engines.into_iter().enumerate() {
-                    let allow_bing_api = index == 0;
+                let mut attempted = 0;
+                for step in steps {
+                    let engine = match step {
+                        RouteStep::Skipped(_) => {
+                            if let Some(note) =
+                                EngineRoute::skip_note(step, &config.websearch)
+                            {
+                                skipped.push(note);
+                            }
+                            continue;
+                        }
+                        RouteStep::Run(engine) => engine,
+                    };
+                    let allow_bing_api = attempted == 0;
+                    attempted += 1;
                     match tool
                         .search_with_engine(
                             BackendClients {
@@ -311,8 +347,9 @@ impl Tool for WebSearchTool {
                 }
                 match last_error {
                     Some(err) if engines_len == 1 => Err(err.context(format!(
-                        "{}; no fallback engine is configured: add one to [websearch] fallback_engines (openai, anthropic, deepseek, ...)",
-                        skipped.join("; ")
+                        "{}; {}",
+                        skipped.join("; "),
+                        fallback_advice
                     ))),
                     Some(err) => Err(err),
                     None => Ok((Vec::new(), None)),
@@ -1235,23 +1272,149 @@ fn local_engine_order(
     engines
 }
 
+/// Credentials that let a provider-hosted engine run. A hosted engine without
+/// its login or key is not offered as a route: it is dropped and reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EngineCredentials {
+    openai: bool,
+    anthropic: bool,
+    deepseek: bool,
+}
+
+impl EngineCredentials {
+    /// Look up the logins and keys the provider-hosted engines need.
+    fn detect(config: &crate::config::WebSearchConfig) -> Self {
+        Self {
+            openai: crate::sidecar::openai_login_available(),
+            anthropic: crate::sidecar::anthropic_login_available(),
+            deepseek: deepseek::api_key(&config.deepseek_api_key_env).is_some(),
+        }
+    }
+
+    /// Provider-hosted engines need credentials; other engines never do.
+    fn allows(&self, engine: WebSearchEngine) -> bool {
+        match engine {
+            WebSearchEngine::Openai => self.openai,
+            WebSearchEngine::Anthropic => self.anthropic,
+            WebSearchEngine::Deepseek => self.deepseek,
+            _ => true,
+        }
+    }
+}
+
+/// What the user must do before a hosted engine can run.
+fn credential_hint(engine: WebSearchEngine, config: &crate::config::WebSearchConfig) -> String {
+    match engine {
+        WebSearchEngine::Openai => "run `jcode login --provider openai`".to_string(),
+        WebSearchEngine::Anthropic => {
+            "run `jcode login --provider claude` or set an Anthropic API key".to_string()
+        }
+        WebSearchEngine::Deepseek => format!(
+            "set {} or put it in ~/.config/jcode/deepseek.env",
+            config.deepseek_api_key_env
+        ),
+        _ => String::new(),
+    }
+}
+
+/// One step of a request's engine plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RouteStep {
+    Run(WebSearchEngine),
+    /// Configured, but this machine has no credentials for it.
+    Skipped(WebSearchEngine),
+}
+
+/// Ordered engine plan for a request. Steps stay in configured order so a
+/// skipped engine is only reported when it would have been tried.
+struct EngineRoute {
+    steps: Vec<RouteStep>,
+}
+
+impl EngineRoute {
+    /// Engines that can actually run, in order.
+    fn engines(&self) -> Vec<WebSearchEngine> {
+        self.steps
+            .iter()
+            .filter_map(|step| match step {
+                RouteStep::Run(engine) => Some(*engine),
+                RouteStep::Skipped(_) => None,
+            })
+            .collect()
+    }
+
+    /// Why a step was dropped, worded for the result note.
+    fn skip_note(step: RouteStep, config: &crate::config::WebSearchConfig) -> Option<String> {
+        match step {
+            RouteStep::Run(_) => None,
+            RouteStep::Skipped(engine) => Some(format!(
+                "{} skipped (no credentials: {})",
+                engine.as_str(),
+                credential_hint(engine, config)
+            )),
+        }
+    }
+
+    /// Every dropped engine, for the error when nothing can run.
+    fn skip_notes(&self, config: &crate::config::WebSearchConfig) -> Vec<String> {
+        self.steps
+            .iter()
+            .filter_map(|step| Self::skip_note(*step, config))
+            .collect()
+    }
+}
+
 /// Engine order for a request. Like pi-web-access, the default is Exa with
 /// the user's OpenAI login (ChatGPT or API key) as the fallback, so a failing
 /// Exa never lands on a scraped engine. Any explicit `fallback_engines`, a
 /// non-default `engine`, or `native_search = "never"` turns that off.
+/// Provider-hosted engines without their login or key are skipped in place
+/// instead of failing every query.
 fn routed_engines(
     config: &crate::config::WebSearchConfig,
-    openai_login: bool,
-) -> Vec<WebSearchEngine> {
-    let mut engines = local_engine_order(config.engine, &config.fallback_engines);
-    if openai_login
-        && engines == [WebSearchEngine::Exa]
+    credentials: &EngineCredentials,
+) -> EngineRoute {
+    let mut steps: Vec<RouteStep> = local_engine_order(config.engine, &config.fallback_engines)
+        .into_iter()
+        .map(|engine| {
+            if credentials.allows(engine) {
+                RouteStep::Run(engine)
+            } else {
+                RouteStep::Skipped(engine)
+            }
+        })
+        .collect();
+    if credentials.openai
+        && steps == [RouteStep::Run(WebSearchEngine::Exa)]
         && config.fallback_engines.is_empty()
         && config.native_mode() != crate::config::NativeSearchMode::Never
     {
-        engines.push(WebSearchEngine::Openai);
+        steps.push(RouteStep::Run(WebSearchEngine::Openai));
     }
-    engines
+    EngineRoute { steps }
+}
+
+/// Engines the "no fallback engine is configured" error may suggest. Hosted
+/// engines only appear when this machine has the credentials to run them.
+fn fallback_engine_names(credentials: &EngineCredentials) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if credentials.openai {
+        names.push(WebSearchEngine::Openai.as_str());
+    }
+    if credentials.anthropic {
+        names.push(WebSearchEngine::Anthropic.as_str());
+    }
+    if credentials.deepseek {
+        names.push(WebSearchEngine::Deepseek.as_str());
+    }
+    names.extend([
+        WebSearchEngine::Duckduckgo.as_str(),
+        WebSearchEngine::Bing.as_str(),
+        WebSearchEngine::Kagi.as_str(),
+        WebSearchEngine::Searxng.as_str(),
+        WebSearchEngine::Custom.as_str(),
+    ]);
+    names
 }
 
 #[cfg(test)]

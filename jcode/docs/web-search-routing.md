@@ -21,6 +21,13 @@ how jcode picks, modeled on pi-web-access (`provider = "auto"`).
    jcode never falls back to DuckDuckGo or Bing on its own. When every engine
    fails the error names each one and what to configure.
 
+Provider-hosted engines (`openai`, `anthropic`, `deepseek`) are only routed
+when this machine has the login or key they need. Without one they are dropped
+from the route and the result note says which engine was skipped and why, so a
+configured engine never silently fails every query. The same rule applies to
+the `fallback_engines` list the error suggests: it only names hosted engines
+that have credentials.
+
 ## Engines
 
 | engine | needs | notes |

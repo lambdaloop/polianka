@@ -629,29 +629,133 @@ fn fallback_note_is_printed_before_results() {
 #[test]
 fn default_routing_is_exa_then_openai_login_never_scraped_engines() {
     let defaults = crate::config::WebSearchConfig::default();
-    assert_eq!(routed_engines(&defaults, false), vec![WebSearchEngine::Exa]);
+    let none = EngineCredentials {
+        openai: false,
+        anthropic: false,
+        deepseek: false,
+    };
+    let openai = EngineCredentials {
+        openai: true,
+        ..none
+    };
+    let all = EngineCredentials {
+        openai: true,
+        anthropic: true,
+        deepseek: true,
+    };
+    assert_eq!(routed_engines(&defaults, &none).engines(), vec![WebSearchEngine::Exa]);
     assert_eq!(
-        routed_engines(&defaults, true),
+        routed_engines(&defaults, &openai).engines(),
         vec![WebSearchEngine::Exa, WebSearchEngine::Openai]
     );
 
     let mut never = defaults.clone();
     never.native_search = crate::config::NativeSearchMode::Never;
-    assert_eq!(routed_engines(&never, true), vec![WebSearchEngine::Exa]);
+    assert_eq!(routed_engines(&never, &openai).engines(), vec![WebSearchEngine::Exa]);
 
     let mut explicit = defaults.clone();
     explicit.fallback_engines = vec![WebSearchEngine::Anthropic];
     assert_eq!(
-        routed_engines(&explicit, true),
+        routed_engines(&explicit, &all).engines(),
         vec![WebSearchEngine::Exa, WebSearchEngine::Anthropic]
     );
 
     let mut other = defaults;
     other.engine = WebSearchEngine::Deepseek;
     assert_eq!(
-        routed_engines(&other, true),
+        routed_engines(&other, &all).engines(),
         vec![WebSearchEngine::Deepseek]
     );
+}
+
+#[test]
+fn hosted_engines_are_dropped_without_credentials() {
+    let defaults = crate::config::WebSearchConfig::default();
+    let none = EngineCredentials {
+        openai: false,
+        anthropic: false,
+        deepseek: false,
+    };
+
+    // An explicit hosted fallback is not routed, and the skip is reported.
+    let mut fallback = defaults.clone();
+    fallback.fallback_engines = vec![WebSearchEngine::Openai, WebSearchEngine::Deepseek];
+    let route = routed_engines(&fallback, &none);
+    assert_eq!(route.engines(), vec![WebSearchEngine::Exa]);
+    let notes = route.skip_notes(&fallback);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    // Skips keep configured order and follow the engine that ran.
+    assert!(notes[0].starts_with("openai skipped (no credentials"), "{notes:?}");
+    assert!(notes[1].starts_with("deepseek skipped (no credentials"), "{notes:?}");
+    assert_eq!(
+        route.steps,
+        vec![
+            RouteStep::Run(WebSearchEngine::Exa),
+            RouteStep::Skipped(WebSearchEngine::Openai),
+            RouteStep::Skipped(WebSearchEngine::Deepseek),
+        ]
+    );
+
+    // A hosted primary engine with no credentials leaves nothing to run.
+    let mut primary = defaults.clone();
+    primary.engine = WebSearchEngine::Openai;
+    let route = routed_engines(&primary, &none);
+    assert!(route.engines().is_empty());
+    assert_eq!(route.skip_notes(&primary).len(), 1, "{:?}", route.steps);
+
+    // Each hosted engine appears only with its own credential.
+    let only_deepseek = EngineCredentials {
+        deepseek: true,
+        ..none
+    };
+    let route = routed_engines(&fallback, &only_deepseek);
+    assert_eq!(route.engines(), vec![WebSearchEngine::Exa, WebSearchEngine::Deepseek]);
+    let only_anthropic = EngineCredentials {
+        anthropic: true,
+        ..none
+    };
+    let mut anthropic = defaults.clone();
+    anthropic.fallback_engines = vec![WebSearchEngine::Anthropic];
+    assert_eq!(
+        routed_engines(&anthropic, &only_anthropic).engines(),
+        vec![WebSearchEngine::Exa, WebSearchEngine::Anthropic]
+    );
+    let mut openai = defaults;
+    openai.engine = WebSearchEngine::Openai;
+    assert_eq!(
+        routed_engines(
+            &openai,
+            &EngineCredentials {
+                openai: true,
+                ..none
+            }
+        )
+        .engines(),
+        vec![WebSearchEngine::Openai]
+    );
+}
+
+#[test]
+fn fallback_advice_only_names_credentialed_hosted_engines() {
+    let none = EngineCredentials {
+        openai: false,
+        anthropic: false,
+        deepseek: false,
+    };
+    let names = fallback_engine_names(&none);
+    assert!(!names.contains(&"openai"), "{names:?}");
+    assert!(!names.contains(&"anthropic"), "{names:?}");
+    assert!(!names.contains(&"deepseek"), "{names:?}");
+    assert!(names.contains(&"duckduckgo"), "{names:?}");
+
+    let only_deepseek = EngineCredentials {
+        deepseek: true,
+        ..none
+    };
+    let names = fallback_engine_names(&only_deepseek);
+    assert!(names.contains(&"deepseek"), "{names:?}");
+    assert!(!names.contains(&"openai"), "{names:?}");
+    assert!(!names.contains(&"anthropic"), "{names:?}");
 }
 
 #[test]
