@@ -901,6 +901,7 @@ fn openai_compatible_profiles_with_unverified_live_catalogs_have_static_fallback
             "qwen3-235b-a22b-instruct-2507",
         ),
         (jcode_provider_metadata::BASETEN_PROFILE, "zai-org/GLM-4.7"),
+        (jcode_provider_metadata::ARCHITECT_PROFILE, "architect.auto"),
         (jcode_provider_metadata::CORTECS_PROFILE, "kimi-k2.5"),
         (jcode_provider_metadata::KIMI_PROFILE, "kimi-for-coding"),
         (jcode_provider_metadata::FIRMWARE_PROFILE, "kimi-k2.5"),
@@ -1344,6 +1345,42 @@ fn spawn_single_response_models_server(body: &'static str) -> (String, mpsc::Rec
         stream
             .write_all(response.as_bytes())
             .expect("write fake provider response");
+    });
+
+    (format!("http://{addr}/v1"), request_rx)
+}
+
+fn spawn_sequence_models_server(
+    responses: Vec<(u16, &'static str)>,
+) -> (String, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake provider server");
+    let addr = listener.local_addr().expect("fake provider addr");
+    let (request_tx, request_rx) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        for (status, body) in responses {
+            let (mut stream, _) = listener.accept().expect("accept fake provider request");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("set read timeout");
+            let mut request = vec![0u8; 8192];
+            let n = stream.read(&mut request).unwrap_or(0);
+            let request = String::from_utf8_lossy(&request[..n]).into_owned();
+            let _ = request_tx.send(request);
+
+            let reason = match status {
+                200 => "OK",
+                _ => "Internal Server Error",
+            };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write fake provider response");
+        }
     });
 
     (format!("http://{addr}/v1"), request_rx)
@@ -2160,6 +2197,165 @@ fn conifer_context_fallback_yields_to_live_and_disk_catalog_without_remapping_al
         assert_eq!(provider.context_window(), expected, "live: {model}");
         assert_eq!(fresh.context_window(), expected, "disk: {model}");
     }
+}
+
+#[test]
+fn architect_profile_discovers_future_chat_models_and_filters_non_text_live_catalog() {
+    let _lock = ENV_LOCK.lock();
+    let temp = TempDir::new().expect("create temp home");
+    let _jcode_home = EnvVarGuard::set("JCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set("HOME", temp.path());
+    let _appdata = EnvVarGuard::set("APPDATA", temp.path().join("AppData").join("Roaming"));
+    let _key = EnvVarGuard::set("ARCHITECT_API_KEY", "test-architect-catalog");
+    let _namespace = EnvVarGuard::set(
+        "JCODE_OPENROUTER_CACHE_NAMESPACE",
+        "test-architect-discovery",
+    );
+    // The future chat model is absent from every fallback array, and the
+    // image entry must not leak into the chat picker.
+    let (api_base, request_rx) = spawn_sequence_models_server(vec![
+        (
+            200,
+            r#"{"data":[
+                {"id":"architect.auto","context_length":1048576,"modality":"text"},
+                {"id":"architect.free","context_length":1048576,"modality":"text"},
+                {"id":"architect.future-chat-model-2099","context_length":262144,"modality":"text"},
+                {"id":"architect-image-only","context_length":4096,"modality":"image"}
+            ]}"#,
+        ),
+        (
+            200,
+            r#"{"data":[
+                {"id":"architect.auto","context_length":1048576,"modality":"text"},
+                {"id":"architect.future-chat-model-2100","context_length":300000,"modality":"text"}
+            ]}"#,
+        ),
+        (500, r#"{"error":{"message":"catalog unavailable"}}"#),
+    ]);
+    let make_provider = || {
+        let mut provider = OpenRouterProvider::new_openai_compatible_profile_runtime(
+            jcode_base::provider_catalog::ARCHITECT_PROFILE,
+        )
+        .expect("Architect provider");
+        provider.api_base = api_base.clone();
+        provider
+    };
+    let provider = make_provider();
+    assert_eq!(provider.model(), "architect.auto");
+    assert_eq!(provider.context_window(), 1_048_576);
+    for model in ["architect.auto", "architect.free"] {
+        assert!(
+            provider
+                .static_models
+                .iter()
+                .any(|candidate| candidate == model),
+            "static fallback must include {model}"
+        );
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let fetched = rt
+        .block_on(provider.fetch_models())
+        .expect("fetch Architect catalog");
+    assert!(
+        fetched
+            .iter()
+            .any(|model| model.id == "architect.future-chat-model-2099")
+    );
+    assert!(
+        !fetched
+            .iter()
+            .any(|model| model.id == "architect-image-only")
+    );
+    let request = request_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("catalog request");
+    assert!(request.starts_with("GET /v1/models "));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-architect-catalog")
+    );
+    let models = provider.available_models_display();
+    assert!(
+        models
+            .iter()
+            .any(|model| model == "architect.future-chat-model-2099"),
+        "discovered future model must appear in picker routes"
+    );
+
+    // Explicit refresh must bypass the freshly populated memory cache.
+    rt.block_on(provider.refresh_model_catalog())
+        .expect("refresh Architect catalog");
+    let second_request = request_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("forced catalog request");
+    assert!(second_request.starts_with("GET /v1/models "));
+    let models = provider.available_models_display();
+    assert!(
+        models
+            .iter()
+            .any(|model| model == "architect.future-chat-model-2100"),
+        "forced refresh must publish newly discovered models"
+    );
+    assert!(
+        !models
+            .iter()
+            .any(|model| model == "architect.future-chat-model-2099"),
+        "forced refresh must replace the previous live catalog"
+    );
+
+    // A failed forced refresh keeps the last good catalog.
+    rt.block_on(provider.refresh_model_catalog())
+        .expect_err("failed refresh must surface an error");
+    let third_request = request_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("failing catalog request");
+    assert!(third_request.starts_with("GET /v1/models "));
+    let models = provider.available_models_display();
+    assert!(
+        models
+            .iter()
+            .any(|model| model == "architect.future-chat-model-2100"),
+        "failed refresh must preserve the last good live catalog"
+    );
+    let cached_after_failure = rt
+        .block_on(provider.fetch_models())
+        .expect("cached catalog after failed refresh");
+    assert!(
+        cached_after_failure
+            .iter()
+            .any(|model| model.id == "architect.future-chat-model-2100")
+    );
+    assert!(
+        !cached_after_failure
+            .iter()
+            .any(|model| model.id == "architect-image-only")
+    );
+
+    provider
+        .set_model("architect.future-chat-model-2100")
+        .expect("select discovered future model");
+    assert_eq!(provider.context_window(), 300_000);
+    // A fresh runtime hydrates the last good disk catalog instead of losing
+    // discovery on restart. The test server has no responses left, so this
+    // only succeeds from the persisted catalog.
+    let fresh = make_provider();
+    fresh
+        .set_model("architect.future-chat-model-2100")
+        .expect("restore discovered model");
+    assert_eq!(fresh.context_window(), 300_000);
+    let fresh_models = rt
+        .block_on(fresh.fetch_models())
+        .expect("fresh runtime hydrates last good disk catalog");
+    assert!(
+        fresh_models
+            .iter()
+            .any(|model| model.id == "architect.future-chat-model-2100")
+    );
 }
 
 #[test]

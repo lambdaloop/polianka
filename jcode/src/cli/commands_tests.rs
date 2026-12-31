@@ -1261,6 +1261,24 @@ fn list_cli_providers_includes_conifer() {
 }
 
 #[test]
+fn list_cli_providers_includes_architect() {
+    let providers = super::report_info::list_cli_providers();
+    let architect = providers
+        .iter()
+        .find(|provider| provider.id == "architect")
+        .expect("Architect should be discoverable through `provider list`");
+
+    assert_eq!(architect.display_name, "Architect Inference");
+    assert_eq!(architect.auth_kind.as_deref(), Some("API key"));
+    assert!(
+        architect
+            .aliases
+            .iter()
+            .any(|alias| alias == "architect.ai")
+    );
+}
+
+#[test]
 fn version_command_plain_output_includes_core_fields() {
     let report = super::report_info::VersionReport {
         version: "v1.2.3 (abc1234)".to_string(),

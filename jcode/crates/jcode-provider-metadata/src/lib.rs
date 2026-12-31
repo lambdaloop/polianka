@@ -622,6 +622,40 @@ mod tests {
     }
 
     #[test]
+    fn architect_profile_uses_official_exchange_router_configuration() {
+        assert_eq!(ARCHITECT_PROFILE.id, "architect");
+        assert_eq!(ARCHITECT_PROFILE.display_name, "Architect Inference");
+        assert_eq!(
+            ARCHITECT_PROFILE.api_base,
+            "https://router.inference.ai.exchange/v1"
+        );
+        assert_eq!(ARCHITECT_PROFILE.api_key_env, "ARCHITECT_API_KEY");
+        assert_eq!(ARCHITECT_PROFILE.env_file, "architect.env");
+        assert_eq!(
+            ARCHITECT_PROFILE.setup_url,
+            "https://architect.co/inference/docs/quickstart"
+        );
+        assert_eq!(ARCHITECT_PROFILE.default_model, Some("architect.auto"));
+        const { assert!(ARCHITECT_PROFILE.requires_api_key) };
+
+        for alias in [
+            "architect",
+            "architect.ai",
+            "architect-ai",
+            "architect-inference",
+        ] {
+            let provider =
+                resolve_login_provider(alias).unwrap_or_else(|| panic!("{alias} resolves"));
+            assert_eq!(provider.id, "architect");
+            assert_eq!(provider.auth_kind, LoginProviderAuthKind::ApiKey);
+            assert_eq!(
+                provider.target,
+                LoginProviderTarget::OpenAiCompatible(ARCHITECT_PROFILE)
+            );
+        }
+    }
+
+    #[test]
     fn ollama_profile_is_local_openai_compatible_without_required_api_key() {
         assert_eq!(OLLAMA_PROFILE.id, "ollama");
         assert_eq!(OLLAMA_PROFILE.api_base, "http://localhost:11434/v1");

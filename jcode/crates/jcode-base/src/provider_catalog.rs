@@ -371,6 +371,13 @@ pub fn openai_compatible_profile_static_models(profile: OpenAiCompatibleProfile)
             push("moonshotai/Kimi-K2.5");
             push("deepseek-ai/DeepSeek-V4-Pro");
         }
+        // Architect Inference publishes its full `/v1/models` catalog publicly,
+        // so these router aliases only cover the window before the first
+        // catalog refresh.
+        "architect" => {
+            push("architect.auto");
+            push("architect.free");
+        }
         "conifer" => {
             push("claude-fable-5");
             push("claude-opus-5");
@@ -690,6 +697,9 @@ pub fn openai_compatible_profile_context_limit(profile_id: &str, model: &str) ->
         // The selected upstream model may vary. Use Jcode's conservative
         // compatible-provider context budget for the Belvedir auto router.
         "belvedir" if model == "auto" => Some(128_000),
+        // Architect's router aliases advertise a 1M-token window in the live
+        // `/v1/models` catalog; keep that budget available pre-refresh too.
+        "architect" if model == "architect.auto" || model == "architect.free" => Some(1_048_576),
         // DeepSeek V4 direct API models advertise a 1M token context window. The
         // direct profile runs through the OpenRouter/OpenAI-compatible provider
         // implementation, whose live catalog can be unavailable during startup.

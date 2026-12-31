@@ -55,6 +55,7 @@ fn test_provider_choice_arg_values() {
     assert_eq!(ProviderChoice::Ollama.as_arg_value(), "ollama");
     assert_eq!(ProviderChoice::Chutes.as_arg_value(), "chutes");
     assert_eq!(ProviderChoice::Cerebras.as_arg_value(), "cerebras");
+    assert_eq!(ProviderChoice::Architect.as_arg_value(), "architect");
     assert_eq!(
         ProviderChoice::AlibabaCodingPlan.as_arg_value(),
         "alibaba-coding-plan"
@@ -83,6 +84,28 @@ fn novita_cli_aliases_select_the_builtin_profile() {
         assert_eq!(
             login_provider_for_choice(&choice),
             Some(provider_catalog::NOVITA_LOGIN_PROVIDER)
+        );
+    }
+}
+
+#[test]
+fn architect_cli_aliases_select_the_builtin_profile() {
+    use clap::ValueEnum;
+    for input in [
+        "architect",
+        "architect.ai",
+        "architect-ai",
+        "architect-inference",
+    ] {
+        let choice = ProviderChoice::from_str(input, false).unwrap();
+        assert_eq!(choice, ProviderChoice::Architect);
+        assert_eq!(
+            profile_for_choice(&choice),
+            Some(provider_catalog::ARCHITECT_PROFILE)
+        );
+        assert_eq!(
+            login_provider_for_choice(&choice),
+            Some(provider_catalog::ARCHITECT_LOGIN_PROVIDER)
         );
     }
 }

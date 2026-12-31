@@ -118,6 +118,25 @@ mod grok_tests {
 
 pub(crate) fn parse_model_info_value(value: &Value) -> Option<ModelInfo> {
     let object = value.as_object()?;
+    // Architect Inference's `/v1/models` reports one `modality` per entry
+    // (`text`, `image`, `video`, `embedding`, `speech`, `transcription`, ...).
+    // Drop the known non-chat modalities; gateways that omit the field or use
+    // an unfamiliar value are untouched.
+    if let Some(modality) = object.get("modality").and_then(Value::as_str)
+        && matches!(
+            modality.trim().to_ascii_lowercase().as_str(),
+            "image"
+                | "video"
+                | "embedding"
+                | "speech"
+                | "sound"
+                | "transcription"
+                | "audio"
+                | "decision"
+        )
+    {
+        return None;
+    }
     // Native Muse subscription catalog hides non-user-facing entries via
     // `metadata["muse-code"].is_hidden`. The field only appears on the native
     // shape; ordinary providers never set it, so filtering here cannot regress
@@ -356,6 +375,34 @@ mod tests {
         assert_eq!(models[0].pricing.prompt.as_deref(), Some("0.1"));
         assert_eq!(models[0].pricing.completion.as_deref(), Some("0.2"));
         assert_eq!(models[0].pricing.input_cache_read.as_deref(), Some("0.01"));
+    }
+
+    #[test]
+    fn architect_catalog_filters_non_text_modalities_and_keeps_chat_entries() {
+        let models = parse_openai_compatible_models_response(
+            r#"{"data":[
+                {"id":"architect.auto","object":"model","owned_by":"architect","context_length":1048576,"modality":"text"},
+                {"id":"architect.free","object":"model","owned_by":"architect","context_length":1048576,"modality":"text"},
+                {"id":"some-future-chat-model","modality":"text","context_length":256000},
+                {"id":"dall-e-3","modality":"image"},
+                {"id":"bge-small-en-v1.5","modality":"embedding"},
+                {"id":"whisper-large","modality":"transcription"},
+                {"id":"no-modality-field","context_length":128000}
+            ]}"#,
+        )
+        .expect("Architect catalog response should parse");
+
+        let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "architect.auto",
+                "architect.free",
+                "some-future-chat-model",
+                "no-modality-field"
+            ]
+        );
+        assert_eq!(models[0].context_length, Some(1_048_576));
     }
 
     #[test]

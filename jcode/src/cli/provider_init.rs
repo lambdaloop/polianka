@@ -61,6 +61,12 @@ pub enum ProviderChoice {
     Baseten,
     #[value(alias = "conifer-api")]
     Conifer,
+    #[value(
+        alias = "architect.ai",
+        alias = "architect-ai",
+        alias = "architect-inference"
+    )]
+    Architect,
     Cortecs,
     #[value(alias = "cgc", alias = "comtegra-gpu-cloud")]
     Comtegra,
@@ -171,6 +177,7 @@ impl ProviderChoice {
             Self::Ai302 => "302ai",
             Self::Baseten => "baseten",
             Self::Conifer => "conifer",
+            Self::Architect => "architect",
             Self::Cortecs => "cortecs",
             Self::Comtegra => "comtegra",
             Self::Deepseek => "deepseek",
@@ -278,6 +285,10 @@ const PROVIDER_CHOICE_LOGIN_PROVIDERS: &[(ProviderChoice, LoginProviderDescripto
     (
         ProviderChoice::Conifer,
         crate::provider_catalog::CONIFER_LOGIN_PROVIDER,
+    ),
+    (
+        ProviderChoice::Architect,
+        crate::provider_catalog::ARCHITECT_LOGIN_PROVIDER,
     ),
     (
         ProviderChoice::Cortecs,
@@ -1663,6 +1674,7 @@ async fn init_provider_with_model_policy(
         | ProviderChoice::Ai302
         | ProviderChoice::Baseten
         | ProviderChoice::Conifer
+        | ProviderChoice::Architect
         | ProviderChoice::Cortecs
         | ProviderChoice::Comtegra
         | ProviderChoice::Deepseek

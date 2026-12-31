@@ -53,6 +53,24 @@ finishes before the switch.
 jcode talks to local servers too. Sign in to `ollama` or `lmstudio` and pick one
 of their models in `/model`. Nothing leaves your machine for those.
 
+## I want to use Architect Inference
+
+Architect Inference (<https://inference.ai.exchange>) is a built-in
+OpenAI-compatible inference exchange. Sign in with an exchange API key:
+
+```bash
+jcode login architect
+```
+
+`architect.ai` and `architect-inference` are accepted aliases, and the
+`ARCHITECT_API_KEY` environment variable is honored. The default model is the
+`architect.auto` router; `architect.free` targets free models without requiring
+a balance. The exchange's public `GET /v1/models` catalog is discovered at
+startup and on model-list refresh, so new chat model IDs appear without a jcode
+update. Image, video, embedding, speech, and transcription entries are filtered
+out because they cannot serve chat completions. See the
+[quickstart](https://architect.co/inference/docs/quickstart) for API details.
+
 ## I want to add an OpenAI-compatible endpoint
 
 Any service that speaks the OpenAI API can be added as `openai-compatible`:

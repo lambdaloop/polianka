@@ -84,6 +84,17 @@ pub const CONIFER_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfile {
     requires_api_key: true,
 };
 
+pub const ARCHITECT_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfile {
+    id: "architect",
+    display_name: "Architect Inference",
+    api_base: "https://router.inference.ai.exchange/v1",
+    api_key_env: "ARCHITECT_API_KEY",
+    env_file: "architect.env",
+    setup_url: "https://architect.co/inference/docs/quickstart",
+    default_model: Some("architect.auto"),
+    requires_api_key: true,
+};
+
 pub const CORTECS_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfile {
     id: "cortecs",
     display_name: "Cortecs",
@@ -523,7 +534,7 @@ pub const OPENAI_COMPAT_PROFILE: OpenAiCompatibleProfile = OpenAiCompatibleProfi
     requires_api_key: true,
 };
 
-pub(crate) const OPENAI_COMPAT_PROFILES: [OpenAiCompatibleProfile; 46] = [
+pub(crate) const OPENAI_COMPAT_PROFILES: [OpenAiCompatibleProfile; 47] = [
     OPENCODE_PROFILE,
     OPENCODE_GO_PROFILE,
     ZAI_PROFILE,
@@ -535,6 +546,7 @@ pub(crate) const OPENAI_COMPAT_PROFILES: [OpenAiCompatibleProfile; 46] = [
     AI302_PROFILE,
     BASETEN_PROFILE,
     CONIFER_PROFILE,
+    ARCHITECT_PROFILE,
     CORTECS_PROFILE,
     OPENROUTER_OPENAI_COMPAT_PROFILE,
     ORCAROUTER_PROFILE,
@@ -853,6 +865,19 @@ pub const CONIFER_LOGIN_PROVIDER: LoginProviderDescriptor = LoginProviderDescrip
     menu_detail: "API key, cost-routed gateway with local models",
     recommended: false,
     target: LoginProviderTarget::OpenAiCompatible(CONIFER_PROFILE),
+    order: LoginProviderSurfaceOrder::new(Some(40), Some(40), Some(40), Some(40), Some(40)),
+};
+
+pub const ARCHITECT_LOGIN_PROVIDER: LoginProviderDescriptor = LoginProviderDescriptor {
+    id: "architect",
+    display_name: "Architect Inference",
+    auth_kind: LoginProviderAuthKind::ApiKey,
+    auth_state_key: LoginProviderAuthStateKey::OpenRouterLike,
+    auth_status_method: "API key",
+    aliases: &["architect.ai", "architect-ai", "architect-inference"],
+    menu_detail: "API key, OpenAI-compatible inference exchange with free tier",
+    recommended: false,
+    target: LoginProviderTarget::OpenAiCompatible(ARCHITECT_PROFILE),
     order: LoginProviderSurfaceOrder::new(Some(40), Some(40), Some(40), Some(40), Some(40)),
 };
 
@@ -1305,7 +1330,7 @@ pub const SYNTHETIC_LOGIN_PROVIDER: LoginProviderDescriptor = LoginProviderDescr
     order: LoginProviderSurfaceOrder::new(Some(39), Some(39), Some(39), Some(39), Some(39)),
 };
 
-pub(crate) const LOGIN_PROVIDERS: [LoginProviderDescriptor; 57] = [
+pub(crate) const LOGIN_PROVIDERS: [LoginProviderDescriptor; 58] = [
     AUTO_IMPORT_LOGIN_PROVIDER,
     CLAUDE_LOGIN_PROVIDER,
     ANTHROPIC_API_LOGIN_PROVIDER,
@@ -1327,6 +1352,7 @@ pub(crate) const LOGIN_PROVIDERS: [LoginProviderDescriptor; 57] = [
     AI302_LOGIN_PROVIDER,
     BASETEN_LOGIN_PROVIDER,
     CONIFER_LOGIN_PROVIDER,
+    ARCHITECT_LOGIN_PROVIDER,
     CORTECS_LOGIN_PROVIDER,
     DEEPSEEK_LOGIN_PROVIDER,
     COMTEGRA_LOGIN_PROVIDER,

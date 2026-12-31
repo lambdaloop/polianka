@@ -639,6 +639,7 @@ pub(super) fn list_cli_providers() -> Vec<ProviderListEntry> {
         ProviderChoice::Zai,
         ProviderChoice::Kimi,
         ProviderChoice::Conifer,
+        ProviderChoice::Architect,
         ProviderChoice::Groq,
         ProviderChoice::Mistral,
         ProviderChoice::Perplexity,

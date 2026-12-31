@@ -35,6 +35,34 @@ fn novita_api_key_import_requires_trust() {
 }
 
 #[test]
+fn architect_api_key_imports_from_trusted_external_source() {
+    let _guard = crate::storage::lock_test_env();
+    let dir = TempDir::new().unwrap();
+    let prev = std::env::var_os("JCODE_HOME");
+    crate::env::set_var("JCODE_HOME", dir.path());
+
+    let path = ExternalAuthSource::OpenCode.path().unwrap();
+    write_auth_file(
+        &path,
+        serde_json::json!({
+            "architect": { "type": "api", "key": "sk-architect-test-secret" }
+        }),
+    );
+    assert!(load_api_key_for_env("ARCHITECT_API_KEY").is_none());
+    trust_external_auth_source(ExternalAuthSource::OpenCode).unwrap();
+    assert_eq!(
+        load_api_key_for_env("ARCHITECT_API_KEY").as_deref(),
+        Some("sk-architect-test-secret")
+    );
+
+    if let Some(prev) = prev {
+        crate::env::set_var("JCODE_HOME", prev);
+    } else {
+        crate::env::remove_var("JCODE_HOME");
+    }
+}
+
+#[test]
 fn opencode_api_key_imports_from_trusted_file() {
     let _guard = crate::storage::lock_test_env();
     let dir = TempDir::new().unwrap();
