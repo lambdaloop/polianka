@@ -3704,6 +3704,119 @@ fn venice_disables_venice_system_prompt_by_default_but_user_can_override() {
     assert!(OpenRouterProvider::with_profile_default_extra_body(Some("cerebras"), None).is_none());
 }
 
+#[test]
+fn architect_profile_defaults_rank_by_price_without_wait_penalty_and_allow_overrides() {
+    let body =
+        OpenRouterProvider::with_profile_default_extra_body(Some("architect"), None).unwrap();
+    assert_eq!(
+        body["exchange"]["candidates"]["service_tier"],
+        serde_json::json!("standard")
+    );
+    assert_eq!(
+        body["exchange"]["rank"]["strategy"],
+        serde_json::json!({"kind": "price"})
+    );
+    assert_eq!(
+        body["exchange"]["rank"]["latency_nanos_per_ms"],
+        serde_json::json!(0)
+    );
+
+    // Explicit user values win over the built-in cost-minimizing defaults.
+    let user = serde_json::json!({
+        "exchange": {
+            "candidates": {"service_tier": "flex"},
+            "rank": {"strategy": {"kind": "fastest"}, "latency_nanos_per_ms": 200},
+            "limits": {"cap_usd": 0.01}
+        },
+        "service_tier": "standard"
+    })
+    .as_object()
+    .cloned();
+    let body =
+        OpenRouterProvider::with_profile_default_extra_body(Some("architect"), user).unwrap();
+    assert_eq!(
+        body["exchange"]["candidates"]["service_tier"],
+        serde_json::json!("flex")
+    );
+    assert_eq!(
+        body["exchange"]["rank"]["strategy"],
+        serde_json::json!({"kind": "fastest"})
+    );
+    assert_eq!(
+        body["exchange"]["rank"]["latency_nanos_per_ms"],
+        serde_json::json!(200)
+    );
+    assert_eq!(
+        body["exchange"]["limits"]["cap_usd"],
+        serde_json::json!(0.01)
+    );
+    assert_eq!(body["service_tier"], serde_json::json!("standard"));
+
+    // A top-level tier conflicts with exchange.candidates.service_tier, so the
+    // built-in candidate tier is omitted when the user sets the top-level one.
+    let user = serde_json::json!({"service_tier": "flex"})
+        .as_object()
+        .cloned();
+    let body =
+        OpenRouterProvider::with_profile_default_extra_body(Some("architect"), user).unwrap();
+    assert_eq!(body["service_tier"], serde_json::json!("flex"));
+    assert!(body["exchange"].get("candidates").is_none(), "{body:?}");
+}
+
+#[test]
+fn architect_profile_sends_cost_minimizing_exchange_object_on_wire() {
+    let _lock = ENV_LOCK.lock();
+    let temp = TempDir::new().expect("create temp home");
+    let _jcode_home = EnvVarGuard::set("JCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set("HOME", temp.path());
+    let _appdata = EnvVarGuard::set("APPDATA", temp.path().join("AppData").join("Roaming"));
+    let _env = isolate_openrouter_autodetect_env();
+    let _extra_guard = EnvVarGuard::remove("JCODE_OPENAI_EXTRA_BODY");
+    let _key = EnvVarGuard::set("ARCHITECT_API_KEY", "test-architect-wire");
+    let _namespace = EnvVarGuard::set("JCODE_OPENROUTER_CACHE_NAMESPACE", "test-architect-wire");
+    let _catalog = EnvVarGuard::set("JCODE_OPENROUTER_MODEL_CATALOG", "0");
+    let (api_base, captured) = spawn_single_response_chat_server();
+    let mut provider = OpenRouterProvider::new_openai_compatible_profile_runtime(
+        jcode_base::provider_catalog::ARCHITECT_PROFILE,
+    )
+    .expect("Architect provider");
+    provider.api_base = api_base;
+    provider.supports_model_catalog = false;
+    assert_eq!(provider.model(), "architect.auto:cheapest");
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut stream = provider
+            .complete(&[Message::user("hello")], &[], "test", None)
+            .await
+            .unwrap();
+        while let Some(event) = stream.next().await {
+            event.unwrap();
+        }
+    });
+    let raw = captured.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(raw.starts_with("POST /v1/chat/completions "), "{raw}");
+    let body: serde_json::Value =
+        serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(body["model"], "architect.auto:cheapest");
+    assert_eq!(
+        body["exchange"]["candidates"]["service_tier"],
+        serde_json::json!("standard")
+    );
+    assert_eq!(
+        body["exchange"]["rank"]["strategy"],
+        serde_json::json!({"kind": "price"})
+    );
+    assert_eq!(
+        body["exchange"]["rank"]["latency_nanos_per_ms"],
+        serde_json::json!(0)
+    );
+    assert!(body.get("service_tier").is_none(), "{body}");
+}
+
 #[path = "catalog_auth_tests.rs"]
 mod catalog_auth;
 

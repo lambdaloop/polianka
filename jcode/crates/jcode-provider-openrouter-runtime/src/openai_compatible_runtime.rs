@@ -72,7 +72,10 @@ impl OpenRouterProvider {
             disable_reasoning_heuristics: false,
             static_reasoning_config: HashMap::new(),
             max_tokens: Self::configured_max_tokens(Some(&resolved.id)),
-            extra_body: Self::resolve_extra_body(None, &resolved.env_file),
+            extra_body: Self::with_profile_default_extra_body(
+                Some(&resolved.id),
+                Self::resolve_extra_body(None, &resolved.env_file),
+            ),
             static_models,
             static_context_limits,
             static_image_input_support: HashMap::new(),

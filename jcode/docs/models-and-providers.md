@@ -67,7 +67,28 @@ jcode login architect
 price-ranked `architect.auto:cheapest` router. Use `/model` to choose
 `architect.auto` for score-and-price routing or another axis such as
 `architect.auto:fastest`; `architect.free` targets free models when offers are
-available. The exchange's public `GET /v1/models` catalog is discovered at
+available.
+
+By default jcode asks the exchange to minimize cost on every request:
+`exchange.candidates.service_tier` is `standard` and
+`exchange.rank` is `{kind: price}` with `latency_nanos_per_ms: 0`. Ranking on
+price alone matters because the exchange normally adds a wait penalty for
+predicted latency, which makes faster paid offers beat cheaper or free ones.
+This also covers exact model IDs such as `deepseek-v4.1-flash-1214`, which then
+routes to the cheapest eligible standard offer, including free-promotion
+offers while your plan's daily free-request allowance lasts. Your own
+`JCODE_OPENAI_EXTRA_BODY` (or `extra_body` in a named provider config) overrides
+these defaults per key; for example set `exchange.candidates.service_tier` to
+`flex` for slower but cheaper offers, or `exchange.rank.latency_nanos_per_ms`
+back to `200` to trade cost for speed. A top-level `service_tier` field is
+honored instead of the built-in candidate tier.
+
+If you call many times per day, compare plans: paid plans raise the daily
+free-request allowance (Lite 2,000, Plus 10,000, Pro 100,000) and add a monthly
+discount. Above the free-request allowance, promoted offers still work at a
+small floor fee per million tokens.
+
+The exchange's public `GET /v1/models` catalog is discovered at
 startup and on model-list refresh, so new chat model IDs appear without a jcode
 update. Image, video, embedding, speech, and transcription entries are filtered
 out because they cannot serve chat completions. See the

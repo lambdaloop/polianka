@@ -1189,21 +1189,58 @@ impl OpenRouterProvider {
         profile_id: Option<&str>,
         extra: Option<serde_json::Map<String, Value>>,
     ) -> Option<serde_json::Map<String, Value>> {
-        if profile_id != Some("venice") {
-            return extra;
+        match profile_id {
+            Some("venice") => {
+                // Venice prepends its own system prompt unless told not to, which
+                // would compete with jcode's agent instructions.
+                let mut merged = extra.unwrap_or_default();
+                let params = merged
+                    .entry("venice_parameters")
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                if let Some(params) = params.as_object_mut() {
+                    params
+                        .entry("include_venice_system_prompt")
+                        .or_insert(Value::Bool(false));
+                }
+                Some(merged)
+            }
+            Some("architect") => {
+                // Architect's exchange ranks offers by estimated charge plus
+                // predicted wait, so faster paid offers beat free or cheap ones.
+                // Rank on charge alone and prefer standard-tier offers, which
+                // includes the plan's free-promotion deployments.
+                let mut merged = extra.unwrap_or_default();
+                // A top-level `service_tier` and `exchange.candidates.service_tier`
+                // are rejected together, so let a user-supplied top-level tier win.
+                let has_top_level_tier = merged.contains_key("service_tier");
+                let exchange = merged
+                    .entry("exchange")
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                if let Some(exchange) = exchange.as_object_mut() {
+                    if !has_top_level_tier {
+                        let candidates = exchange
+                            .entry("candidates")
+                            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                        if let Some(candidates) = candidates.as_object_mut() {
+                            candidates
+                                .entry("service_tier")
+                                .or_insert_with(|| Value::String("standard".to_string()));
+                        }
+                    }
+                    let rank = exchange
+                        .entry("rank")
+                        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                    if let Some(rank) = rank.as_object_mut() {
+                        rank.entry("strategy")
+                            .or_insert_with(|| serde_json::json!({"kind": "price"}));
+                        rank.entry("latency_nanos_per_ms")
+                            .or_insert_with(|| Value::from(0));
+                    }
+                }
+                Some(merged)
+            }
+            _ => extra,
         }
-        // Venice prepends its own system prompt unless told not to, which
-        // would compete with jcode's agent instructions.
-        let mut merged = extra.unwrap_or_default();
-        let params = merged
-            .entry("venice_parameters")
-            .or_insert_with(|| Value::Object(serde_json::Map::new()));
-        if let Some(params) = params.as_object_mut() {
-            params
-                .entry("include_venice_system_prompt")
-                .or_insert(Value::Bool(false));
-        }
-        Some(merged)
     }
 
     pub fn supports_provider_routing_features(&self) -> bool {
