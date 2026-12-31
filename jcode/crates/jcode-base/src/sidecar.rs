@@ -850,9 +850,10 @@ pub const SIDECAR_FAST_MODEL: &str = SIDECAR_OPENAI_MODEL;
 #[path = "sidecar/hosted_search.rs"]
 mod hosted_search;
 pub use hosted_search::{
-    HostedSearchAnswer, HostedSearchRequest, HostedSource, anthropic_hosted_search,
-    anthropic_login_available, openai_chatgpt_login_available, openai_hosted_search,
-    openai_login_available,
+    HostedSearchAnswer, HostedSearchAvailability, HostedSearchRequest, HostedSource,
+    anthropic_hosted_search, anthropic_login_available, anthropic_search_availability,
+    openai_chatgpt_login_available, openai_hosted_search, openai_login_available,
+    openai_search_availability,
 };
 #[path = "sidecar/response_helpers.rs"]
 mod response_helpers;

@@ -255,6 +255,9 @@ pub fn error_is_permanent_rejection(error: &str) -> bool {
         "requested logout/login",
         // OpenAI's user-facing phrasing for a revoked session.
         "your session has ended",
+        // OpenAI rotates refresh tokens: replaying a consumed one is terminal
+        // and the user has to sign in again.
+        "already been used to generate a new access token",
         "unauthorized_client",
     ]
     .iter()
@@ -343,6 +346,8 @@ mod tests {
             "token has been revoked",
             "Claude OAuth refresh token was previously rejected by Anthropic and cannot be refreshed. Run `jcode login --provider claude` to mint a fresh token.",
             "openai refresh token was previously rejected by the provider and cannot be refreshed.",
+            // OpenAI rotates refresh tokens and answers a replay this way.
+            r#"{"error": {"message": "Your refresh token has already been used to generate a new access token. Please try signing in again.", "code": "refresh_token_reused"}}"#,
         ] {
             assert!(
                 error_is_permanent_rejection(permanent),

@@ -1,5 +1,6 @@
 use super::{Tool, ToolContext, ToolOutput};
 use crate::config::{CustomWebSearchConfig, CustomWebSearchMethod, WebSearchEngine};
+use crate::sidecar::HostedSearchAvailability;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -248,14 +249,14 @@ impl Tool for WebSearchTool {
         if engines.is_empty() {
             return Err(anyhow::anyhow!(
                 "no web search engine can run: {}",
-                route.skip_notes(&config.websearch).join("; ")
+                route.skip_notes(&config.websearch, &credentials).join("; ")
             ));
         }
         let steps = route.steps.clone();
         let fallback_names = fallback_engine_names(&credentials).join(", ");
         // A per-call engine choice is deliberate: do not point at config fallbacks.
         let fallback_advice = (requested.is_none()).then(|| {
-            if route.skip_notes(&config.websearch).is_empty() {
+            if route.skip_notes(&config.websearch, &credentials).is_empty() {
                 format!(
                     "no fallback engine is configured: add one to [websearch] fallback_engines ({fallback_names})"
                 )
@@ -305,7 +306,7 @@ impl Tool for WebSearchTool {
                     let engine = match step {
                         RouteStep::Skipped(_) => {
                             if let Some(note) =
-                                EngineRoute::skip_note(step, &config.websearch)
+                                EngineRoute::skip_note(step, &config.websearch, &credentials)
                             {
                                 skipped.push(note);
                             }
@@ -1291,33 +1292,52 @@ fn local_engine_order(
     engines
 }
 
-/// Credentials that let a provider-hosted engine run. A hosted engine without
-/// its login or key is not offered as a route: it is dropped and reported.
+/// Credentials that let a provider-hosted engine run. A hosted engine without a
+/// usable login or key is not offered as a route: it is dropped and reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct EngineCredentials {
-    openai: bool,
-    anthropic: bool,
-    deepseek: bool,
+    openai: HostedSearchAvailability,
+    anthropic: HostedSearchAvailability,
+    deepseek: HostedSearchAvailability,
 }
 
 impl EngineCredentials {
-    /// Look up the logins and keys the provider-hosted engines need.
+    /// Look up the logins and keys the provider-hosted engines need. A login the
+    /// provider already refused counts as missing, not as available.
     fn detect(config: &crate::config::WebSearchConfig) -> Self {
         Self {
-            openai: crate::sidecar::openai_login_available(),
-            anthropic: crate::sidecar::anthropic_login_available(),
-            deepseek: deepseek::api_key(&config.deepseek_api_key_env).is_some(),
+            openai: crate::sidecar::openai_search_availability(),
+            anthropic: crate::sidecar::anthropic_search_availability(),
+            deepseek: if deepseek::api_key(&config.deepseek_api_key_env).is_some() {
+                HostedSearchAvailability::Ready
+            } else {
+                HostedSearchAvailability::Missing
+            },
         }
     }
 
-    /// Provider-hosted engines need credentials; other engines never do.
-    fn allows(&self, engine: WebSearchEngine) -> bool {
+    /// Whether a credential for this engine is stored but unusable.
+    fn availability(&self, engine: WebSearchEngine) -> HostedSearchAvailability {
         match engine {
             WebSearchEngine::Openai => self.openai,
             WebSearchEngine::Anthropic => self.anthropic,
             WebSearchEngine::Deepseek => self.deepseek,
-            _ => true,
+            _ => HostedSearchAvailability::Ready,
         }
+    }
+
+    /// Provider-hosted engines need usable credentials; other engines never do.
+    fn allows(&self, engine: WebSearchEngine) -> bool {
+        self.availability(engine).is_ready()
+    }
+}
+
+/// Why a hosted engine cannot run, worded for notes and errors.
+fn credential_state_label(availability: HostedSearchAvailability) -> &'static str {
+    match availability {
+        HostedSearchAvailability::Expired => "login expired",
+        HostedSearchAvailability::Missing => "no credentials",
+        HostedSearchAvailability::Ready => "credentials ready",
     }
 }
 
@@ -1363,22 +1383,31 @@ impl EngineRoute {
     }
 
     /// Why a step was dropped, worded for the result note.
-    fn skip_note(step: RouteStep, config: &crate::config::WebSearchConfig) -> Option<String> {
+    fn skip_note(
+        step: RouteStep,
+        config: &crate::config::WebSearchConfig,
+        credentials: &EngineCredentials,
+    ) -> Option<String> {
         match step {
             RouteStep::Run(_) => None,
             RouteStep::Skipped(engine) => Some(format!(
-                "{} skipped (no credentials: {})",
+                "{} skipped ({}: {})",
                 engine.as_str(),
+                credential_state_label(credentials.availability(engine)),
                 credential_hint(engine, config)
             )),
         }
     }
 
     /// Every dropped engine, for the error when nothing can run.
-    fn skip_notes(&self, config: &crate::config::WebSearchConfig) -> Vec<String> {
+    fn skip_notes(
+        &self,
+        config: &crate::config::WebSearchConfig,
+        credentials: &EngineCredentials,
+    ) -> Vec<String> {
         self.steps
             .iter()
-            .filter_map(|step| Self::skip_note(*step, config))
+            .filter_map(|step| Self::skip_note(*step, config, credentials))
             .collect()
     }
 }
@@ -1403,7 +1432,7 @@ fn routed_engines(
             }
         })
         .collect();
-    if credentials.openai
+    if credentials.openai.is_ready()
         && steps == [RouteStep::Run(WebSearchEngine::Exa)]
         && config.fallback_engines.is_empty()
         && config.native_mode() != crate::config::NativeSearchMode::Never
@@ -1436,8 +1465,12 @@ fn requested_engine(
     }
     if !credentials.allows(engine) {
         anyhow::bail!(
-            "{} search needs credentials: {}",
+            "{} search {}: {}",
             engine.as_str(),
+            match credentials.availability(engine) {
+                HostedSearchAvailability::Expired => "login expired",
+                _ => "needs credentials",
+            },
             credential_hint(engine, config)
         );
     }
@@ -1461,16 +1494,16 @@ fn selectable_engine_names(credentials: &EngineCredentials) -> Vec<&'static str>
 }
 
 /// Engines the "no fallback engine is configured" error may suggest. Hosted
-/// engines only appear when this machine has the credentials to run them.
+/// engines only appear when this machine has a usable credential for them.
 fn fallback_engine_names(credentials: &EngineCredentials) -> Vec<&'static str> {
     let mut names = Vec::new();
-    if credentials.openai {
+    if credentials.openai.is_ready() {
         names.push(WebSearchEngine::Openai.as_str());
     }
-    if credentials.anthropic {
+    if credentials.anthropic.is_ready() {
         names.push(WebSearchEngine::Anthropic.as_str());
     }
-    if credentials.deepseek {
+    if credentials.deepseek.is_ready() {
         names.push(WebSearchEngine::Deepseek.as_str());
     }
     names.extend([

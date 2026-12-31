@@ -433,6 +433,21 @@ fn native_engine_falls_back_to_local_engines() {
 }
 
 use super::*;
+use crate::sidecar::HostedSearchAvailability::{Expired, Missing, Ready};
+
+/// Credentials for a routing test, so each test states which hosted logins
+/// exist and whether they are still usable.
+fn creds(
+    openai: HostedSearchAvailability,
+    anthropic: HostedSearchAvailability,
+    deepseek: HostedSearchAvailability,
+) -> EngineCredentials {
+    EngineCredentials {
+        openai,
+        anthropic,
+        deepseek,
+    }
+}
 
 #[test]
 fn parses_bing_html_results() {
@@ -643,20 +658,9 @@ fn fallback_note_is_printed_before_results() {
 #[test]
 fn default_routing_is_exa_then_openai_login_never_scraped_engines() {
     let defaults = crate::config::WebSearchConfig::default();
-    let none = EngineCredentials {
-        openai: false,
-        anthropic: false,
-        deepseek: false,
-    };
-    let openai = EngineCredentials {
-        openai: true,
-        ..none
-    };
-    let all = EngineCredentials {
-        openai: true,
-        anthropic: true,
-        deepseek: true,
-    };
+    let none = creds(Missing, Missing, Missing);
+    let openai = creds(Ready, Missing, Missing);
+    let all = creds(Ready, Ready, Ready);
     assert_eq!(routed_engines(&defaults, &none).engines(), vec![WebSearchEngine::Exa]);
     assert_eq!(
         routed_engines(&defaults, &openai).engines(),
@@ -685,18 +689,14 @@ fn default_routing_is_exa_then_openai_login_never_scraped_engines() {
 #[test]
 fn hosted_engines_are_dropped_without_credentials() {
     let defaults = crate::config::WebSearchConfig::default();
-    let none = EngineCredentials {
-        openai: false,
-        anthropic: false,
-        deepseek: false,
-    };
+    let none = creds(Missing, Missing, Missing);
 
     // An explicit hosted fallback is not routed, and the skip is reported.
     let mut fallback = defaults.clone();
     fallback.fallback_engines = vec![WebSearchEngine::Openai, WebSearchEngine::Deepseek];
     let route = routed_engines(&fallback, &none);
     assert_eq!(route.engines(), vec![WebSearchEngine::Exa]);
-    let notes = route.skip_notes(&fallback);
+    let notes = route.skip_notes(&fallback, &none);
     assert_eq!(notes.len(), 2, "{notes:?}");
     // Skips keep configured order and follow the engine that ran.
     assert!(notes[0].starts_with("openai skipped (no credentials"), "{notes:?}");
@@ -715,19 +715,13 @@ fn hosted_engines_are_dropped_without_credentials() {
     primary.engine = WebSearchEngine::Openai;
     let route = routed_engines(&primary, &none);
     assert!(route.engines().is_empty());
-    assert_eq!(route.skip_notes(&primary).len(), 1, "{:?}", route.steps);
+    assert_eq!(route.skip_notes(&primary, &none).len(), 1, "{:?}", route.steps);
 
     // Each hosted engine appears only with its own credential.
-    let only_deepseek = EngineCredentials {
-        deepseek: true,
-        ..none
-    };
+    let only_deepseek = creds(Missing, Missing, Ready);
     let route = routed_engines(&fallback, &only_deepseek);
     assert_eq!(route.engines(), vec![WebSearchEngine::Exa, WebSearchEngine::Deepseek]);
-    let only_anthropic = EngineCredentials {
-        anthropic: true,
-        ..none
-    };
+    let only_anthropic = creds(Missing, Ready, Missing);
     let mut anthropic = defaults.clone();
     anthropic.fallback_engines = vec![WebSearchEngine::Anthropic];
     assert_eq!(
@@ -739,10 +733,7 @@ fn hosted_engines_are_dropped_without_credentials() {
     assert_eq!(
         routed_engines(
             &openai,
-            &EngineCredentials {
-                openai: true,
-                ..none
-            }
+            &creds(Ready, Missing, Missing)
         )
         .engines(),
         vec![WebSearchEngine::Openai]
@@ -751,21 +742,14 @@ fn hosted_engines_are_dropped_without_credentials() {
 
 #[test]
 fn fallback_advice_only_names_credentialed_hosted_engines() {
-    let none = EngineCredentials {
-        openai: false,
-        anthropic: false,
-        deepseek: false,
-    };
+    let none = creds(Missing, Missing, Missing);
     let names = fallback_engine_names(&none);
     assert!(!names.contains(&"openai"), "{names:?}");
     assert!(!names.contains(&"anthropic"), "{names:?}");
     assert!(!names.contains(&"deepseek"), "{names:?}");
     assert!(names.contains(&"duckduckgo"), "{names:?}");
 
-    let only_deepseek = EngineCredentials {
-        deepseek: true,
-        ..none
-    };
+    let only_deepseek = creds(Missing, Missing, Ready);
     let names = fallback_engine_names(&only_deepseek);
     assert!(names.contains(&"deepseek"), "{names:?}");
     assert!(!names.contains(&"openai"), "{names:?}");
@@ -775,15 +759,8 @@ fn fallback_advice_only_names_credentialed_hosted_engines() {
 #[test]
 fn per_call_engine_runs_alone_and_is_credential_gated() {
     let defaults = crate::config::WebSearchConfig::default();
-    let none = EngineCredentials {
-        openai: false,
-        anthropic: false,
-        deepseek: false,
-    };
-    let deepseek = EngineCredentials {
-        deepseek: true,
-        ..none
-    };
+    let none = creds(Missing, Missing, Missing);
+    let deepseek = creds(Missing, Missing, Ready);
 
     // Unset or blank means "use the configured route".
     assert_eq!(requested_engine(None, &defaults, &none).unwrap(), None);
@@ -825,11 +802,7 @@ fn per_call_engine_runs_alone_and_is_credential_gated() {
 
 #[test]
 fn engine_schema_offers_only_hosted_engines_with_credentials() {
-    let none = EngineCredentials {
-        openai: false,
-        anthropic: false,
-        deepseek: false,
-    };
+    let none = creds(Missing, Missing, Missing);
     let names = selectable_engine_names(&none);
     assert_eq!(names[0], "exa");
     for hosted in ["openai", "anthropic", "deepseek"] {
@@ -837,15 +810,44 @@ fn engine_schema_offers_only_hosted_engines_with_credentials() {
     }
     assert!(names.contains(&"bing"), "{names:?}");
 
-    let names = selectable_engine_names(&EngineCredentials {
-        deepseek: true,
-        ..none
-    });
+    let names = selectable_engine_names(&creds(Missing, Missing, Ready));
     assert!(names.contains(&"deepseek"), "{names:?}");
     let mut sorted = names.clone();
     sorted.sort_unstable();
     sorted.dedup();
     assert_eq!(sorted.len(), names.len(), "no duplicates: {names:?}");
+}
+
+#[test]
+fn expired_hosted_logins_are_not_offered_as_credentials() {
+    let defaults = crate::config::WebSearchConfig::default();
+    // A stored login the provider already refused is not a credential: it would
+    // only answer 401, so it must be skipped like a missing one.
+    let expired_openai = creds(Expired, Missing, Missing);
+    let mut fallback = defaults.clone();
+    fallback.fallback_engines = vec![WebSearchEngine::Openai];
+    let route = routed_engines(&fallback, &expired_openai);
+    assert_eq!(route.engines(), vec![WebSearchEngine::Exa]);
+    let notes = route.skip_notes(&fallback, &expired_openai);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("openai skipped (login expired: run `jcode login --provider openai`"),
+        "{notes:?}"
+    );
+    // It is never appended as the automatic fallback either.
+    assert_eq!(routed_engines(&defaults, &expired_openai).engines(), vec![
+        WebSearchEngine::Exa
+    ]);
+
+    let names = selectable_engine_names(&expired_openai);
+    assert!(!names.contains(&"openai"), "{names:?}");
+    let names = fallback_engine_names(&expired_openai);
+    assert!(!names.contains(&"openai"), "{names:?}");
+    let error = requested_engine(Some("openai"), &defaults, &expired_openai)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("openai search login expired"), "{error}");
+    assert!(error.contains("jcode login --provider openai"), "{error}");
 }
 
 #[test]

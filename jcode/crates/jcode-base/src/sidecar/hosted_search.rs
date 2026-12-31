@@ -46,9 +46,34 @@ pub struct HostedSearchRequest<'a> {
     pub anthropic_tool_version: Option<&'a str>,
 }
 
+/// Whether a provider-hosted search credential exists *and* can authenticate.
+///
+/// [`auth::codex::load_credentials`] and [`auth::claude::load_credentials`] fall
+/// back to an expired OAuth credential so a refresh can still be attempted, so
+/// "a login is stored" is not the same as "a search can run". An expired access
+/// token stays usable only while its refresh token can still be exchanged;
+/// reporting a dead login as available makes the websearch tool route to an
+/// engine whose only possible answer is 401.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostedSearchAvailability {
+    /// A login or API key that can authenticate a search right now.
+    Ready,
+    /// A credential is stored, but the provider will not accept it until the
+    /// user signs in again.
+    Expired,
+    /// No credential for this provider at all.
+    Missing,
+}
+
+impl HostedSearchAvailability {
+    pub fn is_ready(self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
 /// Credentials that can run a hosted OpenAI search, without making a request.
 pub fn openai_login_available() -> bool {
-    auth::codex::load_credentials().is_ok()
+    openai_search_availability().is_ready()
 }
 
 /// True when the OpenAI login is a ChatGPT/Codex subscription (OAuth).
@@ -58,10 +83,85 @@ pub fn openai_chatgpt_login_available() -> bool {
         .unwrap_or(false)
 }
 
-/// True when a Claude OAuth login or an Anthropic API key exists.
+/// True when a Claude OAuth login or an Anthropic API key can run a search now.
 pub fn anthropic_login_available() -> bool {
-    auth::claude::load_credentials().is_ok()
-        || crate::provider::anthropic::load_anthropic_api_key().is_ok()
+    anthropic_search_availability().is_ready()
+}
+
+/// Whether the stored OpenAI login can authenticate a hosted search right now.
+pub fn openai_search_availability() -> HostedSearchAvailability {
+    let Ok(creds) = auth::codex::load_credentials() else {
+        return HostedSearchAvailability::Missing;
+    };
+    let access_token = !creds.access_token.trim().is_empty();
+    let is_chatgpt_mode = !creds.refresh_token.is_empty() || creds.id_token.is_some();
+    if !is_chatgpt_mode {
+        // API-key credential: it never expires and is never refreshed.
+        return if access_token {
+            HostedSearchAvailability::Ready
+        } else {
+            HostedSearchAvailability::Missing
+        };
+    }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let expired = !access_token || creds.expires_at.is_some_and(|at| at <= now_ms);
+    classify_hosted_credential(
+        access_token,
+        expired,
+        !creds.refresh_token.trim().is_empty(),
+        refresh_history("openai", &creds.refresh_token),
+    )
+}
+
+/// Whether a Claude OAuth login or Anthropic API key can run a hosted search now.
+pub fn anthropic_search_availability() -> HostedSearchAvailability {
+    if crate::provider::anthropic::load_anthropic_api_key().is_ok() {
+        return HostedSearchAvailability::Ready;
+    }
+    let Ok(creds) = auth::claude::load_credentials() else {
+        return HostedSearchAvailability::Missing;
+    };
+    let access_token = !creds.access_token.trim().is_empty();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let expired = !access_token || creds.expires_at <= now_ms;
+    classify_hosted_credential(
+        access_token,
+        expired,
+        !creds.refresh_token.trim().is_empty(),
+        refresh_history("claude", &creds.refresh_token),
+    )
+}
+
+/// Decide hosted-search usability from the credential facts alone.
+///
+/// An unexpired access token authenticates on its own. An expired one is
+/// refreshed inline before the request, so it is usable while the provider
+/// still accepts its refresh token (or, for a static token with no refresh
+/// token, while the provider's refresh history shows no refusal).
+fn classify_hosted_credential(
+    access_token: bool,
+    expired: bool,
+    refresh_token: bool,
+    history: auth::refresh_state::CredState,
+) -> HostedSearchAvailability {
+    if access_token && !expired {
+        return HostedSearchAvailability::Ready;
+    }
+    if !access_token && !refresh_token {
+        return HostedSearchAvailability::Expired;
+    }
+    match history {
+        auth::refresh_state::CredState::Stale | auth::refresh_state::CredState::Rejected => {
+            HostedSearchAvailability::Expired
+        }
+        _ => HostedSearchAvailability::Ready,
+    }
+}
+
+/// Recorded refresh history for this credential's refresh token.
+fn refresh_history(provider_id: &str, refresh_token: &str) -> auth::refresh_state::CredState {
+    let token = (!refresh_token.trim().is_empty()).then_some(refresh_token);
+    auth::refresh_state::cred_state(provider_id, token)
 }
 
 fn clean_domains(domains: &[String]) -> Vec<String> {

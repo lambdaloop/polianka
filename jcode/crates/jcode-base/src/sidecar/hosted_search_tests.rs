@@ -144,3 +144,30 @@ fn openai_body_reasoning_comes_from_family_default_not_low() {
         .for_model("gpt-5.6-sol");
     assert_eq!(body["reasoning"], json!({"effort": expected}));
 }
+
+#[test]
+fn hosted_search_availability_requires_a_usable_credential() {
+    use crate::auth::refresh_state::CredState::{
+        Absent, Present, Rejected, Stale, Verified,
+    };
+    use HostedSearchAvailability::{Expired, Ready};
+
+    // A live access token authenticates on its own, with or without a refresh token.
+    assert_eq!(classify_hosted_credential(true, false, false, Absent), Ready);
+    assert_eq!(classify_hosted_credential(true, false, true, Rejected), Ready);
+    // An expired access token is refreshed inline before the search runs, so it
+    // stays usable while its refresh token was never refused.
+    assert_eq!(classify_hosted_credential(true, true, true, Absent), Ready);
+    assert_eq!(classify_hosted_credential(true, true, true, Present), Ready);
+    assert_eq!(classify_hosted_credential(true, true, true, Verified), Ready);
+    // A refresh the provider already refused would only produce a 401.
+    assert_eq!(classify_hosted_credential(true, true, true, Stale), Expired);
+    assert_eq!(classify_hosted_credential(true, true, true, Rejected), Expired);
+    // A static token has no expiry we can check, so only a refusal disqualifies it.
+    assert_eq!(classify_hosted_credential(true, true, false, Absent), Ready);
+    assert_eq!(classify_hosted_credential(true, true, false, Rejected), Expired);
+    // Nothing left to authenticate with.
+    assert_eq!(classify_hosted_credential(false, true, false, Absent), Expired);
+    // A fresh access token is trusted even while an old refresh attempt failed.
+    assert_eq!(classify_hosted_credential(true, false, true, Stale), Ready);
+}

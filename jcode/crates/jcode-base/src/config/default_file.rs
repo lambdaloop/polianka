@@ -339,14 +339,15 @@ update_channel = "stable"
 # public endpoint (rate limited), supports the tool's recency and domains
 # filters natively, and returns page highlights. For unthrottled Exa search put
 # EXA_API_KEY=... in ~/.config/jcode/exa.env (or export it).
-# With an OpenAI login (ChatGPT subscription or API key) and no fallback_engines
-# below, a failing Exa falls back to OpenAI's hosted web search. Never to a
-# scraped engine. Routing overview: docs/web-search-routing.md
+# With a usable OpenAI login (ChatGPT subscription or API key) and no
+# fallback_engines below, a failing Exa falls back to OpenAI's hosted web search.
+# Never to a scraped engine. Routing overview: docs/web-search-routing.md
 # Other engines are opt-in: "openai", "anthropic" (provider-hosted search run
 # with your jcode login), "deepseek", "duckduckgo", "bing", "kagi", "searxng",
 # "custom", or "native". Provider-hosted engines (openai, anthropic, deepseek)
-# only run when this machine has their login or API key; without one they are
-# skipped and the search result says so.
+# only run when this machine has a usable login or API key for them; without one
+# (or with a login the provider already refused) they are skipped and the search
+# result says so.
 engine = "exa"
 # Engines to try after the engine above errors or returns nothing. Empty by
 # default so a failure is reported instead of silently switching to a scraper

@@ -12,8 +12,8 @@ how jcode picks, modeled on pi-web-access (`provider = "auto"`).
    same situation. This is `native_search = "auto"`.
 2. **Exa** (`engine = "exa"`, the default). Keyless works (rate limited);
    put `EXA_API_KEY` in `~/.config/jcode/exa.env` to lift the limit.
-3. **OpenAI hosted search as an engine.** If Exa fails or is empty and an
-   OpenAI login exists (ChatGPT OAuth or `OPENAI_API_KEY`), the same query
+3. **OpenAI hosted search as an engine.** If Exa fails or is empty and a
+   usable OpenAI login exists (ChatGPT OAuth or `OPENAI_API_KEY`), the same query
    runs through OpenAI's `web_search` using that login. The result says
    which engine answered. This only applies while `fallback_engines` is empty,
    `engine` is `exa` and `native_search` is not `never`.
@@ -22,11 +22,13 @@ how jcode picks, modeled on pi-web-access (`provider = "auto"`).
    fails the error names each one and what to configure.
 
 Provider-hosted engines (`openai`, `anthropic`, `deepseek`) are only routed
-when this machine has the login or key they need. Without one they are dropped
-from the route and the result note says which engine was skipped and why, so a
-configured engine never silently fails every query. The same rule applies to
-the `fallback_engines` list the error suggests: it only names hosted engines
-that have credentials.
+when this machine has a usable login or key for them. A stored login the
+provider already refused (an expired OpenAI/Claude session whose refresh token
+was rejected) is not a credential: those engines are dropped from the route and
+the result note says which engine was skipped and why, so a configured engine
+never fails every query with 401. The same rule applies to the `fallback_engines`
+list the error suggests and to the `engine` parameter's schema: they only name
+hosted engines that have credentials.
 
 ## Per-call engine
 
