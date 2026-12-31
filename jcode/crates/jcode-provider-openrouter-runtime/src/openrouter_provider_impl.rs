@@ -17,8 +17,30 @@ fn canonical_input_parts(request: &Value) -> (&[Value], Option<&Value>, Option<&
     (items, system, tools, count)
 }
 
+fn truncate_session_id(session_id: &str, max_bytes: usize) -> &str {
+    if session_id.len() <= max_bytes {
+        return session_id;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !session_id.is_char_boundary(end) {
+        end -= 1;
+    }
+    &session_id[..end]
+}
+
 #[async_trait]
 impl Provider for OpenRouterProvider {
+    fn set_session_id(&self, session_id: &str) {
+        let trimmed = session_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        *self
+            .session_id
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(trimmed.to_string());
+    }
+
     fn runtime_display_name(&self) -> String {
         OpenRouterProvider::runtime_display_name(self)
     }
@@ -114,6 +136,11 @@ impl Provider for OpenRouterProvider {
         // `reasoning_content`, and strict OpenAI-schema endpoints still reject
         // the non-standard field.
         let replay_reasoning = thinking_enabled != Some(false) && !strict_openai_schema;
+        let is_architect = self.profile_id.as_deref() == Some("architect")
+            || self.api_base.contains("inference.ai.exchange");
+        let replay_reasoning_details =
+            replay_reasoning && (self.supports_provider_features || is_architect);
+        let inline_unsourced_reasoning_fallback = replay_reasoning && is_architect;
         let allow_image_input = self.supports_image_input();
 
         let mut effective_messages: Vec<Message> = messages.to_vec();
@@ -124,12 +151,16 @@ impl Provider for OpenRouterProvider {
             false
         };
 
-        let api_messages = jcode_provider_openrouter::request::build_chat_messages(
+        let api_messages = jcode_provider_openrouter::request::build_chat_messages_with_options(
             &effective_messages,
             system,
-            replay_reasoning,
-            allow_reasoning,
-            allow_image_input,
+            jcode_provider_openrouter::request::ChatMessageOptions {
+                replay_reasoning,
+                synthesize_reasoning_content: allow_reasoning,
+                replay_reasoning_details,
+                inline_unsourced_reasoning_fallback,
+                allow_image_input,
+            },
         );
 
         // Build tools in OpenAI format
@@ -235,6 +266,14 @@ impl Provider for OpenRouterProvider {
             request["provider"] = obj;
         }
 
+        if is_architect {
+            let sid = self.effective_session_id();
+            let sid = truncate_session_id(&sid, 256);
+            if !sid.is_empty() {
+                request["session_id"] = serde_json::json!(sid);
+            }
+        }
+
         // Merge user-configured extra request-body fields last so they can
         // satisfy non-standard backend requirements (e.g. NVIDIA NIM
         // DeepSeek-V4 `chat_template_kwargs`) and intentionally override any
@@ -315,7 +354,7 @@ impl Provider for OpenRouterProvider {
         let api_base = self.api_base.clone();
         let auth = (self.auth)()?;
         let send_openrouter_headers = self.send_openrouter_headers;
-        let conversation_id = self.conversation_id.clone();
+        let conversation_id = self.effective_session_id();
         let request_for_retries = request;
         let model_for_stream = model.clone();
         let provider_pin = Arc::clone(&self.provider_pin);
@@ -873,6 +912,7 @@ impl Provider for OpenRouterProvider {
             // A fork is a new conversation (new session or subagent), so it
             // gets its own stable id.
             conversation_id: new_conversation_id(),
+            session_id: Arc::new(Mutex::new(None)),
             models_cache: Arc::clone(&self.models_cache),
             model_catalog_refresh: Arc::clone(&self.model_catalog_refresh),
             provider_routing: Arc::new(RwLock::new(
@@ -894,6 +934,14 @@ impl Provider for OpenRouterProvider {
 }
 
 impl OpenRouterProvider {
+    pub(crate) fn effective_session_id(&self) -> String {
+        self.session_id
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .unwrap_or_else(|| self.conversation_id.clone())
+    }
+
     /// Extra request-body fields for this one request on top of the configured
     /// extra body. The built-in Architect profile defaults to DeepSeek Flash
     /// 1214, and Architect's exchange price ranking still sometimes picks a
@@ -981,7 +1029,7 @@ impl OpenRouterProvider {
         let (tx, rx) = mpsc::channel::<Result<StreamEvent>>(100);
         let client = self.client.clone();
         let api_base = self.api_base.clone();
-        let conversation_id = self.conversation_id.clone();
+        let conversation_id = self.effective_session_id();
         let provider_pin = Arc::clone(&self.provider_pin);
         tokio::spawn(async move {
             if tx

@@ -1,3 +1,4 @@
+use jcode_message_types::provider_native::PROVIDER_NATIVE_OPENROUTER_REASONING;
 use jcode_message_types::{
     ContentBlock, Message, Role, TOOL_OUTPUT_MISSING_TEXT, sanitize_tool_id,
 };
@@ -41,6 +42,27 @@ fn orphan_tool_output_to_user_message(
     }))
 }
 
+/// Options controlling OpenAI-compatible chat request serialization.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ChatMessageOptions {
+    /// Emit stored readable reasoning as `reasoning_content`.
+    pub replay_reasoning: bool,
+    /// Add placeholder `reasoning_content` for tool-call turns that have none
+    /// stored (needed by some upstream providers such as Kimi).
+    pub synthesize_reasoning_content: bool,
+    /// Replay stored structured `reasoning_details` verbatim (carrying upstream
+    /// `source`, `signature`, or encrypted blocks for OpenRouter / Architect).
+    pub replay_reasoning_details: bool,
+    /// When an assistant turn has readable reasoning but no `reasoning_details`
+    /// carrying a `source` object (as happens on Architect upstream providers
+    /// that omit `source`, causing Architect's router to strip
+    /// `reasoning_content` and unsourced `reasoning_details`), also inline the
+    /// reasoning in assistant `content` wrapped in `<think>...</think>` so the
+    /// model still sees its prior chain of thought.
+    pub inline_unsourced_reasoning_fallback: bool,
+    pub allow_image_input: bool,
+}
+
 /// Build OpenAI-compatible chat `messages` for OpenRouter/direct compatible providers.
 ///
 /// This stays in the OpenRouter leaf crate so provider-specific message normalization,
@@ -57,6 +79,29 @@ pub fn build_chat_messages(
     synthesize_reasoning_content: bool,
     allow_image_input: bool,
 ) -> Vec<Value> {
+    build_chat_messages_with_options(
+        messages,
+        system,
+        ChatMessageOptions {
+            replay_reasoning,
+            synthesize_reasoning_content,
+            replay_reasoning_details: false,
+            inline_unsourced_reasoning_fallback: false,
+            allow_image_input,
+        },
+    )
+}
+
+pub fn build_chat_messages_with_options(
+    messages: &[Message],
+    system: &str,
+    options: ChatMessageOptions,
+) -> Vec<Value> {
+    let replay_reasoning = options.replay_reasoning;
+    let synthesize_reasoning_content = options.synthesize_reasoning_content;
+    let replay_reasoning_details = options.replay_reasoning_details;
+    let inline_unsourced_reasoning_fallback = options.inline_unsourced_reasoning_fallback;
+    let allow_image_input = options.allow_image_input;
     // Build messages in OpenAI format
     let mut api_messages = Vec::new();
 
@@ -191,6 +236,7 @@ pub fn build_chat_messages(
             Role::Assistant => {
                 let mut text_content = String::new();
                 let reasoning_content = msg.readable_reasoning_text();
+                let mut reasoning_details: Vec<Value> = Vec::new();
                 let mut tool_calls = Vec::new();
                 let mut post_tool_outputs: Vec<(String, String)> = Vec::new();
                 let mut missing_tool_outputs: Vec<String> = Vec::new();
@@ -199,6 +245,17 @@ pub fn build_chat_messages(
                     match block {
                         ContentBlock::Text { text, .. } => {
                             text_content.push_str(text);
+                        }
+                        ContentBlock::ProviderNative { provider, item }
+                            if provider == PROVIDER_NATIVE_OPENROUTER_REASONING =>
+                        {
+                            if let Some(details) = item.get("details").and_then(Value::as_array) {
+                                for detail in details {
+                                    if detail.is_object() {
+                                        reasoning_details.push(detail.clone());
+                                    }
+                                }
+                            }
                         }
                         ContentBlock::ToolUse {
                             id,
@@ -248,22 +305,49 @@ pub fn build_chat_messages(
                     "role": "assistant",
                 });
 
-                if !text_content.is_empty() {
-                    assistant_msg["content"] = serde_json::json!(text_content);
+                let has_reasoning_content = !reasoning_content.is_empty();
+                let has_reasoning_details = !reasoning_details.is_empty();
+                let has_sourced_reasoning_details = reasoning_details
+                    .iter()
+                    .any(|detail| detail.get("source").and_then(Value::as_object).is_some());
+
+                let mut effective_text_content = text_content;
+                if replay_reasoning
+                    && inline_unsourced_reasoning_fallback
+                    && has_reasoning_content
+                    && !has_sourced_reasoning_details
+                    && !effective_text_content.trim_start().starts_with("<think>")
+                {
+                    if effective_text_content.is_empty() {
+                        effective_text_content =
+                            format!("<think>\n{}\n</think>", reasoning_content);
+                    } else {
+                        effective_text_content = format!(
+                            "<think>\n{}\n</think>\n{}",
+                            reasoning_content, effective_text_content
+                        );
+                    }
+                }
+
+                if !effective_text_content.is_empty() {
+                    assistant_msg["content"] = serde_json::json!(effective_text_content);
                 }
 
                 if !tool_calls.is_empty() {
                     assistant_msg["tool_calls"] = serde_json::json!(tool_calls);
                 }
 
-                let has_reasoning_content = !reasoning_content.is_empty();
                 if has_reasoning_content && replay_reasoning {
                     assistant_msg["reasoning_content"] = serde_json::json!(reasoning_content);
                 } else if synthesize_reasoning_content && !tool_calls.is_empty() {
                     assistant_msg["reasoning_content"] = serde_json::json!(" ");
                 }
 
-                let has_text_content = !text_content.is_empty();
+                if replay_reasoning && replay_reasoning_details && has_reasoning_details {
+                    assistant_msg["reasoning_details"] = serde_json::json!(reasoning_details);
+                }
+
+                let has_text_content = !effective_text_content.is_empty();
                 let has_tool_calls = !tool_calls.is_empty();
 
                 // OpenAI-compatible providers require every assistant
@@ -277,14 +361,16 @@ pub fn build_chat_messages(
                 // must be set", permanently wedging the session (issue
                 // #321). Guarantee validity: when there is no text/tool
                 // payload, only keep the turn if a provider-accepted
-                // `reasoning_content` field is present, and in that case add
-                // an explicit empty `content` so strict validators still
-                // accept it. Otherwise drop the empty interrupted-thinking
-                // artifact entirely (no tool outputs are possible without
-                // tool calls).
+                // `reasoning_content` or `reasoning_details` field is
+                // present, and in that case add an explicit empty `content`
+                // so strict validators still accept it. Otherwise drop the
+                // empty interrupted-thinking artifact entirely (no tool
+                // outputs are possible without tool calls).
                 let keep_assistant_message = if has_text_content || has_tool_calls {
                     true
-                } else if assistant_msg.get("reasoning_content").is_some() {
+                } else if assistant_msg.get("reasoning_content").is_some()
+                    || assistant_msg.get("reasoning_details").is_some()
+                {
                     assistant_msg["content"] = serde_json::json!("");
                     true
                 } else {
@@ -572,7 +658,8 @@ pub fn build_chat_messages(
 
 #[cfg(test)]
 mod request_tests {
-    use super::build_chat_messages;
+    use super::{ChatMessageOptions, build_chat_messages, build_chat_messages_with_options};
+    use jcode_message_types::provider_native::PROVIDER_NATIVE_OPENROUTER_REASONING;
     use jcode_message_types::{ContentBlock, Message, Role};
     use serde_json::json;
 
@@ -761,6 +848,146 @@ mod request_tests {
             .find(|message| message["role"] == "assistant")
             .expect("assistant turn");
         assert_eq!(assistant["reasoning_content"], " ");
+    }
+
+    #[test]
+    fn sourced_reasoning_details_replay_verbatim_and_skip_think_fallback() {
+        let details = vec![
+            json!({
+                "index": 0,
+                "type": "reasoning.text",
+                "text": "prior thought",
+                "source": {"field": "reasoning", "model": "deepseek-v4.1-flash-base"}
+            }),
+            json!({
+                "index": 1,
+                "type": "reasoning.encrypted",
+                "data": "opaque",
+                "format": "openai-responses-v1"
+            }),
+        ];
+        let messages = vec![
+            Message::user("first"),
+            Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::ProviderNative {
+                        provider: PROVIDER_NATIVE_OPENROUTER_REASONING.to_string(),
+                        item: json!({"type": "reasoning_details", "details": details}),
+                    },
+                    ContentBlock::Reasoning {
+                        text: "prior thought".to_string(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "call_1".to_string(),
+                        name: "read".to_string(),
+                        input: json!({"path": "a.txt"}),
+                        thought_signature: None,
+                    },
+                ]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            },
+            Message::tool_result("call_1", "file body", false),
+        ];
+
+        let api_messages = build_chat_messages_with_options(
+            &messages,
+            "",
+            ChatMessageOptions {
+                replay_reasoning: true,
+                synthesize_reasoning_content: false,
+                replay_reasoning_details: true,
+                inline_unsourced_reasoning_fallback: true,
+                allow_image_input: false,
+            },
+        );
+        let assistant = api_messages
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("assistant turn");
+
+        assert_eq!(assistant["reasoning_details"], json!(details));
+        assert_eq!(assistant["reasoning_content"], "prior thought");
+        assert!(
+            !assistant["content"]
+                .as_str()
+                .unwrap_or("")
+                .contains("<think>"),
+            "sourced reasoning_details must not be duplicated in content: {assistant}"
+        );
+    }
+
+    #[test]
+    fn unsourced_reasoning_details_fall_back_to_think_block_in_content() {
+        let details = json!([{
+            "index": 0,
+            "type": "reasoning.text",
+            "text": "unsourced prior thought"
+        }]);
+        let messages = vec![
+            Message::user("first"),
+            Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::ProviderNative {
+                        provider: PROVIDER_NATIVE_OPENROUTER_REASONING.to_string(),
+                        item: json!({"type": "reasoning_details", "details": details}),
+                    },
+                    ContentBlock::Reasoning {
+                        text: "unsourced prior thought".to_string(),
+                    },
+                    ContentBlock::Text {
+                        text: "checking files".to_string(),
+                        cache_control: None,
+                    },
+                    ContentBlock::ToolUse {
+                        id: "call_1".to_string(),
+                        name: "read".to_string(),
+                        input: json!({"path": "a.txt"}),
+                        thought_signature: None,
+                    },
+                ]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            },
+            Message::tool_result("call_1", "file body", false),
+        ];
+
+        let options = ChatMessageOptions {
+            replay_reasoning: true,
+            synthesize_reasoning_content: false,
+            replay_reasoning_details: true,
+            inline_unsourced_reasoning_fallback: true,
+            allow_image_input: false,
+        };
+        let api_messages = build_chat_messages_with_options(&messages, "", options);
+        let assistant = api_messages
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("assistant turn");
+        assert_eq!(assistant["reasoning_details"], details);
+        assert_eq!(
+            assistant["content"],
+            "<think>\nunsourced prior thought\n</think>\nchecking files"
+        );
+
+        // Without the Architect fallback flag, content is left untouched.
+        let without_fallback = build_chat_messages_with_options(
+            &messages,
+            "",
+            ChatMessageOptions {
+                inline_unsourced_reasoning_fallback: false,
+                ..options
+            },
+        );
+        let assistant = without_fallback
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("assistant turn");
+        assert_eq!(assistant["content"], "checking files");
     }
 }
 

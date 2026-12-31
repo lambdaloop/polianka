@@ -16,6 +16,10 @@ use serde_json::Value;
 pub const PROVIDER_NATIVE_ANTHROPIC: &str = "anthropic";
 /// Provider tag used for OpenAI Responses API hosted tool items.
 pub const PROVIDER_NATIVE_OPENAI: &str = "openai";
+/// Provider tag used for OpenRouter / Architect structured `reasoning_details`
+/// arrays (which can carry upstream `source`, `signature`, or encrypted payloads
+/// that must be echoed back unmodified on follow-up turns).
+pub const PROVIDER_NATIVE_OPENROUTER_REASONING: &str = "openrouter_reasoning_details";
 /// Display name for provider-native web search calls.
 pub const PROVIDER_NATIVE_WEB_SEARCH_TOOL: &str = "web_search";
 

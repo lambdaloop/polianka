@@ -1358,6 +1358,7 @@ fn make_provider() -> OpenRouterProvider {
         static_image_input_support: HashMap::new(),
         send_openrouter_headers: true,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         models_cache: Arc::new(RwLock::new(ModelsCache::default())),
         model_catalog_refresh: Arc::new(Mutex::new(ModelCatalogRefreshState::default())),
         endpoint_refresh: Arc::new(Mutex::new(EndpointRefreshTracker::default())),
@@ -1393,6 +1394,7 @@ fn make_custom_compatible_provider() -> OpenRouterProvider {
         static_image_input_support: HashMap::new(),
         send_openrouter_headers: false,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         models_cache: Arc::new(RwLock::new(ModelsCache::default())),
         model_catalog_refresh: Arc::new(Mutex::new(ModelCatalogRefreshState::default())),
         endpoint_refresh: Arc::new(Mutex::new(EndpointRefreshTracker::default())),
@@ -2257,6 +2259,7 @@ fn direct_deepseek_chat_request_sends_reasoning_effort() {
         supports_model_catalog: false,
         send_openrouter_headers: false,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         ..make_custom_compatible_provider()
     };
     provider
@@ -2367,6 +2370,7 @@ fn direct_openai_compatible_chat_request_preserves_max_reasoning_effort() {
         supports_model_catalog: false,
         send_openrouter_headers: false,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         ..make_custom_compatible_provider()
     };
     provider
@@ -2440,6 +2444,7 @@ fn openai_compatible_model_catalog_refresh_calls_models_endpoint_and_updates_dis
         static_models: vec!["static-login-flow-fallback".to_string()],
         send_openrouter_headers: false,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         ..make_custom_compatible_provider()
     };
 
@@ -2490,6 +2495,7 @@ fn openai_compatible_model_catalog_refresh_calls_models_endpoint_and_updates_dis
         reasoning_effort_support: None,
         send_openrouter_headers: false,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         ..make_custom_compatible_provider()
     };
     assert_eq!(fresh_provider.context_window(), 131_072);
@@ -2529,6 +2535,7 @@ fn built_in_openai_compatible_static_models_drop_out_after_live_catalog() {
         static_models: vec!["gpt-oss-120b".to_string(), "zai-glm-4.7".to_string()],
         send_openrouter_headers: false,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         ..make_custom_compatible_provider()
     };
 
@@ -2559,6 +2566,7 @@ fn direct_openai_compatible_static_models_are_marked_as_fallback_before_live_cat
         static_models: vec!["minimax-m2.7".to_string()],
         send_openrouter_headers: false,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         ..make_custom_compatible_provider()
     };
 
@@ -2585,6 +2593,7 @@ fn cerebras_live_catalog_models_are_selectable_on_explicit_switch() {
         static_models: vec!["gpt-oss-120b".to_string()],
         send_openrouter_headers: false,
         conversation_id: new_conversation_id(),
+        session_id: Arc::new(Mutex::new(None)),
         ..make_custom_compatible_provider()
     };
 
@@ -4290,6 +4299,32 @@ fn architect_profile_defaults_rank_by_price_without_wait_penalty_and_allow_overr
         body["exchange"]["privacy"]["requirements"]["require"],
         serde_json::json!(["zero_retention"])
     );
+    assert_eq!(
+        body["exchange"]["session"]["sticky"],
+        serde_json::json!(true),
+        "Architect sessions stay pinned to one deployment by default: {body:?}"
+    );
+
+    // Explicit session overrides win over the sticky default.
+    let user = serde_json::json!({"exchange": {"session": {"sticky": false}}})
+        .as_object()
+        .cloned();
+    let body =
+        OpenRouterProvider::with_profile_default_extra_body(Some("architect"), user).unwrap();
+    assert_eq!(
+        body["exchange"]["session"]["sticky"],
+        serde_json::json!(false)
+    );
+    let user = serde_json::json!({"exchange": {"session": {"pin": "deployment-1"}}})
+        .as_object()
+        .cloned();
+    let body =
+        OpenRouterProvider::with_profile_default_extra_body(Some("architect"), user).unwrap();
+    assert_eq!(
+        body["exchange"]["session"]["pin"],
+        serde_json::json!("deployment-1")
+    );
+    assert!(body["exchange"]["session"].get("sticky").is_none());
 
     // Explicit user values win over the built-in cost-minimizing defaults.
     let user = serde_json::json!({
@@ -4440,7 +4475,168 @@ fn architect_profile_sends_cost_minimizing_exchange_object_on_wire() {
         body["exchange"]["privacy"]["requirements"]["require"],
         serde_json::json!(["zero_retention"])
     );
+    assert!(
+        body["session_id"].as_str().is_some_and(|id| !id.is_empty()),
+        "Architect requests carry a sticky session id: {body}"
+    );
+    assert_eq!(
+        body["exchange"]["session"]["sticky"],
+        serde_json::json!(true),
+        "Architect sessions stay pinned to one deployment by default: {body}"
+    );
     assert!(body.get("service_tier").is_none(), "{body}");
+}
+
+fn assistant_tool_turn(details: serde_json::Value, text: Option<&str>) -> Vec<Message> {
+    let mut blocks = vec![
+        ContentBlock::ProviderNative {
+            provider: jcode_message_types::provider_native::PROVIDER_NATIVE_OPENROUTER_REASONING
+                .to_string(),
+            item: serde_json::json!({"type": "reasoning_details", "details": details}),
+        },
+        ContentBlock::Reasoning {
+            text: "prior thought".to_string(),
+        },
+    ];
+    if let Some(text) = text {
+        blocks.push(ContentBlock::Text {
+            text: text.to_string(),
+            cache_control: None,
+        });
+    }
+    blocks.push(ContentBlock::ToolUse {
+        id: "call_1".to_string(),
+        name: "bash".to_string(),
+        input: serde_json::json!({"command": "ls"}),
+        thought_signature: None,
+    });
+    vec![
+        Message::user("list the files"),
+        Message {
+            role: Role::Assistant,
+            content: blocks.into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        },
+        Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "call_1".to_string(),
+                content: "a.txt\nb.txt".to_string(),
+                is_error: None,
+            }]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        },
+    ]
+}
+
+fn run_architect_capture(messages: Vec<Message>, session_id: &str) -> serde_json::Value {
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    let (api_base, request_rx) = spawn_single_response_chat_server();
+    let provider = OpenRouterProvider {
+        api_base,
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new("architect.auto:cheapest".to_string())),
+        conversation_id: "conversation-fallback-id".to_string(),
+        extra_body: OpenRouterProvider::with_profile_default_extra_body(Some("architect"), None),
+        ..make_custom_compatible_provider()
+    };
+    provider.set_session_id(session_id);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let mut stream = provider
+            .complete(&messages, &[], "", None)
+            .await
+            .expect("fake chat request should start");
+        while let Some(event) = stream.next().await {
+            if event.is_err() {
+                break;
+            }
+        }
+    });
+    let request = request_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("capture fake provider request");
+    parse_captured_request_body(&request)
+}
+
+#[test]
+fn architect_wire_request_replays_sourced_reasoning_details_and_session_id() {
+    let _lock = ENV_LOCK.lock();
+    let details = serde_json::json!([{
+        "index": 0,
+        "type": "reasoning.text",
+        "text": "prior thought",
+        "source": {"field": "reasoning", "model": "deepseek-v4.1-flash-base"}
+    }]);
+    let body = run_architect_capture(
+        assistant_tool_turn(details.clone(), None),
+        "session_architect_wire",
+    );
+    let assistant = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .expect("assistant turn");
+    assert_eq!(body["session_id"], "session_architect_wire");
+    assert_eq!(
+        body["exchange"]["session"]["sticky"],
+        serde_json::json!(true)
+    );
+    assert_eq!(assistant["reasoning_details"], details);
+    assert_eq!(assistant["reasoning_content"], "prior thought");
+    assert!(
+        !assistant["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("<think>"),
+        "sourced reasoning_details are replayed in their own field: {assistant}"
+    );
+}
+
+#[test]
+fn architect_wire_request_inlines_unsourced_reasoning_details_in_content() {
+    let _lock = ENV_LOCK.lock();
+    let details = serde_json::json!([{
+        "index": 0,
+        "type": "reasoning.text",
+        "text": "prior thought"
+    }]);
+    let body = run_architect_capture(
+        assistant_tool_turn(details.clone(), Some("checking files")),
+        "session_architect_unsourced",
+    );
+    let assistant = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .expect("assistant turn");
+    assert_eq!(assistant["reasoning_details"], details);
+    assert_eq!(
+        assistant["content"],
+        "<think>\nprior thought\n</think>\nchecking files"
+    );
+}
+
+#[test]
+fn architect_wire_session_id_is_truncated_on_a_char_boundary() {
+    let _lock = ENV_LOCK.lock();
+    let details = serde_json::json!([]);
+    let long_id = format!("{}-tail", "s".repeat(300));
+    let body = run_architect_capture(assistant_tool_turn(details, None), &long_id);
+    let session_id = body["session_id"].as_str().expect("session_id");
+    assert_eq!(session_id.len(), 256);
+    assert!(session_id.chars().all(|ch| ch == 's'));
 }
 
 #[test]

@@ -822,6 +822,10 @@ pub struct OpenRouterProvider {
     /// OpenCode (Zen / Go) endpoints, which require it for routing (issue #1167).
     /// Each provider instance (and each `fork()`) gets a fresh UUID.
     conversation_id: String,
+    /// Persistent jcode session identifier bound via `Provider::set_session_id`.
+    /// When set, preferred over `conversation_id` for session-sticky routing
+    /// (such as Architect Inference `session_id` and OpenCode session headers).
+    session_id: Arc<Mutex<Option<String>>>,
     models_cache: Arc<RwLock<ModelsCache>>,
     model_catalog_refresh: Arc<Mutex<ModelCatalogRefreshState>>,
     /// Provider routing preferences
@@ -1257,6 +1261,18 @@ impl OpenRouterProvider {
                             .entry("ttft_ms")
                             .or_insert_with(|| Value::from(15000));
                     }
+                    // Keep multi-turn sessions pinned to one deployment so
+                    // prefix caching works and `reasoning_details[].source`
+                    // stays consistent across turns, unless the user overrides
+                    // `exchange.session.sticky` or `exchange.session.pin`.
+                    let session = exchange
+                        .entry("session")
+                        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                    if let Some(session) = session.as_object_mut()
+                        && !session.contains_key("pin")
+                    {
+                        session.entry("sticky").or_insert_with(|| Value::Bool(true));
+                    }
                     // Default to zero-data-retention offers only. A user-supplied
                     // `privacy.retention` takes full control of the policy, so
                     // `retention: "allowed"` opts back out of both defaults.
@@ -1536,6 +1552,7 @@ impl OpenRouterProvider {
             static_image_input_support,
             send_openrouter_headers: false,
             conversation_id: new_conversation_id(),
+            session_id: Arc::new(Mutex::new(None)),
             models_cache: Arc::new(RwLock::new(ModelsCache::default())),
             model_catalog_refresh: Arc::new(Mutex::new(ModelCatalogRefreshState::default())),
             provider_routing: Arc::new(RwLock::new(ProviderRouting::default())),
@@ -1778,6 +1795,7 @@ impl OpenRouterProvider {
             static_image_input_support: HashMap::new(),
             send_openrouter_headers,
             conversation_id: new_conversation_id(),
+            session_id: Arc::new(Mutex::new(None)),
             models_cache: Arc::new(RwLock::new(ModelsCache::default())),
             model_catalog_refresh: Arc::new(Mutex::new(ModelCatalogRefreshState::default())),
             provider_routing: Arc::new(RwLock::new(provider_routing)),
@@ -1835,6 +1853,7 @@ impl OpenRouterProvider {
             static_image_input_support: HashMap::new(),
             send_openrouter_headers: false,
             conversation_id: new_conversation_id(),
+            session_id: Arc::new(Mutex::new(None)),
             models_cache: Arc::new(RwLock::new(ModelsCache::default())),
             model_catalog_refresh: Arc::new(Mutex::new(ModelCatalogRefreshState::default())),
             provider_routing: Arc::new(RwLock::new(ProviderRouting::default())),
@@ -1884,6 +1903,7 @@ impl OpenRouterProvider {
             static_image_input_support: HashMap::new(),
             send_openrouter_headers: true,
             conversation_id: new_conversation_id(),
+            session_id: Arc::new(Mutex::new(None)),
             models_cache: Arc::new(RwLock::new(ModelsCache::default())),
             model_catalog_refresh: Arc::new(Mutex::new(ModelCatalogRefreshState::default())),
             provider_routing: Arc::new(RwLock::new(Self::parse_provider_routing())),
@@ -2091,6 +2111,7 @@ impl OpenRouterProvider {
                 static_image_input_support: HashMap::new(),
                 send_openrouter_headers: true,
                 conversation_id: new_conversation_id(),
+                session_id: Arc::new(Mutex::new(None)),
                 models_cache: Arc::new(RwLock::new(ModelsCache::default())),
                 model_catalog_refresh: Arc::new(Mutex::new(ModelCatalogRefreshState::default())),
                 provider_routing: Arc::new(RwLock::new(ProviderRouting::default())),
@@ -2903,11 +2924,11 @@ impl OpenRouterProvider {
 mod models_catalog_parse;
 mod ollama_context;
 mod opencode_go_responses;
-mod reasoning_drop_routing;
 #[path = "openrouter_provider_impl.rs"]
 mod openrouter_provider_impl;
 #[path = "openrouter_sse_stream.rs"]
 mod openrouter_sse_stream;
+mod reasoning_drop_routing;
 
 #[cfg(test)]
 #[allow(clippy::await_holding_lock)]

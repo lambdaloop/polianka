@@ -1,5 +1,6 @@
 use super::*;
 use futures::StreamExt;
+use serde_json::json;
 
 fn drain_text(stream: &mut OpenRouterStream) -> String {
     let mut text = String::new();
@@ -822,4 +823,123 @@ fn architect_exchange_provider_slug_is_reported_as_upstream_provider() {
         }
     }
     assert_eq!(providers, vec!["alpha-sh".to_string()]);
+}
+
+#[test]
+fn reasoning_details_are_accumulated_with_source_for_replay() {
+    let mut stream = test_stream();
+    let mut sse = String::new();
+    for chunk in [
+        json!({
+            "choices": [{"delta": {
+                "reasoning": "alpha",
+                "reasoning_details": [{
+                    "index": 0,
+                    "type": "reasoning.text",
+                    "text": "alpha",
+                    "source": {"field": "reasoning", "model": "deepseek-v4.1-flash-base"}
+                }]
+            }}]
+        }),
+        json!({
+            "choices": [{"delta": {
+                "reasoning": " beta",
+                "reasoning_details": [{
+                    "index": 0,
+                    "type": "reasoning.text",
+                    "text": " beta"
+                }]
+            }}]
+        }),
+        json!({"choices": [{"delta": {"content": "done"}, "finish_reason": "stop"}]}),
+    ] {
+        sse.push_str(&format!("data: {chunk}\n\n"));
+    }
+    sse.push_str("data: [DONE]\n\n");
+    stream.buffer = sse;
+
+    let mut events = Vec::new();
+    while let Some(event) = stream.parse_next_event() {
+        events.push(event);
+    }
+
+    let thinking: String = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ThinkingDelta(delta) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(thinking, "alpha beta");
+
+    let native_index = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                StreamEvent::ProviderNative { provider, .. }
+                    if provider == PROVIDER_NATIVE_OPENROUTER_REASONING
+            )
+        })
+        .expect("reasoning_details ProviderNative event");
+    let message_end_index = events
+        .iter()
+        .position(|event| matches!(event, StreamEvent::MessageEnd { .. }))
+        .expect("message end event");
+    assert!(
+        native_index < message_end_index,
+        "reasoning details must be emitted before MessageEnd: {events:?}"
+    );
+
+    let StreamEvent::ProviderNative { item, .. } = &events[native_index] else {
+        unreachable!()
+    };
+    let details = item["details"].as_array().expect("details array");
+    assert_eq!(details.len(), 1);
+    assert_eq!(details[0]["text"], "alpha beta");
+    assert_eq!(
+        details[0]["source"],
+        json!({"field": "reasoning", "model": "deepseek-v4.1-flash-base"})
+    );
+}
+
+#[test]
+fn reasoning_details_without_reasoning_field_emit_thinking_and_replay_payload() {
+    let mut stream = test_stream();
+    let mut sse = String::new();
+    for chunk in [
+        json!({"choices": [{"delta": {"reasoning_details": [{
+            "index": 0,
+            "type": "reasoning.text",
+            "text": "gamma"
+        }]}}]}),
+        json!({"choices": [{"delta": {"reasoning_details": [{
+            "index": 0,
+            "type": "reasoning.text",
+            "text": " delta"
+        }]}}]}),
+        json!({"choices": [{"delta": {"content": "done"}, "finish_reason": "stop"}]}),
+    ] {
+        sse.push_str(&format!("data: {chunk}\n\n"));
+    }
+    sse.push_str("data: [DONE]\n\n");
+    stream.buffer = sse;
+
+    let mut thinking = String::new();
+    let mut details = None;
+    while let Some(event) = stream.parse_next_event() {
+        match event {
+            StreamEvent::ThinkingDelta(delta) => thinking.push_str(&delta),
+            StreamEvent::ProviderNative { provider, item }
+                if provider == PROVIDER_NATIVE_OPENROUTER_REASONING =>
+            {
+                details = Some(item);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(thinking, "gamma delta");
+    let item = details.expect("reasoning_details ProviderNative event");
+    assert_eq!(item["details"][0]["text"], "gamma delta");
+    assert!(item["details"][0].get("source").is_none());
 }

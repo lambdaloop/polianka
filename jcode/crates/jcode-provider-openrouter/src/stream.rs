@@ -2,6 +2,7 @@ use anyhow::Result;
 use bytes::Bytes;
 use futures::Stream;
 use jcode_message_types::StreamEvent;
+use jcode_message_types::provider_native::PROVIDER_NATIVE_OPENROUTER_REASONING;
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::pin::Pin;
@@ -44,6 +45,102 @@ fn sends_cumulative_reasoning_snapshots(model: &str) -> bool {
     crate::is_kimi_model(model) || model.to_ascii_lowercase().contains("kimi")
 }
 
+/// Merge a streaming `delta.reasoning_details` element into the accumulated
+/// turn-level `reasoning_details` array so it can be replayed unmodified on
+/// follow-up turns (preserving `source`, `format`, `signature`, and encrypted
+/// blocks for OpenRouter and Architect Inference).
+fn merge_reasoning_detail(acc: &mut Vec<Value>, detail: &Value) {
+    let Some(incoming) = detail.as_object() else {
+        return;
+    };
+    let incoming_type = incoming.get("type").and_then(Value::as_str);
+    let incoming_index = incoming.get("index").and_then(Value::as_i64);
+    let incoming_id = incoming.get("id").and_then(Value::as_str);
+
+    let target_pos = if let Some(idx) = incoming_index {
+        acc.iter().rposition(|existing| {
+            let Some(obj) = existing.as_object() else {
+                return false;
+            };
+            obj.get("index").and_then(Value::as_i64) == Some(idx)
+                && obj.get("type").and_then(Value::as_str) == incoming_type
+                && match (incoming_id, obj.get("id").and_then(Value::as_str)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+        })
+    } else if let Some(id) = incoming_id {
+        acc.iter().rposition(|existing| {
+            let Some(obj) = existing.as_object() else {
+                return false;
+            };
+            obj.get("id").and_then(Value::as_str) == Some(id)
+                && obj.get("type").and_then(Value::as_str) == incoming_type
+        })
+    } else if matches!(incoming_type, Some("reasoning.text" | "reasoning.summary")) {
+        acc.last().and_then(|existing| {
+            let obj = existing.as_object()?;
+            if obj.get("index").is_none()
+                && obj.get("id").is_none()
+                && obj.get("type").and_then(Value::as_str) == incoming_type
+                && match (incoming.get("source"), obj.get("source")) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+            {
+                Some(acc.len() - 1)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+
+    let Some(pos) = target_pos else {
+        acc.push(detail.clone());
+        return;
+    };
+
+    let Some(existing) = acc[pos].as_object_mut() else {
+        return;
+    };
+    for (key, value) in incoming {
+        if value.is_null() {
+            continue;
+        }
+        match key.as_str() {
+            "text" | "summary" | "data" => {
+                if let Some(chunk) = value.as_str() {
+                    let combined = match existing.get(key).and_then(Value::as_str) {
+                        Some(prev) => {
+                            let mut combined = String::with_capacity(prev.len() + chunk.len());
+                            combined.push_str(prev);
+                            combined.push_str(chunk);
+                            combined
+                        }
+                        None => chunk.to_string(),
+                    };
+                    existing.insert(key.clone(), Value::String(combined));
+                }
+            }
+            "source" => {
+                existing.insert(key.clone(), value.clone());
+            }
+            _ => {
+                let replace = match existing.get(key) {
+                    None | Some(Value::Null) => true,
+                    Some(Value::String(s)) => s.is_empty(),
+                    _ => false,
+                };
+                if replace {
+                    existing.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+}
+
 pub struct OpenRouterStream {
     inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
     buffer: String,
@@ -62,6 +159,7 @@ pub struct OpenRouterStream {
     model: String,
     provider_pin: Arc<Mutex<Option<ProviderPin>>>,
     reasoning_buffer: String,
+    reasoning_details: Vec<Value>,
     finish_reason: Option<String>,
     message_end_emitted: bool,
 }
@@ -95,6 +193,7 @@ impl OpenRouterStream {
             model,
             provider_pin,
             reasoning_buffer: String::new(),
+            reasoning_details: Vec::new(),
             finish_reason: None,
             message_end_emitted: false,
         }
@@ -105,6 +204,16 @@ impl OpenRouterStream {
             return;
         }
 
+        if !self.reasoning_details.is_empty() {
+            let details = std::mem::take(&mut self.reasoning_details);
+            self.pending.push_back(StreamEvent::ProviderNative {
+                provider: PROVIDER_NATIVE_OPENROUTER_REASONING.to_string(),
+                item: serde_json::json!({
+                    "type": "reasoning_details",
+                    "details": details,
+                }),
+            });
+        }
         self.flush_tool_call_accumulators();
         self.message_end_emitted = true;
         self.pending.push_back(StreamEvent::MessageEnd {
@@ -419,6 +528,15 @@ impl OpenRouterStream {
             if let Some(choices) = parsed.get("choices").and_then(|c| c.as_array()) {
                 for choice in choices {
                     if let Some(delta) = choice.get("delta").or_else(|| choice.get("message")) {
+                        let reasoning_details_delta =
+                            delta.get("reasoning_details").and_then(|v| v.as_array());
+                        if let Some(details) = reasoning_details_delta {
+                            for detail in details {
+                                merge_reasoning_detail(&mut self.reasoning_details, detail);
+                            }
+                        }
+
+                        let mut emitted_thinking = false;
                         if let Some(reasoning_content) = delta
                             .get("reasoning_content")
                             .or_else(|| delta.get("reasoning"))
@@ -442,9 +560,29 @@ impl OpenRouterStream {
                                 };
                             self.reasoning_buffer = reasoning_content.to_string();
                             if !reasoning_delta.is_empty() {
+                                emitted_thinking = true;
                                 self.pending.push_back(StreamEvent::ThinkingDelta(
                                     reasoning_delta.to_string(),
                                 ));
+                            }
+                        }
+                        if !emitted_thinking && let Some(details) = reasoning_details_delta {
+                            for detail in details {
+                                let detail_text = match detail.get("type").and_then(Value::as_str) {
+                                    Some("reasoning.summary") => {
+                                        detail.get("summary").and_then(Value::as_str)
+                                    }
+                                    Some("reasoning.text") | None => {
+                                        detail.get("text").and_then(Value::as_str)
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(text) = detail_text
+                                    && !text.is_empty()
+                                {
+                                    self.pending
+                                        .push_back(StreamEvent::ThinkingDelta(text.to_string()));
+                                }
                             }
                         }
 
