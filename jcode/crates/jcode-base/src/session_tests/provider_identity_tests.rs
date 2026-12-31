@@ -40,6 +40,20 @@ fn derive_session_provider_key_keeps_openai_compatible_profile_namespace() {
 }
 
 #[test]
+fn derive_session_provider_key_ignores_openrouter_env_for_other_providers() {
+    let _lock = lock_env();
+    let _runtime = EnvVarGuard::set("JCODE_RUNTIME_PROVIDER", "openai-compatible");
+    let _namespace = EnvVarGuard::set("JCODE_OPENROUTER_CACHE_NAMESPACE", "opencode-go");
+    let _active = EnvVarGuard::set("JCODE_ACTIVE_PROVIDER", "openrouter");
+
+    assert_eq!(
+        derive_session_provider_key("anthropic").as_deref(),
+        Some("claude")
+    );
+    assert_eq!(derive_session_provider_key("mock").as_deref(), Some("mock"));
+}
+
+#[test]
 fn save_label_becomes_the_session_title() {
     let mut session = Session::create_with_id(
         "session_save_label_123".to_string(),

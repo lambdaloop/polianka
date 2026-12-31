@@ -46,24 +46,32 @@ pub fn derive_session_provider_key(provider_name: &str) -> Option<String> {
         return Some("jcode".to_string());
     }
 
-    if let Ok(runtime_provider) = std::env::var("JCODE_RUNTIME_PROVIDER") {
-        let runtime_provider = runtime_provider.trim().to_ascii_lowercase();
-        if !runtime_provider.is_empty() && runtime_provider != "openai-compatible" {
-            return Some(runtime_provider);
+    // These variables describe the route of the multiplexing OpenRouter
+    // provider (including its direct OpenAI-compatible profiles). A concrete
+    // non-OpenRouter provider must keep its own identity even while those
+    // OpenRouter variables are still present in the environment; otherwise a
+    // session on Anthropic/Mock/etc. is persisted under an OpenRouter profile
+    // key and later resumes with the wrong provider label and route.
+    if normalized_name == "openrouter" {
+        if let Ok(runtime_provider) = std::env::var("JCODE_RUNTIME_PROVIDER") {
+            let runtime_provider = runtime_provider.trim().to_ascii_lowercase();
+            if !runtime_provider.is_empty() && runtime_provider != "openai-compatible" {
+                return Some(runtime_provider);
+            }
         }
-    }
 
-    if let Ok(namespace) = std::env::var("JCODE_OPENROUTER_CACHE_NAMESPACE") {
-        let namespace = namespace.trim().to_ascii_lowercase();
-        if !namespace.is_empty() {
-            return Some(namespace);
+        if let Ok(namespace) = std::env::var("JCODE_OPENROUTER_CACHE_NAMESPACE") {
+            let namespace = namespace.trim().to_ascii_lowercase();
+            if !namespace.is_empty() {
+                return Some(namespace);
+            }
         }
-    }
 
-    if let Ok(active) = std::env::var("JCODE_ACTIVE_PROVIDER") {
-        let active = active.trim().to_ascii_lowercase();
-        if !active.is_empty() {
-            return Some(active);
+        if let Ok(active) = std::env::var("JCODE_ACTIVE_PROVIDER") {
+            let active = active.trim().to_ascii_lowercase();
+            if !active.is_empty() {
+                return Some(active);
+            }
         }
     }
 

@@ -1568,7 +1568,7 @@ pub(super) async fn handle_resume_session(
                 mcp_working_dir,
             )
             .await;
-        spawn_model_prefetch_update(Arc::clone(provider), Arc::clone(live_target_agent));
+        spawn_model_prefetch_update(Arc::clone(live_target_agent));
         crate::logging::event_info(
             "SESSION_LIFECYCLE",
             vec![
@@ -2062,7 +2062,7 @@ pub(super) async fn handle_resume_session(
                     mcp_working_dir,
                 )
                 .await;
-            spawn_model_prefetch_update(Arc::clone(provider), Arc::clone(agent));
+            spawn_model_prefetch_update(Arc::clone(agent));
             crate::logging::event_info(
                 "SESSION_LIFECYCLE",
                 vec![

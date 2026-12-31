@@ -196,7 +196,7 @@ pub(super) async fn handle_get_history(
     let send_history_ms = history_start.elapsed().as_millis();
 
     let prefetch_start = Instant::now();
-    spawn_model_prefetch_update(Arc::clone(provider), Arc::clone(agent));
+    spawn_model_prefetch_update(Arc::clone(agent));
     crate::logging::info(&format!(
         "[TIMING] handle_get_history: session={}, send_history={}ms, prefetch_spawn={}ms, total={}ms",
         client_session_id,
@@ -275,6 +275,66 @@ async fn build_model_catalog(
                         .ok();
                     let persisted_model =
                         persisted.as_ref().and_then(|session| session.model.clone());
+                    let session_provider_name = persisted
+                        .as_ref()
+                        .and_then(history_provider_name_from_session);
+                    let connection_provider_name = provider.display_name();
+                    // A resumed session can run on a different profile than the
+                    // connection's template provider. The busy fallback must not
+                    // describe the template as the session's provider: clients
+                    // treat this catalog as authoritative and would overwrite the
+                    // footer/header label with the template's profile (for
+                    // example OpenCode Go while the agent runs Architect).
+                    let provider_matches_session =
+                        session_provider_name.as_deref().is_none_or(|label| {
+                            label.eq_ignore_ascii_case(&connection_provider_name)
+                                || persisted.as_ref().is_some_and(|session| {
+                                    let key = session.provider_key.as_deref().unwrap_or("");
+                                    let key_class = key
+                                        .split_once('@')
+                                        .map(|(method, _)| method)
+                                        .unwrap_or(key)
+                                        .trim();
+                                    // Non-multiplexing providers can persist
+                                    // their class key (for example `mock`);
+                                    // the connection template is still their
+                                    // authoritative display label. OpenRouter
+                                    // is excluded because its key class says
+                                    // nothing about which direct profile runs.
+                                    (!provider.name().eq_ignore_ascii_case("openrouter")
+                                        && (key_class.eq_ignore_ascii_case(provider.name())
+                                            || key_class
+                                                .strip_prefix("openai-compatible:")
+                                                .is_some_and(|profile| {
+                                                    profile.eq_ignore_ascii_case(provider.name())
+                                                })))
+                                        || session
+                                            .provider_key
+                                            .as_deref()
+                                            .zip(provider.oauth_account_label())
+                                            .is_some_and(|(key, account)| {
+                                                !account.is_empty()
+                                                    && key.ends_with(&format!("@{account}"))
+                                            })
+                                })
+                        });
+                    if !provider_matches_session {
+                        return (
+                            session_provider_name,
+                            persisted_model,
+                            Vec::new(),
+                            Vec::new(),
+                            None,
+                            None,
+                            Some(Vec::new()),
+                            persisted
+                                .as_ref()
+                                .and_then(|session| session.reasoning_effort.clone()),
+                            "fallback",
+                            None,
+                            None,
+                        );
+                    }
                     let mut model_routes = provider.model_routes();
                     crate::model_usage::enrich_routes(&mut model_routes);
                     (
@@ -283,7 +343,7 @@ async fn build_model_catalog(
                         // is exactly the lock-contention case a client cannot
                         // correct, so `provider.name()` here reached the header and
                         // the spend ledger as `OpenRouter`.
-                        Some(provider.display_name()),
+                        Some(connection_provider_name),
                         persisted_model.or_else(|| Some(provider.model())),
                         provider.available_models_display(),
                         model_routes,
@@ -1314,16 +1374,20 @@ async fn write_event(writer: &Arc<Mutex<WriteHalf>>, event: &ServerEvent) -> Res
 #[path = "history_provider_tests.rs"]
 mod tests;
 
-pub(super) fn spawn_model_prefetch_update(provider: Arc<dyn Provider>, agent: Arc<Mutex<Agent>>) {
-    super::model_refresh::ensure_periodic_refresh(&provider);
+pub(super) fn spawn_model_prefetch_update(agent: Arc<Mutex<Agent>>) {
     tokio::spawn(async move {
-        let (provider_name, initial_models) = {
+        let (provider, provider_name, initial_models) = {
             let agent_guard = agent.lock().await;
             (
+                agent_guard.provider_handle(),
                 agent_guard.provider_name(),
                 agent_guard.available_models_display(),
             )
         };
+        // The connection template is not necessarily the provider runtime the
+        // resumed session was restored onto. Refresh the agent's own provider so
+        // catalog discovery hits the same profile that serves requests.
+        super::model_refresh::ensure_periodic_refresh(&provider);
 
         let needs_capability_refresh = provider.model_capabilities_need_refresh();
         // Nonempty names may be built-in fallbacks, not a discovered catalog.

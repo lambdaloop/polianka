@@ -68,7 +68,7 @@ async fn resume_todos_arrive_before_backpressured_large_history() {
 }
 
 #[derive(Clone)]
-struct StaticDiscoveryProvider(Arc<std::sync::atomic::AtomicBool>);
+struct StaticDiscoveryProvider(&'static str, Arc<std::sync::atomic::AtomicBool>);
 
 #[async_trait]
 impl Provider for StaticDiscoveryProvider {
@@ -82,7 +82,7 @@ impl Provider for StaticDiscoveryProvider {
         anyhow::bail!("not used")
     }
     fn name(&self) -> &str {
-        "static-discovery-regression"
+        self.0
     }
     fn model(&self) -> String {
         "static-fallback".into()
@@ -92,13 +92,13 @@ impl Provider for StaticDiscoveryProvider {
     }
     fn available_models_display(&self) -> Vec<String> {
         let mut models = vec![self.model()];
-        if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) {
             models.push("newly-published-model".into());
         }
         models
     }
     async fn prefetch_models(&self) -> Result<()> {
-        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.1.store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 }
@@ -111,14 +111,15 @@ fn model_prefetch_discovers_new_models_despite_static_fallback_names() {
         .build()
         .unwrap()
         .block_on(async {
-            let provider: Arc<dyn Provider> = Arc::new(StaticDiscoveryProvider(Arc::new(
-                std::sync::atomic::AtomicBool::new(false),
-            )));
+            let provider: Arc<dyn Provider> = Arc::new(StaticDiscoveryProvider(
+                "static-discovery-regression",
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            ));
             let agent = Arc::new(Mutex::new(Agent::new(provider.clone(), Registry::empty())));
             assert!(!provider.model_capabilities_need_refresh());
             assert_eq!(provider.available_models_display(), vec!["static-fallback"]);
             let mut events = crate::bus::Bus::global().subscribe();
-            super::spawn_model_prefetch_update(provider.clone(), agent.clone());
+            super::spawn_model_prefetch_update(agent.clone());
             tokio::time::timeout(std::time::Duration::from_secs(2), async {
                 loop {
                     if matches!(
@@ -144,6 +145,63 @@ fn model_prefetch_discovers_new_models_despite_static_fallback_names() {
                 available_models
                     .iter()
                     .any(|model| model == "newly-published-model")
+            );
+        });
+}
+
+#[test]
+fn model_prefetch_refreshes_agent_provider_after_profile_switch() {
+    let _guard = crate::storage::lock_test_env();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let template_provider: Arc<dyn Provider> = Arc::new(StaticDiscoveryProvider(
+                "template-provider",
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            ));
+            let session_provider_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let session_provider: Arc<dyn Provider> = Arc::new(StaticDiscoveryProvider(
+                "resumed-session-provider",
+                session_provider_flag.clone(),
+            ));
+            let session = crate::session::Session::create_with_id(
+                "prefetch-restored-session".to_string(),
+                None,
+                None,
+            );
+            let agent = Arc::new(Mutex::new(Agent::new_with_session(
+                session_provider.clone(),
+                Registry::empty(),
+                session,
+                None,
+            )));
+            let mut events = crate::bus::Bus::global().subscribe();
+            super::spawn_model_prefetch_update(agent.clone());
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    if matches!(
+                        events.recv().await.unwrap(),
+                        crate::bus::BusEvent::ModelsUpdated
+                    ) && session_provider_flag.load(std::sync::atomic::Ordering::SeqCst)
+                    {
+                        break;
+                    }
+                }
+            })
+            .await
+            .expect("restored session must refresh its own provider catalog");
+            assert!(session_provider_flag.load(std::sync::atomic::Ordering::SeqCst));
+            assert_eq!(
+                session_provider.available_models_display(),
+                vec!["static-fallback", "newly-published-model"]
+            );
+            assert!(
+                !template_provider
+                    .available_models_display()
+                    .contains(&"newly-published-model".to_string()),
+                "the connection template provider must not be refreshed for a restored session"
             );
         });
 }
@@ -220,7 +278,7 @@ fn model_prefetch_hydrates_capabilities_with_existing_model_names() {
             assert!(!provider.available_models_display().is_empty());
             assert!(provider.available_service_tiers().is_empty());
             let mut events = crate::bus::Bus::global().subscribe();
-            super::spawn_model_prefetch_update(provider.clone(), agent.clone());
+            super::spawn_model_prefetch_update(agent.clone());
             tokio::time::timeout(std::time::Duration::from_secs(2), async {
                 loop {
                     if matches!(
