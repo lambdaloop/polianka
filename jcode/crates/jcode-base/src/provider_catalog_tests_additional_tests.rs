@@ -81,11 +81,23 @@ fn conifer_context_limits_match_public_catalog_snapshot() {
 fn architect_static_fallback_exposes_router_aliases_and_isolated_limits() {
     let profile = openai_compatible_profile_by_id("architect").expect("Architect profile");
     let models = openai_compatible_profile_static_models(profile);
-    assert_eq!(models, vec!["architect.auto", "architect.free"]);
+    assert_eq!(
+        models,
+        vec![
+            "architect.auto:cheapest",
+            "architect.auto:economy",
+            "architect.auto",
+            "architect.free"
+        ]
+    );
 
     let limits = openai_compatible_profile_static_context_limits(profile);
-    assert_eq!(limits.get("architect.auto"), Some(&1_048_576));
+    assert_eq!(limits.get("architect.auto:cheapest"), Some(&1_048_576));
     assert_eq!(limits.get("architect.free"), Some(&1_048_576));
+    assert_eq!(
+        openai_compatible_profile_context_limit("architect", "architect.auto:future-axis"),
+        Some(1_048_576)
+    );
     assert_eq!(
         openai_compatible_profile_context_limit(" ARCHITECT ", "ARCHITECT.AUTO"),
         Some(1_048_576)

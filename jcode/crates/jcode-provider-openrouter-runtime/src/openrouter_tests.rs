@@ -901,7 +901,10 @@ fn openai_compatible_profiles_with_unverified_live_catalogs_have_static_fallback
             "qwen3-235b-a22b-instruct-2507",
         ),
         (jcode_provider_metadata::BASETEN_PROFILE, "zai-org/GLM-4.7"),
-        (jcode_provider_metadata::ARCHITECT_PROFILE, "architect.auto"),
+        (
+            jcode_provider_metadata::ARCHITECT_PROFILE,
+            "architect.auto:cheapest",
+        ),
         (jcode_provider_metadata::CORTECS_PROFILE, "kimi-k2.5"),
         (jcode_provider_metadata::KIMI_PROFILE, "kimi-for-coding"),
         (jcode_provider_metadata::FIRMWARE_PROFILE, "kimi-k2.5"),
@@ -2218,6 +2221,8 @@ fn architect_profile_discovers_future_chat_models_and_filters_non_text_live_cata
             200,
             r#"{"data":[
                 {"id":"architect.auto","context_length":1048576,"modality":"text"},
+                {"id":"architect.auto:cheapest","context_length":1048576,"modality":"text"},
+                {"id":"architect.auto:economy","context_length":1048576,"modality":"text"},
                 {"id":"architect.free","context_length":1048576,"modality":"text"},
                 {"id":"architect.future-chat-model-2099","context_length":262144,"modality":"text"},
                 {"id":"architect-image-only","context_length":4096,"modality":"image"}
@@ -2241,7 +2246,7 @@ fn architect_profile_discovers_future_chat_models_and_filters_non_text_live_cata
         provider
     };
     let provider = make_provider();
-    assert_eq!(provider.model(), "architect.auto");
+    assert_eq!(provider.model(), "architect.auto:cheapest");
     assert_eq!(provider.context_window(), 1_048_576);
     for model in ["architect.auto", "architect.free"] {
         assert!(

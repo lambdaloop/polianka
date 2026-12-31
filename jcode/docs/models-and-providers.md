@@ -64,8 +64,10 @@ jcode login architect
 
 `architect.ai` and `architect-inference` are accepted aliases, and the
 `ARCHITECT_API_KEY` environment variable is honored. The default model is the
-`architect.auto` router; `architect.free` targets free models without requiring
-a balance. The exchange's public `GET /v1/models` catalog is discovered at
+price-ranked `architect.auto:cheapest` router. Use `/model` to choose
+`architect.auto` for score-and-price routing or another axis such as
+`architect.auto:fastest`; `architect.free` targets free models when offers are
+available. The exchange's public `GET /v1/models` catalog is discovered at
 startup and on model-list refresh, so new chat model IDs appear without a jcode
 update. Image, video, embedding, speech, and transcription entries are filtered
 out because they cannot serve chat completions. See the

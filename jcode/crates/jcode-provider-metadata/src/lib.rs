@@ -635,7 +635,10 @@ mod tests {
             ARCHITECT_PROFILE.setup_url,
             "https://architect.co/inference/docs/quickstart"
         );
-        assert_eq!(ARCHITECT_PROFILE.default_model, Some("architect.auto"));
+        assert_eq!(
+            ARCHITECT_PROFILE.default_model,
+            Some("architect.auto:cheapest")
+        );
         const { assert!(ARCHITECT_PROFILE.requires_api_key) };
 
         for alias in [

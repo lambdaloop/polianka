@@ -375,6 +375,8 @@ pub fn openai_compatible_profile_static_models(profile: OpenAiCompatibleProfile)
         // so these router aliases only cover the window before the first
         // catalog refresh.
         "architect" => {
+            push("architect.auto:cheapest");
+            push("architect.auto:economy");
             push("architect.auto");
             push("architect.free");
         }
@@ -697,9 +699,20 @@ pub fn openai_compatible_profile_context_limit(profile_id: &str, model: &str) ->
         // The selected upstream model may vary. Use Jcode's conservative
         // compatible-provider context budget for the Belvedir auto router.
         "belvedir" if model == "auto" => Some(128_000),
-        // Architect's router aliases advertise a 1M-token window in the live
-        // `/v1/models` catalog; keep that budget available pre-refresh too.
-        "architect" if model == "architect.auto" || model == "architect.free" => Some(1_048_576),
+        // Architect's router aliases advertise a 1M-token window. Axis routing
+        // suffixes change offer ranking, not the router's context budget.
+        "architect"
+            if model == "architect.free"
+                || (model.strip_prefix("architect.auto").is_some_and(|suffix| {
+                    match suffix.split_once(':') {
+                        None => suffix.is_empty(),
+                        Some((_, "")) => false,
+                        Some((_, axis)) => !axis.contains(':'),
+                    }
+                })) =>
+        {
+            Some(1_048_576)
+        }
         // DeepSeek V4 direct API models advertise a 1M token context window. The
         // direct profile runs through the OpenRouter/OpenAI-compatible provider
         // implementation, whose live catalog can be unavailable during startup.
