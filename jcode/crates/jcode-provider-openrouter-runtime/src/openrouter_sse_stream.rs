@@ -440,10 +440,11 @@ async fn stream_response(
         )
     {
         jcode_base::logging::warn(&format!(
-            "Upstream provider {} finished model {} without reasoning although reasoning was requested; excluding it from future requests for {}s",
+            "Upstream provider {} finished model {} without reasoning although reasoning was requested; excluding it from future requests for {}s after {} drops",
             provider,
             model,
-            jcode_provider_openrouter::reasoning_feedback::REASONING_DROP_TTL_SECS
+            jcode_provider_openrouter::reasoning_feedback::REASONING_DROP_TTL_SECS,
+            jcode_provider_openrouter::reasoning_feedback::REASONING_DROP_EXCLUSION_THRESHOLD
         ));
     }
 

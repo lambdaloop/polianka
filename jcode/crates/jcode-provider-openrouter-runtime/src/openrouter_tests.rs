@@ -1581,11 +1581,16 @@ fn drain_provider_stream(provider: &OpenRouterProvider) {
 }
 
 #[test]
-fn architect_reasoning_drop_excludes_upstream_on_next_request() {
+fn architect_repeated_reasoning_drops_exclude_upstream_after_threshold() {
     let _lock = ENV_LOCK.lock();
     let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
     jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
     let (api_base, request_rx) = spawn_sse_sequence_server(vec![
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"exchange\":{\"provider_slug\":\"alpha-sh\",\"offer_id\":\"offer-1\"}}\n\n",
+            "data: [DONE]\n\n",
+        ),
         concat!(
             "data: {\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
             "data: {\"exchange\":{\"provider_slug\":\"alpha-sh\",\"offer_id\":\"offer-1\"}}\n\n",
@@ -1614,6 +1619,7 @@ fn architect_reasoning_drop_excludes_upstream_on_next_request() {
 
     drain_provider_stream(&provider);
     drain_provider_stream(&provider);
+    drain_provider_stream(&provider);
 
     let first = parse_captured_request_body(
         &request_rx
@@ -1630,25 +1636,42 @@ fn architect_reasoning_drop_excludes_upstream_on_next_request() {
             .recv_timeout(Duration::from_secs(2))
             .expect("capture second request"),
     );
-    assert_eq!(
-        second["exchange"]["candidates"]["providers"]["exclude"],
-        serde_json::json!(["alpha-sh"]),
-        "dropped reasoning upstream must be excluded on the next request: {second}"
+    assert!(
+        second["exchange"]["candidates"]
+            .get("providers")
+            .and_then(|providers| providers.get("exclude"))
+            .is_none(),
+        "a single dropped reasoning turn must not exclude an upstream yet: {second}"
+    );
+    let third = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture third request"),
     );
     assert_eq!(
-        second["exchange"]["candidates"]["service_tier"],
+        third["exchange"]["candidates"]["providers"]["exclude"],
+        serde_json::json!(["alpha-sh"]),
+        "repeated reasoning drops must exclude the upstream on the next request: {third}"
+    );
+    assert_eq!(
+        third["exchange"]["candidates"]["service_tier"],
         serde_json::json!("standard"),
-        "existing exchange routing fields must be preserved: {second}"
+        "existing exchange routing fields must be preserved: {third}"
     );
     jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
 }
 
 #[test]
-fn architect_reasoning_present_does_not_exclude_upstream() {
+fn architect_reasoning_present_does_not_count_as_a_reasoning_drop() {
     let _lock = ENV_LOCK.lock();
     let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
     jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
     let (api_base, request_rx) = spawn_sse_sequence_server(vec![
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"exchange\":{\"provider_slug\":\"alpha-sh\",\"offer_id\":\"offer-1\"}}\n\n",
+            "data: [DONE]\n\n",
+        ),
         concat!(
             "data: {\"choices\":[{\"delta\":{\"reasoning\":\"planning the step\"}}]}\n\n",
             "data: {\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
@@ -1678,6 +1701,7 @@ fn architect_reasoning_present_does_not_exclude_upstream() {
 
     drain_provider_stream(&provider);
     drain_provider_stream(&provider);
+    drain_provider_stream(&provider);
 
     let _first = request_rx
         .recv_timeout(Duration::from_secs(2))
@@ -1687,12 +1711,24 @@ fn architect_reasoning_present_does_not_exclude_upstream() {
             .recv_timeout(Duration::from_secs(2))
             .expect("capture second request"),
     );
+    let third = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture third request"),
+    );
     assert!(
         second["exchange"]["candidates"]
             .get("providers")
             .and_then(|providers| providers.get("exclude"))
             .is_none(),
-        "a healthy reasoning response must not quarantine its upstream: {second}"
+        "one dropped turn must not quarantine an upstream yet: {second}"
+    );
+    assert!(
+        third["exchange"]["candidates"]
+            .get("providers")
+            .and_then(|providers| providers.get("exclude"))
+            .is_none(),
+        "a healthy reasoning response must not advance the drop threshold: {third}"
     );
     jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
 }
@@ -1766,6 +1802,10 @@ fn openrouter_reasoning_drop_ignores_pinned_upstream_on_next_request() {
             "data: {\"provider\":\"bad-upstream\",\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
             "data: [DONE]\n\n",
         ),
+        concat!(
+            "data: {\"provider\":\"bad-upstream\",\"choices\":[{\"delta\":{\"content\":\"working\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ),
         "data: [DONE]\n\n",
     ]);
     let provider = OpenRouterProvider {
@@ -1782,6 +1822,7 @@ fn openrouter_reasoning_drop_ignores_pinned_upstream_on_next_request() {
 
     drain_provider_stream(&provider);
     drain_provider_stream(&provider);
+    drain_provider_stream(&provider);
 
     let first = parse_captured_request_body(
         &request_rx
@@ -1794,23 +1835,35 @@ fn openrouter_reasoning_drop_ignores_pinned_upstream_on_next_request() {
             .recv_timeout(Duration::from_secs(2))
             .expect("capture second request"),
     );
-    let ignore = second["provider"]["ignore"]
+    assert!(
+        second["provider"]
+            .get("ignore")
+            .and_then(|ignore| ignore.as_array())
+            .is_none_or(|ignore| ignore.is_empty()),
+        "a single dropped turn must not ignore the upstream yet: {second}"
+    );
+    let third = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture third request"),
+    );
+    let ignore = third["provider"]["ignore"]
         .as_array()
-        .expect("second request should carry provider.ignore");
+        .expect("third request should carry provider.ignore");
     assert!(
         ignore
             .iter()
             .any(|provider| provider.as_str() == Some("bad-upstream")),
-        "dropped upstream must be ignored: {second}"
+        "repeatedly dropping upstream must be ignored: {third}"
     );
     assert!(
-        second["provider"].get("order").is_none(),
-        "stale observed pin order must be removed so fallbacks can route: {second}"
+        third["provider"].get("order").is_none(),
+        "stale observed pin order must be removed so fallbacks can route: {third}"
     );
     assert_eq!(
-        second["provider"]["allow_fallbacks"],
+        third["provider"]["allow_fallbacks"],
         serde_json::json!(true),
-        "fallbacks must reopen after dropping the pinned upstream: {second}"
+        "fallbacks must reopen after dropping the pinned upstream: {third}"
     );
     jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
 }
@@ -1825,6 +1878,11 @@ fn architect_reasoning_exclusion_refusal_retries_without_exclusions() {
     let (api_base, request_rx) =
         spawn_exclusion_refusal_then_stream_server(refusal_body, "data: [DONE]\n\n");
     for provider in ["alpha-sh", "boundless", "marscompute"] {
+        assert!(
+            !jcode_provider_openrouter::reasoning_feedback::record_reasoning_drop(
+                &api_base, model, provider
+            )
+        );
         assert!(
             jcode_provider_openrouter::reasoning_feedback::record_reasoning_drop(
                 &api_base, model, provider
