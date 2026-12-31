@@ -62,7 +62,7 @@ pub(super) async fn run_stream_with_retries(
     auth: ProviderAuth,
     send_openrouter_headers: bool,
     conversation_id: String,
-    request: Value,
+    mut request: Value,
     azure_responses: bool,
     tx: mpsc::Sender<Result<StreamEvent>>,
     provider_pin: Arc<Mutex<Option<ProviderPin>>>,
@@ -76,8 +76,13 @@ pub(super) async fn run_stream_with_retries(
     let retry_backoff_cap =
         std::time::Duration::from_secs(config.provider.retry_backoff_cap_secs.max(1));
 
-    for attempt in 0..max_retries {
-        if attempt > 0 {
+    let mut attempt = 0;
+    let mut retried_without_reasoning_exclusions = false;
+    let mut immediate_retry = false;
+    while attempt < max_retries {
+        if immediate_retry {
+            immediate_retry = false;
+        } else if attempt > 0 {
             let delay = jcode_provider_core::retry_after::retry_delay(
                 attempt,
                 RETRY_BASE_DELAY_MS,
@@ -140,6 +145,30 @@ pub(super) async fn run_stream_with_retries(
             }
             Err(e) => {
                 let saw_output = attempt_guard.finish().await;
+                if !retried_without_reasoning_exclusions
+                    && e.downcast_ref::<ProviderExclusionRefusal>().is_some()
+                {
+                    let excluded =
+                        jcode_provider_openrouter::reasoning_feedback::excluded_providers(
+                            &api_base, &model,
+                        );
+                    if super::reasoning_drop_routing::remove_reasoning_drop_exclusions(
+                        &mut request,
+                        &excluded,
+                    ) {
+                        jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops(
+                            &api_base, &model,
+                        );
+                        retried_without_reasoning_exclusions = true;
+                        immediate_retry = true;
+                        jcode_base::logging::warn(&format!(
+                            "Provider routing excluded [{}] for dropping reasoning, which left no eligible offer for model {}; retrying once without those exclusions",
+                            excluded.join(", "),
+                            model
+                        ));
+                        continue;
+                    }
+                }
                 // Full anyhow chain ({:#}) so a `.context(...)`-wrapped transport
                 // cause (e.g. TLS BadRecordMac) is visible to the classifier.
                 if retryable_stream_failure(&e) && attempt + 1 < max_retries {
@@ -165,6 +194,7 @@ pub(super) async fn run_stream_with_retries(
                     }
                     next_retry_delay = jcode_provider_core::retry_after::retry_after_from_error(&e);
                     last_error = Some(e);
+                    attempt += 1;
                     continue;
                 }
 
@@ -286,7 +316,7 @@ async fn stream_response(
         } else {
             http_status_hint(status.as_u16(), &api_base, &model)
         };
-        return Err(jcode_provider_core::retry_after::error_with_retry_after(
+        let error = jcode_provider_core::retry_after::error_with_retry_after(
             format!(
                 "{request_kind} request failed\n  endpoint: {}\n  model: {}\n  auth: {}\n  status: {}\n  response: {}\n{}",
                 url,
@@ -297,7 +327,13 @@ async fn stream_response(
                 hint
             ),
             retry_after,
-        ));
+        );
+        if body_reports_blocked_provider_refusal(&body) {
+            return Err(anyhow::Error::new(ProviderExclusionRefusal {
+                source: error,
+            }));
+        }
+        return Err(error);
     }
 
     let _ = tx
@@ -435,6 +471,64 @@ impl std::error::Error for AzureResponseFailure {
     }
 }
 
+/// A provider refusal caused by the request's provider exclusions themselves.
+///
+/// Architect returns `no_eligible_offer` with `provider_blocked` entries when
+/// the exchange's candidate exclude list leaves no offer. The stream retry loop
+/// treats this specially and retries once without our reasoning-drop
+/// exclusions instead of failing the turn.
+#[derive(Debug)]
+struct ProviderExclusionRefusal {
+    source: anyhow::Error,
+}
+
+impl std::fmt::Display for ProviderExclusionRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.source.fmt(formatter)
+    }
+}
+
+impl std::error::Error for ProviderExclusionRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+fn body_reports_blocked_provider_refusal(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("no allowed providers") || lower.contains("no endpoints found") {
+        return true;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let error = value.get("error").unwrap_or(&value);
+    if error.get("code").and_then(Value::as_str) != Some("no_eligible_offer") {
+        return false;
+    }
+    let blocked_offer = error
+        .get("eligibility")
+        .and_then(|eligibility| eligibility.get("excluded"))
+        .and_then(Value::as_array)
+        .is_some_and(|excluded| {
+            excluded.iter().any(|entry| {
+                entry.get("reason").and_then(Value::as_str) == Some("provider_blocked")
+            })
+        });
+    if blocked_offer {
+        return true;
+    }
+    [value.get("fixes"), error.get("fixes")]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_array)
+        .flatten()
+        .any(|fix| {
+            fix.get("reason").and_then(Value::as_str) == Some("provider_blocked")
+                && fix.get("param").and_then(Value::as_str) == Some("exchange.excluded_providers")
+        })
+}
+
 fn retryable_stream_failure(error: &anyhow::Error) -> bool {
     if let Some(failure) = error.downcast_ref::<AzureResponseFailure>() {
         return failure.retryable;
@@ -569,6 +663,25 @@ mod tests {
         assert!(hint.contains("ollama serve"));
         assert!(hint.contains("ollama pull"));
         assert!(hint.contains("--provider ollama"));
+    }
+
+    #[test]
+    fn blocked_provider_refusal_detection_requires_provider_blocked_offer() {
+        assert!(body_reports_blocked_provider_refusal(
+            r#"{"error":{"code":"no_eligible_offer","eligibility":{"excluded":[{"provider":"alpha-sh","reason":"provider_blocked"}]}}}"#
+        ));
+        assert!(body_reports_blocked_provider_refusal(
+            r#"{"error":{"code":"no_eligible_offer"},"fixes":[{"reason":"provider_blocked","param":"exchange.excluded_providers"}]}"#
+        ));
+        assert!(body_reports_blocked_provider_refusal(
+            r#"{"error":{"message":"No allowed providers are available for the selected model."}}"#
+        ));
+        assert!(!body_reports_blocked_provider_refusal(
+            r#"{"error":{"code":"no_eligible_offer","eligibility":{"excluded":[{"provider":"muken","reason":"service_too_slow"}]}}}"#
+        ));
+        assert!(!body_reports_blocked_provider_refusal(
+            r#"{"error":{"code":"rate_limit_exceeded"}}"#
+        ));
     }
 
     #[test]

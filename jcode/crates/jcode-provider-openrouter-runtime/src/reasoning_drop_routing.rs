@@ -22,6 +22,18 @@ pub(super) fn apply_reasoning_drop_exclusions(
     apply_exchange_provider_exclusions(request, &excluded);
 }
 
+/// Remove quarantine entries we added from a request body so a refused
+/// request can be retried against the full eligible market. Returns true when
+/// anything in the request changed.
+pub(super) fn remove_reasoning_drop_exclusions(request: &mut Value, excluded: &[String]) -> bool {
+    if excluded.is_empty() {
+        return false;
+    }
+    let mut changed = remove_openrouter_provider_ignore(request, excluded);
+    changed |= remove_exchange_provider_exclusions(request, excluded);
+    changed
+}
+
 fn contains_provider_ignore(value: &Value, excluded: &[String]) -> bool {
     value.as_str().is_some_and(|provider| {
         excluded
@@ -75,6 +87,25 @@ fn apply_openrouter_provider_ignore(request: &mut Value, excluded: &[String]) {
     request["provider"] = Value::Object(provider_obj);
 }
 
+fn remove_openrouter_provider_ignore(request: &mut Value, excluded: &[String]) -> bool {
+    let Some(provider_obj) = request.get_mut("provider").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let Some(ignore) = provider_obj.get_mut("ignore").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let before = ignore.len();
+    ignore.retain(|value| !contains_provider_ignore(value, excluded));
+    let changed = ignore.len() != before;
+    if changed && ignore.is_empty() {
+        provider_obj.remove("ignore");
+        if provider_obj.is_empty() {
+            request.as_object_mut().map(|obj| obj.remove("provider"));
+        }
+    }
+    changed
+}
+
 /// Add quarantined upstream handles to the Architect exchange candidate
 /// exclude list, preserving any user-supplied routing fields.
 fn apply_exchange_provider_exclusions(request: &mut Value, excluded: &[String]) {
@@ -108,4 +139,44 @@ fn apply_exchange_provider_exclusions(request: &mut Value, excluded: &[String]) 
             exclude.push(Value::String(provider.clone()));
         }
     }
+}
+
+fn remove_exchange_provider_exclusions(request: &mut Value, excluded: &[String]) -> bool {
+    let Some(exchange) = request.get_mut("exchange").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let Some(candidates) = exchange
+        .get_mut("candidates")
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    let Some(providers) = candidates
+        .get_mut("providers")
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    let Some(exclude) = providers.get_mut("exclude").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let before = exclude.len();
+    exclude.retain(|value| {
+        !value.as_str().is_some_and(|provider| {
+            excluded
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(provider.trim()))
+        })
+    });
+    let changed = exclude.len() != before;
+    if changed && exclude.is_empty() {
+        providers.remove("exclude");
+        if providers.is_empty() {
+            candidates.remove("providers");
+        }
+        if candidates.is_empty() {
+            exchange.remove("candidates");
+        }
+    }
+    changed
 }

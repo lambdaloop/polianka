@@ -117,6 +117,19 @@ pub fn excluded_providers(api_base: &str, model: &str) -> Vec<String> {
         .collect()
 }
 
+/// Forget all recorded reasoning-drop exclusions for an endpoint and model.
+///
+/// Used when the exclusions themselves made a request impossible to route, so
+/// the next attempt can fall back to the full eligible market instead of
+/// refusing every offer.
+pub fn clear_reasoning_drops(api_base: &str, model: &str) {
+    let key = feedback_key(api_base, model);
+    let mut guard = REASONING_DROPS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.remove(&key);
+}
+
 /// Clear all recorded exclusions. Only used by tests.
 #[doc(hidden)]
 pub fn clear_reasoning_drops_for_tests() {

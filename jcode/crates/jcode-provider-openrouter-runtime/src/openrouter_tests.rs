@@ -1525,6 +1525,42 @@ fn spawn_sse_sequence_server(bodies: Vec<&'static str>) -> (String, mpsc::Receiv
     (format!("http://{addr}/v1"), request_rx)
 }
 
+fn spawn_exclusion_refusal_then_stream_server(
+    refusal_body: &'static str,
+    stream_body: &'static str,
+) -> (String, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake provider server");
+    let addr = listener.local_addr().expect("fake provider addr");
+    let (request_tx, request_rx) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        for (status_line, content_type, body) in [
+            ("HTTP/1.1 400 Bad Request", "application/json", refusal_body),
+            ("HTTP/1.1 200 OK", "text/event-stream", stream_body),
+        ] {
+            let (mut stream, _) = listener.accept().expect("accept fake provider request");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("set read timeout");
+            let mut request = vec![0u8; 65536];
+            let n = stream.read(&mut request).unwrap_or(0);
+            let request = String::from_utf8_lossy(&request[..n]).into_owned();
+            let _ = request_tx.send(request);
+
+            let response = format!(
+                "{status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write fake provider response");
+        }
+    });
+
+    (format!("http://{addr}/v1"), request_rx)
+}
+
 fn drain_provider_stream(provider: &OpenRouterProvider) {
     let messages = vec![Message::user("continue")];
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -1775,6 +1811,105 @@ fn openrouter_reasoning_drop_ignores_pinned_upstream_on_next_request() {
         second["provider"]["allow_fallbacks"],
         serde_json::json!(true),
         "fallbacks must reopen after dropping the pinned upstream: {second}"
+    );
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
+fn architect_reasoning_exclusion_refusal_retries_without_exclusions() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let model = "deepseek-v4.1-flash-1214-exclusion-refusal-test";
+    let refusal_body = r#"{"error":{"message":"no offer met the requirements","type":"architect_error","code":"no_eligible_offer","param":"exchange.max_output_usd_per_mtok","retryable":false,"eligibility":{"excluded":[{"provider":"alpha-sh","reason":"provider_blocked","count":1},{"provider":"boundless","reason":"provider_blocked","count":1},{"provider":"marscompute","reason":"provider_blocked","count":1}]}},"fixes":[{"reason":"provider_blocked","offers":3,"message":"`exchange.excluded_providers` blocks the providers of the offers; remove one","param":"exchange.excluded_providers","owner":{"kind":"request"},"admits":["boundless","marscompute"]}]}"#;
+    let (api_base, request_rx) =
+        spawn_exclusion_refusal_then_stream_server(refusal_body, "data: [DONE]\n\n");
+    for provider in ["alpha-sh", "boundless", "marscompute"] {
+        assert!(
+            jcode_provider_openrouter::reasoning_feedback::record_reasoning_drop(
+                &api_base, model, provider
+            )
+        );
+    }
+    let provider = OpenRouterProvider {
+        api_base: api_base.clone(),
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new(model.to_string())),
+        reasoning_effort: Arc::new(RwLock::new(Some("high".to_string()))),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"}
+            }
+        })
+        .as_object()
+        .cloned(),
+        ..make_custom_compatible_provider()
+    };
+
+    let messages = vec![Message::user("continue")];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let result = rt.block_on(async {
+        let mut stream = provider.complete(&messages, &[], "", None).await?;
+        while let Some(event) = stream.next().await {
+            if let Err(err) = event {
+                return Err(err);
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+    assert!(
+        result.is_ok(),
+        "exclusion refusal must retry without quarantined providers: {result:?}"
+    );
+
+    let first = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture first request"),
+    );
+    let mut first_exclude: Vec<String> = first["exchange"]["candidates"]["providers"]["exclude"]
+        .as_array()
+        .expect("first request should carry reasoning-drop exclusions")
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    first_exclude.sort();
+    assert_eq!(
+        first_exclude,
+        vec![
+            "alpha-sh".to_string(),
+            "boundless".to_string(),
+            "marscompute".to_string()
+        ],
+        "all quarantined providers must be in the first request: {first}"
+    );
+
+    let second = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture retried request"),
+    );
+    assert!(
+        second["exchange"]["candidates"]
+            .get("providers")
+            .and_then(|providers| providers.get("exclude"))
+            .is_none(),
+        "retry must drop reasoning-drop exclusions so an offer can run: {second}"
+    );
+    assert_eq!(
+        second["exchange"]["candidates"]["service_tier"],
+        serde_json::json!("standard"),
+        "other exchange routing fields must survive the fallback: {second}"
+    );
+    assert!(
+        jcode_provider_openrouter::reasoning_feedback::excluded_providers(&api_base, model)
+            .is_empty(),
+        "fallback must clear the stale quarantine so later requests do not repeat the refusal"
     );
     jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
 }
