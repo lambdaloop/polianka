@@ -39,6 +39,8 @@ struct WebSearchInput {
     recency: Option<Recency>,
     #[serde(default, deserialize_with = "null_as_default")]
     domains: Vec<String>,
+    #[serde(default)]
+    engine: Option<String>,
 }
 
 /// Models often send `null` for optional parameters they do not use.
@@ -179,6 +181,7 @@ impl Tool for WebSearchTool {
     }
 
     fn parameters_schema(&self) -> Value {
+        let credentials = EngineCredentials::detect(&crate::config::config().websearch);
         json!({
             "type": "object",
             "properties": {
@@ -205,6 +208,11 @@ impl Tool for WebSearchTool {
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Limit to these domains; prefix with - to exclude (e.g. [\"github.com\", \"-reddit.com\"])."
+                },
+                "engine": {
+                    "type": "string",
+                    "enum": selectable_engine_names(&credentials),
+                    "description": "Run this search on one engine instead of the configured default. Provider-hosted engines (openai, anthropic, deepseek) are listed only when this machine has their login or API key."
                 }
             }
         })
@@ -230,7 +238,12 @@ impl Tool for WebSearchTool {
 
         let config = crate::config::config();
         let credentials = EngineCredentials::detect(&config.websearch);
-        let route = routed_engines(&config.websearch, &credentials);
+        let requested =
+            requested_engine(params.engine.as_deref(), &config.websearch, &credentials)?;
+        let route = match requested {
+            Some(engine) => route_for_engine(engine),
+            None => routed_engines(&config.websearch, &credentials),
+        };
         let engines = route.engines();
         if engines.is_empty() {
             return Err(anyhow::anyhow!(
@@ -240,15 +253,18 @@ impl Tool for WebSearchTool {
         }
         let steps = route.steps.clone();
         let fallback_names = fallback_engine_names(&credentials).join(", ");
-        let fallback_advice = if route.skip_notes(&config.websearch).is_empty() {
-            format!(
-                "no fallback engine is configured: add one to [websearch] fallback_engines ({fallback_names})"
-            )
-        } else {
-            format!(
-                "no other configured engine can run: add one to [websearch] fallback_engines ({fallback_names})"
-            )
-        };
+        // A per-call engine choice is deliberate: do not point at config fallbacks.
+        let fallback_advice = (requested.is_none()).then(|| {
+            if route.skip_notes(&config.websearch).is_empty() {
+                format!(
+                    "no fallback engine is configured: add one to [websearch] fallback_engines ({fallback_names})"
+                )
+            } else {
+                format!(
+                    "no other configured engine can run: add one to [websearch] fallback_engines ({fallback_names})"
+                )
+            }
+        });
 
         let mut profiles = vec![Profile::Shared];
         if engines.contains(&WebSearchEngine::Custom) {
@@ -346,11 +362,14 @@ impl Tool for WebSearchTool {
                     }
                 }
                 match last_error {
-                    Some(err) if engines_len == 1 => Err(err.context(format!(
-                        "{}; {}",
-                        skipped.join("; "),
-                        fallback_advice
-                    ))),
+                    Some(err) if engines_len == 1 => match fallback_advice.clone() {
+                        Some(advice) => Err(err.context(format!(
+                            "{}; {}",
+                            skipped.join("; "),
+                            advice
+                        ))),
+                        None => Err(err),
+                    },
                     Some(err) => Err(err),
                     None => Ok((Vec::new(), None)),
                 }
@@ -1392,6 +1411,53 @@ fn routed_engines(
         steps.push(RouteStep::Run(WebSearchEngine::Openai));
     }
     EngineRoute { steps }
+}
+
+/// Engine the caller asked for with the per-call `engine` parameter. Unknown
+/// names and engines this machine cannot run are errors, so a deliberate
+/// choice never silently becomes another engine.
+fn requested_engine(
+    requested: Option<&str>,
+    config: &crate::config::WebSearchConfig,
+    credentials: &EngineCredentials,
+) -> Result<Option<WebSearchEngine>> {
+    let Some(raw) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let selectable = selectable_engine_names(credentials).join(", ");
+    let Some(engine) = WebSearchEngine::parse(raw) else {
+        anyhow::bail!("unknown web search engine `{raw}`: use one of {selectable}");
+    };
+    if !engine.is_local() {
+        anyhow::bail!(
+            "`{}` is provider-native search, not an engine the websearch tool runs: use one of {selectable}",
+            engine.as_str()
+        );
+    }
+    if !credentials.allows(engine) {
+        anyhow::bail!(
+            "{} search needs credentials: {}",
+            engine.as_str(),
+            credential_hint(engine, config)
+        );
+    }
+    Ok(Some(engine))
+}
+
+/// Route for a per-call engine choice: that engine alone, no configured
+/// fallbacks, because the caller chose it on purpose.
+fn route_for_engine(engine: WebSearchEngine) -> EngineRoute {
+    EngineRoute {
+        steps: vec![RouteStep::Run(engine)],
+    }
+}
+
+/// Engine names the `engine` parameter may offer. Hosted engines appear only
+/// when this machine has the credentials to run them.
+fn selectable_engine_names(credentials: &EngineCredentials) -> Vec<&'static str> {
+    let mut names = vec![WebSearchEngine::Exa.as_str()];
+    names.extend(fallback_engine_names(credentials));
+    names
 }
 
 /// Engines the "no fallback engine is configured" error may suggest. Hosted

@@ -94,6 +94,7 @@ fn websearch_schema_exposes_search_and_filter_controls() {
         keys,
         vec![
             "domains",
+            "engine",
             "intent",
             "num_results",
             "queries",
@@ -102,19 +103,32 @@ fn websearch_schema_exposes_search_and_filter_controls() {
         ]
     );
     assert!(schema.get("required").is_none());
+    let engine = &properties["engine"];
+    assert_eq!(engine["type"], "string");
+    let options: Vec<_> = engine["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    for expected in ["exa", "duckduckgo", "bing", "kagi", "searxng", "custom"] {
+        assert!(options.contains(&expected), "{options:?}");
+    }
+    assert!(!options.contains(&"native"), "{options:?}");
 }
 
 #[test]
-fn websearch_ignores_legacy_provider_overrides() {
+fn websearch_ignores_unknown_overrides_but_reads_engine() {
     let input: WebSearchInput = serde_json::from_value(json!({
         "query": "rust",
         "num_results": 3,
-        "engine": "not-an-engine",
+        "engine": "deepseek",
         "bing_market": "en-US"
     }))
     .unwrap();
     assert_eq!(input.query.as_deref(), Some("rust"));
     assert_eq!(input.num_results, Some(3));
+    assert_eq!(input.engine.as_deref(), Some("deepseek"));
 }
 
 fn custom_config() -> CustomWebSearchConfig {
@@ -756,6 +770,82 @@ fn fallback_advice_only_names_credentialed_hosted_engines() {
     assert!(names.contains(&"deepseek"), "{names:?}");
     assert!(!names.contains(&"openai"), "{names:?}");
     assert!(!names.contains(&"anthropic"), "{names:?}");
+}
+
+#[test]
+fn per_call_engine_runs_alone_and_is_credential_gated() {
+    let defaults = crate::config::WebSearchConfig::default();
+    let none = EngineCredentials {
+        openai: false,
+        anthropic: false,
+        deepseek: false,
+    };
+    let deepseek = EngineCredentials {
+        deepseek: true,
+        ..none
+    };
+
+    // Unset or blank means "use the configured route".
+    assert_eq!(requested_engine(None, &defaults, &none).unwrap(), None);
+    assert_eq!(requested_engine(Some("  "), &defaults, &none).unwrap(), None);
+
+    // A credentialed engine the caller names runs alone, with no fallbacks.
+    let engine = requested_engine(Some("DeepSeek"), &defaults, &deepseek).unwrap();
+    assert_eq!(engine, Some(WebSearchEngine::Deepseek));
+    assert_eq!(route_for_engine(engine.unwrap()).steps, vec![
+        RouteStep::Run(WebSearchEngine::Deepseek)
+    ]);
+    assert_eq!(
+        requested_engine(Some("exa"), &defaults, &none).unwrap(),
+        Some(WebSearchEngine::Exa)
+    );
+
+    // Unknown names, provider-native search, and uncredentialed hosted
+    // engines are errors that say what can run instead.
+    let unknown = requested_engine(Some("gopher"), &defaults, &deepseek)
+        .unwrap_err()
+        .to_string();
+    assert!(unknown.contains("unknown web search engine `gopher`"), "{unknown}");
+    assert!(unknown.contains("deepseek"), "{unknown}");
+    assert!(!unknown.contains("openai"), "{unknown}");
+    let native = requested_engine(Some("native"), &defaults, &none)
+        .unwrap_err()
+        .to_string();
+    assert!(native.contains("provider-native"), "{native}");
+    let no_creds = requested_engine(Some("openai"), &defaults, &none)
+        .unwrap_err()
+        .to_string();
+    assert!(no_creds.contains("openai search needs credentials"), "{no_creds}");
+    assert!(no_creds.contains("jcode login --provider openai"), "{no_creds}");
+    let no_key = requested_engine(Some("deepseek"), &defaults, &none)
+        .unwrap_err()
+        .to_string();
+    assert!(no_key.contains("DEEPSEEK_API_KEY"), "{no_key}");
+}
+
+#[test]
+fn engine_schema_offers_only_hosted_engines_with_credentials() {
+    let none = EngineCredentials {
+        openai: false,
+        anthropic: false,
+        deepseek: false,
+    };
+    let names = selectable_engine_names(&none);
+    assert_eq!(names[0], "exa");
+    for hosted in ["openai", "anthropic", "deepseek"] {
+        assert!(!names.contains(&hosted), "{names:?}");
+    }
+    assert!(names.contains(&"bing"), "{names:?}");
+
+    let names = selectable_engine_names(&EngineCredentials {
+        deepseek: true,
+        ..none
+    });
+    assert!(names.contains(&"deepseek"), "{names:?}");
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), names.len(), "no duplicates: {names:?}");
 }
 
 #[test]

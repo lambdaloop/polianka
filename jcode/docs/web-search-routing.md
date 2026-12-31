@@ -28,6 +28,17 @@ configured engine never silently fails every query. The same rule applies to
 the `fallback_engines` list the error suggests: it only names hosted engines
 that have credentials.
 
+## Per-call engine
+
+The model may name an engine for one call with the tool's `engine` parameter
+(`exa`, `anthropic`, `deepseek`, `duckduckgo`, `bing`, `kagi`, `searxng`,
+`custom`). That engine runs alone: the configured route is not used, and its
+fallbacks are not tried, because the caller chose it deliberately. The
+parameter's schema only lists hosted engines this machine has credentials for,
+and naming one without credentials is an error that says what to configure.
+`native` is not selectable: provider-native search is chosen by config, not per
+call.
+
 ## Engines
 
 | engine | needs | notes |
