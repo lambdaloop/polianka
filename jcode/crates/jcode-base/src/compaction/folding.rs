@@ -545,7 +545,7 @@ impl CompactionManager {
 
     /// Characters the range currently shows: original text minus what folds
     /// inside it already hide.
-    fn visible_chars_in(&self, start: usize, end: usize) -> usize {
+    pub(super) fn visible_chars_in(&self, start: usize, end: usize) -> usize {
         let history = &self.folding.history;
         let Some(range) = history.get(start..=end) else {
             return 0;

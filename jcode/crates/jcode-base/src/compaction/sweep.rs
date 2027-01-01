@@ -17,6 +17,10 @@ use jcode_provider_core::usable_window;
 pub const EXTRACTIVE_SUMMARY_TOKENS: usize = 800;
 /// Upper bound on ranges one sweep commits, so a single rewrite stays bounded.
 pub const MAX_SWEEP_RANGES: usize = 8;
+/// Smallest visible span an automatic consolidation will merge. The extractive
+/// summary is capped at a few hundred tokens, so below this the supersede
+/// could not clear its 30% cut.
+pub const CONSOLIDATE_MIN_VISIBLE_CHARS: usize = 8_000;
 
 /// One candidate range the gate may fold (inclusive, zero-based ordinals).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +59,8 @@ pub enum DeferReason {
     },
     /// Mid-tool-loop: an automatic sweep waits for the turn boundary.
     SplitTurn { pending_pair_messages: usize },
+    /// The projected prompt is under the soft ceiling, so nothing needs folding.
+    WithinBudget,
 }
 
 impl DeferReason {
@@ -65,6 +71,7 @@ impl DeferReason {
             DeferReason::Cooldown { .. } => "cooldown",
             DeferReason::CutTooSmall { .. } => "cut_too_small",
             DeferReason::SplitTurn { .. } => "split_turn",
+            DeferReason::WithinBudget => "within_budget",
         }
     }
 }
@@ -90,11 +97,24 @@ pub enum SweepDecision {
         projected: usize,
         usable_window: usize,
     },
+    /// The active fold summaries outgrew their share of the ceiling: merge the
+    /// oldest contiguous group of folds into one extractive summary. No
+    /// provider call; the child folds stay readable through the fold tree.
+    ConsolidateNow {
+        range: SweepRange,
+        active_summary_tokens: usize,
+        projected: usize,
+        usable_window: usize,
+    },
 }
 
 impl SweepDecision {
     pub fn is_fold_now(&self) -> bool {
         matches!(self, SweepDecision::FoldNow { .. })
+    }
+
+    pub fn is_consolidate_now(&self) -> bool {
+        matches!(self, SweepDecision::ConsolidateNow { .. })
     }
 }
 
@@ -129,6 +149,16 @@ pub struct SweepInputs {
     pub candidates: Vec<SweepRange>,
     pub summary_tokens: usize,
     pub max_ranges: usize,
+    /// Soft prompt ceiling in tokens; 0 = no ceiling beyond the window.
+    pub soft_limit_tokens: usize,
+    /// Hard prompt ceiling in tokens; 0 = no ceiling beyond the window.
+    pub hard_limit_tokens: usize,
+    /// Tokens currently spent on active fold summaries.
+    pub active_summary_tokens: usize,
+    /// Consolidate once active summaries exceed this many tokens; 0 = never.
+    pub consolidate_at_tokens: usize,
+    /// Oldest contiguous fold group span, when merging it is worth it.
+    pub consolidate: Option<SweepRange>,
 }
 
 /// The gate itself. `projected` is the prompt size after the next call.
@@ -143,6 +173,37 @@ pub fn decide(inputs: &SweepInputs) -> SweepDecision {
             usable_window: usable,
         };
     }
+    // The ceilings cap the prompt independent of the model window, so a
+    // large-window model still keeps a small working context.
+    let hard = if inputs.hard_limit_tokens > 0 {
+        inputs.hard_limit_tokens.min(usable)
+    } else {
+        usable
+    };
+    let soft = if inputs.soft_limit_tokens > 0 {
+        inputs.soft_limit_tokens.min(hard)
+    } else {
+        hard
+    };
+    let overflow = projected > hard;
+
+    // Fold summaries are charged against the same ceiling: once they grow past
+    // their share, merge the oldest folds instead of folding more messages
+    // behind them.
+    if !overflow
+        && inputs.consolidate_at_tokens > 0
+        && inputs.active_summary_tokens >= inputs.consolidate_at_tokens
+    {
+        if let Some(range) = inputs.consolidate {
+            return SweepDecision::ConsolidateNow {
+                range,
+                active_summary_tokens: inputs.active_summary_tokens,
+                projected,
+                usable_window: usable,
+            };
+        }
+    }
+
     if inputs.candidates.is_empty() {
         return SweepDecision::Defer {
             until: defer_until(inputs),
@@ -152,11 +213,21 @@ pub fn decide(inputs: &SweepInputs) -> SweepDecision {
         };
     }
 
-    let overflow = projected > usable;
-    let target = ((usable as f64) * (inputs.target_usage as f64).clamp(0.05, 1.0)) as usize;
+    // Under the soft ceiling there is nothing to do: no fold is due just
+    // because the cooldown passed.
+    if !overflow && projected <= soft {
+        return SweepDecision::Defer {
+            until: defer_until(inputs),
+            reason: DeferReason::WithinBudget,
+            projected,
+            usable_window: usable,
+        };
+    }
+
+    let target = ((soft as f64) * (inputs.target_usage as f64).clamp(0.05, 1.0)) as usize;
     // Hard overflow folds until the prompt fits; otherwise pick ranges until
     // the prompt drops back to the target usage.
-    let goal = if overflow { (usable * 9) / 10 } else { target };
+    let goal = if overflow { (soft * 9) / 10 } else { target };
 
     let mut ranges = Vec::new();
     let mut cut_tokens = 0usize;
@@ -434,6 +505,11 @@ impl CompactionManager {
             candidates,
             summary_tokens: EXTRACTIVE_SUMMARY_TOKENS,
             max_ranges: MAX_SWEEP_RANGES,
+            soft_limit_tokens: cfg.sweep_soft_limit_tokens,
+            hard_limit_tokens: cfg.sweep_hard_limit_tokens,
+            active_summary_tokens: self.context_snapshot().summary_chars as usize / CHARS_PER_TOKEN,
+            consolidate_at_tokens: cfg.sweep_consolidate_summary_tokens,
+            consolidate: self.consolidation_candidate(),
         };
         let decision = decide(&inputs);
         if matches!(decision, SweepDecision::Defer { .. }) {
@@ -467,6 +543,56 @@ impl CompactionManager {
             self.last_gate_effective = None;
         }
         Ok(folded)
+    }
+
+    /// Commit a `ConsolidateNow` decision: supersede the oldest contiguous fold
+    /// group with one extractive summary. No provider call, and the child folds
+    /// stay inactive in the fold tree so their summaries remain recallable.
+    pub fn commit_consolidation(&mut self, decision: &SweepDecision) -> Result<usize, String> {
+        let SweepDecision::ConsolidateNow { range, .. } = decision else {
+            return Ok(0);
+        };
+        let start_ref = message_ref(range.start);
+        let end_ref = message_ref(range.end);
+        self.supersede_folds(&start_ref, &end_ref, FoldKind::Extractive, String::new())?;
+        self.last_gate_effective = None;
+        Ok(1)
+    }
+
+    /// Oldest contiguous run of active folds, never the newest one, when the
+    /// span is wide enough that an extractive supersede clears its 30% cut.
+    fn consolidation_candidate(&self) -> Option<SweepRange> {
+        let mut active: Vec<&jcode_compaction_core::folding::ContextFold> =
+            self.folds().iter().filter(|fold| fold.active).collect();
+        active.sort_by_key(|fold| (fold.start, fold.id));
+        // Two folds to merge plus the newest one left alone.
+        if active.len() < 3 {
+            return None;
+        }
+        let mut end = active[0].end;
+        let mut group = 1usize;
+        for fold in active.iter().take(active.len() - 1).skip(1) {
+            if fold.start <= end.saturating_add(1) {
+                end = end.max(fold.end);
+                group += 1;
+            } else {
+                break;
+            }
+        }
+        if group < 2 {
+            return None;
+        }
+        let (start, end) =
+            jcode_compaction_core::folding::safe_range(self.history(), active[0].start, end).ok()?;
+        let visible = self.visible_chars_in(start, end);
+        if visible < CONSOLIDATE_MIN_VISIBLE_CHARS {
+            return None;
+        }
+        Some(SweepRange {
+            start,
+            end,
+            tokens: visible / CHARS_PER_TOKEN,
+        })
     }
 
     /// Manual `/compact`: fold immediately, bypassing the sweep gate. Returns
@@ -554,6 +680,9 @@ impl CompactionManager {
                 *overflow,
             ),
             SweepDecision::Defer { reason, .. } => ("defer", reason.label().to_string(), 0, false),
+            SweepDecision::ConsolidateNow { .. } => {
+                ("consolidate_now", "summary_share".to_string(), 0, false)
+            }
         };
         crate::logging::info(&format!(
             "sweep gate: {gate} reason={reason} projected={projected} usable={usable} boundary={at_turn_boundary} calls_since_fold={} ranges={ranges}",
@@ -598,6 +727,11 @@ mod tests {
             candidates: vec![candidate(0, 9, 80_000)],
             summary_tokens: EXTRACTIVE_SUMMARY_TOKENS,
             max_ranges: MAX_SWEEP_RANGES,
+            soft_limit_tokens: 100_000,
+            hard_limit_tokens: 200_000,
+            active_summary_tokens: 0,
+            consolidate_at_tokens: 0,
+            consolidate: None,
         }
     }
 
@@ -731,6 +865,110 @@ mod tests {
                 assert_eq!(reason, DeferReason::NothingFoldable)
             }
             other => panic!("expected nothing_foldable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn under_the_soft_ceiling_nothing_folds() {
+        let mut inputs = base_inputs();
+        inputs.projected = 60_000;
+        match decide(&inputs) {
+            SweepDecision::Defer { reason, .. } => {
+                assert_eq!(reason, DeferReason::WithinBudget)
+            }
+            other => panic!("expected within_budget defer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ceilings_cap_a_large_window() {
+        // A 1M window still folds at the 200k ceiling and back to the 100k
+        // soft target, so the working context stays small.
+        let mut inputs = base_inputs();
+        inputs.usable_window = 1_000_000;
+        inputs.candidates = vec![candidate(0, 9, 140_000)];
+        inputs.calls_since_fold = 0;
+        inputs.required_calls = 32;
+        inputs.projected = 210_000;
+        match decide(&inputs) {
+            SweepDecision::FoldNow {
+                overflow,
+                projected_after,
+                ..
+            } => {
+                assert!(overflow, "above the hard ceiling the gate overflows");
+                assert!(
+                    projected_after <= 90_000,
+                    "overflow folds back under the soft ceiling, got {projected_after}"
+                );
+            }
+            other => panic!("expected overflow fold_now, got {other:?}"),
+        }
+        // Between the ceilings the gate folds down to the soft target, and
+        // below the soft ceiling it does nothing even at a 1M window.
+        inputs.calls_since_fold = 32;
+        inputs.projected = 120_000;
+        assert!(decide(&inputs).is_fold_now());
+        inputs.projected = 90_000;
+        match decide(&inputs) {
+            SweepDecision::Defer { reason, .. } => assert_eq!(reason, DeferReason::WithinBudget),
+            other => panic!("expected within_budget defer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn zero_ceilings_fall_back_to_the_window() {
+        let mut inputs = base_inputs();
+        inputs.usable_window = 200_000;
+        inputs.soft_limit_tokens = 0;
+        inputs.hard_limit_tokens = 0;
+        inputs.projected = 120_000;
+        // The window is the ceiling: nothing folds while it fits.
+        match decide(&inputs) {
+            SweepDecision::Defer { reason, .. } => assert_eq!(reason, DeferReason::WithinBudget),
+            other => panic!("expected within_budget defer, got {other:?}"),
+        }
+        inputs.projected = 210_000;
+        assert!(decide(&inputs).is_fold_now());
+    }
+
+    #[test]
+    fn summary_share_consolidates_instead_of_folding() {
+        let mut inputs = base_inputs();
+        inputs.active_summary_tokens = 25_000;
+        inputs.consolidate_at_tokens = 20_000;
+        inputs.consolidate = Some(candidate(0, 39, 40_000));
+        match decide(&inputs) {
+            SweepDecision::ConsolidateNow {
+                range,
+                active_summary_tokens,
+                ..
+            } => {
+                assert_eq!(range.start, 0);
+                assert_eq!(range.end, 39);
+                assert_eq!(active_summary_tokens, 25_000);
+            }
+            other => panic!("expected consolidate_now, got {other:?}"),
+        }
+        // No contiguous group wide enough, or summaries back under their share:
+        // the gate folds messages instead.
+        inputs.consolidate = None;
+        assert!(decide(&inputs).is_fold_now());
+        inputs.consolidate = Some(candidate(0, 39, 40_000));
+        inputs.active_summary_tokens = 5_000;
+        assert!(decide(&inputs).is_fold_now());
+    }
+
+    #[test]
+    fn overflow_folds_messages_before_consolidating() {
+        let mut inputs = base_inputs();
+        inputs.projected = 400_000;
+        inputs.active_summary_tokens = 50_000;
+        inputs.consolidate_at_tokens = 20_000;
+        inputs.consolidate = Some(candidate(0, 39, 40_000));
+        match decide(&inputs) {
+            SweepDecision::FoldNow { overflow, .. } => assert!(overflow),
+            other => panic!("expected overflow fold_now, got {other:?}"),
         }
     }
 }

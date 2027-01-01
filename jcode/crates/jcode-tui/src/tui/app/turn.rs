@@ -63,6 +63,18 @@ impl App {
             max_output_tokens,
             at_turn_boundary,
         );
+        if decision.is_consolidate_now() {
+            match manager.commit_consolidation(&decision) {
+                Ok(0) => {}
+                Ok(_) => crate::logging::info(
+                    "TUI sweep consolidation committed: oldest fold group merged extractively",
+                ),
+                Err(err) => {
+                    crate::logging::warn(&format!("TUI sweep consolidation failed: {}", err))
+                }
+            }
+            return;
+        }
         if !decision.is_fold_now() {
             return;
         }

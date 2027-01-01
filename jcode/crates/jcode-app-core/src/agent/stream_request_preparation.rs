@@ -83,6 +83,16 @@ impl Agent {
             max_output_tokens,
             at_turn_boundary,
         );
+        if decision.is_consolidate_now() {
+            match manager.commit_consolidation(&decision) {
+                Ok(0) => {}
+                Ok(_) => logging::info(
+                    "Sweep consolidation committed: oldest fold group merged extractively",
+                ),
+                Err(err) => logging::warn(&format!("Sweep consolidation failed: {}", err)),
+            }
+            return;
+        }
         if !decision.is_fold_now() {
             return;
         }
@@ -94,8 +104,7 @@ impl Agent {
                 return;
             };
             self.forced_fold_turn_revision = Some(manager.context_revision());
-            self.request_options =
-                jcode_provider_core::RequestOptions::forced_tool("fold");
+            self.request_options = jcode_provider_core::RequestOptions::forced_tool("fold");
             logging::info(&format!(
                 "Forced fold turn: sweep gate would fold {} range(s); asking the model to call fold before the extractive fallback",
                 ranges.len()
@@ -133,4 +142,3 @@ impl Agent {
         )
     }
 }
-

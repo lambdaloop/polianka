@@ -327,6 +327,21 @@ pub struct CompactionConfig {
     /// Minimum provider calls between two automatic folds.
     pub sweep_max_calls_between: usize,
 
+    /// Soft prompt-size ceiling in tokens. When the projected prompt is above
+    /// it the gate folds back down to `sweep_target_usage * ceiling`, so a
+    /// large-window model still keeps a small working context. 0 = no soft
+    /// ceiling (the model window is the only limit).
+    pub sweep_soft_limit_tokens: usize,
+
+    /// Hard prompt-size ceiling in tokens. Above it the gate folds immediately,
+    /// ignoring cooldown and the minimum cut fraction. 0 = no hard ceiling.
+    pub sweep_hard_limit_tokens: usize,
+
+    /// Automatic consolidation: once the active fold summaries exceed this many
+    /// tokens, the oldest contiguous group of folds is merged into one
+    /// extractive summary. 0 = never consolidate automatically.
+    pub sweep_consolidate_summary_tokens: usize,
+
     /// Forced `tool_choice: fold` turn (last resort, tier-gated).
     pub force_fold_turn: bool,
 
@@ -373,6 +388,9 @@ impl Default for CompactionConfig {
             sweep_target_usage: 0.60,
             sweep_min_cut_fraction: 0.25,
             sweep_max_calls_between: 1,
+            sweep_soft_limit_tokens: 100_000,
+            sweep_hard_limit_tokens: 200_000,
+            sweep_consolidate_summary_tokens: 20_000,
             force_fold_turn: false,
             fold_summary_token_budget: 100_000,
             fold_summary_token_fraction: 0.15,
@@ -403,6 +421,9 @@ pub struct CompactionPolicy {
     pub sweep_target_usage: Option<f32>,
     pub sweep_min_cut_fraction: Option<f32>,
     pub sweep_max_calls_between: Option<usize>,
+    pub sweep_soft_limit_tokens: Option<usize>,
+    pub sweep_hard_limit_tokens: Option<usize>,
+    pub sweep_consolidate_summary_tokens: Option<usize>,
     pub fold_keep_recent: Option<usize>,
     pub fold_keep_candidate_recent: Option<usize>,
     pub fold_keep_tail_tokens: Option<usize>,
@@ -437,6 +458,15 @@ impl CompactionPolicy {
         }
         if let Some(value) = self.sweep_max_calls_between {
             cfg.sweep_max_calls_between = value;
+        }
+        if let Some(value) = self.sweep_soft_limit_tokens {
+            cfg.sweep_soft_limit_tokens = value;
+        }
+        if let Some(value) = self.sweep_hard_limit_tokens {
+            cfg.sweep_hard_limit_tokens = value;
+        }
+        if let Some(value) = self.sweep_consolidate_summary_tokens {
+            cfg.sweep_consolidate_summary_tokens = value;
         }
         if let Some(value) = self.fold_keep_recent {
             cfg.fold_keep_recent = value;
