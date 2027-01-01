@@ -374,8 +374,12 @@ fn a_full_screen_overlay_stops_the_decorative_animation_cadence() {
 /// shrinks to zero rows, so nothing animates there either.
 #[test]
 fn animation_cadence_implies_the_renderer_published_animated_rows() {
-    let _lock = viewport_snapshot_test_lock();
     pin_full_tier();
+    // Hold the env lock: without it another test's `IdleAnimationEnvGuard` can
+    // flip `JCODE_IDLE_ANIMATION` between the render and the cadence read,
+    // making the loop pace for an animation the frame did not publish.
+    let _idle_animation = IdleAnimationEnvGuard::enable();
+    let _lock = viewport_snapshot_test_lock();
     clear_flicker_frame_history_for_tests();
 
     let screens: Vec<(&str, TestState)> = vec![

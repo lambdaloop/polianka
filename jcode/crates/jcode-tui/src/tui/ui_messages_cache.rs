@@ -59,22 +59,56 @@ where
 mod tests {
     use super::*;
 
+    /// Serializes tests that rely on the process-global message cache key
+    /// staying stable (or that deliberately change Mermaid expand epochs).
+    fn cache_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[test]
     fn projection_shares_rendered_lines_with_owned_api() {
-        let msg = DisplayMessage::assistant("projection_shares_rendered_lines_with_owned_api");
-        let visible = project_cached_message_lines(
-            &msg,
-            81,
-            crate::config::DiffDisplayMode::Off,
-            |_, _, _| vec![Line::from("shared projection")],
-            |lines| !lines.is_empty(),
-        );
-        assert!(visible);
-        let owned =
-            get_cached_message_lines(&msg, 81, crate::config::DiffDisplayMode::Off, |_, _, _| {
-                panic!("projection must populate the same cache")
-            });
-        assert_eq!(owned[0].to_string(), "shared projection");
+        let _env = crate::storage::lock_test_env();
+        let _render = crate::tui::ui::render_state_test_lock();
+        let _cache = cache_test_lock();
+
+        // The cache key embeds process-global Mermaid epochs and display config,
+        // which other tests and the deferred-render worker can change between
+        // these two calls. A miss across such an epoch bump is correct
+        // invalidation rather than a broken shared cache, so retry with a fresh
+        // message until both calls observe the same key.
+        for attempt in 0..64 {
+            let msg = DisplayMessage::assistant(format!(
+                "projection_shares_rendered_lines_with_owned_api_{attempt}"
+            ));
+            let visible = project_cached_message_lines(
+                &msg,
+                81,
+                crate::config::DiffDisplayMode::Off,
+                |_, _, _| vec![Line::from("shared projection")],
+                |lines| !lines.is_empty(),
+            );
+            assert!(visible);
+            let mut cache_missed = false;
+            let owned = get_cached_message_lines(
+                &msg,
+                81,
+                crate::config::DiffDisplayMode::Off,
+                |_, _, _| {
+                    cache_missed = true;
+                    vec![Line::from("cache miss")]
+                },
+            );
+            if cache_missed {
+                std::thread::yield_now();
+                continue;
+            }
+            assert_eq!(owned[0].to_string(), "shared projection");
+            return;
+        }
+        panic!("projection must populate the same cache");
     }
 
     #[test]
@@ -105,6 +139,9 @@ mod tests {
 
     #[test]
     fn mermaid_expand_transition_invalidates_cached_message_lines() {
+        let _env = crate::storage::lock_test_env();
+        let _render = crate::tui::ui::render_state_test_lock();
+        let _cache = cache_test_lock();
         let hash = 0xf4ce_a123_u64;
         let msg = DisplayMessage::assistant(format!(
             "```mermaid\nflowchart LR\nA[cache-{hash}] --> B\n```"

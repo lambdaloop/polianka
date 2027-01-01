@@ -687,6 +687,8 @@ fn test_light_theme_adapted_frame_has_readable_contrast() {
         Some((0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) / 255.0)
     }
 
+    let _env = crate::storage::lock_test_env();
+    let _lock = crate::tui::ui::render_state_test_lock();
     let messages = vec![
         DisplayMessage {
             role: "user".into(),
@@ -796,6 +798,8 @@ fn test_configured_palette_recolors_a_real_rendered_frame() {
             jcode_tui_style::set_palette(jcode_tui_style::Palette::default());
         }
     }
+    let _env = crate::storage::lock_test_env();
+    let _lock = crate::tui::ui::render_state_test_lock();
     let _restore = Restore;
 
     jcode_tui_style::set_palette(jcode_tui_style::Palette::default());

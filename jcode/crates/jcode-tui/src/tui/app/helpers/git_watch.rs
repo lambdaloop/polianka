@@ -79,6 +79,29 @@ mod imp {
         | libc::IN_ONLYDIR;
     const GIT_MASK: u32 = WORKTREE_MASK;
 
+    #[cfg(test)]
+    static TEST_WATCHED_DIRS: std::sync::OnceLock<std::sync::Mutex<Vec<PathBuf>>> =
+        std::sync::OnceLock::new();
+
+    #[cfg(test)]
+    fn test_note_watch(path: &Path) {
+        TEST_WATCHED_DIRS
+            .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(path.to_path_buf());
+    }
+
+    #[cfg(test)]
+    fn test_watched(path: &Path) -> bool {
+        TEST_WATCHED_DIRS
+            .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .any(|watched| watched == path)
+    }
+
     struct Watcher {
         fd: i32,
         dirs: HashMap<i32, (PathBuf, bool)>, // wd -> (path, is_git_metadata)
@@ -99,6 +122,8 @@ mod imp {
                 return err.raw_os_error() != Some(libc::ENOSPC);
             }
             self.dirs.insert(wd, (path.to_path_buf(), git_meta));
+            #[cfg(test)]
+            test_note_watch(path);
             true
         }
 
@@ -340,19 +365,27 @@ mod imp {
             HITS.fetch_add(1, Ordering::SeqCst);
         }
 
-        fn wait_for(target: usize) -> bool {
-            let deadline = Instant::now() + Duration::from_secs(5);
+        fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(15);
             while Instant::now() < deadline {
-                if HITS.load(Ordering::SeqCst) >= target {
+                if condition() {
                     return true;
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(10));
             }
             false
         }
 
+        fn wait_for(target: usize) -> bool {
+            wait_until(|| HITS.load(Ordering::SeqCst) >= target)
+        }
+
         #[test]
         fn fires_on_worktree_and_git_changes_but_not_ignored_dirs() {
+            // The watcher runs `git` subprocesses that inherit the process
+            // environment, which other tests mutate while holding this lock.
+            let _env = crate::storage::lock_test_env();
+            HITS.store(0, Ordering::SeqCst);
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().to_path_buf();
             let git = |args: &[&str]| {
@@ -374,24 +407,37 @@ mod imp {
 
             let r = root.clone();
             std::thread::spawn(move || super::run(&r, bump));
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !super::HEALTHY.load(Ordering::Acquire) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            assert!(super::HEALTHY.load(Ordering::Acquire));
+            assert!(wait_until(|| super::HEALTHY.load(Ordering::Acquire)));
 
-            // Ignored dir: no event.
+            // Ignored dir: never watched, so a write inside cannot notify. No
+            // fixed sleep: an unwatched directory has no kernel path to deliver
+            // an event, so the assertion is structural rather than timing.
             std::fs::write(root.join("target/junk"), "x").unwrap();
-            std::thread::sleep(Duration::from_millis(600));
+            assert!(
+                !super::test_watched(&root.join("target")),
+                "ignored directory must not be watched"
+            );
             assert_eq!(HITS.load(Ordering::SeqCst), 0);
 
             // Unstaged edit in a nested dir.
             std::fs::write(root.join("src/a.txt"), "b").unwrap();
             assert!(wait_for(1));
 
-            // New directory created after start is picked up.
+            // New directory created after start is picked up. Wait for the
+            // watcher to actually register the watch instead of sleeping a
+            // fixed interval: under load the event loop may take longer than
+            // any fixed sleep to install the watch, and a write into a
+            // not-yet-watched directory is lost forever.
+            let before_create = HITS.load(Ordering::SeqCst);
             std::fs::create_dir_all(root.join("src/new")).unwrap();
-            std::thread::sleep(Duration::from_millis(400));
+            assert!(
+                wait_until(|| super::test_watched(&root.join("src/new"))),
+                "watcher must register a watch for a newly created directory"
+            );
+            assert!(
+                wait_for(before_create + 1),
+                "creating a new directory must schedule a refresh"
+            );
             let before = HITS.load(Ordering::SeqCst);
             std::fs::write(root.join("src/new/b.txt"), "b").unwrap();
             assert!(wait_for(before + 1));
