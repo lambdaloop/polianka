@@ -378,6 +378,9 @@ impl App {
     pub(super) fn handle_compaction_event(&mut self, event: CompactionEvent) {
         self.commit_pending_streaming_assistant_message();
         self.invalidate_kv_cache_after_compaction();
+        // Next telemetry row reports what changed since the previous request.
+        self.context_telemetry.saved_this_turn = event.tokens_saved;
+        self.context_telemetry.fold_kind = Some(event.trigger.clone());
         // Remote clients hold a transcript-stripped stub; the server owns the
         // session file and already persisted the compaction.
         if !self.is_remote

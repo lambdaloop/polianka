@@ -811,6 +811,18 @@ struct KvCacheState {
     cold_cache_warned_baseline_completed_at: Option<Instant>,
 }
 
+/// Per-turn context telemetry sidecar state.
+///
+/// The numbers themselves are derived from the live snapshot when the row is
+/// written (`app_kv_cache_summary.rs`); this struct only carries what changed
+/// since the previous request: the last fold's saved tokens and kind, cleared
+/// after the row is emitted.
+#[derive(Clone, Debug, Default)]
+struct ContextTelemetryState {
+    saved_this_turn: Option<u64>,
+    fold_kind: Option<String>,
+}
+
 /// Where a cold-cache warning is being surfaced from, so the copy can say
 /// "will be resent with your next message" while idle vs "may be resent on
 /// this request" when the request is already being built.
@@ -1005,6 +1017,8 @@ pub struct App {
     // Monotonic revision for prompt/context-affecting state. Info widgets use this to avoid stale
     // cached context after compaction, prompt rebuilds, tool-definition refreshes, or message edits.
     context_revision: u64,
+    // Per-turn context telemetry sidecar state (last fold kind + savings).
+    context_telemetry: ContextTelemetryState,
     // Track last streaming activity for "stale" detection
     last_stream_activity: Option<Instant>,
     // Wall-clock time when the last assistant response was completed/pushed

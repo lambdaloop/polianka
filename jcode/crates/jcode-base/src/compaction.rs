@@ -937,6 +937,23 @@ impl CompactionManager {
         self.estimate_calibration
     }
 
+    /// Fold numbers for the per-turn telemetry row: (folded_chars_saved,
+    /// active_folds, summary_chars, token_budget).
+    pub fn fold_telemetry_numbers(&self) -> (u64, u32, u64, u64) {
+        let active_folds = self
+            .folding
+            .folds
+            .iter()
+            .filter(|fold| fold.active && fold.start >= self.compacted_count)
+            .count() as u32;
+        (
+            self.folded_chars_saved() as u64,
+            active_folds,
+            self.summary_chars() as u64,
+            self.token_budget as u64,
+        )
+    }
+
     /// Get current token estimate (backward compat — uses 0 messages, only summary + observed)
     pub fn token_estimate(&self) -> usize {
         estimate_compaction_tokens(self.active_summary.as_ref(), 0, self.token_budget)
@@ -1380,12 +1397,6 @@ impl CompactionManager {
                 }
 
                 let pre_tokens = self.effective_token_count_with(all_messages) as u64;
-                let compacted_chars: usize = self
-                    .active_messages(all_messages)
-                    .iter()
-                    .take(self.pending_cutoff)
-                    .map(message_char_count)
-                    .sum();
                 let summary = Summary {
                     text: result.summary_text,
                     openai_encrypted_content: result.openai_encrypted_content.map(Into::into),
@@ -1399,8 +1410,8 @@ impl CompactionManager {
                     self.compacted_count = self.compacted_count.min(all_messages.len());
                 }
                 // Recompute from the remaining active slice. `compacted_count`
-                // has already advanced, so reading the cached estimate and
-                // subtracting `compacted_chars` subtracted the summary twice.
+                // has already advanced, so reading a cached estimate measured
+                // before the shift would drop the new summary out of the total.
                 self.active_chars.set_exact(
                     self.active_messages(all_messages)
                         .iter()

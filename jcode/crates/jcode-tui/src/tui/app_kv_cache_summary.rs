@@ -1,10 +1,11 @@
 //! KV-cache usage diagnostics.
 
 use super::*;
+use crate::tui::TuiState as _;
 
 impl App {
     pub(super) fn log_kv_cache_usage_summary(
-        &self,
+        &mut self,
         request: &PendingKvCacheRequest,
         optimal_input_tokens: Option<u64>,
         prompt_tokens: u64,
@@ -28,7 +29,7 @@ impl App {
         } else {
             None
         };
-        let miss = self
+        let miss_sample = self
             .kv_cache
             .kv_cache_miss_samples
             .last()
@@ -36,12 +37,14 @@ impl App {
                 sample.turn_number == request.turn_number && sample.call_index == request.call_index
             })
             .map(|sample| {
-                format!(
-                    "{}:{}",
+                (
                     sample.missed_tokens,
-                    sample.reason.label().replace(' ', "_")
+                    sample.reason.label().replace(' ', "_"),
                 )
-            })
+            });
+        let miss = miss_sample
+            .as_ref()
+            .map(|(missed, label)| format!("{missed}:{label}"))
             .unwrap_or_else(|| {
                 if request.baseline.is_none() {
                     "warmup:no_baseline".to_string()
@@ -192,5 +195,93 @@ impl App {
             self.status_detail.as_deref(),
             self.kv_cache_diagnostic_fields(request, prompt_tokens),
         ));
+
+        // Sidecar telemetry row: numbers only, written beside the session
+        // preview snapshot so it stays out of the session journal.
+        self.emit_context_telemetry_row(
+            request,
+            missed_tokens,
+            miss_sample.as_ref().map(|(_, label)| label.clone()),
+            message_prefix_changed,
+        );
+    }
+
+    /// Append one per-turn context telemetry row.
+    ///
+    /// Emitted from [`Self::log_kv_cache_usage_summary`] once the KV verdict
+    /// for this request has been computed. The fold flags recorded by
+    /// `handle_compaction_event` describe what changed since the previous
+    /// request and are consumed (cleared) here so they cannot bleed into the
+    /// next row.
+    fn emit_context_telemetry_row(
+        &mut self,
+        request: &PendingKvCacheRequest,
+        missed_tokens: Option<u64>,
+        miss_reason: Option<String>,
+        prefix_changed: Option<bool>,
+    ) {
+        let Some(session) = self.kv_cache_session_id() else {
+            return;
+        };
+        let estimated_tokens = self
+            .context_snapshot()
+            .info
+            .as_ref()
+            .map(|info| info.estimated_tokens() as u64);
+        let provider = self.kv_cache_provider_name();
+        let accounting = crate::compaction::usage_accounting_for(&provider)
+            .as_str()
+            .to_string();
+        let fold_numbers = self
+            .registry
+            .compaction()
+            .try_read()
+            .ok()
+            .map(|manager| {
+                let (folded, folds, summary_chars, budget) = manager.fold_telemetry_numbers();
+                (
+                    folded,
+                    folds,
+                    summary_chars,
+                    budget,
+                    manager.estimate_calibration(),
+                )
+            });
+        let (folded_chars_saved, active_folds, summary_chars, budget, calibration) = fold_numbers
+            .map(|(folded, folds, summary_chars, budget, calibration)| {
+                (
+                    Some(folded),
+                    Some(folds),
+                    Some(summary_chars),
+                    Some(budget),
+                    Some(calibration),
+                )
+            })
+            .unwrap_or((None, None, None, None, None));
+        let row = crate::session_telemetry::ContextTelemetryRow {
+            session,
+            turn: request.turn_number as u64,
+            call: request.call_index as u32,
+            revision: Some(self.current_context_shape_revision()),
+            provider: Some(provider),
+            model: Some(self.kv_cache_provider_model()),
+            accounting: Some(accounting),
+            observed_tokens: self.current_stream_context_tokens(),
+            estimated_tokens,
+            calibration,
+            limit: Some(self.context_limit),
+            budget,
+            folded_chars_saved,
+            active_folds,
+            summary_tokens: summary_chars.map(|chars| chars / 4),
+            saved_this_turn: self.context_telemetry.saved_this_turn.take(),
+            cache_read: self.streaming.streaming_cache_read_tokens,
+            cache_write: self.streaming.streaming_cache_creation_tokens,
+            missed_tokens,
+            miss_reason,
+            prefix_changed,
+            fold_kind: self.context_telemetry.fold_kind.take(),
+        };
+        crate::session_telemetry::append_context_telemetry_row(&row);
     }
 }

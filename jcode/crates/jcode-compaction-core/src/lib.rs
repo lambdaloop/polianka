@@ -412,6 +412,14 @@ pub enum UsageAccounting {
 }
 
 impl UsageAccounting {
+    /// Stable label for telemetry rows.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UsageAccounting::Split => "split",
+            UsageAccounting::Inclusive => "inclusive",
+        }
+    }
+
     /// Effective prompt size (context filled) for one usage report.
     pub fn effective_tokens(
         self,

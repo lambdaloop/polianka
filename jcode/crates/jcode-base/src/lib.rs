@@ -81,6 +81,7 @@ pub mod runtime_memory_log;
 pub mod scratch_maintenance;
 pub mod session;
 pub mod session_context_snapshot;
+pub mod session_telemetry;
 pub mod session_list_cache;
 pub mod session_metrics;
 pub mod side_panel;
