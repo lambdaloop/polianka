@@ -1109,9 +1109,525 @@ pub fn execute(input: &Value, view: &RecallView<'_>) -> Result<String, String> {
     }
 }
 
-pub fn search_action(_parsed: &ParsedRecallInput, _view: &RecallView<'_>) -> Result<String, String> {
-    Err("search is not implemented yet".to_string())
+// ---------------------------------------------------------------------------
+// search
+// ---------------------------------------------------------------------------
+
+const STOPWORDS: &[&str] = &[
+    "the", "a", "an", "of", "to", "in", "and", "or", "is", "are", "was", "were",
+    "be", "been", "being", "it", "its", "for", "on", "with", "that", "this",
+    "these", "those", "as", "at", "by", "from", "i", "you", "we", "they", "he",
+    "she", "not", "but", "have", "has", "had", "do", "does", "did", "will",
+    "would", "can", "could", "should", "if", "then", "than", "so", "such",
+    "there", "here", "what", "which", "who", "how", "when", "where", "why",
+    "all", "any", "both", "each", "few", "more", "most", "other", "some",
+    "only", "own", "same", "too", "very", "just", "also", "into", "over",
+    "under", "again", "once", "about", "above", "after", "before", "up", "down",
+];
+
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF
+    )
 }
+
+fn is_thai(c: char) -> bool {
+    matches!(c as u32, 0x0E00..=0x0E7F)
+}
+
+fn looks_base64(run: &str) -> bool {
+    if run.len() < 40 {
+        return false;
+    }
+    let has_alpha = run.chars().any(|c| c.is_ascii_alphabetic());
+    let has_digit = run.chars().any(|c| c.is_ascii_digit());
+    let has_punct = run.contains('+') || run.contains('/') || run.contains('=');
+    (has_alpha && has_digit) || (has_punct && has_alpha && run.len() >= 60)
+}
+
+/// Remove long base64-like runs so encoded blobs do not dominate the index.
+pub fn strip_base64(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut String| {
+        if !run.is_empty() {
+            if looks_base64(run) {
+                out.push(' ');
+            } else {
+                out.push_str(run);
+            }
+            run.clear();
+        }
+    };
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=' {
+            run.push(c);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+/// Tokenize text into Unicode words, CJK/Thai bigrams, base64-stripped.
+pub fn tokenize(text: &str) -> Vec<String> {
+    let cleaned = strip_base64(text);
+    let chars: Vec<char> = cleaned.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if is_cjk(c) || is_thai(c) {
+            let start = i;
+            while i < chars.len() && (is_cjk(chars[i]) || is_thai(chars[i])) && is_cjk(chars[i]) == is_cjk(c) {
+                i += 1;
+            }
+            let run = &chars[start..i];
+            if run.len() == 1 {
+                tokens.push(run[0].to_string());
+            } else {
+                for w in run.windows(2) {
+                    tokens.push(format!("{}{}", w[0], w[1]));
+                }
+            }
+        } else if c.is_alphanumeric() {
+            let start = i;
+            while i < chars.len() && chars[i].is_alphanumeric() && !is_cjk(chars[i]) && !is_thai(chars[i]) {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            tokens.push(word.to_lowercase());
+        } else {
+            i += 1;
+        }
+    }
+    tokens
+}
+
+fn query_terms(query: &str) -> Vec<String> {
+    let all = tokenize(query);
+    let mut filtered: Vec<String> = all
+        .iter()
+        .filter(|t| !STOPWORDS.contains(&t.as_str()))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        filtered = all;
+    }
+    let mut seen = std::collections::HashSet::new();
+    filtered.retain(|t| seen.insert(t.clone()));
+    filtered
+}
+
+/// Conservative regex safety check: rejects nested quantifiers, repeated
+/// alternations, and stacked quantifiers that can blow up backtracking.
+pub fn regex_is_safe(pattern: &str) -> bool {
+    if pattern.len() > 500 || pattern.is_empty() {
+        return false;
+    }
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut stack: Vec<(bool, bool)> = Vec::new(); // (has_quantifier, has_alternation)
+    let mut prev_quantifier = false;
+    let mut in_class = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_class {
+            if c == ']' {
+                in_class = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '\\' => {
+                i += 2;
+                prev_quantifier = false;
+                continue;
+            }
+            '[' => {
+                in_class = true;
+                prev_quantifier = false;
+            }
+            '(' => {
+                stack.push((false, false));
+                prev_quantifier = false;
+            }
+            ')' => {
+                let Some((has_q, has_alt)) = stack.pop() else {
+                    return false;
+                };
+                let next = chars.get(i + 1).copied();
+                let repeated = matches!(next, Some('*') | Some('+') | Some('?') | Some('{'));
+                if repeated && (has_q || has_alt) {
+                    return false;
+                }
+                prev_quantifier = false;
+            }
+            '|' => {
+                if let Some(top) = stack.last_mut() {
+                    top.1 = true;
+                }
+                prev_quantifier = false;
+            }
+            '*' | '+' | '?' => {
+                if prev_quantifier {
+                    return false;
+                }
+                if let Some(top) = stack.last_mut() {
+                    top.0 = true;
+                }
+                prev_quantifier = true;
+            }
+            '{' => {
+                // Only treat as a quantifier when it looks like {n} or {n,m}.
+                let rest: String = chars[i + 1..].iter().collect();
+                let close = rest.find('}');
+                let is_quant = close.is_some_and(|end| {
+                    let body = &rest[..end];
+                    !body.is_empty()
+                        && body
+                            .chars()
+                            .all(|ch| ch.is_ascii_digit() || ch == ',')
+                });
+                if is_quant {
+                    if prev_quantifier {
+                        return false;
+                    }
+                    if let Some(top) = stack.last_mut() {
+                        top.0 = true;
+                    }
+                    prev_quantifier = true;
+                    i += 1 + close.unwrap();
+                    continue;
+                }
+                prev_quantifier = false;
+            }
+            _ => {
+                prev_quantifier = false;
+            }
+        }
+        i += 1;
+    }
+    stack.is_empty()
+}
+
+struct SearchDoc {
+    msg_idx: usize,
+    block_idx: usize,
+    role: &'static str,
+    kind: &'static str,
+    fold: Option<u64>,
+    folded: bool,
+    active: bool,
+    text: String,
+    n_chars: usize,
+    tf: std::collections::HashMap<String, u32>,
+    len: usize,
+}
+
+fn build_search_docs(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Vec<SearchDoc> {
+    let mut docs = Vec::new();
+    for (msg_idx, msg) in view.messages.iter().enumerate() {
+        let role = role_str(&msg.role);
+        if let Some(want) = &parsed.role {
+            if want != role {
+                continue;
+            }
+        }
+        let fold = fold_covering(view, msg_idx);
+        let active = !view
+            .folds
+            .iter()
+            .any(|f| f.active && f.start <= msg_idx && msg_idx <= f.end);
+        for (block_idx, block) in msg.content.iter().enumerate() {
+            let kind = block_kind(block);
+            if !parsed.include_tools && matches!(kind, "tool_use" | "tool_result") {
+                continue;
+            }
+            let text = block_text(block);
+            let tokens = tokenize(&text);
+            let mut tf = std::collections::HashMap::new();
+            for t in &tokens {
+                *tf.entry(t.clone()).or_insert(0) += 1;
+            }
+            docs.push(SearchDoc {
+                msg_idx,
+                block_idx,
+                role,
+                kind,
+                fold,
+                folded: fold.is_some(),
+                active,
+                n_chars: text.chars().count(),
+                text,
+                tf,
+                len: tokens.len(),
+            });
+        }
+    }
+    docs
+}
+
+fn region_matches(doc: &SearchDoc, region: &str) -> bool {
+    match region {
+        "folded" => doc.folded,
+        "active" => doc.active,
+        _ => true,
+    }
+}
+
+fn make_snippet(text: &str, match_char: Option<usize>) -> (String, bool) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= SNIPPET_CHARS {
+        return (text.to_string(), false);
+    }
+    let pos = match_char.unwrap_or(0).min(chars.len());
+    let start = pos.saturating_sub(SNIPPET_CHARS / 3);
+    let end = (start + SNIPPET_CHARS).min(chars.len());
+    let start = end.saturating_sub(SNIPPET_CHARS).min(start);
+    let mut snippet = String::new();
+    if start > 0 {
+        snippet.push_str("...");
+    }
+    snippet.extend(&chars[start..end]);
+    if end < chars.len() {
+        snippet.push_str("...");
+    }
+    (snippet, true)
+}
+
+fn first_match_char(text: &str, terms: &[String]) -> Option<usize> {
+    let lower = text.to_lowercase();
+    let mut best: Option<usize> = None;
+    for term in terms {
+        if let Some(byte_pos) = lower.find(term.as_str()) {
+            let char_pos = lower[..byte_pos].chars().count();
+            best = Some(best.map_or(char_pos, |b| b.min(char_pos)));
+        }
+    }
+    best
+}
+
+fn parse_search_cursor(cursor: &str) -> Result<usize, String> {
+    let raw = cursor.trim();
+    let raw = raw.strip_prefix('o').unwrap_or(raw);
+    raw.parse::<usize>()
+        .map_err(|_| format!("invalid search cursor \"{cursor}\": expected o<offset> (from next_cursor)"))
+}
+
+/// Execute the `search` action: BM25-lite ranking over content blocks.
+pub fn search_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<String, String> {
+    let query = parsed
+        .query
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    if query.is_empty() {
+        return Err("search requires a non-empty `query`".to_string());
+    }
+    let docs = build_search_docs(parsed, view);
+    let terms = query_terms(query);
+    let mut note: Option<String> = None;
+
+    // Ranked: (score, doc index, match char position)
+    let mut ranked: Vec<(f64, usize, Option<usize>)> = Vec::new();
+    let mut total_matching_terms = terms.len();
+
+    if parsed.regex {
+        let compiled = if regex_is_safe(query) {
+            regex::Regex::new(query).ok()
+        } else {
+            None
+        };
+        match compiled {
+            Some(re) => {
+                for (di, doc) in docs.iter().enumerate() {
+                    if !region_matches(doc, &parsed.region) {
+                        continue;
+                    }
+                    let count = re.find_iter(&doc.text).take(100).count();
+                    if count == 0 {
+                        continue;
+                    }
+                    let pos = re.find(&doc.text).map(|m| doc.text[..m.start()].chars().count());
+                    let score = 1.0 + 0.05 * (count.min(50) as f64);
+                    ranked.push((score, di, pos));
+                }
+                total_matching_terms = 1;
+            }
+            None => {
+                let reason = if regex_is_safe(query) {
+                    "regex did not compile"
+                } else {
+                    "regex rejected as unsafe (possible catastrophic backtracking)"
+                };
+                note = Some(format!("{reason}; fell back to keyword search"));
+                let kw = query_terms(query);
+                total_matching_terms = kw.len();
+                ranked = bm25_rank(&docs, &kw, &parsed.region);
+            }
+        }
+    } else {
+        ranked = bm25_rank(&docs, &terms, &parsed.region);
+    }
+
+    // Deterministic ordering: score desc, recency desc, block order asc.
+    ranked.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| docs[b.1].msg_idx.cmp(&docs[a.1].msg_idx))
+            .then_with(|| docs[a.1].block_idx.cmp(&docs[b.1].block_idx))
+            .then_with(|| docs[a.1].msg_idx.cmp(&docs[b.1].msg_idx))
+    });
+
+    if let Some(top) = ranked.first() {
+        let floor = top.0 * RELATIVE_FLOOR;
+        ranked.retain(|r| r.0 >= floor);
+    }
+    let total = ranked.len();
+
+    // Weak-match note: every query term exists somewhere, but no single block
+    // matched them all (or no hits at all).
+    if total == 0 {
+        let present = terms.iter().filter(|t| docs.iter().any(|d| d.tf.contains_key(*t))).count();
+        if !terms.is_empty() && present == terms.len() {
+            note = Some(format!(
+                "all {} query terms occur in the transcript, but no block matched; try a shorter query or read the nearest ref",
+                terms.len()
+            ));
+        }
+    } else if !parsed.regex && total_matching_terms > 1 {
+        let best_doc = &docs[ranked[0].1];
+        let matched = terms
+            .iter()
+            .filter(|t| best_doc.tf.contains_key(*t))
+            .count();
+        if matched < terms.len() {
+            note = Some(format!(
+                "weak match: all {} query terms occur somewhere, but the best hit {} matched only {matched}/{}; best ref={}",
+                terms.len(),
+                message_ref(best_doc.msg_idx),
+                terms.len(),
+                message_ref(best_doc.msg_idx)
+            ));
+        }
+    }
+
+    // Cursor paging (widen-on-empty: past-end cursor returns the last page).
+    let limit = parsed.limit.clamp(1, SEARCH_LIMIT_MAX);
+    let mut offset = 0usize;
+    if let Some(cursor) = &parsed.cursor {
+        offset = parse_search_cursor(cursor)?;
+        if offset >= total && total > 0 {
+            let clamped = total.saturating_sub(limit);
+            let notice = format!(
+                "cursor {cursor} is past the end ({total} hits); showing the last page"
+            );
+            note = Some(match note {
+                Some(prev) => format!("{prev}; {notice}"),
+                None => notice,
+            });
+            offset = clamped;
+        } else if offset > total {
+            offset = total;
+        }
+    }
+    let page: Vec<_> = ranked.iter().skip(offset).take(limit).collect();
+    let returned = page.len();
+    let truncated = offset + returned < total;
+    let next_cursor = if truncated {
+        Some(format!("o{}", offset + returned))
+    } else {
+        None
+    };
+
+    let mut hits = Vec::with_capacity(returned);
+    for (score, di, pos) in page {
+        let doc = &docs[*di];
+        let match_pos = pos.or_else(|| first_match_char(&doc.text, &terms));
+        let (snippet, content_incomplete) = make_snippet(&doc.text, match_pos);
+        let score = (*score * 10_000.0).round() / 10_000.0;
+        hits.push(json!({
+            "ref": message_ref(doc.msg_idx),
+            "fold": doc.fold,
+            "role": doc.role,
+            "kind": doc.kind,
+            "score": score,
+            "snippet": snippet,
+            "n_chars": doc.n_chars,
+            "content_incomplete": content_incomplete,
+        }));
+    }
+
+    let mut out = json!({
+        "context": context_header(view),
+        "query": query,
+        "scope": parsed.scope,
+        "region": parsed.region,
+        "total": total,
+        "returned": returned,
+        "truncated": truncated,
+        "next_cursor": next_cursor,
+        "hits": hits,
+    });
+    if let Some(note) = &note {
+        out["note"] = json!(note);
+    }
+    if !parsed.ignored.is_empty() {
+        out["ignored"] = Value::Object(parsed.ignored.clone());
+    }
+    serde_json::to_string_pretty(&out).map_err(|e| format!("failed to serialize search results: {e}"))
+}
+
+fn bm25_rank(
+    docs: &[SearchDoc],
+    terms: &[String],
+    region: &str,
+) -> Vec<(f64, usize, Option<usize>)> {
+    if terms.is_empty() || docs.is_empty() {
+        return Vec::new();
+    }
+    let n = docs.len() as f64;
+    let avgdl = docs.iter().map(|d| d.len).sum::<usize>() as f64 / n;
+    let mut df: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    for term in terms {
+        let count = docs.iter().filter(|d| d.tf.contains_key(term)).count() as u32;
+        df.insert(term.as_str(), count);
+    }
+    let mut ranked = Vec::new();
+    for (di, doc) in docs.iter().enumerate() {
+        if !region_matches(doc, region) {
+            continue;
+        }
+        let mut score = 0.0f64;
+        let mut matched = 0usize;
+        for term in terms {
+            let Some(&tf) = doc.tf.get(term) else {
+                continue;
+            };
+            matched += 1;
+            let doc_freq = *df.get(term.as_str()).unwrap_or(&0) as f64;
+            let idf = (1.0 + (n - doc_freq + 0.5) / (doc_freq + 0.5)).ln();
+            let tf = tf as f64;
+            let dl = doc.len as f64;
+            let denom = tf + BM25_K1 * (1.0 - BM25_B + BM25_B * dl / avgdl.max(1.0));
+            score += idf * tf * (BM25_K1 + 1.0) / denom;
+        }
+        if matched == 0 {
+            continue;
+        }
+        // Field-coverage boost: blocks matching more query terms rank higher.
+        let coverage = matched as f64 / terms.len() as f64;
+        score *= 1.0 + 0.3 * coverage;
+        let pos = first_match_char(&doc.text, terms);
+        ranked.push((score, di, pos));
+    }
+    ranked
+}
+
 
 pub fn status_action(_parsed: &ParsedRecallInput, _view: &RecallView<'_>) -> Result<String, String> {
     Err("status is not implemented yet".to_string())
@@ -1493,5 +2009,228 @@ mod tests {
             out.len()
         );
         assert!(out.contains("next=") || out.contains("[truncated"), "{out}");
+    }
+
+    // -- search --------------------------------------------------------------
+
+    fn custom_message(role: Role, blocks: Vec<ContentBlock>) -> Message {
+        Message {
+            role,
+            content: blocks.into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        }
+    }
+
+    fn search_json(view: &RecallView<'_>, input: Value) -> Value {
+        let out = execute(&input, view).unwrap_or_else(|e| panic!("search failed: {e}"));
+        serde_json::from_str(&out).expect("search returns JSON")
+    }
+
+    fn hit_refs(hits: &Value) -> Vec<String> {
+        hits.as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["ref"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn search_multi_term_or_scores_and_is_deterministic() {
+        let msgs = vec![
+            Message::user("alpha beta gamma"),
+            Message::user("alpha only"),
+            Message::user("beta only"),
+            Message::user("delta unrelated"),
+        ];
+        let view = RecallView::new(&msgs, &[]);
+        let out = search_json(
+            &view,
+            json!({"query": "alpha gamma", "limit": 10}),
+        );
+        assert_eq!(out["total"], 2);
+        assert_eq!(out["returned"], 2);
+        assert_eq!(out["truncated"], false);
+        assert!(out["next_cursor"].is_null());
+        assert_eq!(out["scope"], "current");
+        assert_eq!(out["region"], "all");
+        let refs = hit_refs(&out["hits"]);
+        // oracle: both terms beats single-term hits, OR matching is not exact-only
+        assert_eq!(refs, vec!["m00001".to_string(), "m00002".to_string()], "{out}");
+        let hits = out["hits"].as_array().unwrap();
+        assert_eq!(hits[0]["kind"], "text");
+        assert_eq!(hits[0]["role"], "user");
+        assert!(hits[0]["score"].as_f64().unwrap() > hits[1]["score"].as_f64().unwrap());
+        assert!(hits[0]["snippet"].as_str().unwrap().contains("alpha"));
+        assert_eq!(hits[0]["n_chars"], "alpha beta gamma".len());
+        assert_eq!(hits[0]["content_incomplete"], false);
+        assert_eq!(hits[0]["fold"], Value::Null);
+        // deterministic
+        let again = search_json(&view, json!({"query": "alpha gamma", "limit": 10}));
+        assert_eq!(out, again);
+        // recency tie-break: equal scores prefer the newer message
+        let tie = search_json(&view, json!({"query": "beta"}));
+        assert_eq!(hit_refs(&tie["hits"]), vec!["m00003".to_string(), "m00001".to_string()]);
+    }
+
+    #[test]
+    fn search_cjk_bigram_query_and_thai() {
+        let msgs = vec![
+            Message::user("错误处理需要谨慎"),
+            Message::user("处理完毕"),
+            Message::user("unrelated english text"),
+        ];
+        let view = RecallView::new(&msgs, &[]);
+        let out = search_json(&view, json!({"query": "错误"}));
+        assert_eq!(hit_refs(&out["hits"]), vec!["m00001".to_string()]);
+        let out = search_json(&view, json!({"query": "错误处理"}));
+        let refs = hit_refs(&out["hits"]);
+        assert_eq!(refs[0], "m00001", "coverage prefers the block with both bigrams: {out}");
+        assert!(refs.contains(&"m00002".to_string()), "{out}");
+        assert!(!refs.contains(&"m00003".to_string()), "{out}");
+        let toks = tokenize("错误处理");
+        assert_eq!(toks, vec!["错误".to_string(), "误处".to_string(), "处理".to_string()]);
+
+        let thai = vec![Message::user("การทดสอบระบบ"), Message::user("unrelated")];
+        let view = RecallView::new(&thai, &[]);
+        let out = search_json(&view, json!({"query": "การทดสอบ"}));
+        assert_eq!(hit_refs(&out["hits"]), vec!["m00001".to_string()], "{out}");
+    }
+
+    #[test]
+    fn search_indexes_tool_args_and_reasoning() {
+        let msgs = vec![
+            custom_message(
+                Role::Assistant,
+                vec![
+                    ContentBlock::ReasoningTrace {
+                        text: "deep thought about zanzibar".to_string(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "call_1".to_string(),
+                        name: "bash".to_string(),
+                        input: json!({"command": "cargo test recall"}),
+                        thought_signature: None,
+                    },
+                ],
+            ),
+            Message::tool_result("call_1", "test result: ok", false),
+        ];
+        let view = RecallView::new(&msgs, &[]);
+        let out = search_json(&view, json!({"query": "cargo recall"}));
+        let hits = out["hits"].as_array().unwrap();
+        assert_eq!(hit_refs(&out["hits"]), vec!["m00001".to_string()]);
+        assert_eq!(hits[0]["kind"], "tool_use");
+        assert_eq!(hits[0]["role"], "assistant");
+        assert!(hits[0]["snippet"].as_str().unwrap().contains("cargo test recall"));
+
+        let out = search_json(&view, json!({"query": "zanzibar"}));
+        assert_eq!(out["hits"][0]["kind"], "reasoning");
+
+        let out = search_json(&view, json!({"query": "cargo recall", "include_tools": false}));
+        assert_eq!(out["total"], 0, "{out}");
+        assert!(out.get("ignored").is_none());
+
+        let out = search_json(&view, json!({"query": "test result"}));
+        assert_eq!(out["hits"][0]["kind"], "tool_result");
+    }
+
+    #[test]
+    fn search_region_and_role_filters() {
+        let msgs = vec![
+            Message::user("needle in folded field"),
+            Message::assistant_text("needle in active field"),
+            Message::user("needle again in active"),
+        ];
+        let folds = vec![fold(3, 0, 0)];
+        let view = RecallView::new(&msgs, &folds);
+        let folded = search_json(&view, json!({"query": "needle", "region": "folded"}));
+        assert_eq!(hit_refs(&folded["hits"]), vec!["m00001".to_string()], "{folded}");
+        assert_eq!(folded["hits"][0]["fold"], 3);
+        let active = search_json(&view, json!({"query": "needle", "region": "active"}));
+        assert_eq!(
+            hit_refs(&active["hits"]),
+            vec!["m00003".to_string(), "m00002".to_string()],
+            "{active}"
+        );
+        let users = search_json(&view, json!({"query": "needle", "role": "user"}));
+        assert_eq!(
+            hit_refs(&users["hits"]),
+            vec!["m00003".to_string(), "m00001".to_string()],
+            "{users}"
+        );
+        let all = search_json(&view, json!({"query": "needle"}));
+        assert_eq!(all["total"], 3);
+    }
+
+    #[test]
+    fn search_cursor_paging_limit_and_snippet_clip() {
+        let big = format!("needle {}", "padding ".repeat(80));
+        let mut msgs: Vec<Message> = (0..5).map(|_| Message::user(&big)).collect();
+        msgs.push(Message::user("needle newest"));
+        let view = RecallView::new(&msgs, &[]);
+        let first = search_json(&view, json!({"query": "needle", "limit": 2}));
+        assert_eq!(first["total"], 6);
+        assert_eq!(first["returned"], 2);
+        assert_eq!(first["truncated"], true);
+        let cursor = first["next_cursor"].as_str().unwrap().to_string();
+        assert_eq!(cursor, "o2");
+        let second = search_json(
+            &view,
+            json!({"query": "needle", "limit": 2, "cursor": cursor}),
+        );
+        assert_eq!(second["returned"], 2);
+        assert!(hit_refs(&first["hits"]).iter().all(|r| !hit_refs(&second["hits"]).contains(r)));
+        let clipped_hit = first["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["n_chars"].as_u64().unwrap() > SNIPPET_CHARS as u64)
+            .expect("a long hit is on the first page");
+        assert_eq!(clipped_hit["content_incomplete"], true, "{clipped_hit}");
+        let snippet_chars = clipped_hit["snippet"].as_str().unwrap().chars().count() as u64;
+        assert!(snippet_chars <= SNIPPET_CHARS as u64 + 6);
+        assert!(clipped_hit["snippet"].as_str().unwrap().contains("needle"));
+        // cursor past end shows the last page and says so
+        let past = search_json(&view, json!({"query": "needle", "limit": 2, "cursor": "o99"}));
+        assert_eq!(past["returned"], 2, "{past}");
+        assert!(past["note"].as_str().unwrap().contains("past the end"), "{past}");
+        let big_limit = search_json(&view, json!({"query": "needle", "limit": 500}));
+        assert_eq!(big_limit["returned"], 6);
+        assert_eq!(big_limit["truncated"], false);
+    }
+
+    #[test]
+    fn search_weak_match_note_regex_and_no_hits() {
+        let msgs = vec![
+            Message::user("alpha lives here"),
+            Message::user("beta lives there"),
+            Message::user("error code err42 happened"),
+        ];
+        let view = RecallView::new(&msgs, &[]);
+        let weak = search_json(&view, json!({"query": "alpha zanzibar beta"}));
+        assert!(weak["total"].as_u64().unwrap() >= 1, "{weak}");
+        let note = weak["note"].as_str().expect("weak note");
+        assert!(note.contains("best ref=m00002"), "{weak}");
+        assert_eq!(hit_refs(&weak["hits"])[0], "m00002");
+
+        let none = search_json(&view, json!({"query": "nonexistentword"}));
+        assert_eq!(none["total"], 0);
+        assert_eq!(none["hits"].as_array().unwrap().len(), 0);
+        assert!(none["next_cursor"].is_null());
+
+        let re = search_json(&view, json!({"query": "err[0-9]+", "regex": true}));
+        assert_eq!(hit_refs(&re["hits"]), vec!["m00003".to_string()], "{re}");
+
+        let unsafe_re = search_json(&view, json!({"query": "(a+)+$", "regex": true}));
+        assert!(unsafe_re["note"].as_str().unwrap().contains("unsafe"), "{unsafe_re}");
+        assert!(!regex_is_safe("(a+)+"));
+        assert!(!regex_is_safe("(a|a)*"));
+        assert!(!regex_is_safe("a++"));
+        assert!(regex_is_safe("err[0-9]+"));
+        assert!(regex_is_safe("foo|bar"));
+
+        let err = execute(&json!({"action": "search"}), &view).unwrap_err();
+        assert!(err.contains("query"), "{err}");
     }
 }
