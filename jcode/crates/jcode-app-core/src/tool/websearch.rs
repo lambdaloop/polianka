@@ -213,7 +213,7 @@ impl Tool for WebSearchTool {
                 "engine": {
                     "type": "string",
                     "enum": selectable_engine_names(&credentials),
-                    "description": "Run this search on one engine instead of the configured default. Provider-hosted engines (openai, anthropic, deepseek) are listed only when this machine has their login or API key."
+                    "description": "Run this search on one engine instead of the default; hosted engines need a login."
                 }
             }
         })

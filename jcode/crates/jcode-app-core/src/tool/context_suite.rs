@@ -83,6 +83,10 @@ impl Tool for RecallTool {
                     "description": "Restrict search hits to one message role."
                 },
                 "refs": {
+                    "anyOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                    ],
                     "description": "Message refs or ranges to read: \"m00040\", [\"m00040\", \"m00045..m00092\"], \"f12\" for a fold."
                 },
                 "turns": {

@@ -82,13 +82,13 @@ fn restart_required_sections_say_so() {
 
     let path = crate::config::Config::path().expect("config path");
     std::fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
-    let after = "[acp]\nprofile = \"full\"\n";
+    let after = "[launch_hotkeys]\nenabled = true\n";
     std::fs::write(&path, after).expect("write");
 
-    let notice = config_edit_notice(&path, "[acp]\nprofile = \"standard\"\n", after)
+    let notice = config_edit_notice(&path, "[launch_hotkeys]\nenabled = false\n", after)
         .expect("report expected");
     assert!(
-        notice.contains("Restart required for: acp.profile"),
+        notice.contains("Restart required for: launch_hotkeys.enabled"),
         "{notice}"
     );
 
@@ -152,7 +152,7 @@ async fn the_write_tool_reports_config_changes_end_to_end() {
     std::fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
     std::fs::write(
         &path,
-        "[display]\ncentered = false\n\n[acp]\nprofile = \"standard\"\n",
+        "[display]\ncentered = false\n\n[launch_hotkeys]\nenabled = false\n",
     )
     .expect("seed config");
     assert!(!crate::config::config().display.centered);
@@ -172,7 +172,7 @@ async fn the_write_tool_reports_config_changes_end_to_end() {
         .execute(
             serde_json::json!({
                 "file_path": path.to_string_lossy(),
-                "content": "[display]\ncentered = true\n\n[acp]\nprofile = \"full\"\n",
+                "content": "[display]\ncentered = true\n\n[launch_hotkeys]\nenabled = true\n",
             }),
             ctx,
         )
@@ -182,7 +182,10 @@ async fn the_write_tool_reports_config_changes_end_to_end() {
     let body = output.output;
     assert!(body.contains("display.centered"), "{body}");
     assert!(body.contains("live now"), "{body}");
-    assert!(body.contains("Restart required for: acp.profile"), "{body}");
+    assert!(
+        body.contains("Restart required for: launch_hotkeys.enabled"),
+        "{body}"
+    );
     assert!(
         crate::config::config().display.centered,
         "the display change should be live in-process immediately after the write"

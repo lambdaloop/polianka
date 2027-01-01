@@ -37,10 +37,10 @@ pub enum BackgroundPolicy {
     Custom,
 }
 
-/// Kept to a few words: the description is repeated in every tool schema on
-/// every request.
+/// The name is self-explanatory, and a description would be repeated in every
+/// tool schema on every request, so the property carries no description.
 pub fn intent_schema_property() -> Value {
-    serde_json::json!({ "type": "string", "description": "Plain-English purpose, 4-10 words, verb first" })
+    serde_json::json!({ "type": "string" })
 }
 
 /// Ensure a tool parameter schema declares the shared `intent` property and

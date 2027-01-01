@@ -189,7 +189,7 @@ impl Tool for AskUserTool {
                 "questions": {
                     "type": "array",
                     "minItems": 1,
-                    "description": "Questions to ask the user. Use only when blocked on a decision, preference, or missing detail only they can supply, and the answer changes what you do next. Batch related questions into one call.",
+                    "description": "Questions to ask the user when blocked on a decision or missing detail.",
                     "items": {
                         "type": "object",
                         "additionalProperties": false,
@@ -197,7 +197,7 @@ impl Tool for AskUserTool {
                             "question": {"type": "string", "description": "The question to ask the user."},
                             "options": {
                                 "type": "array",
-                                "description": "Choices offered for this question. Leave empty for a free-form question; the user can always pick options or type their own answer.",
+                                "description": "Choices for this question; leave empty for free-form.",
                                 "items": {
                                     "type": "object",
                                     "additionalProperties": false,
