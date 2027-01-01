@@ -830,3 +830,68 @@ async fn focus_is_reported_once_per_change_and_only_to_servers_that_accept_it() 
         vec![(false, false), (false, true), (false, false), (true, false)]
     );
 }
+
+#[tokio::test]
+async fn unknown_future_event_is_skipped_without_dropping_the_client() {
+    // An old client that predates `context_state` (or any later additive event)
+    // must skip the line and keep rendering, not disconnect.
+    let remote = RemoteConnection::dummy();
+    let mut stray = 0usize;
+    let future = serde_json::to_vec(&serde_json::json!({
+        "type": "context_state_from_the_future",
+        "session_id": "s",
+        "estimated_tokens": 1,
+    }))
+    .unwrap();
+    assert!(matches!(
+        remote.classify_protocol_line(future, &mut stray),
+        LineOutcome::Skip
+    ));
+    assert_eq!(stray, 1);
+    // A real event still arrives after the unknown one.
+    let done = serde_json::to_vec(&ServerEvent::Done { id: 77 }).unwrap();
+    assert!(matches!(
+        remote.classify_protocol_line(done, &mut stray),
+        LineOutcome::Event(_)
+    ));
+}
+
+#[tokio::test]
+async fn context_state_line_parses_into_the_engine_snapshot_event() {
+    let remote = RemoteConnection::dummy();
+    let mut stray = 0usize;
+    let event = ServerEvent::ContextState {
+        session_id: "s".to_string(),
+        revision: 4,
+        observed_tokens: Some(120_000),
+        estimated_tokens: 118_000,
+        source: "observed".to_string(),
+        calibration: 1.0,
+        limit: 200_000,
+        context_window: 200_000,
+        compacted_count: 0,
+        active_folds: 1,
+        folded_chars_saved: 40_000,
+        summary_chars: 1_200,
+        buckets: Default::default(),
+    };
+    let line = serde_json::to_vec(&event).unwrap();
+    match remote.classify_protocol_line(line, &mut stray) {
+        LineOutcome::Event(boxed) => match *boxed {
+            ServerEvent::ContextState {
+                revision,
+                observed_tokens,
+                active_folds,
+                ..
+            } => {
+                assert_eq!(revision, 4);
+                assert_eq!(observed_tokens, Some(120_000));
+                assert_eq!(active_folds, 1);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        },
+        LineOutcome::Skip => panic!("context_state line was skipped"),
+        LineOutcome::Disconnect(reason) => panic!("context_state line disconnected: {reason:?}"),
+    }
+    assert_eq!(stray, 0);
+}
