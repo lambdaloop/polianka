@@ -1330,8 +1330,23 @@ impl CompactionManager {
                     && self.folding.pins.is_empty()
             }
             Some(state) => {
+                // Native compaction checkpoints are represented as an inactive
+                // `is_compaction_summary` fold record derived from
+                // `openai_encrypted_content` on load; it is regenerated on the
+                // next load and must not make the state look dirty.
+                let live: Vec<_> = self
+                    .folding
+                    .folds
+                    .iter()
+                    .filter(|fold| !fold.is_compaction_summary)
+                    .collect();
+                let stored: Vec<_> = state
+                    .folds
+                    .iter()
+                    .filter(|fold| !fold.is_compaction_summary)
+                    .collect();
                 self.compacted_count == state.compacted_count
-                    && self.folding.folds == state.folds
+                    && live == stored
                     && self.folding.pins == state.pins
                     && match &self.active_summary {
                         Some(summary) => {
@@ -1365,7 +1380,15 @@ impl CompactionManager {
             covers_up_to_turn: summary.map(|s| s.covers_up_to_turn).unwrap_or(0),
             original_turn_count: summary.map(|s| s.original_turn_count).unwrap_or(0),
             compacted_count: self.compacted_count,
-            folds: self.folding.folds.clone(),
+            // The derived native-checkpoint record is rebuilt from
+            // `openai_encrypted_content` on load, so it is not persisted.
+            folds: self
+                .folding
+                .folds
+                .iter()
+                .filter(|fold| !fold.is_compaction_summary)
+                .cloned()
+                .collect(),
             pins: self.folding.pins.clone(),
         })
     }
