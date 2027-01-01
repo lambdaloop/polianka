@@ -82,6 +82,14 @@ also covers exact model IDs such as `deepseek-v4.1-flash-1214`, which then
 routes to the cheapest eligible standard offer, including free-promotion
 offers while your plan's daily free-request allowance lasts.
 
+Model-name ranking axes such as `architect.auto:fastest` and
+`architect.auto:economy` conflict with an explicit price ranking, so jcode
+omits the default `exchange.rank` for those aliases and lets the model name
+choose the ranking. The cost-minimizing `architect.auto` and
+`architect.auto:cheapest` aliases honor DeepSeek-style reasoning effort, so a
+configured effort selects a reasoning-capable DeepSeek offer instead of the
+cheapest non-reasoning model.
+
 For the default `deepseek-v4.1-flash-1214` model only, jcode also caps the
 published rates that may win: `exchange.limits.price` is
 `{input_usd_per_mtok: 0.045, output_usd_per_mtok: 0.15}`. Architect's exchange
