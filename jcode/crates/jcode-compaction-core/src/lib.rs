@@ -2,6 +2,7 @@ use jcode_message_types::{ContentBlock, Message, Role};
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 pub mod context;
+pub mod fold_summary;
 pub mod folding;
 
 /// Default token budget (200k tokens - matches Claude's actual context limit)
