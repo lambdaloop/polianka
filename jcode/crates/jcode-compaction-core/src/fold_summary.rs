@@ -137,7 +137,7 @@ Rules:
 Worked example.
 Range: the user asks why the aarch64 build fails; the assistant runs `cargo build --target aarch64-unknown-linux-gnu` (m00041); it exits 101 with `error[E0308]: mismatched types` at src/sys.rs:42:9 (m00042); the assistant edits src/sys.rs (m00045) and the rerun exits 0 (m00047).
 Summary:
-"The user's goal is a passing `cargo build --target aarch64-unknown-linux-gnu` (m00042). The build first exited 101 with `error[E0308]: mismatched types` at src/sys.rs:42:9 (m00042). Decision: cast the buffer pointer in src/sys.rs:42 to `*const u8` (m00046). The same build then exited 0 (m00048). Open TODO: run the arm test suite."
+"The user's goal is a passing `cargo build --target aarch64-unknown-linux-gnu` (m00041). The build first exited 101 with `error[E0308]: mismatched types` at src/sys.rs:42:9 (m00042). Decision: cast the buffer pointer in src/sys.rs:42 to `*const u8` (m00045). The same build then exited 0 (m00047). Open TODO: run the arm test suite."
 "#;
 
 /// Per-range instruction appended to the rendered range by
