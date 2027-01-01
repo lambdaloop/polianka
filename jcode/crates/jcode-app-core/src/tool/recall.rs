@@ -179,6 +179,9 @@ pub struct RecallView<'a> {
     pub turns: usize,
     /// Current session id, used to exclude itself from scope=past searches.
     pub session_id: &'a str,
+    /// Default `read` budget in tokens when the caller omits `budget_tokens`.
+    /// Comes from `[compaction] recall_read_budget_tokens`.
+    pub read_budget_tokens: usize,
 }
 
 impl<'a> RecallView<'a> {
@@ -193,6 +196,7 @@ impl<'a> RecallView<'a> {
             candidates: &[],
             turns: 0,
             session_id: "",
+            read_budget_tokens: READ_BUDGET_DEFAULT,
         }
     }
 
@@ -229,6 +233,12 @@ impl<'a> RecallView<'a> {
 
     pub fn with_session_id(mut self, session_id: &'a str) -> Self {
         self.session_id = session_id;
+        self
+    }
+
+    /// Default `read` budget when the caller omits `budget_tokens`.
+    pub fn with_read_budget(mut self, tokens: usize) -> Self {
+        self.read_budget_tokens = tokens;
         self
     }
 }
@@ -1343,7 +1353,10 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
 
 /// Dispatch a raw `recall` input against a view.
 pub fn execute(input: &Value, view: &RecallView<'_>) -> Result<String, String> {
-    let parsed = parse_input(input)?;
+    let mut parsed = parse_input(input)?;
+    if parsed.action == RecallAction::Read && !parsed.budget_tokens_explicit {
+        parsed.budget_tokens = view.read_budget_tokens.clamp(1, READ_BUDGET_MAX);
+    }
     match parsed.scope.as_str() {
         "current" => match parsed.action {
             RecallAction::Read => read_action(&parsed, view),
@@ -3455,6 +3468,35 @@ mod tests {
             out.len(),
             RECALL_OUTPUT_BYTES
         );
+    }
+
+    #[test]
+    fn read_default_budget_comes_from_the_configured_knob() {
+        let msgs = transcript(6, 400);
+
+        // No budget_tokens argument: the view's configured default applies.
+        let configured = RecallView::new(&msgs, &[]).with_read_budget(2_000);
+        let out = execute(&json!({"refs": ["m00001..m00006"]}), &configured).unwrap();
+        assert!(out.contains("budget 2k tokens"), "{out}");
+
+        // A configured budget above the ceiling clamps to READ_BUDGET_MAX.
+        let huge = RecallView::new(&msgs, &[]).with_read_budget(50_000);
+        let out = execute(&json!({"refs": ["m00001..m00006"]}), &huge).unwrap();
+        assert!(out.contains("budget 12k tokens"), "{out}");
+
+        // A zero configured budget still reads with the smallest legal budget.
+        let zero = RecallView::new(&msgs, &[]).with_read_budget(0);
+        let out = execute(&json!({"refs": ["m00001"]}), &zero).unwrap();
+        assert!(out.contains("[read m00001 part 1/"), "{out}");
+
+        // An explicit budget_tokens still wins over the configured default.
+        let out = execute(
+            &json!({"refs": ["m00001..m00006"], "budget_tokens": 150}),
+            &configured,
+        )
+        .unwrap();
+        assert!(out.contains("budget 0.1k tokens") || out.contains("budget 0.2k tokens"), "{out}");
+        assert!(!out.contains("budget 2k tokens"), "{out}");
     }
 
 }

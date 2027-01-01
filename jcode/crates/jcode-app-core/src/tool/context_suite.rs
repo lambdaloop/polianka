@@ -219,7 +219,8 @@ impl Tool for RecallTool {
             .with_snapshot(&snapshot)
             .with_boundary(boundary)
             .with_candidates(&candidates)
-            .with_session_id(&ctx.session_id);
+            .with_session_id(&ctx.session_id)
+            .with_read_budget(guard.compaction_config().recall_read_budget_tokens);
         let output = recall::execute(&input, &view).map_err(|e| anyhow::anyhow!(e))?;
         Ok(ToolOutput::new(output))
     }

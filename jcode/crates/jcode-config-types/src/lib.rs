@@ -355,7 +355,8 @@ pub struct CompactionConfig {
     /// Model used for fold summaries. `None` uses the session model.
     pub aux_summarizer_model: Option<String>,
 
-    /// Token budget for a single `recall(read)` response.
+    /// Token budget for a single `recall(read)` response when the call omits
+    /// `budget_tokens`. Clamped to 12000 (the tool max).
     pub recall_read_budget_tokens: usize,
 }
 
