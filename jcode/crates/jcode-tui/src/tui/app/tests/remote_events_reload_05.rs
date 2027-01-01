@@ -384,13 +384,21 @@ fn test_completion_gate_nudges_stop_after_budget_exhausted() {
             app.pending_queued_dispatch = false;
         }
 
-        // Budget exhausted: the gate must stop scheduling and disarm auto-poke
-        // instead of looping forever (observed live as one API call per ~5s).
+        // Budget exhausted: the gate must stop scheduling and pause the
+        // auto-poke cycle instead of looping forever (observed live as one API
+        // call per ~5s).
         assert!(
             !app.schedule_auto_poke_followup_if_needed(),
             "exhausted gate must not schedule another nudge"
         );
-        assert!(!app.auto_poke_incomplete_todos);
+        assert_eq!(
+            app.auto_poke_pause_reason.as_deref(),
+            Some("budget_exhausted")
+        );
+        assert!(
+            !app.schedule_turn_end_followups(),
+            "paused cycle must not schedule another turn-end follow-up"
+        );
         assert!(!app.pending_queued_dispatch);
         assert!(app.queued_messages.is_empty());
         assert!(app.hidden_queued_system_messages.is_empty());
@@ -622,8 +630,15 @@ fn ownership_gate_rechecks_actual_gap_changes_and_respects_budget() {
                 app.pending_queued_dispatch = false;
             }
         }
-        assert!(!app.auto_poke_incomplete_todos);
+        assert_eq!(
+            app.auto_poke_pause_reason.as_deref(),
+            Some("budget_exhausted")
+        );
         assert!(app.queued_messages.is_empty());
+        assert!(
+            !app.schedule_turn_end_followups(),
+            "paused cycle must not schedule another turn-end follow-up"
+        );
     });
 }
 
@@ -899,15 +914,20 @@ fn test_repeated_guardrail_refusals_stop_auto_poke_loop() {
         );
         assert_eq!(app.consecutive_guardrail_stops, 1);
 
-        // Second consecutive refusal: circuit breaker must trip.
+        // Second consecutive refusal: circuit breaker must pause the cycle.
         run_refused_turn(&mut app, &mut remote, 2);
-        assert!(
-            !app.auto_poke_incomplete_todos,
-            "repeated refusals must disarm auto-poke"
+        assert_eq!(
+            app.auto_poke_pause_reason.as_deref(),
+            Some("guardrail_stop"),
+            "repeated refusals must pause auto-poke"
         );
         assert!(
             app.queued_messages.is_empty(),
             "no poke follow-up may stay queued after the breaker trips"
+        );
+        assert!(
+            !app.schedule_turn_end_followups(),
+            "paused cycle must not schedule another turn-end follow-up"
         );
         assert!(
             app.display_messages()
@@ -918,6 +938,7 @@ fn test_repeated_guardrail_refusals_stop_auto_poke_loop() {
 
         // A successful turn resets the streak once auto-poke is re-armed.
         commands::activate_auto_poke(&mut app);
+        assert!(app.auto_poke_pause_reason.is_none());
         assert_eq!(app.consecutive_guardrail_stops, 0);
         app.is_processing = true;
         app.status = ProcessingStatus::Streaming;

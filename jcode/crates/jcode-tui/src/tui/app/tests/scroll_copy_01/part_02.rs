@@ -482,12 +482,36 @@ fn test_remote_escape_interrupt_disables_auto_poke_while_processing() {
 
     rt.block_on(app.handle_remote_key(KeyCode::Esc, KeyModifiers::empty(), &mut remote))
         .unwrap();
+    assert_eq!(app.status_notice(), Some("Interrupting...".to_string()));
 
-    assert!(!app.auto_poke_incomplete_todos);
+    // The daemon records the user cancel as a pause (preference preserved) and
+    // reports it over AutoPokeChanged; the client mirrors that state and drops
+    // any stale locally queued poke follow-up.
+    assert!(app.handle_server_event(
+        crate::protocol::ServerEvent::AutoPokeChanged {
+            session_id: None,
+            status: crate::protocol::AutoPokeStatus {
+                preference_enabled: true,
+                effective_enabled: false,
+                pause_reason: Some("cancelled".to_string()),
+                workflow_active: false,
+            },
+            notice: Some(
+                "Auto-poke paused after turn interrupted. Send a new message to resume; Ctrl+P or /poke off disables it."
+                    .to_string(),
+            ),
+        },
+        &mut remote,
+    ));
+    assert!(
+        app.auto_poke_incomplete_todos,
+        "pause keeps the user's armed preference"
+    );
+    assert_eq!(app.auto_poke_pause_reason.as_deref(), Some("cancelled"));
     assert!(app.queued_messages.is_empty());
-    assert_eq!(
-        app.status_notice(),
-        Some("Interrupting... Auto-poke OFF".to_string())
+    assert!(
+        !app.schedule_turn_end_followups(),
+        "paused cycle must not schedule another turn-end follow-up"
     );
 }
 
@@ -748,11 +772,22 @@ fn test_local_escape_without_pending_prompt_still_stops_everything() {
     app.handle_key(KeyCode::Esc, KeyModifiers::empty()).unwrap();
 
     assert!(app.cancel_requested);
-    assert!(!app.auto_poke_incomplete_todos);
+    assert_eq!(
+        app.auto_poke_pause_reason.as_deref(),
+        Some("user_cancelled")
+    );
+    assert!(
+        app.auto_poke_incomplete_todos,
+        "pause keeps the armed preference"
+    );
     assert!(app.queued_messages().is_empty());
+    assert!(
+        !app.schedule_turn_end_followups(),
+        "paused cycle must not schedule another turn-end follow-up"
+    );
     assert_eq!(
         app.status_notice(),
-        Some("Interrupting... Auto-poke OFF".to_string())
+        Some("Interrupting... Auto-poke paused".to_string())
     );
 }
 

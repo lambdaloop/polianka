@@ -217,14 +217,22 @@ fn test_remote_non_retryable_error_stops_auto_poke_after_short_retry_budget() {
         &mut remote,
     );
 
-    assert!(!app.auto_poke_incomplete_todos);
+    assert_eq!(
+        app.auto_poke_pause_reason.as_deref(),
+        Some("non_retryable_error"),
+        "exhausted non-retryable retry budget pauses the auto-poke cycle"
+    );
     assert!(app.queued_messages().is_empty());
     assert!(app.rate_limit_pending_message.is_none());
     assert!(app.rate_limit_reset.is_none());
     assert!(
+        !app.schedule_turn_end_followups(),
+        "paused cycle must not re-arm"
+    );
+    assert!(
         app.display_messages()
             .iter()
-            .any(|m| m.role == "system" && m.content.contains("we stopped poking"))
+            .any(|m| m.role == "system" && m.content.contains("we paused poking"))
     );
 }
 
@@ -265,8 +273,12 @@ fn test_remote_fatal_model_endpoint_error_fails_fast_without_retry_budget() {
     // No retry scheduled: pending cleared immediately, no backoff timer set.
     assert!(app.rate_limit_pending_message.is_none());
     assert!(app.rate_limit_reset.is_none());
-    // Auto-poke is stopped, and an actionable hint is shown.
-    assert!(!app.auto_poke_incomplete_todos);
+    // Auto-poke is paused (preference preserved) so the cycle cannot resend.
+    assert_eq!(
+        app.auto_poke_pause_reason.as_deref(),
+        Some("non_retryable_error")
+    );
+    assert!(app.queued_messages().is_empty());
     assert!(
         app.display_messages()
             .iter()
@@ -2297,8 +2309,16 @@ fn test_rejected_refresh_token_stops_all_automatic_resends_immediately() {
                 ));
                 assert!(app.rate_limit_pending_message.is_none());
                 assert!(app.rate_limit_reset.is_none());
-                assert!(!app.auto_poke_incomplete_todos);
-                assert!(!app.auto_poke_default_on);
+                assert_eq!(
+                    app.auto_poke_pause_reason.as_deref(),
+                    Some("non_retryable_error"),
+                    "terminal refresh rejection must pause the auto-poke cycle"
+                );
+                assert_eq!(app.auto_poke_incomplete_todos, auto_poke);
+                assert!(
+                    app.auto_poke_default_on,
+                    "pause keeps the default-on preference so a later message resumes"
+                );
                 assert!(app.overnight_auto_poke.is_none());
                 assert!(!app.is_processing);
                 assert_eq!(app.input, "keep going");
@@ -2359,8 +2379,15 @@ fn test_local_rejected_refresh_token_stops_pokes_and_preserves_input() {
         app.handle_turn_error(
             "Claude OAuth refresh token was previously rejected by Anthropic and cannot be refreshed. Run `jcode login --provider claude` to mint a fresh token.",
         );
-        assert!(!app.auto_poke_incomplete_todos);
-        assert!(!app.auto_poke_default_on);
+        assert_eq!(
+            app.auto_poke_pause_reason.as_deref(),
+            Some("non_retryable_error")
+        );
+        assert!(
+            app.auto_poke_incomplete_todos,
+            "pause preserves the armed preference"
+        );
+        assert!(app.auto_poke_default_on, "pause preserves default-on");
         assert_eq!(app.input, "keep going");
         assert!(!app.schedule_turn_end_followups());
         assert!(app.queued_messages.is_empty());
@@ -2369,6 +2396,7 @@ fn test_local_rejected_refresh_token_stops_pokes_and_preserves_input() {
             commands::activate_auto_poke(&mut app),
             commands::PokeActivation::SendNow { .. }
         ));
+        assert!(app.auto_poke_pause_reason.is_none());
         assert!(app.auto_poke_incomplete_todos);
         assert!(app.schedule_auto_poke_followup_if_needed());
         assert!(!app.queued_messages.is_empty());

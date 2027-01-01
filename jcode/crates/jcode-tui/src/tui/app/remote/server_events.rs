@@ -124,6 +124,12 @@ fn apply_auto_poke_status(app: &mut App, status: crate::protocol::AutoPokeStatus
     app.auto_poke_incomplete_todos = status.preference_enabled;
     app.auto_poke_default_on = status.preference_enabled;
     app.auto_poke_pause_reason = status.pause_reason;
+    if !status.effective_enabled || !status.preference_enabled {
+        // The daemon owns continuation in remote mode. When it reports the
+        // loop paused or off, any locally queued poke follow-up is stale and
+        // must not dispatch as if the cycle were still running.
+        crate::tui::app::commands::clear_queued_poke_messages(app);
+    }
 }
 
 fn handle_server_event_inner(
@@ -204,10 +210,7 @@ fn handle_server_event_inner(
         app.push_display_message(DisplayMessage::system(message));
         return true;
     }
-    if let ServerEvent::AutoPokeChanged {
-        status, notice, ..
-    } = &event
-    {
+    if let ServerEvent::AutoPokeChanged { status, notice, .. } = &event {
         apply_auto_poke_status(app, status.clone());
         if let Some(notice) = notice.clone() {
             app.push_display_message(DisplayMessage::system(notice));
@@ -1268,6 +1271,7 @@ fn handle_server_event_inner(
                 )
             {
                 app.clear_pending_remote_retry();
+                crate::tui::app::commands::pause_auto_poke_cycle(app, "non_retryable_error");
                 app.overnight_auto_poke = None;
                 if app.pending_provider_failover.is_none()
                     && app.pending_automatic_failover_route.is_none()
@@ -1369,6 +1373,11 @@ fn handle_server_event_inner(
             // auto-retry budget on guaranteed 4xx responses (#387).
             if crate::tui::app::commands::is_fatal_model_endpoint_error(&message) {
                 app.clear_pending_remote_retry();
+                if app.auto_poke_incomplete_todos {
+                    crate::tui::app::commands::stop_auto_poke_for_non_retryable_error(
+                        app, &message,
+                    );
+                }
                 app.push_display_message(DisplayMessage::system(
                     "🛑 Not retrying: the model is not valid for the configured endpoint (e.g. an Ark coding-plan endpoint rejecting a model without the coding plan feature, or a model-not-found). Check the model name and base URL (the coding endpoint `/api/coding/v3` only accepts coding-plan models; use `/api/v3` otherwise), then send again.".to_string(),
                 ));
@@ -1391,6 +1400,7 @@ fn handle_server_event_inner(
                 ) {
                     return false;
                 }
+                crate::tui::app::commands::stop_auto_poke_for_non_retryable_error(app, &message);
                 // Terminal: no retry will fire. Offer a one-keypress switch to
                 // the next best model/auth-method (e.g. an expired OAuth login
                 // -> a working provider) with the failed payload staged.

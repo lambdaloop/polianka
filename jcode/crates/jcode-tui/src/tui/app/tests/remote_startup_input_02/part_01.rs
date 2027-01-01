@@ -1554,11 +1554,22 @@ fn test_escape_interrupt_disables_auto_poke_while_processing() {
     app.handle_key(KeyCode::Esc, KeyModifiers::empty()).unwrap();
 
     assert!(app.cancel_requested);
-    assert!(!app.auto_poke_incomplete_todos);
+    assert_eq!(
+        app.auto_poke_pause_reason.as_deref(),
+        Some("user_cancelled")
+    );
+    assert!(
+        app.auto_poke_incomplete_todos,
+        "pause keeps the armed preference"
+    );
     assert!(app.queued_messages.is_empty());
+    assert!(
+        !app.schedule_turn_end_followups(),
+        "paused cycle must not schedule another turn-end follow-up"
+    );
     assert_eq!(
         app.status_notice(),
-        Some("Interrupting... Auto-poke OFF".to_string())
+        Some("Interrupting... Auto-poke paused".to_string())
     );
 }
 
