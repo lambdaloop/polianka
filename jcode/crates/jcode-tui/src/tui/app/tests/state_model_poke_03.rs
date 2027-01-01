@@ -1281,7 +1281,11 @@ fn test_model_picker_does_not_cache_single_model_fallback() {
 
     app.open_model_picker();
     wait_for_model_picker_load(&mut app);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let calls_after_first_open = calls.load(Ordering::SeqCst);
+    assert!(
+        calls_after_first_open >= 1,
+        "opening the picker should build routes at least once"
+    );
     assert!(
         app.model_picker_cache.is_none(),
         "single-model fallback results should not be retained"
@@ -1289,9 +1293,8 @@ fn test_model_picker_does_not_cache_single_model_fallback() {
 
     app.open_model_picker();
     wait_for_model_picker_load(&mut app);
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        2,
+    assert!(
+        calls.load(Ordering::SeqCst) > calls_after_first_open,
         "single-model fallback should be rebuilt so a later full catalog can surface"
     );
 }

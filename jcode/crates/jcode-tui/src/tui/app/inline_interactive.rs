@@ -1330,6 +1330,19 @@ impl App {
             &available_efforts,
         );
         if current_signature != pending.signature {
+            // Inputs baked into the signature (config default route, perf
+            // policy, remote catalog snapshot) changed while this load was in
+            // flight. Discarding the result is correct, but dropping the
+            // in-flight load silently would leave an open `/model` picker
+            // stuck on its "updating model list" row forever, so start a
+            // fresh load and let the caller keep polling.
+            if self
+                .inline_interactive_state
+                .as_ref()
+                .is_some_and(picker_is_runtime_model_picker)
+            {
+                self.open_model_picker_preserving_input();
+            }
             return false;
         }
 
