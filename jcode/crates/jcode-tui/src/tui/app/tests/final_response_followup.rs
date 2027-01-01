@@ -32,6 +32,7 @@ fn response_test_compaction() -> crate::protocol::ServerEvent {
         messages_compacted: None,
         summary_chars: None,
         active_messages: None,
+        context_revision: 0,
     }
 }
 

@@ -1144,14 +1144,40 @@ impl App {
         )
     }
 
+    /// Revision of the context shape the client currently knows about.
+    ///
+    /// Locally this is the compaction manager's revision (folds, boundary,
+    /// prefix changes). A remote client holds a stub manager, so the revision
+    /// learned from server events is authoritative there.
+    pub(super) fn current_context_shape_revision(&self) -> u64 {
+        if self.is_remote {
+            return self.streaming.context_shape_revision;
+        }
+        self.registry
+            .compaction()
+            .try_read()
+            .map(|manager| manager.context_revision())
+            .unwrap_or(self.streaming.context_shape_revision)
+    }
+
+    /// Record a context-shape revision learned from the manager or a server
+    /// event. Usage reports older than this no longer describe the active
+    /// message list.
+    pub(super) fn note_context_shape_revision(&mut self, revision: u64) {
+        if revision > self.streaming.context_shape_revision {
+            self.streaming.context_shape_revision = revision;
+        }
+    }
+
     pub(super) fn current_stream_context_tokens(&self) -> Option<u64> {
         if self.streaming.streaming_input_tokens == 0 {
             return None;
         }
-        // After a compaction event the last usage report describes the old,
-        // pre-compaction message list; report "unknown" so the UI falls back
-        // to the local estimate over the new active messages (issue #441).
-        if self.streaming.streaming_context_stale {
+        // A usage report only describes the shape it was measured on. After a
+        // fold or boundary change the shape revision moves on and the report
+        // goes stale, so the UI falls back to the fold-aware estimate instead
+        // of showing the pre-compaction prompt size (issue #441).
+        if self.streaming.streaming_usage_revision != self.current_context_shape_revision() {
             return None;
         }
         Some(self.effective_context_tokens_from_usage(
@@ -1171,13 +1197,20 @@ impl App {
     /// figure from a previous call would otherwise be added on top of the new
     /// call's input tokens, inflating the context display (issue #441).
     ///
+    /// `context_revision` is the shape revision the provider measured, when
+    /// known (remote servers stamp it). Reports for a superseded shape still
+    /// update the raw counters but never become the trusted context figure.
+    ///
     /// Returns true when any input/cache counter changed.
     pub(super) fn apply_stream_usage_input_report(
         &mut self,
         input_tokens: Option<u64>,
         cache_read_input_tokens: Option<u64>,
         cache_creation_input_tokens: Option<u64>,
+        context_revision: Option<u64>,
     ) -> bool {
+        let report_revision =
+            context_revision.unwrap_or_else(|| self.current_context_shape_revision());
         let mut usage_changed = false;
         let has_any_report = input_tokens.is_some()
             || cache_read_input_tokens.is_some()
@@ -1201,9 +1234,12 @@ impl App {
             usage_changed = true;
         }
         if usage_changed {
-            // Fresh provider usage describes the current active message list
-            // again, so the stream-derived context figure is trustworthy.
-            self.streaming.streaming_context_stale = false;
+            // The report describes the shape as of `report_revision`; it is
+            // trusted only while that still equals the current shape revision.
+            self.streaming.streaming_usage_revision = report_revision;
+            if context_revision.is_some() {
+                self.note_context_shape_revision(report_revision);
+            }
         }
         usage_changed
     }

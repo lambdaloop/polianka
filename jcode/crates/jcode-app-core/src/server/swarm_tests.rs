@@ -265,6 +265,7 @@ async fn live_status_fanout_projects_worker_events_into_broadcast() {
             cache_read_input: Some(999),
             cache_creation_input: None,
             effective_budget: None,
+            context_revision: 0,
         },
         ServerEvent::ToolStart {
             id: "call".into(),
@@ -310,6 +311,7 @@ async fn live_status_fanout_projects_worker_events_into_broadcast() {
             cache_read_input: None,
             cache_creation_input: None,
             effective_budget: None,
+            context_revision: 0,
         },
     )
     .await;

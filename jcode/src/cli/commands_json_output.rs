@@ -144,6 +144,7 @@ pub(super) fn emit_ndjson_event(
             messages_compacted,
             summary_chars,
             active_messages,
+            context_revision: 0,
         } => write_json_line(
             stdout,
             &serde_json::json!({

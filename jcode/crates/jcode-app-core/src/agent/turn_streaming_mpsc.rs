@@ -1233,12 +1233,14 @@ impl Agent {
                         // the response finishes. Do not manufacture a missing
                         // input or output count from context/session totals.
                         if let (Some(input), Some(output)) = (usage_input, usage_output) {
+                            let context_revision = self.context_revision_now();
                             let _ = event_tx.send(ServerEvent::TokenUsage {
                                 input,
                                 output,
                                 cache_read_input: usage_cache_read,
                                 cache_creation_input: usage_cache_creation,
                                 effective_budget: Some(self.effective_context_budget().await),
+                                context_revision,
                             });
                         }
                         if let Some(input) = usage_input {
@@ -1610,12 +1612,14 @@ impl Agent {
                 || usage_cache_read.is_some()
                 || usage_cache_creation.is_some()
             {
+                let context_revision = self.context_revision_now();
                 let _ = event_tx.send(ServerEvent::TokenUsage {
                     input: usage_input.unwrap_or(0),
                     output: usage_output.unwrap_or(0),
                     cache_read_input: usage_cache_read,
                     cache_creation_input: usage_cache_creation,
                     effective_budget: Some(self.effective_context_budget().await),
+                    context_revision,
                 });
                 // Native compaction is applied and announced below, after
                 // usage. Attribute this response's cache refresh now using
@@ -1752,6 +1756,7 @@ impl Agent {
                 // which is not the pre-compaction context size (#1178).
                 let pre_tokens = native_pre_tokens.or(estimated_pre_tokens);
                 let post_tokens = estimated_post_tokens;
+                let context_revision = self.context_revision_now();
                 let _ = event_tx.send(ServerEvent::Compaction {
                     trigger: native_trigger,
                     pre_tokens,
@@ -1764,6 +1769,7 @@ impl Agent {
                     messages_compacted: Some(compacted_count),
                     summary_chars: None,
                     active_messages: None,
+                    context_revision,
                 });
             }
 

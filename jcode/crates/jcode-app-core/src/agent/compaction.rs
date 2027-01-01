@@ -346,6 +346,7 @@ impl Agent {
     /// carrying its measured before/after token counts.
     pub(super) fn take_recovery_compaction_event(&mut self) -> crate::protocol::ServerEvent {
         let stats = self.last_recovery_compaction.take();
+        let context_revision = self.context_revision_now();
         crate::protocol::ServerEvent::Compaction {
             trigger: "auto_recovery".to_string(),
             pre_tokens: stats.map(|(pre, _, _)| pre),
@@ -356,6 +357,7 @@ impl Agent {
             messages_compacted: None,
             summary_chars: None,
             active_messages: None,
+            context_revision,
         }
     }
 
@@ -515,6 +517,16 @@ impl Agent {
             cache_read_input_tokens,
             cache_creation_input_tokens,
         )
+    }
+
+    /// Revision of the active context shape, used to stamp wire events whose
+    /// payload describes a measurement of that shape.
+    pub fn context_revision_now(&self) -> u64 {
+        self.registry
+            .compaction()
+            .try_read()
+            .map(|manager| manager.context_revision())
+            .unwrap_or(0)
     }
 
     pub(super) fn update_compaction_usage_from_stream(

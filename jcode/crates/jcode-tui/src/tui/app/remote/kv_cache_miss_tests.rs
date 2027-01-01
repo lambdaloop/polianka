@@ -163,6 +163,7 @@ fn remote_kv_cache_miss_deduplicates_token_usage_local_classification() {
             output: 10,
             cache_read_input: Some(0),
             cache_creation_input: None,
+            context_revision: 0,
         },
         &mut remote,
     );
@@ -176,6 +177,7 @@ fn remote_kv_cache_miss_deduplicates_token_usage_local_classification() {
             output: 10,
             cache_read_input: Some(0),
             cache_creation_input: None,
+            context_revision: 0,
         },
         &mut remote,
     );
@@ -323,6 +325,7 @@ fn remote_compaction_notice_follows_buffered_response() {
             messages_compacted: None,
             summary_chars: None,
             active_messages: None,
+            context_revision: 0,
         },
         &mut remote,
     );

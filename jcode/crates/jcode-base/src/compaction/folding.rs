@@ -203,6 +203,7 @@ impl CompactionManager {
             self.estimate_calibration = next_calibration(self.estimate_calibration, tokens, raw);
         }
         self.observed_input_tokens = Some(tokens);
+        self.observed_revision = self.context_revision;
     }
 
     fn fold_changed(&mut self, trigger: &str) {

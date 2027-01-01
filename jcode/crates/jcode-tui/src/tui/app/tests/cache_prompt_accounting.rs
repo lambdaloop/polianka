@@ -5,6 +5,7 @@ fn record_reported_test_cache_usage(app: &mut App) -> bool {
         Some(app.streaming.streaming_input_tokens),
         app.streaming.streaming_cache_read_tokens,
         app.streaming.streaming_cache_creation_tokens,
+        None,
     );
     app.record_completed_stream_cache_usage()
 }
@@ -23,7 +24,7 @@ fn cache_accounting_cancelled_request_without_usage_keeps_previous_cache_state()
         }
         let first = vec![Message::user("first")];
         app.begin_kv_cache_request(&first, &[], "system", "");
-        app.apply_stream_usage_input_report(Some(314), Some(587_580), Some(1_055));
+        app.apply_stream_usage_input_report(Some(314), Some(587_580), Some(1_055), None);
         app.push_turn_footer(Some(1.0));
         let completed_at = app.kv_cache.kv_cache_baseline.as_ref().unwrap().completed_at;
         let last_api = app.last_api_completed;
@@ -112,6 +113,7 @@ fn cache_accounting_remote_late_claude_usage_keeps_reusable_boundary() {
             effective_budget: None,
             input: 2_482, output: 100,
             cache_read_input: Some(615_629), cache_creation_input: Some(write),
+            context_revision: 0,
         }, &mut remote);
     }
     assert_eq!(app.kv_cache.kv_cache_baseline.as_ref().unwrap().input_tokens, 617_004);
@@ -133,6 +135,7 @@ fn cache_accounting_remote_late_claude_usage_keeps_reusable_boundary() {
         effective_budget: None,
         input: 2_482, output: 101,
         cache_read_input: Some(615_629), cache_creation_input: Some(1_375),
+        context_revision: 0,
     }, &mut remote);
     assert!(app.kv_cache.kv_cache_baseline.is_none());
     assert!(app.token_accounting.cache_next_optimal_input_tokens.is_none());
@@ -225,6 +228,7 @@ fn cache_accounting_remote_snapshots_count_openai_prompt_once() {
                 output: 100,
                 cache_read_input: Some(read),
                 cache_creation_input: write,
+                context_revision: 0,
             },
             &mut remote,
         );

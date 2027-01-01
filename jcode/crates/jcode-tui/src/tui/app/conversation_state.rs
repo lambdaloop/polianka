@@ -413,11 +413,13 @@ impl App {
         self.context_warning_shown = false;
         // The sidebar/status context figure is derived from the last
         // provider-reported stream usage, which described the *pre-compaction*
-        // message list. Mark it stale so the display falls back to the local
-        // estimate over the new (summary + recent) active messages until the
-        // next provider usage report arrives (issue #441). The raw counters
-        // are kept intact for turn footers and cost accounting.
-        self.streaming.streaming_context_stale = true;
+        // message list. Move the known shape revision to the current one so
+        // that only a report measured on the new shape can drive the meter
+        // again; until then the display falls back to the fold-aware estimate
+        // (issue #441). The raw counters are kept intact for turn footers and
+        // cost accounting.
+        let revision = self.current_context_shape_revision();
+        self.note_context_shape_revision(revision);
         self.streaming.streaming_usage_call_reset_pending = true;
         self.bump_context_revision();
     }

@@ -319,6 +319,7 @@ mod tests {
             cache_read_input: None,
             cache_creation_input: None,
             effective_budget: None,
+            context_revision: 0,
         };
         p.observe(&request(), now);
         p.observe(&usage(20), now);
@@ -371,6 +372,7 @@ mod tests {
                 cache_read_input: Some(900),
                 cache_creation_input: None,
                 effective_budget: None,
+                context_revision: 0,
             },
             start + Duration::from_secs(2),
         );
@@ -383,6 +385,7 @@ mod tests {
                 cache_read_input: None,
                 cache_creation_input: None,
                 effective_budget: None,
+                context_revision: 0,
             },
             start + Duration::from_secs(2),
         );
@@ -400,6 +403,7 @@ mod tests {
                 cache_read_input: None,
                 cache_creation_input: None,
                 effective_budget: None,
+                context_revision: 0,
             },
             start + Duration::from_secs(2),
         );
@@ -449,6 +453,7 @@ mod tests {
                 cache_read_input: None,
                 cache_creation_input: None,
                 effective_budget: None,
+                context_revision: 0,
             },
             start + Duration::from_secs(103),
         );

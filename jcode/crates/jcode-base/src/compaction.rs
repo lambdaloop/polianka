@@ -241,6 +241,10 @@ pub struct CompactionManager {
     /// Revision for context-shape changes (folds, summaries, boundary, model
     /// prefix). Display caches and stream reports key on it.
     context_revision: u64,
+
+    /// Revision the stored observed usage was measured against. A report for an
+    /// older context shape is stale and must not drive the meter.
+    observed_revision: u64,
 }
 
 impl CompactionManager {
@@ -281,6 +285,7 @@ impl CompactionManager {
             static_prefix: StaticPrefix::unmeasured(),
             estimate_calibration: CALIBRATION_SEED,
             context_revision: 0,
+            observed_revision: 0,
         }
     }
 
@@ -902,7 +907,7 @@ impl CompactionManager {
             prefix: self.static_prefix,
             token_budget: self.token_budget,
             calibration: self.estimate_calibration,
-            observed_tokens: self.observed_input_tokens,
+            observed_tokens: self.fresh_observed_input_tokens(),
             revision: self.context_revision,
         })
     }
@@ -937,9 +942,20 @@ impl CompactionManager {
         estimate_compaction_tokens(self.active_summary.as_ref(), 0, self.token_budget)
     }
 
+    /// Provider-reported input usage for the active context shape, or `None`
+    /// when the report describes a shape that has since changed.
+    pub fn fresh_observed_input_tokens(&self) -> Option<u64> {
+        if self.observed_revision == self.context_revision {
+            self.observed_input_tokens
+        } else {
+            None
+        }
+    }
+
     /// Store provider-reported input token usage for compaction decisions.
     pub fn update_observed_input_tokens(&mut self, tokens: u64) {
         self.observed_input_tokens = Some(tokens);
+        self.observed_revision = self.context_revision;
     }
 
     /// Store a provider report and re-calibrate the estimator from it.
@@ -953,13 +969,14 @@ impl CompactionManager {
                 next_calibration(self.estimate_calibration, tokens, raw);
         }
         self.observed_input_tokens = Some(tokens);
+        self.observed_revision = self.context_revision;
     }
 
     /// Best-effort current token count using the caller's messages.
     pub fn effective_token_count_with(&self, all_messages: &[Message]) -> usize {
         let estimate = self.token_estimate_with(all_messages);
         let observed = self
-            .observed_input_tokens
+            .fresh_observed_input_tokens()
             .and_then(|tokens| usize::try_from(tokens).ok())
             .unwrap_or(0);
         estimate.max(observed)
@@ -969,7 +986,7 @@ impl CompactionManager {
     pub fn effective_token_count(&self) -> usize {
         let estimate = self.token_estimate();
         let observed = self
-            .observed_input_tokens
+            .fresh_observed_input_tokens()
             .and_then(|tokens| usize::try_from(tokens).ok())
             .unwrap_or(0);
         estimate.max(observed)

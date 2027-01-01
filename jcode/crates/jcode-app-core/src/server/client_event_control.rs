@@ -21,7 +21,10 @@ pub(super) fn server_reload_starting() -> bool {
     )
 }
 
-pub(super) fn compaction_server_event(event: crate::compaction::CompactionEvent) -> ServerEvent {
+pub(super) fn compaction_server_event(
+    event: crate::compaction::CompactionEvent,
+    context_revision: u64,
+) -> ServerEvent {
     ServerEvent::Compaction {
         trigger: event.trigger,
         pre_tokens: event.pre_tokens,
@@ -32,6 +35,7 @@ pub(super) fn compaction_server_event(event: crate::compaction::CompactionEvent)
         messages_compacted: event.messages_compacted,
         summary_chars: event.summary_chars,
         active_messages: event.active_messages,
+        context_revision,
     }
 }
 
@@ -39,9 +43,9 @@ pub(super) async fn poll_agent_compaction_completion(
     agent: Arc<Mutex<Agent>>,
 ) -> Option<ServerEvent> {
     let mut agent_guard = agent.lock().await;
-    agent_guard
-        .poll_compaction_completion_event()
-        .map(compaction_server_event)
+    let event = agent_guard.poll_compaction_completion_event();
+    let context_revision = agent_guard.context_revision_now();
+    event.map(|event| compaction_server_event(event, context_revision))
 }
 
 pub(super) async fn refresh_session_control_handle(

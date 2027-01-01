@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Serde helper for revision counters whose default (`0`) means "unknown".
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
 /// Auto-poke status for one session, shown in the client and sent on changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoPokeStatus {
@@ -301,6 +306,10 @@ pub enum ServerEvent {
         /// Authoritative session context budget after applying its override.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effective_budget: Option<usize>,
+        /// Context-shape revision this report describes. Clients drop reports
+        /// for a shape that has since changed (folds, boundary, model switch).
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        context_revision: u64,
     },
 
     /// Prompt-shape signature for the API request that will later report token
@@ -552,6 +561,10 @@ pub enum ServerEvent {
         /// Count of recent messages still kept verbatim after compaction
         #[serde(default, skip_serializing_if = "Option::is_none")]
         active_messages: Option<usize>,
+        /// Context-shape revision produced by this compaction. Usage reports
+        /// below this revision describe the pre-compaction shape.
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        context_revision: u64,
     },
 
     /// Message/turn completed

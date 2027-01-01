@@ -34,6 +34,7 @@ impl Agent {
                     .map(|t| format!(" {} tokens", t))
                     .unwrap_or_default()
             ));
+            let context_revision = self.context_revision_now();
             let _ = event_tx.send(ServerEvent::Compaction {
                 trigger: event.trigger.clone(),
                 pre_tokens: event.pre_tokens,
@@ -44,6 +45,7 @@ impl Agent {
                 messages_compacted: event.messages_compacted,
                 summary_chars: event.summary_chars,
                 active_messages: event.active_messages,
+                context_revision,
             });
             // Compaction clears the tool lock, so rebuild the foreground
             // request metadata rather than relying on the pre-compaction snapshot.

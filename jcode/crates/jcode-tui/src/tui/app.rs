@@ -868,12 +868,14 @@ struct StreamingProgress {
     /// into the context-size display for a call that reported no cache usage
     /// (issue #441).
     streaming_usage_call_reset_pending: bool,
-    /// True when the last provider-reported usage no longer describes the
-    /// active message list (set when a compaction event is applied). While
-    /// stale, `current_stream_context_tokens()` returns `None` so the context
-    /// display falls back to the local estimate. Cleared by the next usage
-    /// report (issue #441).
-    streaming_context_stale: bool,
+    /// Context-shape revision the last applied usage report describes.
+    /// `current_stream_context_tokens()` only trusts the report while it equals
+    /// the current shape revision, so a fold or boundary change silently
+    /// invalidates old numbers without a boolean to race with.
+    streaming_usage_revision: u64,
+    /// Latest context-shape revision learned from the manager (local) or from
+    /// server events (remote). Monotonic within a session.
+    context_shape_revision: u64,
     // Accurate TPS tracking: counts model output generation time, not tool execution.
     /// Set while the provider is generating output tokens (text, reasoning, or tool-call JSON).
     streaming_tps_start: Option<Instant>,

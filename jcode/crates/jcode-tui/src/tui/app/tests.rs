@@ -890,6 +890,7 @@ fn remote_token_usage_records_cache_stats_before_done_and_dedupes_snapshots() {
             output: 153,
             cache_read_input: Some(0),
             cache_creation_input: None,
+            context_revision: 0,
         },
         &mut remote,
     );
@@ -914,6 +915,7 @@ fn remote_token_usage_records_cache_stats_before_done_and_dedupes_snapshots() {
             output: 153,
             cache_read_input: Some(0),
             cache_creation_input: None,
+            context_revision: 0,
         },
         &mut remote,
     );
@@ -1914,6 +1916,7 @@ include!("tests/kv_cache_provider_identity.rs");
 include!("tests/cache_retention_routes.rs");
 
 include!("tests/cache_prompt_accounting.rs");
+include!("tests/context_revision_freshness.rs");
 
 #[path = "tests_additional_tests.rs"]
 mod additional_materialized_provider_messages_share_payload_and_detach_on_edit;

@@ -734,11 +734,14 @@ impl App {
                                         cache_read_input_tokens,
                                         cache_creation_input_tokens,
                                     } => {
+                                        // Local streams read the shape revision
+                                        // straight from the manager.
                                         let mut usage_changed = self
                                             .apply_stream_usage_input_report(
                                                 input_tokens,
                                                 cache_read_input_tokens,
                                                 cache_creation_input_tokens,
+                                                None,
                                             );
                                         if let Some(output) = output_tokens {
                                             self.streaming.streaming_output_tokens = output;

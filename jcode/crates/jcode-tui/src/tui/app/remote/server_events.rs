@@ -496,6 +496,7 @@ fn handle_server_event_inner(
             output,
             cache_read_input,
             cache_creation_input,
+            context_revision,
             ..
         } => {
             let previous_input = app.streaming.streaming_input_tokens;
@@ -511,6 +512,7 @@ fn handle_server_event_inner(
                 Some(input),
                 cache_read_input,
                 cache_creation_input,
+                Some(context_revision),
             );
             app.streaming.streaming_output_tokens = output;
             if app.record_completed_stream_cache_usage() {
@@ -3210,7 +3212,11 @@ fn handle_server_event_inner(
             messages_compacted,
             summary_chars,
             active_messages,
+            context_revision,
         } => {
+            // The compaction event carries the shape revision it produced, so
+            // usage reports stamped below it cannot drive the meter.
+            app.note_context_shape_revision(context_revision);
             app.handle_compaction_event(crate::compaction::CompactionEvent {
                 trigger,
                 pre_tokens,
