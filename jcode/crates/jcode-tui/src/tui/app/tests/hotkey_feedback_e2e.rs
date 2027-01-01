@@ -56,6 +56,9 @@ fn unknown_ctrl_chord_sets_hotkey_feedback_with_suggestion() {
 
 #[test]
 fn rare_known_hotkey_sets_feedback_and_repeats_stop_once_familiar() {
+    // Hotkey usage counters are loaded from and saved to the app config dir
+    // under JCODE_HOME, which other tests repoint under this lock.
+    let _env_lock = crate::storage::lock_test_env();
     let mut app = create_test_app();
 
     // Ctrl+T toggles queue mode; a fresh JCODE_HOME has no usage history, so

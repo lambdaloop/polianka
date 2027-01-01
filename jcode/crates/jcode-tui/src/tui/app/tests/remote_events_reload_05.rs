@@ -231,6 +231,9 @@ fn test_disconnect_still_clears_pending_for_non_queued_shapes() {
 
 #[test]
 fn test_save_input_for_reload_persists_inflight_queued_continuation() {
+    // Reload state is written to and read back from JCODE_HOME, which other
+    // tests repoint under this lock.
+    let _env_lock = crate::storage::lock_test_env();
     let mut app = create_test_app();
     let session_id = format!("test-391-inflight-{}", std::process::id());
 
@@ -802,6 +805,9 @@ fn remote_done_does_not_repeat_ownership_notice() {
 
 #[test]
 fn test_save_input_for_reload_removes_stale_file_when_state_is_empty() {
+    // The reload file lives under JCODE_HOME and its path is resolved across
+    // several saves, so keep the home stable for the whole test.
+    let _env_lock = crate::storage::lock_test_env();
     let mut app = create_test_app();
     let session_id = format!("test-391-stale-{}", std::process::id());
 

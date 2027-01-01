@@ -595,6 +595,9 @@ fn test_system_reminder_goes_to_transcript_not_system_prompt() {
 
 #[test]
 fn test_recover_session_without_tools_preserves_debug_and_canary_flags() {
+    // Recovery saves the new session under JCODE_HOME and the cleanup below
+    // resolves the same home, which other tests repoint under this lock.
+    let _env_lock = crate::storage::lock_test_env();
     let mut app = create_test_app();
     app.session.is_debug = true;
     app.session.is_canary = true;
@@ -1050,6 +1053,9 @@ fn test_selfdev_command_spawns_session_in_test_mode() {
 
 #[test]
 fn test_save_and_restore_reload_state_preserves_queued_messages() {
+    // Reload state is written to and read back from JCODE_HOME, which other
+    // tests repoint under this lock.
+    let _env_lock = crate::storage::lock_test_env();
     let mut app = create_test_app();
     let session_id = format!("test-reload-{}", std::process::id());
 
@@ -1178,6 +1184,9 @@ fn test_save_and_restore_reload_state_preserves_interleave_and_pending_retry() {
 
 #[test]
 fn test_save_and_restore_reload_state_promotes_inflight_prompt_to_startup_submission() {
+    // Reload state is written to and read back from JCODE_HOME, which other
+    // tests repoint under this lock.
+    let _env_lock = crate::storage::lock_test_env();
     let mut app = create_test_app();
     let session_id = format!("test-reload-inflight-prompt-{}", std::process::id());
 
