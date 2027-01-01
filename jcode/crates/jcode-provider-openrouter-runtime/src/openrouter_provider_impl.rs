@@ -622,6 +622,7 @@ impl Provider for OpenRouterProvider {
             static_reasoning_config: self.static_reasoning_config.clone(),
             max_tokens: self.max_tokens,
             extra_body: self.extra_body.clone(),
+            default_architect_ttft_ms: self.default_architect_ttft_ms,
             static_models: self.static_models.clone(),
             static_context_limits: self.static_context_limits.clone(),
             static_image_input_support: self.static_image_input_support.clone(),
@@ -669,10 +670,26 @@ impl OpenRouterProvider {
     /// and let the model name choose. Other models keep the plain exchange
     /// defaults, and a user-supplied `exchange.limits.price` wins.
     pub(crate) fn request_extra_body(&self, model: &str) -> Option<serde_json::Map<String, Value>> {
+        self.request_extra_body_with_relaxables(model).0
+    }
+
+    /// [`Self::request_extra_body`] plus which injected routing defaults an
+    /// Architect `no_eligible_offer` refusal may relax on an immediate retry.
+    pub(crate) fn request_extra_body_with_relaxables(
+        &self,
+        model: &str,
+    ) -> (
+        Option<serde_json::Map<String, Value>>,
+        RelaxableExchangeDefaults,
+    ) {
         let mut extra = self.extra_body.clone();
         if self.profile_id.as_deref() != Some("architect") {
-            return extra;
+            return (extra, RelaxableExchangeDefaults::default());
         }
+        let mut relaxable = RelaxableExchangeDefaults {
+            price_ceiling: false,
+            ttft_ms: self.default_architect_ttft_ms,
+        };
         if let Some(axis) = model.trim().strip_prefix("architect.auto:")
             && !axis.is_empty()
             && !axis.eq_ignore_ascii_case("cheapest")
@@ -700,7 +717,7 @@ impl OpenRouterProvider {
             }
         }
         if model != "deepseek-v4.1-flash-1214" {
-            return extra;
+            return (extra, relaxable);
         }
         if let Some(exchange) = extra
             .get_or_insert_with(serde_json::Map::new)
@@ -711,12 +728,15 @@ impl OpenRouterProvider {
                 .entry("limits")
                 .or_insert_with(|| Value::Object(serde_json::Map::new()))
                 .as_object_mut()
+            && !limits.contains_key("price")
         {
-            limits.entry("price").or_insert_with(
-                || serde_json::json!({"input_usd_per_mtok": 0.045, "output_usd_per_mtok": 0.15}),
+            limits.insert(
+                "price".to_string(),
+                serde_json::json!({"input_usd_per_mtok": 0.045, "output_usd_per_mtok": 0.15}),
             );
+            relaxable.price_ceiling = true;
         }
-        extra
+        (extra, relaxable)
     }
 
     async fn complete_azure_responses(
@@ -731,7 +751,7 @@ impl OpenRouterProvider {
         };
 
         let model = self.model.read().await.clone();
-        let extra_body = self.request_extra_body(&model);
+        let (extra_body, relaxable_defaults) = self.request_extra_body_with_relaxables(&model);
         let mut input = build_responses_input(messages);
         insert_additional_tools(&mut input, messages, tools);
         downgrade_web_search_calls(&mut input);
@@ -807,6 +827,7 @@ impl OpenRouterProvider {
                 model,
                 false,
                 Vec::new(),
+                relaxable_defaults,
             )
             .await;
         });
@@ -941,7 +962,6 @@ fn declares_image_input(model: &jcode_provider_openrouter::ModelInfo) -> bool {
 #[path = "openrouter_canonical_input_tests.rs"]
 mod canonical_input_tests;
 
-
 impl OpenRouterProvider {
     /// Stream a completion, optionally forcing one tool call on this turn.
     async fn complete_with_tool_choice(
@@ -965,7 +985,7 @@ impl OpenRouterProvider {
         let model = self.model.read().await.clone();
         let responses_api =
             model_uses_responses_api(&self.api_base, self.profile_id.as_deref(), &model);
-        let extra_body = self.request_extra_body(&model);
+        let (extra_body, relaxable_defaults) = self.request_extra_body_with_relaxables(&model);
         let reasoning_effort = self.reasoning_effort();
         let thinking_override = Self::thinking_override();
         // Moonshot's dedicated Kimi coding endpoint enables thinking server-side
@@ -1275,6 +1295,7 @@ impl OpenRouterProvider {
                 model_for_stream,
                 responses_api,
                 applied_reasoning_exclusions,
+                relaxable_defaults,
             )
             .await;
         });

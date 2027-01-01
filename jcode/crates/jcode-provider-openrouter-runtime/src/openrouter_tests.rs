@@ -1369,6 +1369,7 @@ fn make_provider() -> OpenRouterProvider {
         static_reasoning_config: HashMap::new(),
         max_tokens: None,
         extra_body: None,
+        default_architect_ttft_ms: false,
         static_models: Vec::new(),
         static_context_limits: HashMap::new(),
         static_image_input_support: HashMap::new(),
@@ -1405,6 +1406,7 @@ fn make_custom_compatible_provider() -> OpenRouterProvider {
         static_reasoning_config: HashMap::new(),
         max_tokens: None,
         extra_body: None,
+        default_architect_ttft_ms: false,
         static_models: Vec::new(),
         static_context_limits: HashMap::new(),
         static_image_input_support: HashMap::new(),
@@ -1596,6 +1598,35 @@ fn drain_provider_stream(provider: &OpenRouterProvider) {
             }
         }
     });
+}
+
+fn drain_provider_stream_and_capture_requests(
+    provider: &OpenRouterProvider,
+    request_rx: &mpsc::Receiver<String>,
+    expected: usize,
+) -> (anyhow::Result<()>, Vec<serde_json::Value>) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let result = rt.block_on(async {
+        let messages = vec![Message::user("continue")];
+        let mut stream = provider.complete(&messages, &[], "", None).await?;
+        while let Some(event) = stream.next().await {
+            if let Err(err) = event {
+                return Err(err);
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+    let mut bodies = Vec::with_capacity(expected);
+    for index in 0..expected {
+        let request = request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| panic!("capture request {index}"));
+        bodies.push(parse_captured_request_body(&request));
+    }
+    (result, bodies)
 }
 
 #[test]
@@ -2158,6 +2189,108 @@ fn architect_no_eligible_offer_retries_with_exponential_backoff() {
             "{label} request must not add reasoning-drop exclusions for a market refusal: {body}"
         );
     }
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
+fn architect_market_refusal_relaxes_injected_price_and_ttft_limits() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let refusal_body = r#"{"error":{"message":"no offer met the requirements. Any one of these works:","type":"architect_error","code":"no_eligible_offer","param":"exchange.max_output_usd_per_mtok","retryable":false,"eligibility":{"excluded":[{"provider":"blackfuel","reason":"rate_above_ceiling","detail":"your input ceiling is 0.045 USD per Mtok"},{"provider":"alpha-sh","reason":"provider_blocked"},{"provider":"muken","reason":"service_too_slow"}]}},"fixes":[{"reason":"rate_above_ceiling","offers":12,"param":"exchange.max_output_usd_per_mtok","owner":{"kind":"request"},"admits":["blackfuel"]},{"reason":"provider_blocked","offers":3,"param":"exchange.excluded_providers","owner":{"kind":"request"},"admits":["boundless","marscompute"]},{"reason":"service_too_slow","offers":1,"param":"exchange.ttft_ms","owner":{"kind":"request"},"admits":["muken"]}]}"#;
+    let (api_base, request_rx) =
+        spawn_exclusion_refusal_then_stream_server(refusal_body, "data: [DONE]\n\n");
+    let provider = OpenRouterProvider {
+        api_base,
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new("deepseek-v4.1-flash-1214".to_string())),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"},
+                "limits": {"ttft_ms": 15000}
+            }
+        })
+        .as_object()
+        .cloned(),
+        default_architect_ttft_ms: true,
+        ..make_custom_compatible_provider()
+    };
+
+    let (result, bodies) = drain_provider_stream_and_capture_requests(&provider, &request_rx, 2);
+    assert!(
+        result.is_ok(),
+        "market refusal must retry once without injected ceilings: {result:?}"
+    );
+    let (first, second) = (&bodies[0], &bodies[1]);
+    assert_eq!(
+        first["exchange"]["limits"]["price"],
+        serde_json::json!({"input_usd_per_mtok": 0.045, "output_usd_per_mtok": 0.15}),
+        "first request carries the default rate ceiling: {first}"
+    );
+    assert_eq!(
+        first["exchange"]["limits"]["ttft_ms"],
+        serde_json::json!(15000),
+        "first request carries the default ttft limit: {first}"
+    );
+    assert!(
+        second["exchange"].get("limits").is_none(),
+        "retry must drop both injected limits: {second}"
+    );
+    assert_eq!(
+        second["exchange"]["candidates"]["service_tier"],
+        serde_json::json!("standard"),
+        "other exchange routing fields must survive the relaxation: {second}"
+    );
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
+fn architect_market_refusal_keeps_user_price_ceiling_while_relaxing_injected_ttft() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let refusal_body = r#"{"error":{"message":"no offer met the requirements. Any one of these works:","type":"architect_error","code":"no_eligible_offer","param":"exchange.max_output_usd_per_mtok","retryable":false,"eligibility":{"excluded":[{"provider":"blackfuel","reason":"rate_above_ceiling"},{"provider":"muken","reason":"service_too_slow"}]}},"fixes":[{"reason":"rate_above_ceiling","param":"exchange.max_output_usd_per_mtok","owner":{"kind":"request"},"admits":["blackfuel"]},{"reason":"service_too_slow","param":"exchange.ttft_ms","owner":{"kind":"request"},"admits":["muken"]}]}"#;
+    let (api_base, request_rx) =
+        spawn_exclusion_refusal_then_stream_server(refusal_body, "data: [DONE]\n\n");
+    let user_price = serde_json::json!({"input_usd_per_mtok": 0.09, "output_usd_per_mtok": 0.3});
+    let provider = OpenRouterProvider {
+        api_base,
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new("deepseek-v4.1-flash-1214".to_string())),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"},
+                "limits": {"price": user_price.clone(), "ttft_ms": 15000}
+            }
+        })
+        .as_object()
+        .cloned(),
+        default_architect_ttft_ms: true,
+        ..make_custom_compatible_provider()
+    };
+
+    let (result, bodies) = drain_provider_stream_and_capture_requests(&provider, &request_rx, 2);
+    assert!(
+        result.is_ok(),
+        "market refusal must retry after relaxing the injected ttft limit: {result:?}"
+    );
+    let (first, second) = (&bodies[0], &bodies[1]);
+    assert_eq!(
+        first["exchange"]["limits"]["price"], user_price,
+        "first request keeps the user price ceiling: {first}"
+    );
+    assert_eq!(
+        second["exchange"]["limits"]["price"], user_price,
+        "retry must preserve a user-supplied price ceiling: {second}"
+    );
+    assert!(
+        second["exchange"]["limits"].get("ttft_ms").is_none(),
+        "retry must drop the injected ttft limit: {second}"
+    );
     jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
 }
 
@@ -4138,6 +4271,7 @@ fn midstream_transport_fault_emits_retry_rollback_before_replay() {
             "test-model".to_string(),
             false,
             Vec::new(),
+            RelaxableExchangeDefaults::default(),
         )
         .await;
 
@@ -5089,13 +5223,21 @@ fn architect_price_ceiling_is_scoped_to_the_default_model_and_respects_user_over
         )
         .expect("Architect provider with user ceiling")
     };
-    let body = provider_user_ceiling
-        .request_extra_body("deepseek-v4.1-flash-1214")
-        .unwrap();
+    let (body, relaxable) =
+        provider_user_ceiling.request_extra_body_with_relaxables("deepseek-v4.1-flash-1214");
+    let body = body.unwrap();
     assert_eq!(
         body["exchange"]["limits"]["price"],
         serde_json::json!({"input_usd_per_mtok": 0.09, "output_usd_per_mtok": 0.3}),
         "a user-provided price ceiling wins"
+    );
+    assert!(
+        !relaxable.price_ceiling,
+        "a user-provided price ceiling must not be relaxed on refusal"
+    );
+    assert!(
+        relaxable.ttft_ms,
+        "the injected default ttft limit remains relaxable"
     );
 
     let provider = {
@@ -5105,9 +5247,23 @@ fn architect_price_ceiling_is_scoped_to_the_default_model_and_respects_user_over
         )
         .expect("Architect provider")
     };
-    let default = provider
-        .request_extra_body("deepseek-v4.1-flash-1214")
-        .unwrap();
+    let (default, relaxable) =
+        provider.request_extra_body_with_relaxables("deepseek-v4.1-flash-1214");
+    let default = default.unwrap();
+    assert!(
+        relaxable.price_ceiling,
+        "jcode's default price ceiling may be relaxed on refusal"
+    );
+    assert!(
+        relaxable.ttft_ms,
+        "jcode's default ttft limit may be relaxed on refusal"
+    );
+    let (_, other_model_relaxable) = provider.request_extra_body_with_relaxables("kimi-k3.1-pro");
+    assert!(
+        !other_model_relaxable.price_ceiling,
+        "other models never carry the DeepSeek ceiling"
+    );
+    assert!(other_model_relaxable.ttft_ms);
     assert_eq!(
         default["exchange"]["limits"]["price"],
         serde_json::json!({"input_usd_per_mtok": 0.045, "output_usd_per_mtok": 0.15})
@@ -5147,6 +5303,22 @@ fn architect_price_ceiling_is_scoped_to_the_default_model_and_respects_user_over
             "{model} keeps the default price ranking"
         );
     }
+
+    let (_, user_ttft_relaxable) = {
+        let _extra = EnvVarGuard::set(
+            "JCODE_OPENAI_EXTRA_BODY",
+            r#"{"exchange":{"limits":{"ttft_ms":25000}}}"#,
+        );
+        let provider_with_ttft = OpenRouterProvider::new_openai_compatible_profile_runtime(
+            jcode_base::provider_catalog::ARCHITECT_PROFILE,
+        )
+        .expect("Architect provider with user ttft");
+        provider_with_ttft.request_extra_body_with_relaxables("deepseek-v4.1-flash-1214")
+    };
+    assert!(
+        !user_ttft_relaxable.ttft_ms,
+        "a user-provided ttft limit must not be relaxed on refusal"
+    );
 
     // Ranking axes encoded in the model name conflict with the default price
     // strategy (`axis_conflict`), so let the model name choose the ranking.

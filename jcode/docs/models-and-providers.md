@@ -98,6 +98,15 @@ this ceiling keeps cheap eligible offers (such as free promotions or
 low-rate suppliers) in front while still allowing failover between them. Other
 models do not get the ceiling so a premium model is never excluded.
 
+Market prices move, so a hard ceiling can occasionally exclude every offer and
+the exchange answers `no_eligible_offer`. When a refusal names a default that
+jcode itself injected (`exchange.limits.price` for the default model,
+`exchange.limits.ttft_ms`, or jcode's reasoning-drop provider exclusions),
+jcode immediately retries once with those injected defaults removed, keeping
+other routing fields such as `service_tier` and privacy requirements. Values
+you set yourself through `JCODE_OPENAI_EXTRA_BODY` or a named profile are never
+relaxed.
+
 jcode does not set `min_tps` by default: it is judged against the requested
 output bound (`max_tokens`), so it rejects small-output requests. If you want a
 different price ceiling for the default model, a budget ceiling on every

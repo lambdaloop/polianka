@@ -116,6 +116,7 @@ fn captured_request_for_host(host: &str, conversation_id: &str) -> String {
             "m".to_string(),
             false,
             Vec::new(),
+            RelaxableExchangeDefaults::default(),
         )
         .await;
         while events.recv().await.is_some() {}

@@ -68,7 +68,8 @@ pub(super) async fn run_stream_with_retries(
     provider_pin: Arc<Mutex<Option<ProviderPin>>>,
     model: String,
     responses_api: bool,
-    applied_reasoning_exclusions: Vec<String>,
+    mut applied_reasoning_exclusions: Vec<String>,
+    mut relaxable_defaults: RelaxableExchangeDefaults,
 ) {
     let mut last_error = None;
     let mut next_retry_delay = None;
@@ -146,27 +147,50 @@ pub(super) async fn run_stream_with_retries(
             }
             Err(e) => {
                 let saw_output = attempt_guard.finish().await;
-                if !retried_without_reasoning_exclusions
-                    && e.downcast_ref::<ProviderExclusionRefusal>().is_some()
-                {
-                    // Strip exactly the quarantine entries this request carried.
-                    // Another session may have already cleared the shared
-                    // registry after a concurrent refusal, so reading it here
-                    // would come back empty and lose the fallback.
-                    let excluded = applied_reasoning_exclusions.clone();
-                    if super::reasoning_drop_routing::remove_reasoning_drop_exclusions(
-                        &mut request,
-                        &excluded,
-                    ) {
-                        jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops(
-                            &api_base, &model,
-                        );
-                        retried_without_reasoning_exclusions = true;
+                if let Some(refusal) = e.downcast_ref::<ExchangeOfferRefusal>() {
+                    let hints = refusal.hints;
+                    let mut relaxed = Vec::new();
+                    if hints.provider_blocked && !retried_without_reasoning_exclusions {
+                        // Strip exactly the quarantine entries this request carried.
+                        // Another session may have already cleared the shared
+                        // registry after a concurrent refusal, so reading it here
+                        // would come back empty and lose the fallback.
+                        let excluded = applied_reasoning_exclusions.clone();
+                        if !excluded.is_empty()
+                            && super::reasoning_drop_routing::remove_reasoning_drop_exclusions(
+                                &mut request,
+                                &excluded,
+                            )
+                        {
+                            applied_reasoning_exclusions.clear();
+                            jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops(
+                                &api_base, &model,
+                            );
+                            retried_without_reasoning_exclusions = true;
+                            relaxed.push(format!(
+                                "reasoning-drop exclusions [{}]",
+                                excluded.join(", ")
+                            ));
+                        }
+                    }
+                    if hints.rate_above_ceiling && relaxable_defaults.price_ceiling {
+                        relaxable_defaults.price_ceiling = false;
+                        if remove_exchange_limit(&mut request, "price") {
+                            relaxed.push("rate ceiling".to_string());
+                        }
+                    }
+                    if hints.service_too_slow && relaxable_defaults.ttft_ms {
+                        relaxable_defaults.ttft_ms = false;
+                        if remove_exchange_limit(&mut request, "ttft_ms") {
+                            relaxed.push("ttft limit".to_string());
+                        }
+                    }
+                    if !relaxed.is_empty() {
                         immediate_retry = true;
                         jcode_base::logging::warn(&format!(
-                            "Provider routing excluded [{}] for dropping reasoning, which left no eligible offer for model {}; retrying once without those exclusions",
-                            excluded.join(", "),
-                            model
+                            "Architect exchange no_eligible_offer for model {}; retrying once without jcode default {}",
+                            model,
+                            relaxed.join(" and ")
                         ));
                         continue;
                     }
@@ -330,9 +354,10 @@ async fn stream_response(
             ),
             retry_after,
         );
-        if body_reports_blocked_provider_refusal(&body) {
-            return Err(anyhow::Error::new(ProviderExclusionRefusal {
+        if let Some(hints) = parse_exchange_refusal(&body) {
+            return Err(anyhow::Error::new(ExchangeOfferRefusal {
                 source: error,
+                hints,
             }));
         }
         return Err(error);
@@ -484,24 +509,46 @@ impl std::error::Error for AzureResponseFailure {
     }
 }
 
-/// A provider refusal caused by the request's provider exclusions themselves.
-///
-/// Architect returns `no_eligible_offer` with `provider_blocked` entries when
-/// the exchange's candidate exclude list leaves no offer. The stream retry loop
-/// treats this specially and retries once without our reasoning-drop
-/// exclusions instead of failing the turn.
-#[derive(Debug)]
-struct ProviderExclusionRefusal {
-    source: anyhow::Error,
+/// Request-owned routing constraints the exchange reported in a refusal.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RefusalHints {
+    provider_blocked: bool,
+    rate_above_ceiling: bool,
+    service_too_slow: bool,
+    context_too_large: bool,
 }
 
-impl std::fmt::Display for ProviderExclusionRefusal {
+impl RefusalHints {
+    fn record_reason(&mut self, reason: &str) {
+        match reason {
+            "provider_blocked" => self.provider_blocked = true,
+            "rate_above_ceiling" => self.rate_above_ceiling = true,
+            "service_too_slow" => self.service_too_slow = true,
+            "context_too_large" => self.context_too_large = true,
+            _ => {}
+        }
+    }
+}
+
+/// An exchange refusal telling us why no offer could serve the request.
+///
+/// Architect returns `no_eligible_offer` when its accept says no offer
+/// satisfies the request's constraints. The stream retry loop uses the
+/// reported constraints to relax request-owned defaults it injected (for
+/// example a price ceiling or a ttft limit) once instead of failing the turn.
+#[derive(Debug)]
+struct ExchangeOfferRefusal {
+    source: anyhow::Error,
+    hints: RefusalHints,
+}
+
+impl std::fmt::Display for ExchangeOfferRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.source.fmt(formatter)
     }
 }
 
-impl std::error::Error for ProviderExclusionRefusal {
+impl std::error::Error for ExchangeOfferRefusal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(self.source.as_ref())
     }
@@ -534,39 +581,105 @@ fn stream_event_error_is_retryable(retryable: Option<bool>, message: &str) -> bo
         || lower.contains("empty_response")
 }
 
-fn body_reports_blocked_provider_refusal(body: &str) -> bool {
+/// Parse a `no_eligible_offer` body into the request-owned constraints the
+/// exchange reported, or `None` for any other error body.
+fn parse_exchange_refusal(body: &str) -> Option<RefusalHints> {
     let lower = body.to_ascii_lowercase();
     if lower.contains("no allowed providers") || lower.contains("no endpoints found") {
-        return true;
+        return Some(RefusalHints {
+            provider_blocked: true,
+            ..Default::default()
+        });
     }
     let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return false;
+        return None;
     };
     let error = value.get("error").unwrap_or(&value);
-    if error.get("code").and_then(Value::as_str) != Some("no_eligible_offer") {
-        return false;
+    let code = error.get("code").and_then(Value::as_str);
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if code != Some("no_eligible_offer") && !message.contains("no offer met the requirements") {
+        return None;
     }
-    let blocked_offer = error
+    let mut hints = RefusalHints::default();
+    if let Some(excluded) = error
         .get("eligibility")
         .and_then(|eligibility| eligibility.get("excluded"))
         .and_then(Value::as_array)
-        .is_some_and(|excluded| {
-            excluded.iter().any(|entry| {
-                entry.get("reason").and_then(Value::as_str) == Some("provider_blocked")
-            })
-        });
-    if blocked_offer {
-        return true;
+    {
+        for entry in excluded {
+            if let Some(reason) = entry.get("reason").and_then(Value::as_str) {
+                hints.record_reason(reason);
+            }
+        }
     }
-    [value.get("fixes"), error.get("fixes")]
+    for fix in [value.get("fixes"), error.get("fixes")]
         .into_iter()
         .flatten()
         .filter_map(Value::as_array)
         .flatten()
-        .any(|fix| {
-            fix.get("reason").and_then(Value::as_str) == Some("provider_blocked")
-                && fix.get("param").and_then(Value::as_str) == Some("exchange.excluded_providers")
-        })
+    {
+        let reason = fix
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let param = fix.get("param").and_then(Value::as_str).unwrap_or_default();
+        let request_owned = fix
+            .get("owner")
+            .and_then(|owner| owner.get("kind"))
+            .and_then(Value::as_str)
+            .is_none_or(|kind| kind == "request");
+        if !request_owned {
+            continue;
+        }
+        match reason {
+            "provider_blocked" if param == "exchange.excluded_providers" => {
+                hints.provider_blocked = true;
+            }
+            "rate_above_ceiling" if param.starts_with("exchange.") => {
+                hints.rate_above_ceiling = true;
+            }
+            "service_too_slow" if param.starts_with("exchange.") => {
+                hints.service_too_slow = true;
+            }
+            "context_too_large" => hints.context_too_large = true,
+            _ => {}
+        }
+    }
+    Some(hints)
+}
+
+/// Remove one jcode-injected exchange limit so a refusal can retry without it,
+/// pruning now-empty parent objects so the request stays minimal.
+fn remove_exchange_limit(request: &mut Value, key: &str) -> bool {
+    let Some(request_obj) = request.as_object_mut() else {
+        return false;
+    };
+    let (removed, exchange_empty) = {
+        let Some(exchange) = request_obj
+            .get_mut("exchange")
+            .and_then(Value::as_object_mut)
+        else {
+            return false;
+        };
+        let removed = {
+            let Some(limits) = exchange.get_mut("limits").and_then(Value::as_object_mut) else {
+                return false;
+            };
+            let removed = limits.remove(key).is_some();
+            if limits.is_empty() {
+                exchange.remove("limits");
+            }
+            removed
+        };
+        (removed, exchange.is_empty())
+    };
+    if exchange_empty {
+        request_obj.remove("exchange");
+    }
+    removed
 }
 
 fn retryable_stream_failure(error: &anyhow::Error) -> bool {
@@ -576,12 +689,18 @@ fn retryable_stream_failure(error: &anyhow::Error) -> bool {
     if error.downcast_ref::<TransientStreamEventError>().is_some() {
         return true;
     }
-    // A provider-blocked refusal is a request-exclusion problem, not a
-    // transient market condition. The retry loop already handles our own
-    // reasoning-drop exclusions by retrying once without them; if that did not
-    // apply, the user's own exclusions are permanent and retrying would spin.
-    if error.downcast_ref::<ProviderExclusionRefusal>().is_some() {
-        return false;
+    // A refusal explained only by blocked providers or over-long input is a
+    // deterministic request problem once our own exclusions and defaults were
+    // already relaxed; retrying the same body would spin. Market reasons (rate
+    // ceilings, slow offers) can clear, and an unexplained refusal may be a
+    // transient market outage that resolves, so those still retry.
+    if let Some(refusal) = error.downcast_ref::<ExchangeOfferRefusal>() {
+        let hints = refusal.hints;
+        let market_reason = hints.rate_above_ceiling || hints.service_too_slow;
+        if !market_reason && (hints.context_too_large || hints.provider_blocked) {
+            return false;
+        }
+        return true;
     }
     // Preserve the existing classifier and full transport context for every
     // non-Azure failure, including HTTP errors and reqwest body errors.
@@ -726,22 +845,41 @@ mod tests {
     }
 
     #[test]
-    fn blocked_provider_refusal_detection_requires_provider_blocked_offer() {
-        assert!(body_reports_blocked_provider_refusal(
-            r#"{"error":{"code":"no_eligible_offer","eligibility":{"excluded":[{"provider":"alpha-sh","reason":"provider_blocked"}]}}}"#
-        ));
-        assert!(body_reports_blocked_provider_refusal(
-            r#"{"error":{"code":"no_eligible_offer"},"fixes":[{"reason":"provider_blocked","param":"exchange.excluded_providers"}]}"#
-        ));
-        assert!(body_reports_blocked_provider_refusal(
-            r#"{"error":{"message":"No allowed providers are available for the selected model."}}"#
-        ));
-        assert!(!body_reports_blocked_provider_refusal(
-            r#"{"error":{"code":"no_eligible_offer","eligibility":{"excluded":[{"provider":"muken","reason":"service_too_slow"}]}}}"#
-        ));
-        assert!(!body_reports_blocked_provider_refusal(
-            r#"{"error":{"code":"rate_limit_exceeded"}}"#
-        ));
+    fn exchange_refusal_parser_reports_request_owned_constraints() {
+        let blocked = parse_exchange_refusal(
+            r#"{"error":{"code":"no_eligible_offer","eligibility":{"excluded":[{"provider":"alpha-sh","reason":"provider_blocked"}]}}}"#,
+        )
+        .expect("refusal");
+        assert!(blocked.provider_blocked);
+        assert!(!blocked.rate_above_ceiling);
+
+        let blocked_fix = parse_exchange_refusal(
+            r#"{"error":{"code":"no_eligible_offer"},"fixes":[{"reason":"provider_blocked","param":"exchange.excluded_providers"}]}"#,
+        )
+        .expect("refusal");
+        assert!(blocked_fix.provider_blocked);
+
+        let allowed = parse_exchange_refusal(
+            r#"{"error":{"message":"No allowed providers are available for the selected model."}}"#,
+        )
+        .expect("refusal");
+        assert!(allowed.provider_blocked);
+
+        let slow = parse_exchange_refusal(
+            r#"{"error":{"code":"no_eligible_offer","eligibility":{"excluded":[{"provider":"muken","reason":"service_too_slow"}]}}}"#,
+        )
+        .expect("refusal");
+        assert!(slow.service_too_slow);
+        assert!(!slow.provider_blocked);
+
+        let market = parse_exchange_refusal(
+            r#"{"error":{"code":"no_eligible_offer","param":"exchange.max_output_usd_per_mtok","eligibility":{"excluded":[{"provider":"blackfuel","reason":"rate_above_ceiling"},{"provider":"alpha-sh","reason":"provider_blocked"}]}},"fixes":[{"reason":"rate_above_ceiling","param":"exchange.max_output_usd_per_mtok","owner":{"kind":"request"}},{"reason":"rate_above_ceiling","param":"model","owner":{"kind":"request"}}]}"#,
+        )
+        .expect("refusal");
+        assert!(market.rate_above_ceiling);
+        assert!(market.provider_blocked);
+
+        assert!(parse_exchange_refusal(r#"{"error":{"code":"rate_limit_exceeded"}}"#).is_none());
     }
 
     #[test]

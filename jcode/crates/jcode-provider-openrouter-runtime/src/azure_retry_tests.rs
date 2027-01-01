@@ -116,6 +116,7 @@ fn run_azure(base: String) -> Vec<Result<StreamEvent>> {
                 "deployment".into(),
                 false,
                 Vec::new(),
+                RelaxableExchangeDefaults::default(),
             ),
         )
         .await

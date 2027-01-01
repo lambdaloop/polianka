@@ -789,6 +789,15 @@ pub fn maybe_schedule_standard_openrouter_catalog_refresh(context: &'static str)
 /// env-file edits take effect without a process restart (issue #1386).
 type AuthResolver = Arc<dyn Fn() -> anyhow::Result<ProviderAuth> + Send + Sync>;
 
+/// Request-owned exchange defaults that jcode injected into a request (not the
+/// user), so an Architect `no_eligible_offer` refusal may relax them on retry.
+/// User-supplied constraints stay untouched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RelaxableExchangeDefaults {
+    pub price_ceiling: bool,
+    pub ttft_ms: bool,
+}
+
 pub struct OpenRouterProvider {
     client: Client,
     model: Arc<RwLock<String>>,
@@ -812,6 +821,10 @@ pub struct OpenRouterProvider {
     /// Resolved once at construction from named-profile config or the
     /// `JCODE_OPENAI_EXTRA_BODY` env/env-file value.
     extra_body: Option<serde_json::Map<String, Value>>,
+    /// True when jcode's Architect profile injected the default
+    /// `exchange.limits.ttft_ms` into `extra_body` (the user did not supply
+    /// one), so a market refusal can relax that limit once on retry.
+    default_architect_ttft_ms: bool,
     static_models: Vec<String>,
     static_context_limits: HashMap<String, usize>,
     /// Explicit per-model image-input capability from named-provider `models[].input`.
@@ -1209,6 +1222,16 @@ impl OpenRouterProvider {
         profile_id: Option<&str>,
         extra: Option<serde_json::Map<String, Value>>,
     ) -> Option<serde_json::Map<String, Value>> {
+        Self::with_profile_default_extra_body_provenance(profile_id, extra).0
+    }
+
+    /// Like [`Self::with_profile_default_extra_body`], also returning whether
+    /// jcode injected the Architect default `exchange.limits.ttft_ms` (rather
+    /// than the user supplying it), for refusal-time relaxation.
+    fn with_profile_default_extra_body_provenance(
+        profile_id: Option<&str>,
+        extra: Option<serde_json::Map<String, Value>>,
+    ) -> (Option<serde_json::Map<String, Value>>, bool) {
         match profile_id {
             Some("venice") => {
                 // Venice prepends its own system prompt unless told not to, which
@@ -1222,7 +1245,7 @@ impl OpenRouterProvider {
                         .entry("include_venice_system_prompt")
                         .or_insert(Value::Bool(false));
                 }
-                Some(merged)
+                (Some(merged), false)
             }
             Some("architect") => {
                 // Architect's exchange ranks offers by estimated charge plus
@@ -1230,6 +1253,7 @@ impl OpenRouterProvider {
                 // Rank on charge alone and prefer standard-tier offers, which
                 // includes the plan's free-promotion deployments.
                 let mut merged = extra.unwrap_or_default();
+                let mut default_ttft_ms_injected = false;
                 // A top-level `service_tier` and `exchange.candidates.service_tier`
                 // are rejected together, so let a user-supplied top-level tier win.
                 let has_top_level_tier = merged.contains_key("service_tier");
@@ -1273,9 +1297,10 @@ impl OpenRouterProvider {
                         .entry("limits")
                         .or_insert_with(|| Value::Object(serde_json::Map::new()));
                     if let Some(limits) = limits.as_object_mut() {
-                        limits
-                            .entry("ttft_ms")
-                            .or_insert_with(|| Value::from(15000));
+                        if !limits.contains_key("ttft_ms") {
+                            limits.insert("ttft_ms".to_string(), Value::from(15000));
+                            default_ttft_ms_injected = true;
+                        }
                     }
                     // Keep multi-turn sessions pinned to one deployment so
                     // prefix caching works and `reasoning_details[].source`
@@ -1315,9 +1340,9 @@ impl OpenRouterProvider {
                         }
                     }
                 }
-                Some(merged)
+                (Some(merged), default_ttft_ms_injected)
             }
-            _ => extra,
+            _ => (extra, false),
         }
     }
 
@@ -1555,6 +1580,7 @@ impl OpenRouterProvider {
             disable_reasoning_heuristics: profile.disable_reasoning_heuristics,
             static_reasoning_config,
             max_tokens: Self::configured_max_tokens(Some(profile_name)),
+            default_architect_ttft_ms: false,
             extra_body: Self::resolve_extra_body(
                 profile.extra_body.as_ref(),
                 profile
@@ -1776,10 +1802,11 @@ impl OpenRouterProvider {
             ProviderRouting::default()
         };
         let max_tokens = Self::configured_max_tokens(profile_id.as_deref());
-        let extra_body = Self::with_profile_default_extra_body(
-            profile_id.as_deref(),
-            Self::resolve_extra_body(None, &configured_env_file_name()),
-        );
+        let (extra_body, default_architect_ttft_ms) =
+            Self::with_profile_default_extra_body_provenance(
+                profile_id.as_deref(),
+                Self::resolve_extra_body(None, &configured_env_file_name()),
+            );
         jcode_base::logging::info(&format!(
             "[TIMING] openrouter_new: pre_struct={}ms",
             new_start.elapsed().as_millis()
@@ -1806,6 +1833,7 @@ impl OpenRouterProvider {
             static_reasoning_config: HashMap::new(),
             max_tokens,
             extra_body,
+            default_architect_ttft_ms,
             static_models,
             static_context_limits,
             static_image_input_support: HashMap::new(),
@@ -1864,6 +1892,7 @@ impl OpenRouterProvider {
             static_reasoning_config: HashMap::new(),
             max_tokens: Self::configured_max_tokens(None),
             extra_body: None,
+            default_architect_ttft_ms: false,
             static_models,
             static_context_limits,
             static_image_input_support: HashMap::new(),
@@ -1914,6 +1943,7 @@ impl OpenRouterProvider {
             static_reasoning_config: HashMap::new(),
             max_tokens: Self::configured_max_tokens(None),
             extra_body: Self::resolve_extra_body(None, DEFAULT_ENV_FILE),
+            default_architect_ttft_ms: false,
             static_models: Vec::new(),
             static_context_limits: HashMap::new(),
             static_image_input_support: HashMap::new(),
@@ -2122,6 +2152,7 @@ impl OpenRouterProvider {
                 static_reasoning_config: HashMap::new(),
                 max_tokens: None,
                 extra_body: None,
+                default_architect_ttft_ms: false,
                 static_models: Vec::new(),
                 static_context_limits: HashMap::new(),
                 static_image_input_support: HashMap::new(),

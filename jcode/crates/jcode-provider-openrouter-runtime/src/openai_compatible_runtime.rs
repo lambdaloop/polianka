@@ -55,6 +55,12 @@ impl OpenRouterProvider {
             .clone()
             .unwrap_or_else(|| DEFAULT_MODEL.to_string());
 
+        let (extra_body, default_architect_ttft_ms) =
+            Self::with_profile_default_extra_body_provenance(
+                Some(&resolved.id),
+                Self::resolve_extra_body(None, &resolved.env_file),
+            );
+
         Ok(Self {
             client: jcode_provider_core::shared_http_client(),
             model: Arc::new(RwLock::new(model)),
@@ -72,10 +78,8 @@ impl OpenRouterProvider {
             disable_reasoning_heuristics: false,
             static_reasoning_config: HashMap::new(),
             max_tokens: Self::configured_max_tokens(Some(&resolved.id)),
-            extra_body: Self::with_profile_default_extra_body(
-                Some(&resolved.id),
-                Self::resolve_extra_body(None, &resolved.env_file),
-            ),
+            extra_body,
+            default_architect_ttft_ms,
             static_models,
             static_context_limits,
             static_image_input_support: HashMap::new(),
