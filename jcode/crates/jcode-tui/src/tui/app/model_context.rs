@@ -1398,57 +1398,27 @@ impl App {
         }
         let compaction = self.registry.compaction();
         let mut manager = compaction.try_write().ok()?;
-        let mut provider_messages = self.materialized_provider_messages();
-
-        let usage = manager.context_usage_with(&provider_messages);
-        if usage > 1.5 {
-            let recovery = manager.recover_within_budget(&mut provider_messages);
-            if recovery.did_anything() {
-                self.messages = provider_messages.clone();
-                self.sync_session_compaction_state_from_manager(&manager);
-                return Some(format!(
-                    "{} You can continue.",
-                    recovery.summary_line(usage)
-                ));
-            }
-        }
+        let provider_messages = self.materialized_provider_messages();
 
         let observed_tokens = self
             .current_stream_context_tokens()
             .unwrap_or(self.context_limit);
         manager.update_observed_input_tokens(observed_tokens);
 
-        match manager.force_compact_with(&provider_messages, self.provider.clone()) {
-            Ok(()) => Some(
-                "⚡ Auto-compaction started - summarizing old messages in background. Retry in a moment."
-                    .to_string(),
-            ),
+        match manager.manual_fold(&provider_messages) {
+            Ok(folded) => {
+                self.sync_session_compaction_state_from_manager(&manager);
+                Some(format!(
+                    "⚡ Context compacted: folded {} range(s). You can continue.",
+                    folded
+                ))
+            }
             Err(reason) => {
                 crate::logging::error(&format!(
-                    "[auto_recover] force_compact failed: {}",
+                    "[auto_recover] context-limit fold failed: {}",
                     reason
                 ));
-                match manager.hard_compact_with(&provider_messages) {
-                    Ok(dropped) => {
-                        self.sync_session_compaction_state_from_manager(&manager);
-                        Some(format!(
-                            "⚡ Emergency compaction: dropped {} old messages. You can continue.",
-                            dropped
-                        ))
-                    }
-                    Err(_) => {
-                        let truncated = manager.emergency_truncate_with(&mut provider_messages);
-                        if truncated > 0 {
-                            self.messages = provider_messages;
-                            Some(format!(
-                                "⚡ Emergency truncation: shortened {} large tool result(s) to fit context. You can continue.",
-                                truncated
-                            ))
-                        } else {
-                            None
-                        }
-                    }
-                }
+                None
             }
         }
     }
@@ -1851,55 +1821,17 @@ impl App {
             let compaction = self.registry.compaction();
             match compaction.try_write() {
                 Ok(mut manager) => {
-                    let mut provider_messages = self.materialized_provider_messages();
+                    let provider_messages = self.materialized_provider_messages();
                     if let Some(tokens) = observed_tokens {
                         manager.update_observed_input_tokens(tokens);
                     }
-                    let usage = manager.context_usage_with(&provider_messages);
-                    if usage > 1.5 {
-                        let recovery = manager.recover_within_budget(&mut provider_messages);
-                        match recovery.dropped {
-                            Some(dropped) if dropped > 0 => {
-                                self.sync_session_compaction_state_from_manager(&manager);
-                                actions.push(format!(
-                                    "Emergency compaction: dropped {} old messages (context was at {:.0}%).",
-                                    dropped,
-                                    usage * 100.0
-                                ));
-                            }
-                            Some(_) => {}
-                            None => {
-                                notes.push("Hard compaction failed.".to_string());
-                            }
+                    match manager.manual_fold(&provider_messages) {
+                        Ok(folded) => {
+                            self.sync_session_compaction_state_from_manager(&manager);
+                            actions.push(format!("Folded {} old range(s) out of context.", folded));
                         }
-                        if recovery.truncated > 0 {
-                            self.messages = provider_messages.clone();
-                            actions.push(format!(
-                                "Emergency truncation: shortened {} large tool result(s) to fit context.",
-                                recovery.truncated
-                            ));
-                        }
-                    } else {
-                        match manager.force_compact_with(&provider_messages, self.provider.clone())
-                        {
-                            Ok(()) => {
-                                actions.push("Started background context compaction.".to_string())
-                            }
-                            Err(reason) => match manager.hard_compact_with(&provider_messages) {
-                                Ok(dropped) => {
-                                    self.sync_session_compaction_state_from_manager(&manager);
-                                    actions.push(format!(
-                                            "Emergency compaction: dropped {} old messages (normal compaction failed: {}).",
-                                            dropped, reason
-                                        ));
-                                }
-                                Err(hard_reason) => {
-                                    notes.push(format!(
-                                        "Compaction not started: {}. Emergency fallback: {}",
-                                        reason, hard_reason
-                                    ));
-                                }
-                            },
+                        Err(reason) => {
+                            notes.push(format!("Compaction not applied: {}", reason));
                         }
                     }
                 }

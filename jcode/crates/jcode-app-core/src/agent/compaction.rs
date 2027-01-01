@@ -36,9 +36,6 @@ impl Agent {
             if folding || self.provider.supports_compaction() || self.session.compaction.is_some() {
                 let discarded = manager.discard_oversized_openai_native_compaction();
                 let all_messages = self.session.provider_messages();
-                if folding {
-                    manager.ensure_context_fits(all_messages, self.provider.clone());
-                }
                 let messages = manager.messages_for_api_with(all_messages);
                 crate::compaction::live_session::publish(&self.session.id, &compaction);
                 let event = manager.take_compaction_event();
@@ -161,11 +158,10 @@ impl Agent {
     }
 
     pub fn poll_compaction_completion_event(&mut self) -> Option<CompactionEvent> {
-        let provider_messages = self.session.messages_for_provider();
         let compaction = self.registry.compaction();
         let event = match compaction.try_write() {
             Ok(mut manager) => {
-                let event = manager.poll_compaction_event_with(&provider_messages);
+                let event = manager.take_compaction_event();
                 if event.is_some() {
                     self.sync_session_compaction_state_from_manager(&manager);
                 }
@@ -1810,11 +1806,11 @@ impl Agent {
                     // The provider rejected the request, so the context was at
                     // least the limit even if the local estimate is lower.
                     let pre_tokens = manager.effective_token_count_with(all_messages) as u64;
-                    let dropped = match manager.hard_compact_with(all_messages) {
+                    let dropped = match manager.manual_fold(all_messages) {
                         Ok(dropped) => dropped,
                         Err(reason) => {
                             logging::warn(&format!(
-                                "Context-limit auto-recovery failed: hard compact failed ({})",
+                                "Context-limit auto-recovery failed: manual fold failed ({})",
                                 reason
                             ));
                             return false;

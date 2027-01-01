@@ -1,7 +1,6 @@
 use super::*;
 use crate::provider::{EventStream, Provider};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 struct MockSummaryProvider;
 
@@ -53,10 +52,6 @@ fn make_text_message(role: Role, text: &str) -> Message {
         tool_duration_ms: None,
     }
 }
-
-// ── ensure_context_fits tests ──────────────────────────────
-
-// ── hard_compact_with edge cases ────────────────────────────────
 
 // ── safe_compaction_cutoff: tool call/result pair integrity ─────────
 
@@ -170,28 +165,6 @@ fn test_safe_cutoff_handles_chained_tool_dependencies_without_rescan() {
         cutoff, 0,
         "cutoff should walk back through nested tool dependencies until the kept suffix is self-contained"
     );
-}
-
-// ── emergency_truncate_with ─────────────────────────────────────
-
-#[test]
-fn test_emergency_truncate_skips_small_results() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = vec![Message {
-        role: Role::User,
-        content: vec![ContentBlock::ToolResult {
-            tool_use_id: "tool_1".to_string(),
-            content: "small output".to_string(),
-            is_error: Some(false),
-        }]
-        .into(),
-        timestamp: None,
-        tool_duration_ms: None,
-    }];
-    manager.notify_message_added();
-
-    let truncated = manager.emergency_truncate_with(&mut messages);
-    assert_eq!(truncated, 0, "should not truncate small results");
 }
 
 // ── Double compaction ───────────────────────────────────────────
@@ -472,37 +445,6 @@ fn test_context_usage_after_compaction_resets_observed() {
 }
 
 #[test]
-fn test_recover_within_budget_summary_line_variants() {
-    let dropped_only = EmergencyRecovery {
-        pre_usage: 1.6,
-        dropped: Some(7),
-        truncated: 0,
-    };
-    let line = dropped_only.summary_line(dropped_only.pre_usage);
-    assert!(line.contains("dropped 7 old messages"));
-    assert!(line.contains("160%"));
-    assert!(!line.contains("truncated"));
-
-    let dropped_and_truncated = EmergencyRecovery {
-        pre_usage: 2.0,
-        dropped: Some(3),
-        truncated: 2,
-    };
-    let line = dropped_and_truncated.summary_line(dropped_and_truncated.pre_usage);
-    assert!(line.contains("dropped 3 old messages"));
-    assert!(line.contains("truncated 2 tool result(s)"));
-
-    let truncate_only = EmergencyRecovery {
-        pre_usage: 1.2,
-        dropped: None,
-        truncated: 5,
-    };
-    let line = truncate_only.summary_line(truncate_only.pre_usage);
-    assert!(line.contains("shortened 5 large tool result(s)"));
-    assert!(!line.contains("dropped"));
-}
-
-#[test]
 fn max_context_tokens_caps_budget_from_large_window_models() {
     // A 1M-window model with the default 0.80 trigger lets a session reach
     // ~800k tokens per request before anything folds. The operator cap bounds
@@ -663,12 +605,9 @@ async fn refused_compaction_keeps_original_messages_issue_2089() {
     let mut manager = CompactionManager::new().with_budget(1_000);
     manager.seed_restored_messages(messages.len());
     manager.update_observed_input_tokens(10_000);
-    let _ = manager.force_compact_with(&messages, Arc::new(RefusingSummaryProvider));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while manager.is_compacting() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        manager.check_and_apply_compaction_with(&messages);
-    }
+    // Folding is synchronous now: the refused summarizer call is the only
+    // failure point, and the manager must stay uncompacted after it.
+    let _ = manager.manual_fold(&messages);
     assert_eq!(manager.compacted_count(), 0);
     assert_eq!(manager.summary_chars(), 0);
 }

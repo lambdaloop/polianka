@@ -22,7 +22,6 @@ use crate::provider::openai_request::{
 };
 use anyhow::Result;
 use std::sync::Arc;
-use tokio::task::JoinHandle;
 mod folding;
 pub use folding::{AutoFoldRange, CONSOLIDATE_INSTRUCTIONS, run_auto_fold, summarize_consolidation};
 mod sweep;
@@ -37,7 +36,7 @@ pub mod live_session;
 pub const STANDARD_COMPACTION_DISABLED_MESSAGE: &str = "Standard compaction is disabled. Use the compress tool to fold context (auto-fold also runs near the limit). Set `compaction.standard_enabled = true` to re-enable.";
 
 pub use jcode_compaction_core::{
-    CHARS_PER_TOKEN, COMPACTION_THRESHOLD, CRITICAL_THRESHOLD, CompactionAction, CompactionEvent,
+    CHARS_PER_TOKEN, COMPACTION_THRESHOLD, CRITICAL_THRESHOLD, CompactionEvent,
     CompactionStats, DEFAULT_TOKEN_BUDGET, EMBED_MAX_CHARS_PER_MSG, EMBEDDING_HISTORY_WINDOW,
     EMERGENCY_IMAGE_MAX_CHARS, EMERGENCY_TOOL_RESULT_MAX_CHARS, MANUAL_COMPACT_MIN_THRESHOLD,
     MIN_TURNS_TO_KEEP, PAYLOAD_IMAGE_CHAR_BUDGET, RECENT_TURNS_TO_KEEP,
@@ -62,7 +61,11 @@ pub fn validate_fold_summary(summary: &str, visible_chars: usize) -> std::result
     jcode_compaction_core::fold_summary::validate_summary(summary, visible_chars)
 }
 
-/// Result from background compaction task
+/// Result from a compaction artifact generation call.
+///
+/// Only the transfer path reads the summary text today; the remaining fields
+/// keep the artifact's billing and coverage numbers available for diagnostics.
+#[allow(dead_code)]
 struct CompactionResult {
     summary_text: String,
     openai_encrypted_content: Option<String>,
@@ -74,22 +77,14 @@ struct CompactionResult {
     usage: Vec<StoredCompactionUsage>,
 }
 
-struct CompactionOutcomeLog<'a> {
-    trigger: &'a str,
-    pre_tokens: u64,
-    post_tokens: u64,
-    messages_compacted: usize,
-    messages_dropped: Option<usize>,
-    duration_ms: u64,
-    all_messages: &'a [Message],
-}
-
-/// Manages background compaction of conversation context.
+/// Manages context folding for a conversation.
 ///
 /// Does NOT own message data. The caller owns the messages and passes
-/// references into methods that need them. After compaction, the manager
-/// records `compacted_count` — the number of leading messages that have
-/// been summarized and should be skipped when building API payloads.
+/// references into methods that need them. Folds are synchronous: the sweep
+/// gate marks ranges and commit applies them, so there is no background
+/// compaction task to poll. `compacted_count` is the number of leading
+/// messages that have been folded and should be skipped when building API
+/// payloads.
 pub struct CompactionManager {
     /// Number of leading messages that have been compacted into the summary.
     /// When building API messages, skip the first `compacted_count` messages.
@@ -99,17 +94,8 @@ pub struct CompactionManager {
     active_summary: Option<Summary>,
     folding: folding::FoldingState,
 
-    /// Background compaction task handle
-    pending_task: Option<JoinHandle<Result<CompactionResult>>>,
-
     /// Usage of finished compaction calls that the agent has not recorded yet.
     pending_usage: Vec<StoredCompactionUsage>,
-
-    /// User-facing trigger label for the currently running background compaction.
-    pending_trigger: Option<String>,
-
-    /// Turn index (relative to uncompacted messages) where pending compaction will cut off
-    pending_cutoff: usize,
 
     /// Total turns seen (for tracking)
     total_turns: usize,
@@ -201,10 +187,7 @@ impl CompactionManager {
             compacted_count: 0,
             active_summary: None,
             folding: folding::FoldingState::default(),
-            pending_task: None,
             pending_usage: Vec::new(),
-            pending_trigger: None,
-            pending_cutoff: 0,
             total_turns: 0,
             suppress_compaction_until_new_message: false,
             token_budget: Self::capped_budget(&cfg, DEFAULT_TOKEN_BUDGET),
@@ -367,9 +350,6 @@ impl CompactionManager {
         state: &crate::session::StoredCompactionState,
         total_messages: usize,
     ) {
-        self.pending_task = None;
-        self.pending_trigger = None;
-        self.pending_cutoff = 0;
         self.observed_input_tokens = None;
         self.last_compaction = None;
         self.calls_since_last_fold = 0;
@@ -572,56 +552,6 @@ impl CompactionManager {
         true
     }
 
-    fn log_compaction_state(&self, phase: &str, trigger: &str, all_messages: &[Message]) {
-        let active_len = self.active_messages(all_messages).len();
-        crate::logging::info(&format!(
-            "[compaction/state] phase={} trigger={} messages_len={} active_messages={} compacted_count={} total_turns={} token_budget={} token_estimate={} effective_tokens={} observed_input_tokens={:?} has_summary={} summary_chars={} pending_cutoff={} is_compacting={}",
-            phase,
-            trigger,
-            all_messages.len(),
-            active_len,
-            self.compacted_count,
-            self.total_turns,
-            self.token_budget,
-            self.token_estimate_with(all_messages),
-            self.effective_token_count_with(all_messages),
-            self.observed_input_tokens,
-            self.active_summary.is_some(),
-            self.summary_chars(),
-            self.pending_cutoff,
-            self.pending_task.is_some(),
-        ));
-    }
-
-    fn log_compaction_outcome(&self, outcome: CompactionOutcomeLog<'_>) {
-        let tokens_saved = outcome.pre_tokens.saturating_sub(outcome.post_tokens);
-        let grew = outcome.post_tokens > outcome.pre_tokens;
-        let level = if grew { "warn" } else { "info" };
-        let line = format!(
-            "[compaction/outcome] level={} trigger={} duration_ms={} pre_tokens={} post_tokens={} tokens_saved={} grew={} messages_len={} active_messages={} compacted_count={} total_turns={} messages_compacted={} messages_dropped={} summary_chars={} observed_input_tokens={:?}",
-            level,
-            outcome.trigger,
-            outcome.duration_ms,
-            outcome.pre_tokens,
-            outcome.post_tokens,
-            tokens_saved,
-            grew,
-            outcome.all_messages.len(),
-            self.active_messages(outcome.all_messages).len(),
-            self.compacted_count,
-            self.total_turns,
-            outcome.messages_compacted,
-            outcome.messages_dropped.unwrap_or(0),
-            self.summary_chars(),
-            self.observed_input_tokens,
-        );
-        if grew {
-            crate::logging::warn(&line);
-        } else {
-            crate::logging::info(&line);
-        }
-    }
-
     /// Get current token estimate using the caller's message list.
     ///
     /// This is the single source of truth for "how big is the next request":
@@ -781,162 +711,6 @@ impl CompactionManager {
         self.effective_token_count() as f32 / self.token_budget as f32
     }
 
-    /// Compatibility shim for older callers: the sweep gate owns compaction
-    /// decisions. Never hard-compacts and never blocks waiting for a summary.
-    pub fn ensure_context_fits(
-        &mut self,
-        all_messages: &[Message],
-        _provider: Arc<dyn Provider>,
-    ) -> CompactionAction {
-        self.prepare_context_folds(all_messages);
-        CompactionAction::None
-    }
-
-    /// Manual `/compact`: fold immediately, bypassing the sweep gate.
-    pub fn force_compact_with(
-        &mut self,
-        all_messages: &[Message],
-        _provider: Arc<dyn Provider>,
-    ) -> Result<(), String> {
-        self.manual_fold(all_messages).map(|_| ())
-    }
-
-    /// Check if background compaction is done and apply it, updating rolling
-    /// token-estimate state from the provided full message list.
-    pub fn check_and_apply_compaction_with(&mut self, all_messages: &[Message]) {
-        self.clamp_compacted_count_to_messages(all_messages, "check_and_apply_start");
-        let task = match self.pending_task.take() {
-            Some(task) => task,
-            None => return,
-        };
-
-        // Check if done without blocking
-        if !task.is_finished() {
-            // Not done yet, put it back
-            self.pending_task = Some(task);
-            return;
-        }
-
-        // Get result
-        match futures::executor::block_on(task) {
-            Ok(Ok(result)) => {
-                self.pending_usage.extend(result.usage.iter().cloned());
-                let trigger = self
-                    .pending_trigger
-                    .clone()
-                    .unwrap_or_else(|| self.mode_trigger_label().to_string());
-                self.log_compaction_state("apply_start", &trigger, all_messages);
-
-                // Defense-in-depth: `pending_cutoff` was computed against the
-                // active slice as it existed when the background task started. If
-                // the active slice has since shrunk (e.g. an interleaving hard
-                // compaction advanced `compacted_count`), the produced summary no
-                // longer aligns with the current offsets, and applying the stale
-                // cutoff would over-advance `compacted_count` and wipe out live
-                // messages (observed as "kept 0 recent messages"). A soft
-                // compaction must always leave a healthy active tail, so detect
-                // the mismatch and discard the stale result instead of applying
-                // it. Hard compacts already abort the pending task, so this is a
-                // belt-and-suspenders guard.
-                let active_len = self.active_messages(all_messages).len();
-                let leaves_no_healthy_tail =
-                    self.pending_cutoff > active_len.saturating_sub(MIN_TURNS_TO_KEEP);
-                if !all_messages.is_empty() && leaves_no_healthy_tail {
-                    crate::logging::warn(&format!(
-                        "[compaction] Discarding stale background compaction result (pending_cutoff={}, active_len={}, trigger={}) — context changed since it started",
-                        self.pending_cutoff, active_len, trigger,
-                    ));
-                    self.pending_cutoff = 0;
-                    self.pending_trigger = None;
-                    return;
-                }
-
-                let pre_tokens = self.effective_token_count_with(all_messages) as u64;
-                let summary = Summary {
-                    text: result.summary_text,
-                    openai_encrypted_content: result.openai_encrypted_content.map(Into::into),
-                    covers_up_to_turn: result.covers_up_to_turn,
-                    original_turn_count: self.pending_cutoff,
-                };
-
-                // Advance the compacted count — these messages are now summarized
-                self.compacted_count = self.compacted_count.saturating_add(self.pending_cutoff);
-                if !all_messages.is_empty() {
-                    self.compacted_count = self.compacted_count.min(all_messages.len());
-                }
-                // Store summary
-                self.active_summary = Some(summary);
-                self.discard_oversized_openai_native_compaction();
-                self.observed_input_tokens = None;
-                self.bump_context_revision();
-                let post_tokens = self.effective_token_count_with(all_messages) as u64;
-                self.last_compaction = Some(CompactionEvent {
-                    trigger: trigger.clone(),
-                    pre_tokens: Some(pre_tokens),
-                    post_tokens: Some(post_tokens),
-                    tokens_saved: Some(pre_tokens.saturating_sub(post_tokens)),
-                    duration_ms: Some(result.duration_ms),
-                    messages_dropped: None,
-                    messages_compacted: Some(result.summarized_messages),
-                    summary_chars: self
-                        .active_summary
-                        .as_ref()
-                        .map(|summary| summary.text.len()),
-                    active_messages: Some(self.active_messages_count()),
-                });
-                crate::logging::info(&format!(
-                    "[TIMING] compaction_complete: trigger={}, duration={}ms, pre_tokens={}, post_tokens={}, tokens_saved={}, messages_compacted={}, summary_chars={}, active_messages={}",
-                    self.last_compaction
-                        .as_ref()
-                        .map(|event| event.trigger.as_str())
-                        .unwrap_or("unknown"),
-                    result.duration_ms,
-                    pre_tokens,
-                    post_tokens,
-                    pre_tokens.saturating_sub(post_tokens),
-                    result.summarized_messages,
-                    self.active_summary
-                        .as_ref()
-                        .map(|summary| summary.text.len())
-                        .unwrap_or(0),
-                    self.active_messages_count(),
-                ));
-                self.log_compaction_outcome(CompactionOutcomeLog {
-                    trigger: &trigger,
-                    pre_tokens,
-                    post_tokens,
-                    messages_compacted: result.summarized_messages,
-                    messages_dropped: None,
-                    duration_ms: result.duration_ms,
-                    all_messages,
-                });
-
-                // Reset the sweep counters: a fold commit clears the
-                // break-even cooldown and the nudge growth accumulator.
-                self.calls_since_last_fold = 0;
-                self.tokens_since_nudge = 0;
-
-                self.pending_cutoff = 0;
-                self.pending_trigger = None;
-            }
-            Ok(Err(e)) => {
-                crate::logging::error(&format!("[compaction] Failed to generate summary: {}", e));
-                self.pending_trigger = None;
-                self.pending_cutoff = 0;
-            }
-            Err(e) => {
-                crate::logging::error(&format!("[compaction] Task panicked: {}", e));
-                self.pending_trigger = None;
-                self.pending_cutoff = 0;
-            }
-        }
-    }
-
-    /// Backward-compatible completion check without caller history.
-    pub fn check_and_apply_compaction(&mut self) {
-        self.check_and_apply_compaction_with(&[]);
-    }
-
     /// Compaction usage recorded since the last call, for the session to keep.
     pub fn take_compaction_usage(&mut self) -> Vec<StoredCompactionUsage> {
         std::mem::take(&mut self.pending_usage)
@@ -947,9 +721,11 @@ impl CompactionManager {
         self.last_compaction.take()
     }
 
-    /// Check if compaction is in progress
+    /// Kept for the TUI status row and `idle_hibernation`: folds are
+    /// synchronous now, so this is always `false`. There is no background
+    /// compaction task left to poll.
     pub fn is_compacting(&self) -> bool {
-        self.pending_task.is_some()
+        false
     }
 
     /// Get the active compaction mode
@@ -959,19 +735,8 @@ impl CompactionManager {
 
     /// Change the active compaction mode for this session at runtime.
     pub fn set_mode(&mut self, mode: crate::config::CompactionMode) {
-        if mode == crate::config::CompactionMode::ModelDriven
-            && let Some(task) = self.pending_task.take()
-        {
-            task.abort();
-            self.pending_cutoff = 0;
-            self.pending_trigger = None;
-        }
         self.mode = mode.clone();
         self.compaction_config.mode = mode;
-    }
-
-    fn mode_trigger_label(&self) -> &'static str {
-        self.mode.as_str()
     }
 
     /// Get the number of compacted (summarized) messages
@@ -1021,81 +786,6 @@ impl CompactionManager {
         }
     }
 
-    /// Poll for compaction completion and return an event if one was applied.
-    pub fn poll_compaction_event_with(
-        &mut self,
-        all_messages: &[Message],
-    ) -> Option<CompactionEvent> {
-        self.check_and_apply_compaction_with(all_messages);
-        self.take_compaction_event()
-    }
-
-    /// Compatibility shim: fold immediately and extractively instead of
-    /// dropping messages. Returns the number of folded ranges (0 when nothing
-    /// is foldable). Overflow recovery folds once and retries instead.
-    pub fn hard_compact_with(&mut self, all_messages: &[Message]) -> Result<usize, String> {
-        match self.manual_fold(all_messages) {
-            Ok(folded) => Ok(folded),
-            Err(reason) => {
-                crate::logging::info(&format!(
-                    "[compaction] hard_compact_with shim: nothing folded ({reason})"
-                ));
-                Ok(0)
-            }
-        }
-    }
-
-    /// Compatibility shim: the sweep never truncates messages silently.
-    pub fn emergency_truncate_with(&mut self, _all_messages: &mut [Message]) -> usize {
-        0
-    }
-
-    /// Compatibility shim: report the current usage without dropping or
-    /// truncating messages. Overflow recovery folds once and retries instead.
-    pub fn recover_within_budget(&mut self, all_messages: &mut [Message]) -> EmergencyRecovery {
-        EmergencyRecovery {
-            pre_usage: self.context_usage_with(all_messages),
-            dropped: None,
-            truncated: 0,
-        }
-    }
-}
-
-/// Outcome of [`CompactionManager::recover_within_budget`].
-#[derive(Debug, Clone, Copy)]
-pub struct EmergencyRecovery {
-    /// Context usage fraction (1.0 == full budget) observed before recovery.
-    pub pre_usage: f32,
-    /// Messages dropped by the hard compact, or `None` if it could not run.
-    pub dropped: Option<usize>,
-    /// Number of oversized tool results that were truncated as a fallback.
-    pub truncated: usize,
-}
-
-impl EmergencyRecovery {
-    /// Whether any space-reclaiming action actually happened.
-    pub fn did_anything(&self) -> bool {
-        self.dropped.unwrap_or(0) > 0 || self.truncated > 0
-    }
-
-    /// A user-facing description of what recovery did, without a trailing
-    /// call to action (callers append their own, e.g. "Retrying..." or
-    /// "You can continue."). `trigger_usage` is the usage fraction that
-    /// triggered recovery (rendered as a percentage).
-    pub fn summary_line(&self, trigger_usage: f32) -> String {
-        let pct = trigger_usage * 100.0;
-        match (self.dropped, self.truncated) {
-            (Some(dropped), 0) => format!(
-                "⚡ Emergency compaction: dropped {dropped} old messages (context was at {pct:.0}%).",
-            ),
-            (Some(dropped), truncated) => format!(
-                "⚡ Emergency compaction: dropped {dropped} old messages and truncated {truncated} tool result(s) (context was at {pct:.0}%).",
-            ),
-            (None, truncated) => format!(
-                "⚡ Emergency truncation: shortened {truncated} large tool result(s) to fit context.",
-            ),
-        }
-    }
 }
 
 impl Default for CompactionManager {

@@ -119,17 +119,6 @@ pub struct CompactionEvent {
     pub active_messages: Option<usize>,
 }
 
-/// What happened when ensure_context_fits was called
-#[derive(Debug, Clone, PartialEq)]
-pub enum CompactionAction {
-    /// Nothing needed, context is fine.
-    None,
-    /// Background summarization started.
-    BackgroundStarted { trigger: String },
-    /// Emergency hard compact performed. Contains number of messages dropped.
-    HardCompacted(usize),
-}
-
 /// Stats about compaction state
 #[derive(Debug, Clone)]
 pub struct CompactionStats {

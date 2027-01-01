@@ -40,11 +40,6 @@ impl App {
         }
     }
 
-    pub(super) fn format_compaction_started_message(trigger: &str) -> String {
-        let strategy = Self::format_compaction_strategy_label(trigger);
-        format!("📦 Compacting context ({strategy})")
-    }
-
     pub(super) fn format_compaction_progress_notice(elapsed: std::time::Duration) -> String {
         const BAR_WIDTH: usize = 12;
         const PULSE_WIDTH: usize = 4;
@@ -285,19 +280,6 @@ impl App {
                 }
                 let discarded_oversized_native =
                     manager.discard_oversized_openai_native_compaction();
-                if folding {
-                    let action = manager.ensure_context_fits(&base_messages, self.provider.clone());
-                    match action {
-                        crate::compaction::CompactionAction::BackgroundStarted { trigger } => {
-                            self.push_display_message(DisplayMessage::system(
-                                Self::format_compaction_started_message(&trigger),
-                            ));
-                            self.set_status_notice("Compacting context");
-                        }
-                        crate::compaction::CompactionAction::HardCompacted(_) => {}
-                        crate::compaction::CompactionAction::None => {}
-                    }
-                }
                 let messages = manager.messages_for_api_with(&base_messages);
                 crate::compaction::live_session::publish(&self.session.id, &compaction);
                 let event = manager.take_compaction_event();
@@ -368,10 +350,9 @@ impl App {
         {
             return false;
         }
-        let provider_messages = self.materialized_provider_messages();
         let compaction = self.registry.compaction();
         if let Ok(mut manager) = compaction.try_write()
-            && let Some(event) = manager.poll_compaction_event_with(&provider_messages)
+            && let Some(event) = manager.take_compaction_event()
         {
             self.sync_session_compaction_state_from_manager(&manager);
             self.handle_compaction_event(event);

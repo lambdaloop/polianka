@@ -1421,7 +1421,7 @@ impl CompactionManager {
     }
 
     pub fn messages_for_api_with(&mut self, all_messages: &[Message]) -> Vec<Message> {
-        self.check_and_apply_compaction_with(all_messages);
+        self.clamp_compacted_count_to_messages(all_messages, "messages_for_api");
         self.discard_oversized_openai_native_compaction();
         self.prepare_context_folds(all_messages);
         let mut result = Vec::new();

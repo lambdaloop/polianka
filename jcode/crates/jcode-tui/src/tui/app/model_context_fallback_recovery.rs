@@ -330,106 +330,39 @@ impl App {
         }
 
         self.push_display_message(DisplayMessage::system(
-            "⚠️ Context limit exceeded - auto-compacting and retrying...".to_string(),
+            "⚠️ Context limit exceeded - folding context and retrying...".to_string(),
         ));
 
-        // Force the compaction manager to think we're at the limit
+        // Force the compaction manager to think we're at the limit, then fold
+        // synchronously: `manual_fold` bypasses the sweep gate and commits in
+        // place, so there is no background task to wait for.
         let compaction = self.registry.compaction();
-        let compact_started = match compaction.try_write() {
+        let compacted = match compaction.try_write() {
             Ok(mut manager) => {
-                let mut provider_messages = self.materialized_provider_messages();
+                let provider_messages = self.materialized_provider_messages();
                 manager.update_observed_input_tokens(self.context_limit);
-                let usage = manager.context_usage_with(&provider_messages);
-                if usage > 1.5 {
-                    let recovery = manager.recover_within_budget(&mut provider_messages);
-                    if recovery.did_anything() {
-                        self.messages = provider_messages;
+                match manager.manual_fold(&provider_messages) {
+                    Ok(folded) if folded > 0 => {
                         self.sync_session_compaction_state_from_manager(&manager);
+                        if let Some(event) = manager.take_compaction_event() {
+                            self.handle_compaction_event(event);
+                        }
                         drop(manager);
                         self.reset_state_for_compaction_retry();
-
-                        self.push_display_message(DisplayMessage::system(format!(
-                            "{} Retrying...",
-                            recovery.summary_line(usage)
-                        )));
-                        return self.run_compaction_retry_turn(terminal, event_stream).await;
+                        self.push_display_message(DisplayMessage::system(
+                            "✓ Context compacted. Retrying...".to_string(),
+                        ));
+                        true
                     }
-                    false
-                } else {
-                    match manager.force_compact_with(&provider_messages, self.provider.clone()) {
-                        Ok(()) => true,
-                        Err(_) => match manager.hard_compact_with(&provider_messages) {
-                            Ok(_) => {
-                                self.sync_session_compaction_state_from_manager(&manager);
-                                drop(manager);
-                                self.reset_state_for_compaction_retry();
-
-                                self.push_display_message(DisplayMessage::system(
-                                    "✓ Context compacted (emergency). Retrying...".to_string(),
-                                ));
-                                return self
-                                    .run_compaction_retry_turn(terminal, event_stream)
-                                    .await;
-                            }
-                            Err(_) => false,
-                        },
-                    }
+                    _ => false,
                 }
             }
             Err(_) => false,
         };
 
-        if !compact_started {
+        if !compacted {
             return false;
         }
-
-        // Wait for compaction to finish (up to 60s), reacting to Bus event
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
-        self.status = ProcessingStatus::RunningTool("compacting context...".to_string());
-        let mut bus_rx = Bus::global().subscribe();
-
-        loop {
-            if std::time::Instant::now() >= deadline {
-                self.push_display_message(DisplayMessage::error(
-                    "Auto-compaction timed out.".to_string(),
-                ));
-                return false;
-            }
-
-            // Redraw UI while we wait
-            let _ = terminal.draw(|frame| crate::tui::ui::draw(frame, self));
-
-            let compaction = self.registry.compaction();
-            let done = if let Ok(mut manager) = compaction.try_write() {
-                let provider_messages = self.materialized_provider_messages();
-                if let Some(event) = manager.poll_compaction_event_with(&provider_messages) {
-                    self.sync_session_compaction_state_from_manager(&manager);
-                    self.handle_compaction_event(event);
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
-            if done {
-                break;
-            }
-
-            // Wait for Bus notification or timeout (instead of sleep-polling)
-            let timeout = tokio::time::sleep(Duration::from_secs(1));
-            tokio::select! {
-                _ = bus_rx.recv() => {}
-                _ = timeout => {}
-            }
-        }
-
-        self.push_display_message(DisplayMessage::system(
-            "✓ Context compacted. Retrying...".to_string(),
-        ));
-
-        self.reset_state_for_compaction_retry();
 
         // Retry the turn
         self.run_compaction_retry_turn(terminal, event_stream).await
