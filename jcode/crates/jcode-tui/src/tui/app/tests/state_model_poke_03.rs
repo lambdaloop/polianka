@@ -1,5 +1,12 @@
 include!("model_picker_startup_tests.rs");
 
+/// The TUI bus is process-global, and the test harness runs every test in one
+/// process in parallel. Only react to activity that names this test's session
+/// so a foreign session's event can never satisfy or trip an assertion.
+fn bus_activity_targets_session(activity: &crate::bus::UiActivity, session_id: &str) -> bool {
+    activity.session_id.as_deref() == Some(session_id)
+}
+
 #[test]
 fn test_remote_model_command_opens_picker_without_catalog_request() {
     let mut app = create_test_app();
@@ -37,6 +44,7 @@ struct MixedModelRoutesProvider {
 #[derive(Clone)]
 struct AuthUxStateSpaceProvider {
     authed: StdArc<AtomicBool>,
+    auth_changed_calls: StdArc<AtomicUsize>,
     refreshes: StdArc<AtomicUsize>,
     model: StdArc<StdMutex<String>>,
     set_model_requests: StdArc<StdMutex<Vec<String>>>,
@@ -208,6 +216,7 @@ impl Provider for AuthUxStateSpaceProvider {
 
     fn on_auth_changed(&self) {
         self.authed.store(true, Ordering::SeqCst);
+        self.auth_changed_calls.fetch_add(1, Ordering::SeqCst);
     }
 
     async fn refresh_model_catalog(&self) -> Result<crate::provider::ModelCatalogRefreshSummary> {
@@ -562,6 +571,7 @@ fn test_new_local_session_does_not_run_post_login_model_refresh() {
     let refreshes = StdArc::new(AtomicUsize::new(0));
     let provider: Arc<dyn Provider> = Arc::new(AuthUxStateSpaceProvider {
         authed: StdArc::clone(&authed),
+        auth_changed_calls: StdArc::new(AtomicUsize::new(0)),
         refreshes: StdArc::clone(&refreshes),
         model: StdArc::new(StdMutex::new("existing-model".to_string())),
         set_model_requests: StdArc::new(StdMutex::new(Vec::new())),
@@ -609,6 +619,7 @@ fn test_tui_api_key_auth_refreshes_catalog_shows_diff_without_opening_picker() {
 
     let provider = AuthUxStateSpaceProvider {
         authed: StdArc::new(AtomicBool::new(false)),
+        auth_changed_calls: StdArc::new(AtomicUsize::new(0)),
         refreshes: StdArc::new(AtomicUsize::new(0)),
         model: StdArc::new(StdMutex::new("pre-auth-model".to_string())),
         set_model_requests: StdArc::new(StdMutex::new(Vec::new())),
@@ -643,10 +654,22 @@ fn test_tui_api_key_auth_refreshes_catalog_shows_diff_without_opening_picker() {
         "auth-triggered discovery should not open /model automatically"
     );
 
+    let expected_session_id = app.session.id.clone();
     let activation = rt.block_on(async {
         loop {
             match tokio::time::timeout(Duration::from_secs(2), bus_rx.recv()).await {
-                Ok(Ok(event @ crate::bus::BusEvent::ProviderModelActivated { .. })) => break event,
+                Ok(Ok(event @ crate::bus::BusEvent::ProviderModelActivated { .. })) => {
+                    let targets_this_app = matches!(
+                        &event,
+                        crate::bus::BusEvent::ProviderModelActivated { session_id, .. }
+                            if session_id == &expected_session_id
+                    );
+                    if !targets_this_app {
+                        // Another parallel test's activation on the shared process bus.
+                        continue;
+                    }
+                    break event;
+                }
                 Ok(Ok(_)) => continue,
                 other => panic!("expected ProviderModelActivated event, got {other:?}"),
             }
@@ -705,6 +728,7 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
 
     let fake_provider = AuthUxStateSpaceProvider {
         authed: StdArc::new(AtomicBool::new(false)),
+        auth_changed_calls: StdArc::new(AtomicUsize::new(0)),
         refreshes: StdArc::new(AtomicUsize::new(0)),
         model: StdArc::new(StdMutex::new("gpt-5.5".to_string())),
         set_model_requests: StdArc::new(StdMutex::new(Vec::new())),
@@ -716,6 +740,7 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
     };
     let refreshes = fake_provider.refreshes.clone();
     let set_model_requests = fake_provider.set_model_requests.clone();
+    let auth_changed_calls = fake_provider.auth_changed_calls.clone();
     let provider: Arc<dyn Provider> = Arc::new(fake_provider);
     let rt = tokio::runtime::Runtime::new().unwrap();
     let registry = rt.block_on(crate::tool::Registry::new(provider.clone()));
@@ -725,6 +750,7 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
 
     let mut bus_rx = crate::bus::Bus::global().subscribe();
     while bus_rx.try_recv().is_ok() {}
+    let bus_session_id = app.session.id.clone();
 
     app.start_login_provider(
         crate::provider_catalog::resolve_login_provider("cerebras")
@@ -771,6 +797,10 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
         while !(saw_saved && saw_catalog_started && saw_activation && saw_catalog_ready) {
             match tokio::time::timeout(Duration::from_secs(2), bus_rx.recv()).await {
                 Ok(Ok(crate::bus::BusEvent::LoginCompleted(login))) => {
+                    if login.provider != "Cerebras" {
+                        // Another parallel test's login flow on the shared process bus.
+                        continue;
+                    }
                     if login.success {
                         login_success_events += 1;
                     } else {
@@ -795,6 +825,9 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
                     saw_saved = true;
                 }
                 Ok(Ok(crate::bus::BusEvent::UiActivity(activity))) => {
+                    if !bus_activity_targets_session(&activity, &bus_session_id) {
+                        continue;
+                    }
                     if activity.message.contains("Auth Model Catalog Warning") {
                         catalog_warning_events += 1;
                     }
@@ -817,6 +850,14 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
                     );
                 }
                 Ok(Ok(event @ crate::bus::BusEvent::ProviderModelActivated { .. })) => {
+                    let targets_this_app = matches!(
+                        &event,
+                        crate::bus::BusEvent::ProviderModelActivated { session_id, .. }
+                            if session_id == &bus_session_id
+                    );
+                    if !targets_this_app {
+                        continue;
+                    }
                     activation_events += 1;
                     if let crate::bus::BusEvent::ProviderModelActivated {
                         model,
@@ -834,6 +875,12 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
                     saw_activation = true;
                 }
                 Ok(Ok(event @ crate::bus::BusEvent::AuthCatalogRefreshReady)) => {
+                    // The auth-change task calls provider.on_auth_changed() right
+                    // before publishing ready, so this flags our own refresh task
+                    // and ignores a parallel test's ready event that arrives first.
+                    if auth_changed_calls.load(Ordering::SeqCst) < 2 {
+                        continue;
+                    }
                     super::local::handle_bus_event(&mut app, Ok(event));
                     saw_catalog_ready = true;
                 }
@@ -846,6 +893,9 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
     while let Ok(event) = bus_rx.try_recv() {
         match event {
             crate::bus::BusEvent::LoginCompleted(login) => {
+                if login.provider != "Cerebras" {
+                    continue;
+                }
                 if login.success {
                     login_success_events += 1;
                 } else {
@@ -853,6 +903,9 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
                 }
             }
             crate::bus::BusEvent::UiActivity(activity) => {
+                if !bus_activity_targets_session(&activity, &bus_session_id) {
+                    continue;
+                }
                 if activity.message.contains("Auth Model Catalog Warning") {
                     panic!(
                         "late warning activity after successful auth: {}",
@@ -866,11 +919,15 @@ fn test_tui_cerebras_paste_key_lifecycle_has_no_degraded_success_messages() {
                 );
             }
             crate::bus::BusEvent::ProviderModelActivated {
+                session_id: activated_session_id,
                 model,
                 provider_key,
                 message,
                 ..
             } => {
+                if activated_session_id != bus_session_id {
+                    continue;
+                }
                 activation_events += 1;
                 assert_eq!(model, "qwen-3-235b-a22b-instruct-2507");
                 assert_eq!(provider_key.as_deref(), Some("cerebras"));
@@ -1049,17 +1106,28 @@ fn test_tui_openai_compatible_empty_catalog_does_not_switch_to_profile_default()
         "Cerebras".to_string(),
     );
 
+    let expected_session_id = app.session.id.clone();
     let activity = rt.block_on(async {
         loop {
             match tokio::time::timeout(Duration::from_secs(2), bus_rx.recv()).await {
-                Ok(Ok(crate::bus::BusEvent::ProviderModelActivated { .. })) => {
-                    panic!("empty catalog must not activate a provider model")
+                Ok(Ok(crate::bus::BusEvent::ProviderModelActivated {
+                    session_id: activated_session_id,
+                    ..
+                })) => {
+                    if activated_session_id == expected_session_id {
+                        panic!("empty catalog must not activate a provider model");
+                    }
                 }
                 Ok(Ok(crate::bus::BusEvent::LoginCompleted(login))) => {
-                    panic!("empty local catalog must not publish final login failure: {login:?}")
+                    if login.provider == "Cerebras" {
+                        panic!(
+                            "empty local catalog must not publish final login failure: {login:?}"
+                        );
+                    }
                 }
                 Ok(Ok(crate::bus::BusEvent::UiActivity(activity)))
-                    if activity.message.contains("Model Discovery Still Updating") =>
+                    if bus_activity_targets_session(&activity, &expected_session_id)
+                        && activity.message.contains("Model Discovery Still Updating") =>
                 {
                     break activity;
                 }
@@ -1109,19 +1177,28 @@ fn test_tui_openai_compatible_local_refresh_failure_is_pending_not_final_failure
         "Cerebras".to_string(),
     );
 
+    let expected_session_id = app.session.id.clone();
     let activity = rt.block_on(async {
         loop {
             match tokio::time::timeout(Duration::from_secs(2), bus_rx.recv()).await {
-                Ok(Ok(crate::bus::BusEvent::ProviderModelActivated { .. })) => {
-                    panic!("failing local refresh must not activate a provider model")
+                Ok(Ok(crate::bus::BusEvent::ProviderModelActivated {
+                    session_id: activated_session_id,
+                    ..
+                })) => {
+                    if activated_session_id == expected_session_id {
+                        panic!("failing local refresh must not activate a provider model");
+                    }
                 }
                 Ok(Ok(crate::bus::BusEvent::LoginCompleted(login))) => {
-                    panic!(
-                        "local refresh failure must not publish a final login failure while server auth-change recovery can still finish: {login:?}"
-                    )
+                    if login.provider == "Cerebras" {
+                        panic!(
+                            "local refresh failure must not publish a final login failure while server auth-change recovery can still finish: {login:?}"
+                        );
+                    }
                 }
                 Ok(Ok(crate::bus::BusEvent::UiActivity(activity)))
-                    if activity.message.contains("Model Discovery Still Updating") =>
+                    if bus_activity_targets_session(&activity, &expected_session_id)
+                        && activity.message.contains("Model Discovery Still Updating") =>
                 {
                     break activity;
                 }
@@ -1422,7 +1499,11 @@ fn test_model_picker_waits_for_async_post_login_catalog_activation() {
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 let event = bus_rx.recv().await.expect("auth catalog event");
-                if matches!(event, crate::bus::BusEvent::AuthCatalogRefreshReady) {
+                // AuthCatalogRefreshReady carries no identity, so only accept it
+                // after this app's mock provider has actually activated.
+                if matches!(event, crate::bus::BusEvent::AuthCatalogRefreshReady)
+                    && *logged_in.lock().unwrap()
+                {
                     break event;
                 }
             }
