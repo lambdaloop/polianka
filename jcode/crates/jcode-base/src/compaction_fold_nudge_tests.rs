@@ -561,3 +561,39 @@ async fn pinned_range_is_never_auto_folded() {
         );
     }
 }
+
+/// Acceptance: status on a 13,800-message transcript answers well under 100 ms,
+/// including the first call that computes the candidates.
+#[test]
+fn status_stays_under_100ms_on_a_13_800_message_transcript() {
+    use std::time::{Duration, Instant};
+    let messages = history(13_800, 50);
+    let mut m = manager(200_000);
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    m.update_observed_input_tokens(150_000);
+
+    let cold = Instant::now();
+    let status = m.context_fold_status();
+    let cold = cold.elapsed();
+    assert_eq!(status["message_count"], 13_800);
+
+    let mut samples = Vec::new();
+    for _ in 0..3 {
+        let start = Instant::now();
+        let status = m.context_fold_status();
+        assert_eq!(status["message_count"], 13_800);
+        samples.push(start.elapsed());
+    }
+    samples.sort();
+    let warm = samples[1];
+    eprintln!("context_fold_status on 13,800 messages: cold={cold:?} warm={warm:?}");
+    assert!(
+        cold < Duration::from_millis(100),
+        "cold status took {cold:?} on 13,800 messages"
+    );
+    assert!(
+        warm < Duration::from_millis(100),
+        "warm status took {warm:?} on 13,800 messages"
+    );
+}

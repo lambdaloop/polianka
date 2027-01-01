@@ -1171,6 +1171,78 @@ async fn refused_compaction_keeps_original_messages_issue_2089() {
     assert_eq!(manager.summary_chars(), 0);
 }
 
+#[tokio::test]
+async fn transfer_state_never_claims_coverage_it_does_not_hide() {
+    let messages: Vec<Message> = (0..8)
+        .map(|i| {
+            make_text_message(
+                if i % 2 == 0 { Role::User } else { Role::Assistant },
+                &format!("parent turn {i}"),
+            )
+        })
+        .collect();
+    let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
+    let state = build_transfer_compaction_state(provider.clone(), messages.clone(), None)
+        .await
+        .unwrap()
+        .expect("transfer summary");
+    assert_eq!(state.compacted_count, 0);
+    assert!(!state.summary_text.is_empty());
+    assert_eq!(state.original_turn_count, messages.len());
+    assert_eq!(
+        state.covers_up_to_turn, 0,
+        "a transfer summary hides no turn of the new session and must not claim coverage"
+    );
+
+    let carried = build_transfer_compaction_state(provider, Vec::new(), Some(state.clone()))
+        .await
+        .unwrap()
+        .expect("carried summary");
+    assert_eq!(carried.compacted_count, 0);
+    assert_eq!(carried.covers_up_to_turn, 0);
+
+    // A child that later grows to the parent's turn count must not restore a
+    // summary that duplicates every visible message.
+    let mut manager = CompactionManager::new();
+    manager.restore_persisted_state(&state, messages.len());
+    let summary = manager.active_summary.as_ref().expect("summary stays active");
+    assert_eq!(summary.covers_up_to_turn, 0);
+    assert_eq!(manager.compacted_count(), 0);
+}
+
+#[test]
+fn restore_resets_summary_coverage_that_hides_no_turns() {
+    let state = crate::session::StoredCompactionState {
+        folds: Vec::new(),
+        summary_text: "legacy transfer summary".into(),
+        openai_encrypted_content: None,
+        // Written by transfer before the coverage fix.
+        covers_up_to_turn: 6,
+        original_turn_count: 6,
+        compacted_count: 0,
+    };
+    let mut manager = CompactionManager::new();
+    manager.restore_persisted_state(&state, 6);
+    assert_eq!(
+        manager.active_summary.as_ref().unwrap().covers_up_to_turn,
+        0
+    );
+    assert_eq!(
+        manager.active_summary.as_ref().unwrap().original_turn_count,
+        6
+    );
+
+    // A real legacy boundary still hides the covered turns and keeps its count.
+    let mut compacted = state.clone();
+    compacted.compacted_count = 6;
+    let mut manager = CompactionManager::new();
+    manager.restore_persisted_state(&compacted, 6);
+    assert_eq!(
+        manager.active_summary.as_ref().unwrap().covers_up_to_turn,
+        6
+    );
+}
+
 #[path = "compaction_tests_additional_tests.rs"]
 mod additional_test_new_manager;
 

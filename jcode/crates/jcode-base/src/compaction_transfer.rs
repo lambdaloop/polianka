@@ -15,6 +15,9 @@ pub async fn build_transfer_compaction_state(
     if messages.is_empty() {
         return Ok(existing_state.map(|mut state| {
             state.compacted_count = 0;
+            // The carried summary now sits in front of a transcript with no
+            // turns of its own, so it covers zero turns of the new session.
+            state.covers_up_to_turn = 0;
             state
         }));
     }
@@ -30,7 +33,11 @@ pub async fn build_transfer_compaction_state(
         folds: Vec::new(),
         summary_text: result.summary_text,
         openai_encrypted_content: result.openai_encrypted_content.map(Into::into),
-        covers_up_to_turn: total_turns,
+        // `compacted_count = 0` keeps every turn of the new session visible, so
+        // the carried summary must not claim to cover those turns. The original
+        // turn count still tracks where the summary came from for chained
+        // transfers.
+        covers_up_to_turn: 0,
         original_turn_count: total_turns,
         compacted_count: 0,
     }))

@@ -456,8 +456,31 @@ impl CompactionManager {
             covers_up_to_turn: state.covers_up_to_turn,
             original_turn_count: state.original_turn_count,
         });
+        self.normalize_summary_coverage(total_messages);
         self.suppress_compaction_until_new_message = total_messages > 0;
         self.bump_context_revision();
+    }
+
+    /// A summary that claims to cover every turn of a transcript that is still
+    /// fully visible would be sent to the provider next to every original
+    /// message. Older transfer states wrote `covers_up_to_turn = total_turns`
+    /// with `compacted_count = 0`; drop the coverage claim so the prompt only
+    /// carries the summary as preamble, matching the boundary the transcript
+    /// actually uses.
+    fn normalize_summary_coverage(&mut self, total_messages: usize) {
+        let Some(summary) = self.active_summary.as_mut() else {
+            return;
+        };
+        if self.compacted_count == 0
+            && total_messages > 0
+            && summary.covers_up_to_turn >= total_messages
+        {
+            crate::logging::warn(&format!(
+                "[compaction] Summary claims coverage of {}/{} restored turns at compacted_count 0; resetting coverage",
+                summary.covers_up_to_turn, total_messages,
+            ));
+            summary.covers_up_to_turn = 0;
+        }
     }
 
     /// Restore persisted compaction state and compute the active-suffix char
