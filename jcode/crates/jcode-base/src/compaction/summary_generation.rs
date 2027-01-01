@@ -92,7 +92,7 @@ pub(super) async fn generate_compaction_artifact(
 
 /// Usage of one billed compaction call. The model is the one the response
 /// reports, else the provider's current model (asked once per billed call).
-fn billed_compaction_usage(
+pub(super) fn billed_compaction_usage(
     provider: &dyn Provider,
     usage: Option<&jcode_provider_core::SimpleCompletionUsage>,
 ) -> Option<StoredCompactionUsage> {

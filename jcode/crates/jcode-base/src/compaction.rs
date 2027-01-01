@@ -245,6 +245,10 @@ pub struct CompactionManager {
     /// Revision the stored observed usage was measured against. A report for an
     /// older context shape is stale and must not drive the meter.
     observed_revision: u64,
+
+    /// Model used to summarise folds when the caller routes summarisation
+    /// through a dedicated aux model. `None` means the session model.
+    aux_summarizer_model: Option<String>,
 }
 
 impl CompactionManager {
@@ -286,12 +290,24 @@ impl CompactionManager {
             estimate_calibration: CALIBRATION_SEED,
             context_revision: 0,
             observed_revision: 0,
+            aux_summarizer_model: None,
         }
     }
 
     /// Reset all compaction state
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    /// Model that summarises folds, when it is not the session model.
+    pub fn aux_summarizer_model(&self) -> Option<&str> {
+        self.aux_summarizer_model.as_deref()
+    }
+
+    /// Route fold summarisation through a dedicated model. `None` restores the
+    /// session model.
+    pub fn set_aux_summarizer_model(&mut self, model: Option<String>) {
+        self.aux_summarizer_model = model.filter(|model| !model.trim().is_empty());
     }
 
     pub fn with_budget(mut self, budget: usize) -> Self {

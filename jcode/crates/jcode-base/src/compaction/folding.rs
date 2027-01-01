@@ -1,10 +1,60 @@
 use super::*;
-use jcode_compaction_core::folding::{self, ContextFold, FoldRenderer};
+use jcode_compaction_core::folding::{
+    self, ContextFold, FoldKind, FoldOp, FoldOpResult, FoldRenderer,
+};
+use std::hash::{Hash, Hasher};
+
+/// One transcript edit the live manager has to mirror.
+enum TranscriptEdit {
+    Insert(usize),
+    Truncate(usize),
+    Replace,
+}
+
+/// A range the model unfolded on purpose. Auto-fold holds off on it until new
+/// material has piled up after it, so an unfold is never undone next turn.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DecompressedRange {
+    pub start: usize,
+    pub end: usize,
+    /// Context revision when the range was unfolded.
+    #[allow(dead_code)]
+    pub revision: u64,
+    /// Transcript length when the range was unfolded. Growth ends the hold.
+    pub recorded_len: usize,
+}
+
+/// Candidates plus the foldable token count for the foldable window, computed
+/// once per `(revision, transcript epoch, fold layout)`.
+#[derive(Clone)]
+struct FoldableView {
+    candidates: Vec<folding::FoldCandidate>,
+    foldable_tokens: usize,
+}
+
+#[derive(PartialEq, Eq, Clone)]
+struct CandidateKey {
+    revision: u64,
+    epoch: u64,
+    history_len: usize,
+    folds: u64,
+    floor: usize,
+    end: usize,
+}
+
+#[derive(Default)]
+struct CandidateCache {
+    key: Option<CandidateKey>,
+    view: Option<FoldableView>,
+}
 
 #[derive(Default)]
 pub(super) struct FoldingState {
     pub folds: Vec<ContextFold>,
     history: Vec<Message>,
+    /// Bumped whenever the cached transcript snapshot is rebuilt, so derived
+    /// candidate data cannot outlive the snapshot it was computed from.
+    history_epoch: u64,
     prefix_chars: Vec<usize>,
     renderer: FoldRenderer,
     /// `total_turns` at the last nudge.
@@ -21,6 +71,18 @@ pub(super) struct FoldingState {
     /// nudges the model ignored, and it bounds what an escalated auto-fold may
     /// touch: only ranges the model was offered repeatedly.
     offered_ends: Vec<usize>,
+    /// Ranges the model unfolded, held out of auto-fold until new material
+    /// arrives after them.
+    decompressed: Vec<DecompressedRange>,
+    /// Ranges the model pinned. Auto-fold never touches them.
+    pins: Vec<(usize, usize)>,
+    /// Ranges a caller is summarizing right now: no second fold may claim them.
+    reserved: Vec<(usize, usize)>,
+    candidates: std::sync::Mutex<CandidateCache>,
+}
+
+fn ranges_overlap(a: (usize, usize), b: (usize, usize)) -> bool {
+    a.0 <= b.1 && b.0 <= a.1
 }
 
 /// A range the harness will fold itself, with the prompt that summarises it.
@@ -61,20 +123,60 @@ impl CompactionManager {
         self.folding = FoldingState::default();
         self.folding.folds.clone_from(&state.folds);
         self.folding.folds.sort_unstable_by_key(|fold| fold.start);
-        let mut next = 0;
-        self.folding.folds.retain(|fold| {
-            // Do not judge the range here: a provisional agent seeds while its
-            // transcript is still a single placeholder message, so every fold
-            // looked out of range and was dropped. `prepare_context_folds`
-            // prunes folds that no longer fit the real transcript.
-            if fold.start > fold.end || (fold.active && fold.start < next) {
-                return false;
+        // A fold whose bounds are inverted describes no range and cannot be
+        // rendered or repaired. Everything else is kept: folds are records, not
+        // caches, so the repair pass deactivates instead of deleting.
+        self.folding.folds.retain(|fold| fold.start <= fold.end);
+        self.repair_fold_overlaps();
+        self.clamp_compacted_count_to_folds();
+    }
+
+    /// Two active folds may not claim the same message. Keep the earliest and
+    /// deactivate the rest, so a repaired transcript never renders a range
+    /// twice and no fold record is lost.
+    fn repair_fold_overlaps(&mut self) {
+        let mut next = 0usize;
+        for fold in self.folding.folds.iter_mut() {
+            if !fold.active {
+                continue;
             }
-            if fold.active {
-                next = fold.end + 1;
+            if fold.start < next {
+                fold.active = false;
+                continue;
             }
-            true
-        });
+            next = fold.end + 1;
+        }
+    }
+
+    /// A legacy or hand-edited `compacted_count` can land inside a folded
+    /// range, hiding half of that fold behind the summary boundary. Clamp the
+    /// boundary back to the fold start so the fold stays whole, then deactivate
+    /// folds that end up behind the boundary.
+    fn clamp_compacted_count_to_folds(&mut self) {
+        if let Some(fold) = self
+            .folding
+            .folds
+            .iter()
+            .find(|f| f.active && f.start < self.compacted_count && f.end >= self.compacted_count)
+            .cloned()
+        {
+            self.compacted_count = fold.start;
+        }
+        self.deactivate_folds_behind_boundary();
+    }
+
+    /// Active folds that start behind the legacy boundary can never render
+    /// again. Deactivate them (records are kept) after the boundary advances.
+    pub(super) fn deactivate_folds_behind_boundary(&mut self) -> bool {
+        let boundary = self.compacted_count;
+        let mut changed = false;
+        for fold in self.folding.folds.iter_mut() {
+            if fold.active && fold.start < boundary {
+                fold.active = false;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Refresh only appended payloads. Session reseeds clear this derived cache.
@@ -94,6 +196,7 @@ impl CompactionManager {
             state.history.clear();
             state.prefix_chars.clear();
             state.renderer.clear();
+            state.history_epoch = state.history_epoch.wrapping_add(1);
         }
         if state.prefix_chars.is_empty() {
             state.prefix_chars.push(0);
@@ -110,13 +213,97 @@ impl CompactionManager {
             state.history.push(message.clone());
         }
         state.folds.retain(|f| f.end < messages.len());
+        // Ranges that no longer fit the transcript are meaningless, and a
+        // decompressed hold ends once new material has arrived after it.
+        let len = messages.len();
+        state.decompressed.retain(|d| d.end < len && len <= d.recorded_len);
+        state.pins.retain(|p| p.1 < len);
+        state.reserved.retain(|r| r.1 < len);
+    }
+
+    /// Mirror a transcript edit on the live manager's own bookkeeping.
+    ///
+    /// Session mutations rewrite the persisted fold bounds; a manager that is
+    /// already live holds its own copy plus range state keyed by index. Both
+    /// must move together or the next sync overwrites the repair.
+    fn on_transcript_edit(&mut self, edit: TranscriptEdit) {
+        let state = &mut self.folding;
+        match edit {
+            TranscriptEdit::Insert(index) => {
+                state.folds.retain_mut(|fold| {
+                    if index <= fold.start {
+                        fold.start = fold.start.saturating_add(1);
+                        fold.end = fold.end.saturating_add(1);
+                        true
+                    } else {
+                        index > fold.end
+                    }
+                });
+                for range in state.pins.iter_mut().chain(state.reserved.iter_mut()) {
+                    if index <= range.0 {
+                        range.0 = range.0.saturating_add(1);
+                        range.1 = range.1.saturating_add(1);
+                    }
+                }
+                state.pins.retain(|p| index > p.1 || index <= p.0);
+                state.reserved.retain(|r| index > r.1 || index <= r.0);
+                // An insert inside a decompressed hold ends the hold, the same
+                // way it ends a fold it lands inside.
+                state.decompressed.retain_mut(|hold| {
+                    if index <= hold.start {
+                        hold.start = hold.start.saturating_add(1);
+                        hold.end = hold.end.saturating_add(1);
+                        hold.recorded_len = hold.recorded_len.saturating_add(1);
+                        true
+                    } else {
+                        index > hold.end
+                    }
+                });
+            }
+            TranscriptEdit::Truncate(len) => {
+                state.folds.retain(|fold| fold.start < len && fold.end < len);
+                state.pins.retain(|p| p.1 < len);
+                state.reserved.retain(|r| r.1 < len);
+                state.decompressed.retain(|d| d.end < len);
+            }
+            TranscriptEdit::Replace => {
+                state.folds.clear();
+                state.pins.clear();
+                state.reserved.clear();
+                state.decompressed.clear();
+            }
+        }
+        // The cached transcript snapshot is index-keyed, so any edit makes it
+        // stale even when the message count did not change.
+        state.history.clear();
+        state.prefix_chars.clear();
+        state.renderer.clear();
+        state.history_epoch = state.history_epoch.wrapping_add(1);
+        self.bump_context_revision();
+    }
+
+    /// The live transcript inserted a message at `index`.
+    pub fn on_transcript_insert(&mut self, index: usize) {
+        self.on_transcript_edit(TranscriptEdit::Insert(index));
+    }
+
+    /// The live transcript was truncated to `len` messages.
+    pub fn on_transcript_truncate(&mut self, len: usize) {
+        self.on_transcript_edit(TranscriptEdit::Truncate(len));
+    }
+
+    /// The live transcript was replaced wholesale.
+    pub fn on_transcript_replace(&mut self) {
+        self.on_transcript_edit(TranscriptEdit::Replace);
     }
 
     pub(super) fn folded_chars_saved(&self) -> usize {
+        // Only wholly visible folds render, so only they save characters. The
+        // repair pass deactivates folds that straddle the legacy boundary.
         self.folding
             .folds
             .iter()
-            .filter(|f| f.active && f.start >= self.compacted_count)
+            .filter(|f| f.active && f.start >= self.compacted_count && f.end >= self.compacted_count)
             .map(|f| {
                 let prefix = &self.folding.prefix_chars;
                 prefix
@@ -148,14 +335,36 @@ impl CompactionManager {
                 folding::message_ref(self.compacted_count)
             ));
         }
-        let id = folding::compress(
-            &mut self.folding.folds,
-            &self.folding.history,
+        if let Some((reserved_start, reserved_end)) = self
+            .folding
+            .reserved
+            .iter()
+            .find(|r| ranges_overlap((start, end), **r))
+            .copied()
+        {
+            return Err(format!(
+                "Range overlaps {}–{}, which is being folded right now. Retry when it finishes.",
+                folding::message_ref(reserved_start),
+                folding::message_ref(reserved_end)
+            ));
+        }
+        let ops = [FoldOp::Fold {
             start,
             end,
-            self.compacted_count,
+            kind: FoldKind::Model,
             summary,
+            auto: false,
+        }];
+        let results = folding::apply_fold_op(
+            &mut self.folding.folds,
+            &self.folding.history,
+            &ops,
+            self.compacted_count,
         )?;
+        let id = match results.first() {
+            Some(FoldOpResult::Folded { id, .. }) => *id,
+            _ => return Err("Fold produced no result".into()),
+        };
         self.fold_changed("model_driven");
         Ok(id)
     }
@@ -173,25 +382,70 @@ impl CompactionManager {
         if self.mode != crate::config::CompactionMode::ModelDriven {
             return Err("Enable model_driven compaction first".into());
         }
-        let index = self
-            .folding
-            .folds
-            .iter()
-            .position(|f| f.id == fold_id && f.active)
-            .ok_or("Active fold not found")?;
-        let fold = &self.folding.folds[index];
+        let Some(fold) = self.folding.folds.iter().find(|f| f.id == fold_id).cloned() else {
+            return Err(format!("No fold with id {fold_id}"));
+        };
         if fold.start < self.compacted_count {
-            return Err("Fold is behind the emergency compaction boundary. Use conversation_search to retrieve originals.".into());
+            return Err(format!(
+                "Fold {fold_id} ({}–{}) is before the legacy compaction boundary. Unfold ranges starting at {} or later.",
+                folding::message_ref(fold.start),
+                folding::message_ref(fold.end),
+                folding::message_ref(self.compacted_count)
+            ));
         }
-        self.folding.folds[index].active = false;
+        if !fold.active {
+            return Err("Active fold not found".into());
+        }
+        let ops = [FoldOp::Decompress { fold_id }];
+        folding::apply_fold_op(
+            &mut self.folding.folds,
+            &self.folding.history,
+            &ops,
+            self.compacted_count,
+        )?;
         if self.token_estimate_with(&self.folding.history) as f32
             >= self.token_budget as f32 * CRITICAL_THRESHOLD
         {
-            self.folding.folds[index].active = true;
+            if let Some(active) = self.folding.folds.iter_mut().find(|f| f.id == fold_id) {
+                active.active = true;
+            }
             return Err("Restoring this fold would exceed the context budget. Fold other history first or use conversation_search to retrieve a smaller excerpt.".into());
         }
+        self.folding.decompressed.push(DecompressedRange {
+            start: fold.start,
+            end: fold.end,
+            revision: self.context_revision,
+            recorded_len: self.folding.history.len(),
+        });
         self.fold_changed("decompress");
         Ok(())
+    }
+
+    /// Pin a range so auto-fold never touches it. Manual folds still may.
+    pub fn pin_range(&mut self, start: usize, end: usize) -> Result<(), String> {
+        if start > end || end >= self.folding.history.len() {
+            return Err("Invalid message range".into());
+        }
+        if !self.folding.pins.contains(&(start, end)) {
+            self.folding.pins.push((start, end));
+        }
+        Ok(())
+    }
+
+    /// Drop a pin so auto-fold may fold the range again.
+    pub fn unpin_range(&mut self, start: usize, end: usize) -> bool {
+        let before = self.folding.pins.len();
+        self.folding
+            .pins
+            .retain(|p| !ranges_overlap(*p, (start, end)));
+        self.folding.pins.len() != before
+    }
+
+    /// Release a range a fold attempt reserved before calling a summarizer.
+    pub fn release_reserved_fold_range(&mut self, start: usize, end: usize) {
+        self.folding
+            .reserved
+            .retain(|r| !ranges_overlap(*r, (start, end)));
     }
 
     /// Record a provider-reported prompt size, calibrating the character
@@ -260,21 +514,87 @@ impl CompactionManager {
         ) / CHARS_PER_TOKEN
     }
 
+    /// Fingerprint of the fold layout, so cached candidates cannot outlive a
+    /// fold change that did not bump the context revision.
+    fn fold_fingerprint(&self) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for fold in &self.folding.folds {
+            fold.id.hash(&mut hasher);
+            fold.start.hash(&mut hasher);
+            fold.end.hash(&mut hasher);
+            fold.active.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Candidates and foldable tokens for the foldable window, computed once
+    /// per `(revision, transcript snapshot, fold layout)` so status, nudge and
+    /// auto-fold planning stay cheap on long transcripts.
+    fn foldable_view(&self, end: usize) -> FoldableView {
+        let end = end.min(self.foldable_end());
+        let key = CandidateKey {
+            revision: self.context_revision,
+            epoch: self.folding.history_epoch,
+            history_len: self.folding.history.len(),
+            folds: self.fold_fingerprint(),
+            floor: self.foldable_floor(),
+            end,
+        };
+        if let Ok(cache) = self.folding.candidates.lock() {
+            if cache.key.as_ref() == Some(&key) {
+                if let Some(view) = &cache.view {
+                    return view.clone();
+                }
+            }
+        }
+        let view = FoldableView {
+            candidates: folding::foldable_candidates(
+                &self.folding.history,
+                &self.folding.folds,
+                key.floor,
+                key.end,
+                folding::MIN_CANDIDATE_TOKENS,
+            ),
+            foldable_tokens: folding::unfolded_chars(
+                &self.folding.history,
+                &self.folding.folds,
+                key.floor,
+                key.end,
+            ) / CHARS_PER_TOKEN,
+        };
+        if let Ok(mut cache) = self.folding.candidates.lock() {
+            *cache = CandidateCache {
+                key: Some(key),
+                view: Some(view.clone()),
+            };
+        }
+        view
+    }
+
+    /// True when a range is held out of auto-fold by an unfold, a pin or an
+    /// in-flight reservation.
+    fn auto_fold_blocked(&self, start: usize, end: usize) -> bool {
+        let range = (start, end);
+        self.folding
+            .decompressed
+            .iter()
+            .any(|d| ranges_overlap(range, (d.start, d.end)))
+            || self
+                .folding
+                .pins
+                .iter()
+                .any(|p| ranges_overlap(range, *p))
+            || self
+                .folding
+                .reserved
+                .iter()
+                .any(|r| ranges_overlap(range, *r))
+    }
+
     pub fn context_fold_status(&self) -> serde_json::Value {
         let history = &self.folding.history;
-        let candidates = folding::foldable_candidates(
-            history,
-            &self.folding.folds,
-            self.foldable_floor(),
-            self.foldable_end(),
-            folding::MIN_CANDIDATE_TOKENS,
-        );
-        let foldable = folding::unfolded_chars(
-            history,
-            &self.folding.folds,
-            self.foldable_floor(),
-            self.foldable_end(),
-        ) / CHARS_PER_TOKEN;
+        let view = self.foldable_view(self.foldable_end());
+        let foldable = view.foldable_tokens;
         let since_fold = folding::unfolded_chars(
             history,
             &self.folding.folds,
@@ -285,9 +605,10 @@ impl CompactionManager {
             "first_ref":folding::message_ref(self.compacted_count),
             "context_budget":self.token_budget, "estimated_tokens":self.token_estimate_with(history),
             "foldable_tokens":foldable, "tokens_since_last_fold":since_fold,
-            "candidates":candidates.iter().map(|c| serde_json::json!({"start":folding::message_ref(c.start),"end":folding::message_ref(c.end),
+            "candidates":view.candidates.iter().map(|c| serde_json::json!({"start":folding::message_ref(c.start),"end":folding::message_ref(c.end),
                 "messages":c.msgs(),"tokens":c.tokens,"tool_percent":c.tool_percent()})).collect::<Vec<_>>(),
-            "folds":self.folding.folds.iter().map(|f| serde_json::json!({"id":f.id,"start":folding::message_ref(f.start),"end":folding::message_ref(f.end),"active":f.active,"auto":f.auto})).collect::<Vec<_>>()})
+            "folds":self.folding.folds.iter().map(|f| serde_json::json!({"id":f.id,"start":folding::message_ref(f.start),"end":folding::message_ref(f.end),"active":f.active,"auto":f.auto,"kind":f.kind.as_str(),"superseded_by":f.superseded_by})).collect::<Vec<_>>(),
+            "pinned":self.folding.pins.iter().map(|(s,e)| serde_json::json!({"start":folding::message_ref(*s),"end":folding::message_ref(*e)})).collect::<Vec<_>>()})
     }
 
     /// A persisted reminder keeps the prefix append-only between fold mutations.
@@ -318,13 +639,7 @@ impl CompactionManager {
         if !growth_fire && !pressure_fire {
             return None;
         }
-        let candidates = folding::foldable_candidates(
-            &self.folding.history,
-            &self.folding.folds,
-            self.foldable_floor(),
-            self.foldable_end(),
-            folding::MIN_CANDIDATE_TOKENS,
-        );
+        let candidates = self.foldable_view(self.foldable_end()).candidates;
         if candidates.is_empty() && !pressure_fire {
             return None;
         }
@@ -378,13 +693,12 @@ impl CompactionManager {
         } else {
             self.foldable_end()
         };
-        let candidates = folding::foldable_candidates(
-            &self.folding.history,
-            &self.folding.folds,
-            self.foldable_floor(),
-            end,
-            folding::MIN_CANDIDATE_TOKENS,
-        );
+        let candidates: Vec<_> = self
+            .foldable_view(end)
+            .candidates
+            .into_iter()
+            .filter(|c| !self.auto_fold_blocked(c.start, c.end))
+            .collect();
         if candidates.is_empty() {
             return None;
         }
@@ -413,7 +727,32 @@ impl CompactionManager {
                 prompt,
             });
         }
+        // Reserve before the summarizer runs: two concurrent auto-folds must not
+        // summarize the same range. `apply_auto_fold` releases on commit and
+        // `release_reserved_fold_range` on failure.
+        for range in &plan {
+            self.folding.reserved.push((range.start, range.end));
+        }
         Some(plan)
+    }
+
+    /// A smaller prompt for the same start of a range the provider rejected for
+    /// being too long. Returns `None` when the range cannot shrink further.
+    pub fn shrink_auto_fold_range(&self, range: &AutoFoldRange) -> Option<AutoFoldRange> {
+        let len = range.end.saturating_sub(range.start) + 1;
+        if len < 4 || range.end >= self.folding.history.len() {
+            return None;
+        }
+        let end = range.start + (len / 2);
+        let prompt = folding::build_fold_summary_prompt(
+            &self.folding.history[range.start..=end],
+            self.provider_prompt_limit_chars(),
+        );
+        Some(AutoFoldRange {
+            start: range.start,
+            end,
+            prompt,
+        })
     }
 
     fn provider_prompt_limit_chars(&self) -> usize {
@@ -426,23 +765,36 @@ impl CompactionManager {
         start: usize,
         end: usize,
         summary: String,
+        usage: Option<StoredCompactionUsage>,
     ) -> Result<u64, String> {
+        self.release_reserved_fold_range(start, end);
         if self.mode != crate::config::CompactionMode::ModelDriven {
             return Err("Enable model_driven compaction first".into());
         }
         if start < self.compacted_count {
             return Err("Range is behind the summary boundary".into());
         }
-        let id = folding::compress(
-            &mut self.folding.folds,
-            &self.folding.history,
+        let ops = [FoldOp::Fold {
             start,
             end,
-            self.compacted_count,
+            kind: FoldKind::Model,
             summary,
+            auto: true,
+        }];
+        let results = folding::apply_fold_op(
+            &mut self.folding.folds,
+            &self.folding.history,
+            &ops,
+            self.compacted_count,
         )?;
-        if let Some(fold) = self.folding.folds.iter_mut().find(|f| f.id == id) {
-            fold.auto = true;
+        let id = match results.first() {
+            Some(FoldOpResult::Folded { id, .. }) => *id,
+            _ => return Err("Fold produced no result".into()),
+        };
+        // A model wrote this summary, so it was billed: record it with every
+        // other compaction call the session reports.
+        if let Some(usage) = usage {
+            self.pending_usage.push(usage);
         }
         self.fold_changed("auto_fold");
         Ok(id)
@@ -534,38 +886,122 @@ pub async fn run_auto_fold(
     manager: &std::sync::Arc<tokio::sync::RwLock<CompactionManager>>,
     provider: Arc<dyn Provider>,
 ) -> usize {
-    let plan = match manager.try_write() {
-        Ok(mut manager) => manager.auto_fold_plan(),
-        Err(_) => None,
+    let (plan, summarizer_model) = match manager.try_write() {
+        Ok(mut manager) => (
+            manager.auto_fold_plan(),
+            manager.aux_summarizer_model().map(str::to_string),
+        ),
+        Err(_) => return 0,
     };
     let Some(plan) = plan else { return 0 };
+    let model_name = summarizer_model
+        .clone()
+        .unwrap_or_else(|| provider.model());
     let mut folded = 0;
-    for range in plan {
-        let summary = match provider
-            .complete_simple_with_usage(&range.prompt, folding::FOLD_SUMMARY_SYSTEM)
-            .await
-        {
-            Ok((text, _usage)) => {
-                match super::summary_generation::validate_compaction_summary(text) {
-                    Ok(text) => text,
-                    Err(error) => {
-                        crate::logging::warn(&format!("[auto-fold] summary rejected: {error}"));
-                        continue;
-                    }
+    for mut range in plan {
+        let mut outcome = complete_fold_summary(&provider, &range.prompt).await;
+        // A window too large for the summarizer model shrinks once instead of
+        // failing the whole batch: the older half of the range is folded and
+        // the rest is retried on the next turn.
+        if let Err(error) = &outcome {
+            if is_over_long_input(error) {
+                crate::logging::warn(&format!(
+                    "[auto-fold] summary too long for {model_name}: {error}. Retrying with a smaller window."
+                ));
+                if let Some(smaller) = manager
+                    .try_write()
+                    .ok()
+                    .and_then(|manager| manager.shrink_auto_fold_range(&range))
+                {
+                    range = smaller;
+                    outcome = complete_fold_summary(&provider, &range.prompt).await;
                 }
             }
+        }
+        let (summary, usage) = match outcome {
+            Ok((text, usage)) => match super::summary_generation::validate_compaction_summary(text)
+            {
+                Ok(text) => (
+                    text,
+                    fold_summary_usage(&*provider, &usage, summarizer_model.as_deref()),
+                ),
+                Err(error) => {
+                    crate::logging::warn(&format!(
+                        "[auto-fold] summary rejected by {model_name}: {error}"
+                    ));
+                    release_reservation(manager, &range).await;
+                    continue;
+                }
+            },
             Err(error) => {
-                crate::logging::warn(&format!("[auto-fold] summary failed: {error}"));
+                crate::logging::warn(&format!(
+                    "[auto-fold] summary failed on {model_name}: {error}"
+                ));
+                release_reservation(manager, &range).await;
                 continue;
             }
         };
-        let Ok(mut manager) = manager.try_write() else {
-            continue;
-        };
-        match manager.apply_auto_fold(range.start, range.end, summary) {
+        let mut manager = manager.write().await;
+        match manager.apply_auto_fold(range.start, range.end, summary, usage) {
             Ok(_) => folded += 1,
             Err(error) => crate::logging::warn(&format!("[auto-fold] fold rejected: {error}")),
         }
     }
     folded
+}
+
+/// One summarizer call, with its failure flattened to the message the logs and
+/// the over-long retry inspect.
+async fn complete_fold_summary(
+    provider: &Arc<dyn Provider>,
+    prompt: &str,
+) -> Result<(String, jcode_provider_core::SimpleCompletionUsage), String> {
+    provider
+        .complete_simple_with_usage(prompt, folding::FOLD_SUMMARY_SYSTEM)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Provider errors that a smaller prompt can fix.
+fn is_over_long_input(error: &str) -> bool {
+    let error = error.to_lowercase();
+    [
+        "prompt is too long",
+        "context length",
+        "context_length",
+        "maximum context",
+        "input is too long",
+        "too many tokens",
+        "request too large",
+        "payload too large",
+    ]
+    .iter()
+    .any(|needle| error.contains(needle))
+}
+
+/// Usage row for one fold summary call. The model the provider reports wins;
+/// otherwise the configured summarizer model names the cost.
+fn fold_summary_usage(
+    provider: &dyn Provider,
+    usage: &jcode_provider_core::SimpleCompletionUsage,
+    summarizer_model: Option<&str>,
+) -> Option<StoredCompactionUsage> {
+    let mut billed = super::summary_generation::billed_compaction_usage(provider, Some(usage))?;
+    if usage.resolved_model.is_none() {
+        if let Some(model) = summarizer_model {
+            billed.model = model.to_string();
+        }
+    }
+    Some(billed)
+}
+
+/// Release a range reserved for a summarizer call that will never commit.
+async fn release_reservation(
+    manager: &std::sync::Arc<tokio::sync::RwLock<CompactionManager>>,
+    range: &AutoFoldRange,
+) {
+    manager
+        .write()
+        .await
+        .release_reserved_fold_range(range.start, range.end);
 }

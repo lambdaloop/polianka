@@ -2,8 +2,12 @@ use super::*;
 use crate::provider::{EventStream, Provider};
 use std::sync::Arc;
 
+#[derive(Default)]
 struct FoldSummaryProvider {
     fail: bool,
+    usage: jcode_provider_core::SimpleCompletionUsage,
+    /// Reject prompts longer than this many characters like an over-long error.
+    max_prompt_chars: Option<usize>,
 }
 
 #[async_trait::async_trait]
@@ -21,7 +25,11 @@ impl Provider for FoldSummaryProvider {
         "mock-fold"
     }
     fn fork(&self) -> Arc<dyn Provider> {
-        Arc::new(FoldSummaryProvider { fail: self.fail })
+        Arc::new(FoldSummaryProvider {
+            fail: self.fail,
+            usage: self.usage.clone(),
+            max_prompt_chars: self.max_prompt_chars,
+        })
     }
     async fn complete_simple(&self, _: &str, _: &str) -> Result<String> {
         if self.fail {
@@ -34,9 +42,15 @@ impl Provider for FoldSummaryProvider {
         prompt: &str,
         system: &str,
     ) -> Result<(String, jcode_provider_core::SimpleCompletionUsage)> {
+        if self
+            .max_prompt_chars
+            .is_some_and(|limit| prompt.len() > limit)
+        {
+            anyhow::bail!("prompt is too long: {} chars", prompt.len());
+        }
         Ok((
             self.complete_simple(prompt, system).await?,
-            jcode_provider_core::SimpleCompletionUsage::default(),
+            self.usage.clone(),
         ))
     }
 }
@@ -244,7 +258,14 @@ async fn auto_fold_folds_marks_auto_and_is_decompressible() {
         assert!(nudge(&mut m, &messages).is_some());
     }
     let before = manager.read().await.context_usage_with(&messages);
-    let folded = run_auto_fold(&manager, Arc::new(FoldSummaryProvider { fail: false })).await;
+    let folded = run_auto_fold(
+        &manager,
+        Arc::new(FoldSummaryProvider {
+            fail: false,
+            ..Default::default()
+        }),
+    )
+    .await;
     assert!(folded >= 1);
     let mut m = manager.write().await;
     let status = m.context_fold_status();
@@ -266,7 +287,14 @@ async fn auto_fold_fails_open_when_the_summary_model_errors() {
         let mut m = manager.write().await;
         assert!(nudge(&mut m, &messages).is_some());
     }
-    let folded = run_auto_fold(&manager, Arc::new(FoldSummaryProvider { fail: true })).await;
+    let folded = run_auto_fold(
+        &manager,
+        Arc::new(FoldSummaryProvider {
+            fail: true,
+            ..Default::default()
+        }),
+    )
+    .await;
     assert_eq!(folded, 0);
     assert!(manager.read().await.folding.folds.is_empty());
 }
@@ -367,4 +395,169 @@ fn small_fold_is_allowed_under_a_large_unfolded_tail() {
     roomy
         .compress_context("m00001", "m00005", "Early setup reviewed in full.".into())
         .unwrap();
+}
+
+#[tokio::test]
+async fn auto_fold_records_the_summarizer_usage() {
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let messages = history(36, 2_000);
+    {
+        let mut m = manager.write().await;
+        assert!(nudge(&mut m, &messages).is_some());
+    }
+    let provider = FoldSummaryProvider {
+        usage: jcode_provider_core::SimpleCompletionUsage {
+            resolved_model: Some("fold-model".into()),
+            input_tokens: Some(12_000),
+            output_tokens: Some(300),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let folded = run_auto_fold(&manager, Arc::new(provider)).await;
+    assert!(folded >= 1);
+    let usage = manager.write().await.take_compaction_usage();
+    assert_eq!(usage.len(), folded);
+    assert_eq!(usage[0].model, "fold-model");
+    assert_eq!(usage[0].input_tokens, 12_000);
+    assert_eq!(usage[0].output_tokens, 300);
+}
+
+#[tokio::test]
+async fn aux_summarizer_model_names_cost_when_response_omits_it() {
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let messages = history(36, 2_000);
+    {
+        let mut m = manager.write().await;
+        m.set_aux_summarizer_model(Some("aux-fold".into()));
+        assert!(nudge(&mut m, &messages).is_some());
+    }
+    let provider = FoldSummaryProvider {
+        usage: jcode_provider_core::SimpleCompletionUsage {
+            input_tokens: Some(4_000),
+            output_tokens: Some(120),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let folded = run_auto_fold(&manager, Arc::new(provider)).await;
+    assert!(folded >= 1);
+    let usage = manager.write().await.take_compaction_usage();
+    assert_eq!(usage[0].model, "aux-fold");
+}
+
+#[tokio::test]
+async fn over_long_summary_prompt_retries_once_with_a_smaller_window() {
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let messages = history(36, 2_000);
+    {
+        let mut m = manager.write().await;
+        assert!(nudge(&mut m, &messages).is_some());
+    }
+    // The 30-message window is ~240K chars of prompt; half of it is ~128K.
+    let provider = FoldSummaryProvider {
+        max_prompt_chars: Some(150_000),
+        ..Default::default()
+    };
+    let folded = run_auto_fold(&manager, Arc::new(provider)).await;
+    assert_eq!(folded, 1);
+    let m = manager.read().await;
+    let fold = m
+        .folding
+        .folds
+        .iter()
+        .find(|f| f.active)
+        .expect("fold committed");
+    assert_eq!(fold.start, 0);
+    assert_eq!(fold.end, 15, "retried with the halved window");
+}
+
+#[tokio::test]
+async fn planned_ranges_are_reserved_until_the_fold_commits() {
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let messages = history(36, 2_000);
+    let mut m = manager.write().await;
+    assert!(nudge(&mut m, &messages).is_some());
+    let plan = m.auto_fold_plan().expect("plan");
+    let err = m
+        .compress_context(
+            &jcode_compaction_core::folding::message_ref(plan[0].start),
+            &jcode_compaction_core::folding::message_ref(plan[0].end),
+            "Manual summary of a range that is in flight.".into(),
+        )
+        .unwrap_err();
+    assert!(err.contains("being folded right now"), "{err}");
+}
+
+#[tokio::test]
+async fn failed_auto_fold_releases_its_reserved_ranges() {
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let messages = history(36, 2_000);
+    {
+        let mut m = manager.write().await;
+        assert!(nudge(&mut m, &messages).is_some());
+    }
+    let folded = run_auto_fold(
+        &manager,
+        Arc::new(FoldSummaryProvider {
+            fail: true,
+            ..Default::default()
+        }),
+    )
+    .await;
+    assert_eq!(folded, 0);
+    let mut m = manager.write().await;
+    // The retry window has passed; the same candidates must be visible again.
+    m.total_turns += 3;
+    let plan = m.auto_fold_plan().expect("ranges were released");
+    assert_eq!(plan[0].start, 0);
+}
+
+#[tokio::test]
+async fn unfolded_range_is_not_auto_folded_until_new_material_arrives() {
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let messages = history(36, 2_000);
+    {
+        let mut m = manager.write().await;
+        assert!(nudge(&mut m, &messages).is_some());
+    }
+    let folded = run_auto_fold(&manager, Arc::new(FoldSummaryProvider::default())).await;
+    assert!(folded >= 1);
+    let mut m = manager.write().await;
+    m.decompress_context(1).unwrap();
+    m.total_turns = messages.len() + 8;
+    assert!(m.context_fold_nudge().is_some());
+    assert!(
+        m.auto_fold_plan().is_none(),
+        "the unfolded range must stay unfolded until new material lands after it"
+    );
+
+    let more = history(messages.len() + 20, 2_000);
+    m.prepare_context_folds(&more);
+    m.seed_restored_messages_with(&more);
+    m.total_turns = more.len() + 8;
+    assert!(m.context_fold_nudge().is_some());
+    let plan = m.auto_fold_plan().expect("fold allowed after new material");
+    assert!(!plan.is_empty());
+}
+
+#[tokio::test]
+async fn pinned_range_is_never_auto_folded() {
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let messages = history(36, 2_000);
+    {
+        let mut m = manager.write().await;
+        assert!(nudge(&mut m, &messages).is_some());
+        m.pin_range(0, 10).unwrap();
+    }
+    let _ = run_auto_fold(&manager, Arc::new(FoldSummaryProvider::default())).await;
+    let m = manager.read().await;
+    for fold in &m.folding.folds {
+        assert!(
+            fold.start > 10,
+            "pinned range was auto-folded: {}..{}",
+            fold.start,
+            fold.end
+        );
+    }
 }
