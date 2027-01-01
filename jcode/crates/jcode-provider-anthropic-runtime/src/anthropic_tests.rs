@@ -2081,11 +2081,14 @@ fn forced_fold_turn_reshape_drops_extended_thinking() {
     // Anthropic rejects a forced tool choice while extended thinking is on, so
     // a forced fold turn runs without thinking for that call (plan 7.2).
     let provider = AnthropicProvider::new();
-    provider.set_model("claude-sonnet-4-5").unwrap();
+    *provider
+        .model
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = "claude-opus-4-5".to_string();
     provider.set_reasoning_effort("high").unwrap();
     let settings = reasoning_request::RetrySettings::from_provider(&provider);
     let mut request = ApiRequest {
-        model: "claude-sonnet-4-5".to_string(),
+        model: "claude-opus-4-5".to_string(),
         max_tokens: 1024,
         system: None,
         messages: vec![],
@@ -2100,7 +2103,7 @@ fn forced_fold_turn_reshape_drops_extended_thinking() {
         service_tier: None,
         stream: true,
     };
-    settings.reshape(&mut request, "claude-sonnet-4-5", false);
+    settings.reshape(&mut request, "claude-opus-4-5", false);
     assert!(request.thinking.is_none());
     assert!(request.output_config.is_none());
     assert!(request.temperature.is_none());
