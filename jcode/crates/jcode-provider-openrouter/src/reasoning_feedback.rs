@@ -75,6 +75,18 @@ pub fn request_expects_reasoning(request: &Value) -> bool {
     effort_requested || unified_reasoning_requested || thinking_enabled
 }
 
+/// Providers observed on the Architect exchange to accept unsourced readable
+/// reasoning in structured fields (`reasoning_content` / `reasoning_details`)
+/// even when the details carry no `source`. Other providers strip unsourced
+/// structured fields, so replay their readable reasoning through a system
+/// continuity message instead. Unknown providers use that safe fallback too.
+pub fn provider_accepts_unsourced_reasoning(provider: &str) -> bool {
+    matches!(
+        provider.trim().to_ascii_lowercase().as_str(),
+        "blackfuel" | "marscompute" | "valar"
+    )
+}
+
 /// Record that `provider` finished a reasoning request without any reasoning.
 /// Returns true when this drop reaches the exclusion threshold for the first
 /// time and is worth logging.
@@ -172,6 +184,17 @@ mod tests {
         assert!(!request_expects_reasoning(
             &json!({"thinking": {"type": "disabled"}})
         ));
+    }
+
+    #[test]
+    fn unsourced_structured_replay_capability_is_provider_scoped() {
+        assert!(provider_accepts_unsourced_reasoning("blackfuel"));
+        assert!(provider_accepts_unsourced_reasoning("MARSCOMPUTE"));
+        assert!(provider_accepts_unsourced_reasoning(" valar "));
+        assert!(!provider_accepts_unsourced_reasoning("alpha-sh"));
+        assert!(!provider_accepts_unsourced_reasoning("asari-ai"));
+        assert!(!provider_accepts_unsourced_reasoning("unknown-provider"));
+        assert!(!provider_accepts_unsourced_reasoning(""));
     }
 
     #[test]

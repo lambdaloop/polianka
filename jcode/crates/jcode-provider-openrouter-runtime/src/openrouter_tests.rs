@@ -916,23 +916,35 @@ fn architect_alias_replays_stored_reasoning_in_history() {
         .recv_timeout(Duration::from_secs(2))
         .expect("capture fake provider request");
     let body = parse_captured_request_body(&request);
-    let assistant = body["messages"]
+    let messages = body["messages"]
         .as_array()
-        .expect("request should contain messages array")
+        .expect("request should contain messages array");
+    let assistant = messages
         .iter()
         .find(|message| message.get("role").and_then(|value| value.as_str()) == Some("assistant"))
         .expect("request should retain the assistant turn");
 
     assert_eq!(
         assistant.get("content").and_then(|value| value.as_str()),
-        Some(
-            "[internal reasoning]\nI already inspected this workspace.\n[/internal reasoning]\nThe workspace has two files."
-        ),
-        "Architect alias requests must replay stored reasoning once in content: {assistant}"
+        Some("The workspace has two files."),
+        "Architect alias requests must keep assistant content free of reasoning wrappers: {assistant}"
     );
     assert!(
         assistant.get("reasoning_content").is_none(),
-        "the inlined reasoning must not also be sent as reasoning_content: {assistant}"
+        "reasoning must not be duplicated into reasoning_content when a continuity message is used: {assistant}"
+    );
+    let system_reasoning = messages
+        .iter()
+        .find(|message| message.get("role").and_then(|value| value.as_str()) == Some("system"))
+        .expect("system continuity message");
+    assert_eq!(
+        system_reasoning
+            .get("content")
+            .and_then(|value| value.as_str()),
+        Some(
+            "Your reasoning from an earlier turn, for continuity:\nI already inspected this workspace."
+        ),
+        "Architect alias requests must replay stored reasoning in a system continuity message: {system_reasoning}"
     );
 }
 
@@ -4879,16 +4891,33 @@ fn assistant_tool_turn(details: serde_json::Value, text: Option<&str>) -> Vec<Me
 }
 
 fn run_architect_capture(messages: Vec<Message>, session_id: &str) -> serde_json::Value {
+    run_architect_capture_with_provider(messages, session_id, None)
+}
+
+fn run_architect_capture_with_provider(
+    messages: Vec<Message>,
+    session_id: &str,
+    observed_provider: Option<&str>,
+) -> serde_json::Value {
     let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
     let (api_base, request_rx) = spawn_single_response_chat_server();
+    let model = "architect.auto:cheapest".to_string();
+    let provider_pin = observed_provider.map(|provider| ProviderPin {
+        model: model.clone(),
+        provider: provider.to_string(),
+        source: PinSource::Observed,
+        allow_fallbacks: true,
+        last_cache_read: None,
+    });
     let provider = OpenRouterProvider {
         api_base,
         profile_id: Some("architect".to_string()),
         supports_provider_features: false,
         supports_model_catalog: false,
-        model: Arc::new(RwLock::new("architect.auto:cheapest".to_string())),
+        model: Arc::new(RwLock::new(model)),
         conversation_id: "conversation-fallback-id".to_string(),
         extra_body: OpenRouterProvider::with_profile_default_extra_body(Some("architect"), None),
+        provider_pin: Arc::new(Mutex::new(provider_pin)),
         ..make_custom_compatible_provider()
     };
     provider.set_session_id(session_id);
@@ -4953,7 +4982,7 @@ fn architect_wire_request_prefers_sourced_reasoning_details() {
 }
 
 #[test]
-fn architect_wire_request_inlines_unsourced_reasoning_details_in_content() {
+fn architect_wire_request_replays_unsourced_reasoning_in_system_message() {
     let _lock = ENV_LOCK.lock();
     let details = serde_json::json!([{
         "index": 0,
@@ -4964,20 +4993,67 @@ fn architect_wire_request_inlines_unsourced_reasoning_details_in_content() {
         assistant_tool_turn(details.clone(), Some("checking files")),
         "session_architect_unsourced",
     );
-    let assistant = body["messages"]
-        .as_array()
-        .expect("messages")
+    let messages = body["messages"].as_array().expect("messages");
+    let assistant = messages
         .iter()
         .find(|message| message["role"] == "assistant")
         .expect("assistant turn");
-    assert_eq!(
-        assistant["content"],
-        "[internal reasoning]\nprior thought\n[/internal reasoning]\nchecking files"
-    );
+    assert_eq!(assistant["content"], "checking files");
     assert_eq!(assistant["reasoning_content"], " ");
     assert!(
         assistant.get("reasoning_details").is_none(),
-        "the inlined reasoning must not be duplicated into reasoning_details: {assistant}"
+        "reasoning moved to a system message must not be duplicated into reasoning_details: {assistant}"
+    );
+    let system_reasoning = messages
+        .iter()
+        .find(|message| message["role"] == "system")
+        .expect("system continuity message");
+    assert_eq!(
+        system_reasoning["content"],
+        "Your reasoning from an earlier turn, for continuity:\nprior thought"
+    );
+    let assistant_pos = messages
+        .iter()
+        .position(|message| message["role"] == "assistant")
+        .expect("assistant position");
+    let tool_pos = messages
+        .iter()
+        .position(|message| message["role"] == "tool")
+        .expect("tool position");
+    let system_pos = messages
+        .iter()
+        .position(|message| message == system_reasoning)
+        .expect("system position");
+    assert!(
+        assistant_pos < tool_pos && tool_pos < system_pos,
+        "continuity message must follow the tool output: {messages:?}"
+    );
+}
+
+#[test]
+fn architect_wire_request_uses_structured_replay_for_accepting_observed_provider() {
+    let _lock = ENV_LOCK.lock();
+    let details = serde_json::json!([{
+        "index": 0,
+        "type": "reasoning.text",
+        "text": "prior thought"
+    }]);
+    let body = run_architect_capture_with_provider(
+        assistant_tool_turn(details.clone(), Some("checking files")),
+        "session_architect_unsourced_blackfuel",
+        Some("blackfuel"),
+    );
+    let messages = body["messages"].as_array().expect("messages");
+    let assistant = messages
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .expect("assistant turn");
+    assert_eq!(assistant["content"], "checking files");
+    assert_eq!(assistant["reasoning_content"], "prior thought");
+    assert_eq!(assistant["reasoning_details"], details);
+    assert!(
+        messages.iter().all(|message| message["role"] != "system"),
+        "accepting provider must keep structured replay instead of a system message: {messages:?}"
     );
 }
 

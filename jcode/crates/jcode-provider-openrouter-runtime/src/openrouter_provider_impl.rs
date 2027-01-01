@@ -1018,7 +1018,17 @@ impl OpenRouterProvider {
         let replay_reasoning = thinking_enabled != Some(false) && !strict_openai_schema;
         let replay_reasoning_details =
             replay_reasoning && (self.supports_provider_features || is_architect);
-        let inline_reasoning_fallback = replay_reasoning && is_architect;
+        let observed_provider = self.observed_provider_for_current_model();
+        let provider_accepts_unsourced_reasoning = observed_provider.as_deref().is_some_and(
+            jcode_provider_openrouter::reasoning_feedback::provider_accepts_unsourced_reasoning,
+        );
+        // Architect upstreams disagree on unsourced structured reasoning
+        // replay: providers observed to accept it keep structured fields,
+        // while the rest get a system continuity message after the assistant
+        // turn instead of inlining reasoning into assistant content (which
+        // models imitate).
+        let unsourced_reasoning_system_fallback =
+            replay_reasoning && is_architect && !provider_accepts_unsourced_reasoning;
         let allow_image_input = self.supports_image_input();
 
         let mut effective_messages: Vec<Message> = messages.to_vec();
@@ -1036,7 +1046,7 @@ impl OpenRouterProvider {
                 replay_reasoning,
                 synthesize_reasoning_content: allow_reasoning,
                 replay_reasoning_details,
-                inline_reasoning_fallback,
+                unsourced_reasoning_system_fallback,
                 allow_image_input,
             },
         );

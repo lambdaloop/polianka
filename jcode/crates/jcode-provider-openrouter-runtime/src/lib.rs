@@ -2270,6 +2270,16 @@ impl OpenRouterProvider {
             .map(|pin| pin.provider.clone())
     }
 
+    pub fn observed_provider_for_current_model(&self) -> Option<String> {
+        let model = self.model.try_read().ok()?.clone();
+        self.provider_pin
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .filter(|pin| pin.model == model && pin.source == PinSource::Observed)
+            .map(|pin| pin.provider.clone())
+    }
+
     fn rank_providers_from_endpoints(endpoints: &[EndpointInfo]) -> Vec<String> {
         jcode_provider_openrouter::rank_providers_from_endpoints(endpoints)
     }
