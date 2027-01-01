@@ -445,6 +445,7 @@ impl MultiProvider {
         tools: &[ToolDefinition],
         mode: CompletionMode<'_>,
         resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
     ) -> Result<EventStream> {
         let mut may_reset = true;
         loop {
@@ -457,13 +458,14 @@ impl MultiProvider {
                     system_static,
                     system_dynamic,
                 } => {
-                    self.complete_split_on_provider(
+                    self.complete_split_with_options_on_provider(
                         provider,
                         messages,
                         tools,
                         system_static,
                         system_dynamic,
                         resume_session_id,
+                        options,
                     )
                     .await
                 }
@@ -495,6 +497,7 @@ impl MultiProvider {
         tools: &[ToolDefinition],
         mode: CompletionMode<'_>,
         resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
     ) -> Result<EventStream> {
         self.bind_auto_account_for_request(self.active_provider())?;
         self.spawn_anthropic_catalog_refresh_if_needed();
@@ -577,7 +580,7 @@ impl MultiProvider {
             }
             let attempt_started = Instant::now();
             let attempt = self
-                .complete_with_auto_reset(active, messages, tools, mode, resume_session_id)
+                .complete_with_auto_reset(active, messages, tools, mode, resume_session_id, options)
                 .await;
             match attempt {
                 Ok(stream) => {
@@ -699,7 +702,7 @@ impl MultiProvider {
 
             let attempt_started = Instant::now();
             let attempt = self
-                .complete_with_auto_reset(candidate, messages, tools, mode, resume_session_id)
+                .complete_with_auto_reset(candidate, messages, tools, mode, resume_session_id, options)
                 .await;
 
             match attempt {
@@ -1768,6 +1771,7 @@ impl Provider for MultiProvider {
             tools,
             CompletionMode::Unified { system },
             resume_session_id,
+            &jcode_provider_core::RequestOptions::none(),
         )
         .await
     }
@@ -1789,6 +1793,30 @@ impl Provider for MultiProvider {
                 system_dynamic,
             },
             resume_session_id,
+            &jcode_provider_core::RequestOptions::none(),
+        )
+        .await
+    }
+
+    /// Split completion carrying per-request options (plan 7.2 forced fold turn).
+    async fn complete_split_with_options(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system_static: &str,
+        system_dynamic: &str,
+        resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
+    ) -> Result<EventStream> {
+        self.complete_with_failover(
+            messages,
+            tools,
+            CompletionMode::Split {
+                system_static,
+                system_dynamic,
+            },
+            resume_session_id,
+            options,
         )
         .await
     }
@@ -2643,42 +2671,11 @@ impl Provider for MultiProvider {
                 .unwrap_or(false),
             ActiveProvider::Bedrock => self
                 .bedrock_provider()
-                .map(|o| o.uses_jcode_compaction())
+                .map(|o| o.supports_compaction())
                 .unwrap_or(false),
             ActiveProvider::OpenRouter => self
                 .active_openrouter_execution_provider()
                 .map(|o| o.supports_compaction())
-                .unwrap_or(false),
-        }
-    }
-
-    fn uses_jcode_compaction(&self) -> bool {
-        match self.active_provider() {
-            ActiveProvider::Claude => self.anthropic_provider().is_some(),
-            ActiveProvider::OpenAI => self
-                .openai_provider()
-                .map(|o| o.uses_jcode_compaction())
-                .unwrap_or(false),
-            ActiveProvider::Copilot => self
-                .copilot_provider()
-                .map(|o| o.uses_jcode_compaction())
-                .unwrap_or(false),
-            ActiveProvider::Antigravity => self
-                .antigravity_provider()
-                .map(|o| o.uses_jcode_compaction())
-                .unwrap_or(false),
-            ActiveProvider::Gemini => self
-                .gemini_provider()
-                .map(|o| o.uses_jcode_compaction())
-                .unwrap_or(false),
-            ActiveProvider::Cursor => self
-                .cursor_provider()
-                .map(|o| o.uses_jcode_compaction())
-                .unwrap_or(false),
-            ActiveProvider::Bedrock => false,
-            ActiveProvider::OpenRouter => self
-                .active_openrouter_execution_provider()
-                .map(|o| o.uses_jcode_compaction())
                 .unwrap_or(false),
         }
     }

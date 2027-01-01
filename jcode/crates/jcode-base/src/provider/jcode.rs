@@ -113,6 +113,28 @@ impl Provider for JcodeProvider {
             .await
     }
 
+    async fn complete_split_with_options(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system_static: &str,
+        system_dynamic: &str,
+        resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
+    ) -> Result<EventStream> {
+        self.ensure_runtime_mode();
+        self.inner
+            .complete_split_with_options(
+                messages,
+                tools,
+                system_static,
+                system_dynamic,
+                resume_session_id,
+                options,
+            )
+            .await
+    }
+
     fn name(&self) -> &str {
         crate::subscription_catalog::JCODE_PROVIDER_DISPLAY_NAME
     }
@@ -241,10 +263,6 @@ impl Provider for JcodeProvider {
 
     fn supports_compaction(&self) -> bool {
         self.inner.supports_compaction()
-    }
-
-    fn uses_jcode_compaction(&self) -> bool {
-        self.inner.uses_jcode_compaction()
     }
 
     async fn native_compact(

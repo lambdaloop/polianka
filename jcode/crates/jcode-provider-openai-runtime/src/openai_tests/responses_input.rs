@@ -505,3 +505,29 @@ fn test_oauth_requests_never_send_api_cache_retention_controls() {
         }
     }
 }
+
+#[test]
+fn test_forced_fold_tool_choice_serializes_as_function_choice() {
+    // Plan 7.2 forced fold turn: the model must call `fold` on this request.
+    let request = OpenAIProvider::build_response_request_with_tool_choice(
+        "gpt-5.4",
+        "system".to_string(),
+        &[],
+        &[],
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("fold"),
+    );
+    assert_eq!(
+        request["tool_choice"],
+        serde_json::json!({ "type": "function", "name": "fold" })
+    );
+
+    let auto = build_test_response_request("gpt-5.4", false, None, None, None, None, None, None);
+    assert_eq!(auto["tool_choice"], serde_json::json!("auto"));
+}

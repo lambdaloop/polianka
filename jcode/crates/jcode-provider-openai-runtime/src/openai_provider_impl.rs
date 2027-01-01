@@ -157,7 +157,416 @@ impl Provider for OpenAIProvider {
         messages: &[ChatMessage],
         tools: &[ToolDefinition],
         system: &str,
+        resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        self.complete_with_tool_choice(messages, tools, system, resume_session_id, None)
+            .await
+    }
+
+    /// Split system prompt completion with per-request transport options.
+    async fn complete_split_with_options(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[ToolDefinition],
+        system_static: &str,
+        system_dynamic: &str,
+        resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
+    ) -> Result<EventStream> {
+        let messages =
+            jcode_message_types::messages_with_dynamic_system_context(messages, system_dynamic);
+        let tool_choice = options.tool_choice.as_ref().map(|tool| tool.name.as_str());
+        self.complete_with_tool_choice(
+            &messages,
+            tools,
+            system_static,
+            resume_session_id,
+            tool_choice,
+        )
+        .await
+    }
+
+    fn name(&self) -> &str {
+        "openai"
+    }
+
+    fn reasoning_replay(&self) -> jcode_provider_core::ReasoningReplay {
+        jcode_provider_core::ReasoningReplay::OpenAiReasoning
+    }
+
+    fn on_auth_changed(&self) {
+        self.reload_credentials_now();
+    }
+
+    fn model(&self) -> String {
+        // Use try_read to avoid blocking - fall back to default if locked
+        self.model
+            .try_read()
+            .map(|m| m.clone())
+            .unwrap_or_else(|_| DEFAULT_MODEL.to_string())
+    }
+
+    fn supports_image_input(&self) -> bool {
+        true
+    }
+
+    fn supports_deferred_tools(&self) -> bool {
+        let model = self.model();
+        model_supports_additional_tools(&model)
+    }
+
+    fn set_model(&self, model: &str) -> Result<()> {
+        self.select_model(model)
+    }
+
+    fn available_models(&self) -> Vec<&'static str> {
+        if self.is_credentialless() {
+            return Vec::new();
+        }
+        jcode_provider_core::ALL_OPENAI_MODELS.to_vec()
+    }
+
+    fn available_models_for_switching(&self) -> Vec<String> {
+        if self.is_credentialless() {
+            return Vec::new();
+        }
+        let mut models =
+            jcode_base::provider::cached_openai_model_ids_for_scope(&self.catalog_scope())
+                .unwrap_or_else(|| vec![self.model()]);
+        // Platform-API-only GPT Pro models are absent from the Codex OAuth
+        // catalog by design; surface them whenever an OPENAI_API_KEY exists.
+        if jcode_base::provider::openai_platform_api_key_configured() {
+            for pro in jcode_provider_core::OPENAI_API_ONLY_PRO_MODELS {
+                if !models.iter().any(|model| model == pro) {
+                    models.push((*pro).to_string());
+                }
+            }
+        }
+        models
+    }
+
+    fn available_models_display(&self) -> Vec<String> {
+        self.available_models_for_switching()
+    }
+
+    fn model_capabilities_need_refresh(&self) -> bool {
+        if self.is_credentialless()
+            || !self
+                .credentials
+                .try_read()
+                .is_ok_and(|creds| Self::is_chatgpt_mode(&creds))
+        {
+            return false;
+        }
+        let model = jcode_provider_core::model_id::canonical(&self.model());
+        let tiers = self
+            .model_service_tiers
+            .read()
+            .unwrap_or_else(|p| p.into_inner());
+        !tiers.contains_key(&model)
+            && !tiers.contains_key(jcode_provider_core::model_id::slash_base(&model))
+    }
+
+    async fn prefetch_models(&self) -> Result<()> {
+        self.prefetch_model_catalog().await
+    }
+
+    fn reasoning_effort(&self) -> Option<String> {
+        self.reasoning_effort
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
+            // Surface the *effective* effort so the UI/status reflects the
+            // model default (e.g. `xhigh` for GPT-5.6 Sol) when the user has
+            // not picked one explicitly.
+            .or_else(|| Self::default_reasoning_effort_for_model(&self.model()))
+    }
+
+    fn set_reasoning_effort(&self, effort: &str) -> Result<()> {
+        let requested = effort.trim().to_ascii_lowercase();
+        if !requested.is_empty()
+            && jcode_provider_core::canonical_reasoning_effort(&requested).is_none()
+            && !jcode_base::prompt::is_swarm_effort(&requested)
+        {
+            anyhow::bail!(
+                "Unsupported OpenAI reasoning effort '{}'; expected none|minimal|low|medium|high|xhigh|max|swarm",
+                effort
+            );
+        }
+        let normalized = Self::normalize_reasoning_effort(effort);
+        if let Some(requested) = normalized.as_deref()
+            && !jcode_base::prompt::is_swarm_effort(requested)
+        {
+            let available = self.available_efforts();
+            if !available.contains(&requested) {
+                anyhow::bail!(
+                    "OpenAI reasoning effort '{}' is not supported by model '{}' (available: {})",
+                    requested,
+                    self.model(),
+                    available
+                        .into_iter()
+                        .filter(|effort| !jcode_base::prompt::is_swarm_effort(effort))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+        }
+        match self.reasoning_effort.write() {
+            Ok(mut guard) => {
+                *guard = normalized;
+                Ok(())
+            }
+            Err(poisoned) => {
+                *poisoned.into_inner() = normalized;
+                Ok(())
+            }
+        }
+    }
+
+    fn available_efforts(&self) -> Vec<&'static str> {
+        let model = jcode_provider_core::model_id::canonical(&self.model());
+        // Platform-API-only GPT Pro models never appear in the Codex catalog,
+        // so their ladders are pinned from live Responses API behavior:
+        // gpt-5-pro accepts only `high`; newer pro generations accept
+        // medium/high/xhigh.
+        if jcode_provider_core::is_openai_api_only_pro_model(&model) {
+            return if model.starts_with("gpt-5-pro") {
+                vec!["high", "swarm"]
+            } else {
+                vec!["medium", "high", "xhigh", "swarm"]
+            };
+        }
+        let advertised = self
+            .model_reasoning_efforts
+            .read()
+            .map(|efforts| efforts.get(&model).cloned())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().get(&model).cloned());
+        if let Some(advertised) = advertised {
+            let mut efforts: Vec<&'static str> = advertised
+                .iter()
+                .filter_map(|effort| jcode_provider_core::canonical_reasoning_effort(effort))
+                .collect();
+            efforts.push("swarm");
+            return efforts;
+        }
+        jcode_provider_core::OPENAI_SELECTABLE_EFFORTS.to_vec()
+    }
+
+    fn service_tier(&self) -> Option<String> {
+        self.effective_service_tier(&self.model())
+    }
+
+    fn native_compaction_mode(&self) -> Option<String> {
+        Some(self.native_compaction_mode.as_str().to_string())
+    }
+
+    fn native_compaction_threshold_tokens(&self) -> Option<usize> {
+        (self.native_compaction_mode != OpenAINativeCompactionMode::Off)
+            .then_some(self.native_compaction_threshold_tokens)
+    }
+
+    fn set_service_tier(&self, service_tier: &str) -> Result<()> {
+        let normalized = Self::normalize_service_tier(service_tier)?;
+        if normalized
+            .as_deref()
+            .is_some_and(|tier| !self.supports_service_tier(&self.model(), tier))
+        {
+            anyhow::bail!(
+                "Service tier '{}' is not supported for OpenAI model '{}'. Available tiers: {} (or off)",
+                service_tier,
+                self.model(),
+                self.available_service_tiers().join(", ")
+            );
+        }
+        let mut guard = self
+            .service_tier
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = normalized;
+        Ok(())
+    }
+
+    fn available_service_tiers(&self) -> Vec<&'static str> {
+        let model = self.model();
+        ["priority", "ultrafast", "flex"]
+            .into_iter()
+            .filter(|tier| self.supports_service_tier(&model, tier))
+            .collect()
+    }
+
+    fn transport(&self) -> Option<String> {
+        match self.transport_mode.try_read() {
+            Ok(mode) => Some(mode.as_str().to_string()),
+            Err(error) => {
+                jcode_base::logging::debug(&format!(
+                    "OpenAI transport query deferred while settings are in use: {error}"
+                ));
+                None
+            }
+        }
+    }
+
+    fn set_transport(&self, transport: &str) -> Result<()> {
+        let mode = match transport.trim().to_ascii_lowercase().as_str() {
+            "auto" => OpenAITransportMode::Auto,
+            "https" | "http" | "sse" => OpenAITransportMode::HTTPS,
+            "websocket" | "ws" | "wss" => OpenAITransportMode::WebSocket,
+            other => anyhow::bail!(
+                "Unknown transport '{}'. Use: auto, https, or websocket.",
+                other
+            ),
+        };
+        match self.transport_mode.try_write() {
+            Ok(mut guard) => {
+                let clears_persistent_chain = matches!(mode, OpenAITransportMode::HTTPS);
+                *guard = mode;
+                drop(guard);
+                if clears_persistent_chain {
+                    self.clear_persistent_ws_try(
+                        "switching OpenAI transport to HTTPS invalidated the websocket chain",
+                    );
+                }
+                Ok(())
+            }
+            Err(_) => Err(anyhow::anyhow!(
+                "Cannot change transport while a request is in progress"
+            )),
+        }
+    }
+
+    fn available_transports(&self) -> Vec<&'static str> {
+        vec!["auto", "https", "websocket"]
+    }
+
+    fn supports_compaction(&self) -> bool {
+        true
+    }
+
+    async fn native_compact(
+        &self,
+        messages: &[ChatMessage],
+        existing_summary_text: Option<&str>,
+        existing_openai_encrypted_content: Option<&str>,
+    ) -> Result<jcode_provider_core::NativeCompactionResult> {
+        self.native_compact_request(
+            messages,
+            existing_summary_text,
+            existing_openai_encrypted_content,
+        )
+        .await
+    }
+
+    fn context_window(&self) -> usize {
+        let model = self.model();
+        jcode_provider_core::context_limit_for_model_with_provider(&model, Some(self.name()))
+            .unwrap_or(jcode_provider_core::DEFAULT_CONTEXT_LIMIT)
+    }
+
+    fn max_output_tokens(&self) -> u32 {
+        self.max_output_tokens
+            .unwrap_or(crate::DEFAULT_MAX_OUTPUT_TOKENS)
+    }
+
+    fn fork(&self) -> Arc<dyn Provider> {
+        let model = self.model();
+        let mode = self.credential_mode_snapshot();
+        let credentials = match self.credentials.try_read() {
+            Ok(credentials) => Some(credentials.clone()),
+            Err(error) => {
+                jcode_base::logging::debug(&format!("OpenAI fork loading credentials from account storage: {error}"));
+                match self.load_selected_credentials(mode) {
+                    Ok(credentials) => Some(credentials),
+                    Err(error) => {
+                        jcode_base::logging::warn(&format!("OpenAI fork cannot load credentials, authentication will be required: {error:#}"));
+                        None
+                    }
+                }
+            }
+        }
+            .unwrap_or_else(|| CodexCredentials {
+                access_token: String::new(),
+                refresh_token: String::new(),
+                id_token: None,
+                account_id: None,
+                expires_at: None,
+            });
+        Arc::new(OpenAIProvider {
+            client: self.client.clone(),
+            credentials: Arc::new(RwLock::new(credentials)),
+            credential_mode: Arc::new(RwLock::new(mode)),
+            oauth_account: StdRwLock::new(self.oauth_account_label()),
+            model: Arc::new(RwLock::new(model)),
+            prompt_cache_key: self.prompt_cache_key.clone(),
+            cache_session_id: StdRwLock::new(
+                self.cache_session_id
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone(),
+            ),
+            prompt_cache_retention: self.prompt_cache_retention.clone(),
+            max_output_tokens: self.max_output_tokens,
+            // Copy the raw stored effort (not the surfaced effective value) so
+            // a fork that later switches models does not inherit another
+            // model's default as if the user had chosen it.
+            reasoning_effort: Arc::new(StdRwLock::new(
+                self.reasoning_effort
+                    .read()
+                    .map(|guard| guard.clone())
+                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone()),
+            )),
+            model_reasoning_efforts: Arc::new(StdRwLock::new(
+                self.model_reasoning_efforts
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone(),
+            )),
+            model_service_tiers: Arc::new(StdRwLock::new(
+                self.model_service_tiers
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone(),
+            )),
+            service_tier: Arc::new(StdRwLock::new(
+                self.service_tier
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone(),
+            )),
+            native_compaction_mode: self.native_compaction_mode,
+            native_compaction_threshold_tokens: self.native_compaction_threshold_tokens,
+            transport_mode: Arc::clone(&self.transport_mode),
+            websocket_cooldowns: Arc::clone(&self.websocket_cooldowns),
+            websocket_failure_streaks: Arc::clone(&self.websocket_failure_streaks),
+            persistent_ws: Arc::new(Mutex::new(None)),
+            prewarm: Arc::new(openai_websocket_prewarm::PrewarmSlot::default()),
+            credentialless: Arc::new(AtomicBool::new(self.is_credentialless())),
+        })
+    }
+
+    async fn invalidate_credentials(&self) {
+        let mode = *self.credential_mode.read().await;
+        if let Ok(credentials) = self.load_selected_credentials(mode) {
+            let mut guard = self.credentials.write().await;
+            *guard = credentials;
+            self.credentialless.store(false, AtomicOrdering::Release);
+            drop(guard);
+            self.reload_cached_reasoning_efforts();
+        }
+
+        self.clear_persistent_ws("credentials invalidated").await;
+    }
+}
+
+
+impl OpenAIProvider {
+    /// Stream a completion, optionally forcing one tool call on this turn.
+    async fn complete_with_tool_choice(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[ToolDefinition],
+        system: &str,
         _resume_session_id: Option<&str>,
+        tool_choice: Option<&str>,
     ) -> Result<EventStream> {
         if let Some(label) = self.oauth_account_label() {
             jcode_base::auth::codex::load_credentials_for_account(&label)?;
@@ -176,7 +585,9 @@ impl Provider for OpenAIProvider {
             }
         }
         let input_item_count = input.len();
-        let request = self.response_request(input, tools, system).await;
+        let request = self
+            .response_request_with_tool_choice(input, tools, system, tool_choice)
+            .await;
         let input = request["input"]
             .as_array()
             .context("OpenAI request input is not an array")?;
@@ -847,379 +1258,5 @@ impl Provider for OpenAIProvider {
         });
 
         Ok(Box::pin(ReceiverStream::new(rx)))
-    }
-
-    fn name(&self) -> &str {
-        "openai"
-    }
-
-    fn reasoning_replay(&self) -> jcode_provider_core::ReasoningReplay {
-        jcode_provider_core::ReasoningReplay::OpenAiReasoning
-    }
-
-    fn on_auth_changed(&self) {
-        self.reload_credentials_now();
-    }
-
-    fn model(&self) -> String {
-        // Use try_read to avoid blocking - fall back to default if locked
-        self.model
-            .try_read()
-            .map(|m| m.clone())
-            .unwrap_or_else(|_| DEFAULT_MODEL.to_string())
-    }
-
-    fn supports_image_input(&self) -> bool {
-        true
-    }
-
-    fn supports_deferred_tools(&self) -> bool {
-        let model = self.model();
-        model_supports_additional_tools(&model)
-    }
-
-    fn set_model(&self, model: &str) -> Result<()> {
-        self.select_model(model)
-    }
-
-    fn available_models(&self) -> Vec<&'static str> {
-        if self.is_credentialless() {
-            return Vec::new();
-        }
-        jcode_provider_core::ALL_OPENAI_MODELS.to_vec()
-    }
-
-    fn available_models_for_switching(&self) -> Vec<String> {
-        if self.is_credentialless() {
-            return Vec::new();
-        }
-        let mut models =
-            jcode_base::provider::cached_openai_model_ids_for_scope(&self.catalog_scope())
-                .unwrap_or_else(|| vec![self.model()]);
-        // Platform-API-only GPT Pro models are absent from the Codex OAuth
-        // catalog by design; surface them whenever an OPENAI_API_KEY exists.
-        if jcode_base::provider::openai_platform_api_key_configured() {
-            for pro in jcode_provider_core::OPENAI_API_ONLY_PRO_MODELS {
-                if !models.iter().any(|model| model == pro) {
-                    models.push((*pro).to_string());
-                }
-            }
-        }
-        models
-    }
-
-    fn available_models_display(&self) -> Vec<String> {
-        self.available_models_for_switching()
-    }
-
-    fn model_capabilities_need_refresh(&self) -> bool {
-        if self.is_credentialless()
-            || !self
-                .credentials
-                .try_read()
-                .is_ok_and(|creds| Self::is_chatgpt_mode(&creds))
-        {
-            return false;
-        }
-        let model = jcode_provider_core::model_id::canonical(&self.model());
-        let tiers = self
-            .model_service_tiers
-            .read()
-            .unwrap_or_else(|p| p.into_inner());
-        !tiers.contains_key(&model)
-            && !tiers.contains_key(jcode_provider_core::model_id::slash_base(&model))
-    }
-
-    async fn prefetch_models(&self) -> Result<()> {
-        self.prefetch_model_catalog().await
-    }
-
-    fn reasoning_effort(&self) -> Option<String> {
-        self.reasoning_effort
-            .read()
-            .map(|guard| guard.clone())
-            .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
-            // Surface the *effective* effort so the UI/status reflects the
-            // model default (e.g. `xhigh` for GPT-5.6 Sol) when the user has
-            // not picked one explicitly.
-            .or_else(|| Self::default_reasoning_effort_for_model(&self.model()))
-    }
-
-    fn set_reasoning_effort(&self, effort: &str) -> Result<()> {
-        let requested = effort.trim().to_ascii_lowercase();
-        if !requested.is_empty()
-            && jcode_provider_core::canonical_reasoning_effort(&requested).is_none()
-            && !jcode_base::prompt::is_swarm_effort(&requested)
-        {
-            anyhow::bail!(
-                "Unsupported OpenAI reasoning effort '{}'; expected none|minimal|low|medium|high|xhigh|max|swarm",
-                effort
-            );
-        }
-        let normalized = Self::normalize_reasoning_effort(effort);
-        if let Some(requested) = normalized.as_deref()
-            && !jcode_base::prompt::is_swarm_effort(requested)
-        {
-            let available = self.available_efforts();
-            if !available.contains(&requested) {
-                anyhow::bail!(
-                    "OpenAI reasoning effort '{}' is not supported by model '{}' (available: {})",
-                    requested,
-                    self.model(),
-                    available
-                        .into_iter()
-                        .filter(|effort| !jcode_base::prompt::is_swarm_effort(effort))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-            }
-        }
-        match self.reasoning_effort.write() {
-            Ok(mut guard) => {
-                *guard = normalized;
-                Ok(())
-            }
-            Err(poisoned) => {
-                *poisoned.into_inner() = normalized;
-                Ok(())
-            }
-        }
-    }
-
-    fn available_efforts(&self) -> Vec<&'static str> {
-        let model = jcode_provider_core::model_id::canonical(&self.model());
-        // Platform-API-only GPT Pro models never appear in the Codex catalog,
-        // so their ladders are pinned from live Responses API behavior:
-        // gpt-5-pro accepts only `high`; newer pro generations accept
-        // medium/high/xhigh.
-        if jcode_provider_core::is_openai_api_only_pro_model(&model) {
-            return if model.starts_with("gpt-5-pro") {
-                vec!["high", "swarm"]
-            } else {
-                vec!["medium", "high", "xhigh", "swarm"]
-            };
-        }
-        let advertised = self
-            .model_reasoning_efforts
-            .read()
-            .map(|efforts| efforts.get(&model).cloned())
-            .unwrap_or_else(|poisoned| poisoned.into_inner().get(&model).cloned());
-        if let Some(advertised) = advertised {
-            let mut efforts: Vec<&'static str> = advertised
-                .iter()
-                .filter_map(|effort| jcode_provider_core::canonical_reasoning_effort(effort))
-                .collect();
-            efforts.push("swarm");
-            return efforts;
-        }
-        jcode_provider_core::OPENAI_SELECTABLE_EFFORTS.to_vec()
-    }
-
-    fn service_tier(&self) -> Option<String> {
-        self.effective_service_tier(&self.model())
-    }
-
-    fn native_compaction_mode(&self) -> Option<String> {
-        Some(self.native_compaction_mode.as_str().to_string())
-    }
-
-    fn native_compaction_threshold_tokens(&self) -> Option<usize> {
-        (self.native_compaction_mode != OpenAINativeCompactionMode::Off)
-            .then_some(self.native_compaction_threshold_tokens)
-    }
-
-    fn set_service_tier(&self, service_tier: &str) -> Result<()> {
-        let normalized = Self::normalize_service_tier(service_tier)?;
-        if normalized
-            .as_deref()
-            .is_some_and(|tier| !self.supports_service_tier(&self.model(), tier))
-        {
-            anyhow::bail!(
-                "Service tier '{}' is not supported for OpenAI model '{}'. Available tiers: {} (or off)",
-                service_tier,
-                self.model(),
-                self.available_service_tiers().join(", ")
-            );
-        }
-        let mut guard = self
-            .service_tier
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = normalized;
-        Ok(())
-    }
-
-    fn available_service_tiers(&self) -> Vec<&'static str> {
-        let model = self.model();
-        ["priority", "ultrafast", "flex"]
-            .into_iter()
-            .filter(|tier| self.supports_service_tier(&model, tier))
-            .collect()
-    }
-
-    fn transport(&self) -> Option<String> {
-        match self.transport_mode.try_read() {
-            Ok(mode) => Some(mode.as_str().to_string()),
-            Err(error) => {
-                jcode_base::logging::debug(&format!(
-                    "OpenAI transport query deferred while settings are in use: {error}"
-                ));
-                None
-            }
-        }
-    }
-
-    fn set_transport(&self, transport: &str) -> Result<()> {
-        let mode = match transport.trim().to_ascii_lowercase().as_str() {
-            "auto" => OpenAITransportMode::Auto,
-            "https" | "http" | "sse" => OpenAITransportMode::HTTPS,
-            "websocket" | "ws" | "wss" => OpenAITransportMode::WebSocket,
-            other => anyhow::bail!(
-                "Unknown transport '{}'. Use: auto, https, or websocket.",
-                other
-            ),
-        };
-        match self.transport_mode.try_write() {
-            Ok(mut guard) => {
-                let clears_persistent_chain = matches!(mode, OpenAITransportMode::HTTPS);
-                *guard = mode;
-                drop(guard);
-                if clears_persistent_chain {
-                    self.clear_persistent_ws_try(
-                        "switching OpenAI transport to HTTPS invalidated the websocket chain",
-                    );
-                }
-                Ok(())
-            }
-            Err(_) => Err(anyhow::anyhow!(
-                "Cannot change transport while a request is in progress"
-            )),
-        }
-    }
-
-    fn available_transports(&self) -> Vec<&'static str> {
-        vec!["auto", "https", "websocket"]
-    }
-
-    fn supports_compaction(&self) -> bool {
-        true
-    }
-
-    fn uses_jcode_compaction(&self) -> bool {
-        self.native_compaction_mode != OpenAINativeCompactionMode::Auto
-    }
-
-    async fn native_compact(
-        &self,
-        messages: &[ChatMessage],
-        existing_summary_text: Option<&str>,
-        existing_openai_encrypted_content: Option<&str>,
-    ) -> Result<jcode_provider_core::NativeCompactionResult> {
-        self.native_compact_request(
-            messages,
-            existing_summary_text,
-            existing_openai_encrypted_content,
-        )
-        .await
-    }
-
-    fn context_window(&self) -> usize {
-        let model = self.model();
-        jcode_provider_core::context_limit_for_model_with_provider(&model, Some(self.name()))
-            .unwrap_or(jcode_provider_core::DEFAULT_CONTEXT_LIMIT)
-    }
-
-    fn max_output_tokens(&self) -> u32 {
-        self.max_output_tokens
-            .unwrap_or(crate::DEFAULT_MAX_OUTPUT_TOKENS)
-    }
-
-    fn fork(&self) -> Arc<dyn Provider> {
-        let model = self.model();
-        let mode = self.credential_mode_snapshot();
-        let credentials = match self.credentials.try_read() {
-            Ok(credentials) => Some(credentials.clone()),
-            Err(error) => {
-                jcode_base::logging::debug(&format!("OpenAI fork loading credentials from account storage: {error}"));
-                match self.load_selected_credentials(mode) {
-                    Ok(credentials) => Some(credentials),
-                    Err(error) => {
-                        jcode_base::logging::warn(&format!("OpenAI fork cannot load credentials, authentication will be required: {error:#}"));
-                        None
-                    }
-                }
-            }
-        }
-            .unwrap_or_else(|| CodexCredentials {
-                access_token: String::new(),
-                refresh_token: String::new(),
-                id_token: None,
-                account_id: None,
-                expires_at: None,
-            });
-        Arc::new(OpenAIProvider {
-            client: self.client.clone(),
-            credentials: Arc::new(RwLock::new(credentials)),
-            credential_mode: Arc::new(RwLock::new(mode)),
-            oauth_account: StdRwLock::new(self.oauth_account_label()),
-            model: Arc::new(RwLock::new(model)),
-            prompt_cache_key: self.prompt_cache_key.clone(),
-            cache_session_id: StdRwLock::new(
-                self.cache_session_id
-                    .read()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .clone(),
-            ),
-            prompt_cache_retention: self.prompt_cache_retention.clone(),
-            max_output_tokens: self.max_output_tokens,
-            // Copy the raw stored effort (not the surfaced effective value) so
-            // a fork that later switches models does not inherit another
-            // model's default as if the user had chosen it.
-            reasoning_effort: Arc::new(StdRwLock::new(
-                self.reasoning_effort
-                    .read()
-                    .map(|guard| guard.clone())
-                    .unwrap_or_else(|poisoned| poisoned.into_inner().clone()),
-            )),
-            model_reasoning_efforts: Arc::new(StdRwLock::new(
-                self.model_reasoning_efforts
-                    .read()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .clone(),
-            )),
-            model_service_tiers: Arc::new(StdRwLock::new(
-                self.model_service_tiers
-                    .read()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .clone(),
-            )),
-            service_tier: Arc::new(StdRwLock::new(
-                self.service_tier
-                    .read()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .clone(),
-            )),
-            native_compaction_mode: self.native_compaction_mode,
-            native_compaction_threshold_tokens: self.native_compaction_threshold_tokens,
-            transport_mode: Arc::clone(&self.transport_mode),
-            websocket_cooldowns: Arc::clone(&self.websocket_cooldowns),
-            websocket_failure_streaks: Arc::clone(&self.websocket_failure_streaks),
-            persistent_ws: Arc::new(Mutex::new(None)),
-            prewarm: Arc::new(openai_websocket_prewarm::PrewarmSlot::default()),
-            credentialless: Arc::new(AtomicBool::new(self.is_credentialless())),
-        })
-    }
-
-    async fn invalidate_credentials(&self) {
-        let mode = *self.credential_mode.read().await;
-        if let Ok(credentials) = self.load_selected_credentials(mode) {
-            let mut guard = self.credentials.write().await;
-            *guard = credentials;
-            self.credentialless.store(false, AtomicOrdering::Release);
-            drop(guard);
-            self.reload_cached_reasoning_efforts();
-        }
-
-        self.clear_persistent_ws("credentials invalidated").await;
     }
 }

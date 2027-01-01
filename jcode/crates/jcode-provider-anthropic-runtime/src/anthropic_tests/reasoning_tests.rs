@@ -415,6 +415,7 @@ fn test_anthropic_opus_48_fast_mode_service_tier_serializes_priority() {
         system: None,
         messages: vec![],
         tools: None,
+        tool_choice: None,
         metadata: None,
         thinking: None,
         output_config: None,

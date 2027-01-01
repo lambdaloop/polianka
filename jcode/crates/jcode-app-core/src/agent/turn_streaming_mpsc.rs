@@ -561,12 +561,14 @@ impl Agent {
             let mut keepalive = stream_keepalive_ticker();
             let mut stream = {
                 provider.set_session_id(&self.session.id);
-                let mut complete_future = std::pin::pin!(provider.complete_split(
+                let request_options = self.request_options.clone();
+                let mut complete_future = std::pin::pin!(provider.complete_split_with_options(
                     send_messages,
                     &tools,
                     &split_prompt.static_part,
                     &split_prompt.dynamic_part,
                     resume_session_id.as_deref(),
+                    &request_options,
                 ));
                 loop {
                     tokio::select! {

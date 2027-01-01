@@ -307,14 +307,16 @@ impl Agent {
             let prompt_has_recent_tool_result = Self::messages_end_with_tool_result(send_messages);
             self.last_status_detail = None;
             self.provider.set_session_id(&self.session.id);
+            let request_options = self.request_options.clone();
             let completion = self
                 .provider
-                .complete_split(
+                .complete_split_with_options(
                     send_messages,
                     &tools,
                     &split_prompt.static_part,
                     &split_prompt.dynamic_part,
                     self.provider_session_id.as_deref(),
+                    &request_options,
                 )
                 .await;
             self.sync_bound_account_route();

@@ -202,6 +202,7 @@ impl MultiProvider {
         }
     }
 
+    #[cfg(test)]
     pub(super) async fn complete_split_on_provider(
         &self,
         provider: ActiveProvider,
@@ -211,18 +212,46 @@ impl MultiProvider {
         system_dynamic: &str,
         resume_session_id: Option<&str>,
     ) -> Result<EventStream> {
+        self.complete_split_with_options_on_provider(
+            provider,
+            messages,
+            tools,
+            system_static,
+            system_dynamic,
+            resume_session_id,
+            &jcode_provider_core::RequestOptions::none(),
+        )
+        .await
+    }
+
+    /// Split completion with per-request options (plan 7.2 forced fold turn).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "dispatch mirrors the provider trait signature"
+    )]
+    pub(super) async fn complete_split_with_options_on_provider(
+        &self,
+        provider: ActiveProvider,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system_static: &str,
+        system_dynamic: &str,
+        resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
+    ) -> Result<EventStream> {
         self.reconcile_auth_if_provider_missing(provider);
         match provider {
             ActiveProvider::Claude => {
                 if let Some(anthropic) = self.anthropic_provider() {
                     self.bind_provider_session(anthropic.as_ref());
                     anthropic
-                        .complete_split(
+                        .complete_split_with_options(
                             messages,
                             tools,
                             system_static,
                             system_dynamic,
                             resume_session_id,
+                            options,
                         )
                         .await
                 } else {
@@ -235,12 +264,13 @@ impl MultiProvider {
                 if let Some(openai) = self.openai_provider() {
                     self.bind_provider_session(openai.as_ref());
                     openai
-                        .complete_split(
+                        .complete_split_with_options(
                             messages,
                             tools,
                             system_static,
                             system_dynamic,
                             resume_session_id,
+                            options,
                         )
                         .await
                 } else {
@@ -258,12 +288,13 @@ impl MultiProvider {
                 if let Some(copilot) = copilot {
                     self.bind_provider_session(copilot.as_ref());
                     copilot
-                        .complete_split(
+                        .complete_split_with_options(
                             messages,
                             tools,
                             system_static,
                             system_dynamic,
                             resume_session_id,
+                            options,
                         )
                         .await
                 } else {
@@ -277,12 +308,13 @@ impl MultiProvider {
                 if let Some(antigravity) = antigravity {
                     self.bind_provider_session(antigravity.as_ref());
                     antigravity
-                        .complete_split(
+                        .complete_split_with_options(
                             messages,
                             tools,
                             system_static,
                             system_dynamic,
                             resume_session_id,
+                            options,
                         )
                         .await
                 } else {
@@ -300,12 +332,13 @@ impl MultiProvider {
                 if let Some(gemini) = gemini {
                     self.bind_provider_session(gemini.as_ref());
                     gemini
-                        .complete_split(
+                        .complete_split_with_options(
                             messages,
                             tools,
                             system_static,
                             system_dynamic,
                             resume_session_id,
+                            options,
                         )
                         .await
                 } else {
@@ -323,12 +356,13 @@ impl MultiProvider {
                 if let Some(cursor) = cursor {
                     self.bind_provider_session(cursor.as_ref());
                     cursor
-                        .complete_split(
+                        .complete_split_with_options(
                             messages,
                             tools,
                             system_static,
                             system_dynamic,
                             resume_session_id,
+                            options,
                         )
                         .await
                 } else {
@@ -341,12 +375,13 @@ impl MultiProvider {
                 if let Some(bedrock) = self.bedrock_provider() {
                     self.bind_provider_session(bedrock.as_ref());
                     bedrock
-                        .complete_split(
+                        .complete_split_with_options(
                             messages,
                             tools,
                             system_static,
                             system_dynamic,
                             resume_session_id,
+                            options,
                         )
                         .await
                 } else {
@@ -360,12 +395,13 @@ impl MultiProvider {
                 if let Some(openrouter) = openrouter {
                     self.bind_provider_session(openrouter.as_ref());
                     openrouter
-                        .complete_split(
+                        .complete_split_with_options(
                             messages,
                             tools,
                             system_static,
                             system_dynamic,
                             resume_session_id,
+                            options,
                         )
                         .await
                 } else {

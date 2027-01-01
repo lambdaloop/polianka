@@ -449,10 +449,6 @@ impl Provider for NativeAutoCompactionProvider {
         true
     }
 
-    fn uses_jcode_compaction(&self) -> bool {
-        false
-    }
-
     fn context_window(&self) -> usize {
         1_000
     }
@@ -521,10 +517,6 @@ impl Provider for NativeCompactionStreamProvider {
 
     fn supports_compaction(&self) -> bool {
         true
-    }
-
-    fn uses_jcode_compaction(&self) -> bool {
-        false
     }
 
     fn fork(&self) -> Arc<dyn Provider> {
@@ -3374,4 +3366,21 @@ async fn compact_command_explains_when_nothing_is_foldable() {
         "expected the reason, got: {}",
         outcome.message
     );
+}
+
+#[test]
+fn forced_fold_turn_gate_requires_every_condition() {
+    use crate::agent::compaction::forced_fold_turn_allowed;
+    // All conditions met: the last-resort forced fold turn is allowed.
+    assert!(forced_fold_turn_allowed(true, false, true, false, true));
+    // Config gate off (default): never force.
+    assert!(!forced_fold_turn_allowed(false, false, true, false, true));
+    // Hard overflow keeps the extractive fallback immediate.
+    assert!(!forced_fold_turn_allowed(true, true, true, false, true));
+    // The model has not declined a nudge yet.
+    assert!(!forced_fold_turn_allowed(true, false, false, false, true));
+    // One forced turn per trigger: same context revision does not force again.
+    assert!(!forced_fold_turn_allowed(true, false, true, true, true));
+    // The fold tool must be exposed for the forced call.
+    assert!(!forced_fold_turn_allowed(true, false, true, false, false));
 }

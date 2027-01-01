@@ -1991,6 +1991,7 @@ fn opus_55_request_json_supports_api_and_oauth_without_forced_tools() {
                         system: None,
                         messages: vec![],
                         tools: None,
+                        tool_choice: None,
                         metadata: None,
                         thinking,
                         output_config,
@@ -2049,3 +2050,66 @@ fn opus_55_empty_signed_thinking_is_replayed_unchanged() {
 
 #[path = "anthropic_tests_additional_tests.rs"]
 mod additional_direct_api_url_supports_standard_and_profile_overrides;
+
+#[test]
+fn forced_fold_tool_choice_serializes_as_tool_choice() {
+    let request = ApiRequest {
+        model: "claude-sonnet-4-5".to_string(),
+        max_tokens: 1024,
+        system: None,
+        messages: vec![],
+        tools: None,
+        tool_choice: Some(ApiToolChoice::Tool {
+            name: "fold".to_string(),
+        }),
+        metadata: None,
+        thinking: None,
+        output_config: None,
+        temperature: None,
+        service_tier: None,
+        stream: true,
+    };
+    let value = serde_json::to_value(&request).unwrap();
+    assert_eq!(
+        value["tool_choice"],
+        serde_json::json!({ "type": "tool", "name": "fold" })
+    );
+}
+
+#[test]
+fn forced_fold_turn_reshape_drops_extended_thinking() {
+    // Anthropic rejects a forced tool choice while extended thinking is on, so
+    // a forced fold turn runs without thinking for that call (plan 7.2).
+    let provider = AnthropicProvider::new();
+    provider.set_model("claude-sonnet-4-5").unwrap();
+    provider.set_reasoning_effort("high").unwrap();
+    let settings = reasoning_request::RetrySettings::from_provider(&provider);
+    let mut request = ApiRequest {
+        model: "claude-sonnet-4-5".to_string(),
+        max_tokens: 1024,
+        system: None,
+        messages: vec![],
+        tools: None,
+        tool_choice: Some(ApiToolChoice::Tool {
+            name: "fold".to_string(),
+        }),
+        metadata: None,
+        thinking: None,
+        output_config: None,
+        temperature: None,
+        service_tier: None,
+        stream: true,
+    };
+    settings.reshape(&mut request, "claude-sonnet-4-5", false);
+    assert!(request.thinking.is_none());
+    assert!(request.output_config.is_none());
+    assert!(request.temperature.is_none());
+    assert!(request.tool_choice.is_some());
+    let value = serde_json::to_value(&request).unwrap();
+    assert!(value.get("thinking").is_none());
+    assert!(value.get("output_config").is_none());
+    assert_eq!(
+        value["tool_choice"],
+        serde_json::json!({ "type": "tool", "name": "fold" })
+    );
+}

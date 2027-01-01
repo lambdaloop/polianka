@@ -590,6 +590,8 @@ pub struct ApiRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<ApiToolParam>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_choice: Option<ApiToolChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<ApiMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ApiThinking>,
@@ -600,6 +602,14 @@ pub struct ApiRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<String>,
     pub stream: bool,
+}
+
+/// Force the model to call one tool (plan 7.2 last-resort fold turn).
+/// Serializes as `{"type":"tool","name":"fold"}`.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ApiToolChoice {
+    Tool { name: String },
 }
 
 #[derive(Serialize, Clone)]

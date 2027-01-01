@@ -1,17 +1,26 @@
 use super::*;
 
 impl OpenAIProvider {
+    /// Build a request that may force one tool call (plan 7.2 forced fold turn).
     /// Shared request settings keep speculative warmup and foreground generation
     /// identical even when reasoning, tools, cache policy, or service tier change.
-    pub(super) async fn response_request<'a>(
+    pub(super) async fn response_request_with_tool_choice<'a>(
         &self,
         input: impl Into<std::borrow::Cow<'a, [Value]>>,
         tools: &[ToolDefinition],
         system: &str,
+        tool_choice: Option<&str>,
     ) -> Value {
         let model_id = self.model_id().await;
         let is_chatgpt_mode = Self::is_chatgpt_mode(&*self.credentials.read().await);
-        self.response_request_for_model(&model_id, input, tools, system, is_chatgpt_mode)
+        self.response_request_for_model_with_tool_choice(
+            &model_id,
+            input,
+            tools,
+            system,
+            is_chatgpt_mode,
+            tool_choice,
+        )
     }
 
     pub(super) fn response_request_for_model<'a>(
@@ -21,6 +30,29 @@ impl OpenAIProvider {
         tools: &[ToolDefinition],
         system: &str,
         is_chatgpt_mode: bool,
+    ) -> Value {
+        self.response_request_for_model_with_tool_choice(
+            model_id,
+            input,
+            tools,
+            system,
+            is_chatgpt_mode,
+            None,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "request construction threads explicit per-request OpenAI settings without hidden state"
+    )]
+    pub(super) fn response_request_for_model_with_tool_choice<'a>(
+        &self,
+        model_id: &str,
+        input: impl Into<std::borrow::Cow<'a, [Value]>>,
+        tools: &[ToolDefinition],
+        system: &str,
+        is_chatgpt_mode: bool,
+        tool_choice: Option<&str>,
     ) -> Value {
         let hosted_tools =
             native_web_search::hosted_tools_for_request(model_id, is_chatgpt_mode, tools);
@@ -46,7 +78,7 @@ impl OpenAIProvider {
         } else {
             self.native_compaction_threshold_for_context_window(self.context_window())
         };
-        Self::build_response_request(
+        Self::build_response_request_with_tool_choice(
             model_id,
             system.to_string(),
             input,
@@ -58,6 +90,7 @@ impl OpenAIProvider {
             Some(&self.cache_routing_key()),
             self.prompt_cache_retention.as_deref(),
             native_compaction_threshold,
+            tool_choice,
         )
     }
 
@@ -77,6 +110,40 @@ impl OpenAIProvider {
         prompt_cache_key: Option<&str>,
         prompt_cache_retention: Option<&str>,
         native_compaction_threshold: Option<usize>,
+    ) -> Value {
+        Self::build_response_request_with_tool_choice(
+            model_id,
+            instructions,
+            input,
+            api_tools,
+            is_chatgpt_mode,
+            max_output_tokens,
+            reasoning_effort,
+            service_tier,
+            prompt_cache_key,
+            prompt_cache_retention,
+            native_compaction_threshold,
+            None,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "request construction threads explicit per-request OpenAI settings without hidden state"
+    )]
+    pub(super) fn build_response_request_with_tool_choice<'a>(
+        model_id: &str,
+        instructions: String,
+        input: impl Into<std::borrow::Cow<'a, [Value]>>,
+        api_tools: &[Value],
+        is_chatgpt_mode: bool,
+        max_output_tokens: Option<u32>,
+        reasoning_effort: Option<&str>,
+        service_tier: Option<&str>,
+        prompt_cache_key: Option<&str>,
+        prompt_cache_retention: Option<&str>,
+        native_compaction_threshold: Option<usize>,
+        tool_choice: Option<&str>,
     ) -> Value {
         let mut tools = api_tools.to_vec();
         // The hosted `image_generation` tool is only available to general
@@ -113,7 +180,14 @@ impl OpenAIProvider {
                 ("instructions", Value::String(instructions)),
                 ("input", Value::Array(input.into_owned())),
                 ("tools", Value::Array(tools)),
-                ("tool_choice", Value::from("auto")),
+                (
+                    "tool_choice",
+                    match tool_choice {
+                        // Forced fold turn (plan 7.2): the model must call this tool.
+                        Some(name) => serde_json::json!({ "type": "function", "name": name }),
+                        None => Value::from("auto"),
+                    },
+                ),
                 ("parallel_tool_calls", Value::Bool(false)),
                 ("stream", Value::Bool(true)),
                 ("store", Value::Bool(false)),

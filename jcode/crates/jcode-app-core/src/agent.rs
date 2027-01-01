@@ -345,6 +345,14 @@ pub struct Agent {
     /// `mcp_search` without `mcp_call` or any MCP tools).
     locked_tools_native_deferred: bool,
     locked_tools_fold_mode: bool,
+    /// Per-request provider transport options for the next completion (plan
+    /// 7.2 forced fold turn). Reset at every request assembly.
+    pub(super) request_options: jcode_provider_core::RequestOptions,
+    /// A context-fold nudge was delivered and the model has not folded since.
+    fold_nudge_outstanding: bool,
+    /// Context revision at which a forced fold turn was already requested, so
+    /// one trigger forces at most one turn.
+    forced_fold_turn_revision: Option<u64>,
     /// MCP tools already described to the model, either in the locked tool
     /// snapshot or by a late-tool transcript announcement.
     announced_mcp_tools: HashSet<String>,
@@ -500,6 +508,9 @@ impl Agent {
             last_recovery_compaction: None,
             locked_tools_native_deferred: false,
             locked_tools_fold_mode: false,
+            request_options: jcode_provider_core::RequestOptions::none(),
+            fold_nudge_outstanding: false,
+            forced_fold_turn_revision: None,
             announced_mcp_tools: HashSet::new(),
             announced_mcp_scan_index: 0,
             agents_md_snapshot,
@@ -946,7 +957,7 @@ impl Agent {
         }
 
         let fast_snapshot =
-            if !self.provider.uses_jcode_compaction() && self.session.compaction.is_none() {
+            if self.session.compaction.is_none() {
                 let previous_count = self.cache_tracker.previous_message_count();
                 let prefix_hashes = self.session.provider_message_prefix_hashes();
                 let current_count = prefix_hashes.len();

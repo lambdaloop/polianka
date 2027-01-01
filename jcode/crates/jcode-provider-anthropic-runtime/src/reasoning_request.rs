@@ -74,14 +74,22 @@ impl RetrySettings {
         let resolved = effort.map(|effort| {
             jcode_base::prompt::swarm_root_reasoning_effort(&effort, model).unwrap_or(effort)
         });
-        (request.thinking, request.output_config, request.temperature) =
-            AnthropicProvider::build_reasoning_request_parts_for_budget(
-                model,
-                is_oauth,
-                self.show_thinking,
-                resolved.as_deref(),
-                request.max_tokens,
-            );
+        if request.tool_choice.is_some() {
+            // Anthropic rejects a forced tool choice while extended thinking is
+            // enabled, so a forced fold turn runs without thinking.
+            request.thinking = None;
+            request.output_config = None;
+            request.temperature = is_oauth.then_some(1.0);
+        } else {
+            (request.thinking, request.output_config, request.temperature) =
+                AnthropicProvider::build_reasoning_request_parts_for_budget(
+                    model,
+                    is_oauth,
+                    self.show_thinking,
+                    resolved.as_deref(),
+                    request.max_tokens,
+                );
+        }
         request.service_tier = self
             .service_tier
             .clone()
@@ -97,6 +105,11 @@ pub(super) fn recover_rejected_reasoning(
     model: &str,
     is_oauth: bool,
 ) -> bool {
+    if request.tool_choice.is_some() {
+        // A forced fold turn already runs without thinking; re-adding it would
+        // be rejected again for the same reason.
+        return false;
+    }
     if anthropic_thinking_always_on(model) {
         if request.output_config.take().is_none() {
             return false;
@@ -126,6 +139,7 @@ mod tests {
             system: None,
             messages: vec![],
             tools: None,
+            tool_choice: None,
             metadata: None,
             thinking: None,
             output_config: None,

@@ -19,7 +19,10 @@ impl Agent {
         self.provider
             .prewarm(&tools, &split_prompt.static_part)
             .await;
-        self.apply_sweep_gate();
+        // Every request starts from plain transport defaults; the sweep gate
+        // below may ask for a forced fold turn (plan 7.2).
+        self.request_options = jcode_provider_core::RequestOptions::none();
+        self.apply_sweep_gate(&tools);
         let (mut messages, compaction_event) = self.messages_for_provider();
         self.drop_foreign_replay_blocks(&mut messages);
         if let Some(event) = compaction_event {
@@ -64,7 +67,7 @@ impl Agent {
     /// is due before this request and commit it. Running at the request
     /// boundary keeps folds off mid tool loops unless overflow forces a stricter
     /// split-turn fold. Manual `/compact` and model-issued folds bypass the gate.
-    fn apply_sweep_gate(&mut self) {
+    fn apply_sweep_gate(&mut self, tools: &[ToolDefinition]) {
         let compaction = self.registry.compaction();
         let routed_window = self.provider.context_window();
         let max_output_tokens = self.provider.max_output_tokens();
@@ -83,6 +86,22 @@ impl Agent {
         if !decision.is_fold_now() {
             return;
         }
+        // Last resort (plan 7.2): when the gate would commit extractive folds
+        // and the model already declined the last nudge, force one `fold` turn
+        // instead. Hard overflow never waits for the model.
+        if self.should_force_fold_turn(&manager, &decision, tools) {
+            let crate::compaction::SweepDecision::FoldNow { ranges, .. } = &decision else {
+                return;
+            };
+            self.forced_fold_turn_revision = Some(manager.context_revision());
+            self.request_options =
+                jcode_provider_core::RequestOptions::forced_tool("fold");
+            logging::info(&format!(
+                "Forced fold turn: sweep gate would fold {} range(s); asking the model to call fold before the extractive fallback",
+                ranges.len()
+            ));
+            return;
+        }
         match manager.commit_sweep(&decision) {
             Ok(folded) => logging::info(&format!(
                 "Sweep fold committed: {} message(s) folded",
@@ -91,4 +110,27 @@ impl Agent {
             Err(err) => logging::warn(&format!("Sweep fold failed: {}", err)),
         }
     }
+
+    /// Whether to replace this assembly's extractive sweep with one forced
+    /// `fold` tool call: the config gate is on, the model already declined the
+    /// last nudge, the fold tool is exposed, the window is not overflowing, and
+    /// this trigger has not been forced yet (one forced turn per trigger).
+    fn should_force_fold_turn(
+        &self,
+        manager: &crate::compaction::CompactionManager,
+        decision: &crate::compaction::SweepDecision,
+        tools: &[ToolDefinition],
+    ) -> bool {
+        let crate::compaction::SweepDecision::FoldNow { overflow, .. } = decision else {
+            return false;
+        };
+        super::super::compaction::forced_fold_turn_allowed(
+            manager.compaction_config().force_fold_turn,
+            *overflow,
+            self.fold_nudge_outstanding,
+            self.forced_fold_turn_revision == Some(manager.context_revision()),
+            tools.iter().any(|tool| tool.name == "fold"),
+        )
+    }
 }
+

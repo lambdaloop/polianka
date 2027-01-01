@@ -80,6 +80,48 @@ use std::time::Duration;
 /// Stream of events from a provider.
 pub type EventStream = Pin<Box<dyn Stream<Item = Result<StreamEvent>> + Send>>;
 
+/// A tool the harness requires the model to call on this turn (plan 7.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForcedTool {
+    /// Name of the tool the provider must call, e.g. `fold`.
+    pub name: String,
+}
+
+impl ForcedTool {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
+    }
+}
+
+/// Per-request transport options a provider applies when it can express them.
+///
+/// Providers that cannot honor a requested option must still answer the call:
+/// a forced tool choice is a hint for a last-resort turn, never a hard contract.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RequestOptions {
+    /// Require the model to answer with a call to this tool.
+    pub tool_choice: Option<ForcedTool>,
+}
+
+impl RequestOptions {
+    /// Options that force a call to `name`.
+    pub fn forced_tool(name: impl Into<String>) -> Self {
+        Self {
+            tool_choice: Some(ForcedTool::new(name)),
+        }
+    }
+
+    /// Options that leave the transport defaults untouched.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// True when no option changes the request.
+    pub fn is_empty(&self) -> bool {
+        self.tool_choice.is_none()
+    }
+}
+
 /// Provider trait for LLM backends.
 #[async_trait]
 pub trait Provider: Send + Sync {
@@ -116,6 +158,30 @@ pub trait Provider: Send + Sync {
         let dynamic_messages = messages_with_dynamic_system_context(messages, system_dynamic);
         self.complete(&dynamic_messages, tools, system_static, resume_session_id)
             .await
+    }
+
+    /// Send messages with split system prompt plus per-request options.
+    ///
+    /// Providers that can force a tool choice override this; the default keeps
+    /// the plain `complete_split` request so every provider answers the call.
+    async fn complete_split_with_options(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system_static: &str,
+        system_dynamic: &str,
+        resume_session_id: Option<&str>,
+        options: &RequestOptions,
+    ) -> Result<EventStream> {
+        let _ = options;
+        self.complete_split(
+            messages,
+            tools,
+            system_static,
+            system_dynamic,
+            resume_session_id,
+        )
+        .await
     }
 
     /// Get the provider name.
@@ -496,7 +562,7 @@ pub trait Provider: Send + Sync {
         String::new()
     }
 
-    /// Returns true if jcode should use its own compaction for this provider.
+    /// Returns true if jcode should proactively run its own summary-based compaction.
     fn supports_compaction(&self) -> bool {
         false
     }
@@ -507,11 +573,6 @@ pub trait Provider: Send + Sync {
     /// accounting rule is a property of the wire format.
     fn usage_accounting(&self) -> jcode_compaction_core::UsageAccounting {
         jcode_compaction_core::usage_accounting_for(self.name())
-    }
-
-    /// Returns true if jcode should proactively run its own summary-based compaction.
-    fn uses_jcode_compaction(&self) -> bool {
-        self.supports_compaction()
     }
 
     /// Ask the provider to produce a native compaction artifact.

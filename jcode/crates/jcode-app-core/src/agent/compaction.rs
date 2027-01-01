@@ -36,7 +36,7 @@ impl Agent {
             if folding || self.provider.supports_compaction() || self.session.compaction.is_some() {
                 let discarded = manager.discard_oversized_openai_native_compaction();
                 let all_messages = self.session.provider_messages();
-                if folding || self.provider.uses_jcode_compaction() {
+                if folding {
                     manager.ensure_context_fits(all_messages, self.provider.clone());
                 }
                 let messages = manager.messages_for_api_with(all_messages);
@@ -47,6 +47,10 @@ impl Agent {
                 // session only learns about folds through the agent, so write it
                 // here (sync persists on its own when the states differ).
                 let folded = crate::compaction::live_session::take_dirty(&self.session.id);
+                if folded {
+                    // A model-issued fold answers the outstanding nudge.
+                    self.fold_nudge_outstanding = false;
+                }
                 if event.is_some() || discarded || folded {
                     self.sync_session_compaction_state_from_manager(&manager);
                 }
@@ -99,6 +103,9 @@ impl Agent {
             Err(_) => None,
         };
         if let Some(nudge) = nudge {
+            // The model now has the offer; the sweep gate can force a fold
+            // turn only after it declines (plan 7.2).
+            self.fold_nudge_outstanding = true;
             let mut message = Message::user(&nudge);
             self.add_message_with_display_role(
                 Role::User,
@@ -145,6 +152,7 @@ impl Agent {
     }
 
     pub(super) fn note_compaction_applied(&mut self) {
+        self.fold_nudge_outstanding = false;
         self.cache_tracker.reset();
         self.kv_cache_monitor.reset();
         self.locked_tools = None;
@@ -280,6 +288,24 @@ impl CompactOutcome {
             message,
         }
     }
+}
+
+/// Every condition the last-resort forced fold turn needs (plan 7.2): the config
+/// gate is on, the window is not overflowing (hard overflow keeps the extractive
+/// fallback immediate), the model declined the last nudge, this trigger has not
+/// forced a turn yet, and the `fold` tool is exposed.
+pub(crate) fn forced_fold_turn_allowed(
+    force_fold_turn: bool,
+    overflow: bool,
+    nudge_outstanding: bool,
+    already_forced_at_revision: bool,
+    fold_tool_exposed: bool,
+) -> bool {
+    force_fold_turn
+        && !overflow
+        && nudge_outstanding
+        && !already_forced_at_revision
+        && fold_tool_exposed
 }
 
 /// Parse `/compact` arguments. `mode`/`status` only lead; flags and a focus
@@ -1542,12 +1568,13 @@ fn render_fold_node(
         "manual"
     };
     lines.push(format!(
-        "{}{} {} {} {} {} chars {}",
+        "{}{} {} {} {} {} tok ({} chars) {}",
         indent,
         fold["ref"].as_str().unwrap_or("f?"),
         fold["range"].as_str().unwrap_or("?"),
         fold["kind"].as_str().unwrap_or("?"),
         origin,
+        fold["summary_tokens"].as_u64().unwrap_or(0),
         fold["summary_chars"].as_u64().unwrap_or(0),
         status,
     ));
@@ -1881,9 +1908,7 @@ impl Agent {
         cache_read_input_tokens: Option<u64>,
         cache_creation_input_tokens: Option<u64>,
     ) {
-        if (!self.provider.uses_jcode_compaction() && !self.locked_tools_fold_mode)
-            || input_tokens == 0
-        {
+        if input_tokens == 0 {
             return;
         }
         let observed = self.effective_context_tokens_from_usage(
@@ -2349,6 +2374,7 @@ mod manual_compact_tests {
         assert!(rendered.contains("Context Accounting"));
         assert!(rendered.contains("Fold Tree"));
         assert!(rendered.contains("f1"));
+        assert!(rendered.contains(" tok ("), "fold rows carry summary tokens");
         assert!(rendered.contains("Candidates"));
     }
 

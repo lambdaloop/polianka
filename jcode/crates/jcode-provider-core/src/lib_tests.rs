@@ -592,3 +592,64 @@ fn grok_build_runtime_key_is_internally_tagged_wire_safe() {
     let decoded: RuntimeKey = serde_json::from_value(json).expect("GrokBuild must deserialize");
     assert_eq!(decoded, RuntimeKey::GrokBuild);
 }
+
+#[derive(Default)]
+struct SplitRecordingProvider {
+    calls: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl Provider for SplitRecordingProvider {
+    async fn complete(
+        &self,
+        _messages: &[Message],
+        _tools: &[ToolDefinition],
+        _system: &str,
+        _resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        self.calls.lock().unwrap().push("complete".to_string());
+        Ok(Box::pin(futures::stream::empty()))
+    }
+
+    async fn complete_split(
+        &self,
+        _messages: &[Message],
+        _tools: &[ToolDefinition],
+        _system_static: &str,
+        _system_dynamic: &str,
+        _resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        self.calls.lock().unwrap().push("complete_split".to_string());
+        Ok(Box::pin(futures::stream::empty()))
+    }
+
+    fn name(&self) -> &str {
+        "split-recording"
+    }
+
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(Self {
+            calls: Arc::clone(&self.calls),
+        })
+    }
+}
+
+#[test]
+fn forced_tool_request_options_carry_the_tool_name() {
+    let forced = RequestOptions::forced_tool("fold");
+    assert!(!forced.is_empty());
+    assert_eq!(forced.tool_choice.as_ref().map(|t| t.name.as_str()), Some("fold"));
+    assert!(RequestOptions::none().is_empty());
+    assert_eq!(RequestOptions::default(), RequestOptions::none());
+}
+
+#[tokio::test]
+async fn complete_split_with_options_defaults_to_complete_split() {
+    let provider = SplitRecordingProvider::default();
+    let options = RequestOptions::forced_tool("fold");
+    let _stream = provider
+        .complete_split_with_options(&[], &[], "static", "dynamic", None, &options)
+        .await
+        .unwrap();
+    assert_eq!(*provider.calls.lock().unwrap(), vec!["complete_split".to_string()]);
+}

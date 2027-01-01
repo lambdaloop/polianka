@@ -43,6 +43,7 @@ use jcode_message_types::{Message, StreamEvent, ToolDefinition};
 use jcode_provider_anthropic::{ApiContentBlock, ToolResultContent, ToolResultContentBlock};
 use jcode_provider_anthropic::{
     ApiMessage, ApiMetadata, ApiOutputConfig, ApiRequest, ApiSystem, ApiThinking, ApiTool,
+    ApiToolChoice,
 };
 use jcode_provider_core::{
     anthropic_is_1m_model as is_1m_model,
@@ -1302,6 +1303,14 @@ fn anthropic_canonical_payload(request: &ApiRequest) -> Value {
     object.insert("messages".into(), messages_value);
     object.insert("system".into(), system_value.unwrap_or(Value::Null));
     object.insert("tools".into(), tools_value.unwrap_or(Value::Null));
+    // Only a forced fold turn carries a tool choice; omitting the key when
+    // unset keeps the canonical fingerprint identical to historical requests.
+    if let Some(tool_choice) = &request.tool_choice {
+        object.insert(
+            "tool_choice".into(),
+            serde_json::to_value(tool_choice).unwrap_or(Value::Null),
+        );
+    }
     payload
 }
 
@@ -1324,6 +1333,7 @@ mod canonical_input_tests {
                     }],
                 }],
                 tools: present.then(Vec::new),
+                tool_choice: None,
                 metadata: None,
                 thinking: None,
                 output_config: None,
@@ -1412,6 +1422,7 @@ impl Provider for AnthropicProvider {
             system: build_system_param(system, is_oauth),
             messages: format_messages_with_identity(api_messages, is_oauth),
             tools: jcode_provider_anthropic::request_tools(api_tools, server_tools),
+            tool_choice: None,
             metadata: if is_oauth {
                 Some(oauth_request_metadata(&self.oauth_session_id))
             } else {
@@ -1824,7 +1835,51 @@ impl Provider for AnthropicProvider {
         tools: &[ToolDefinition],
         system_static: &str,
         system_dynamic: &str,
+        resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        self.complete_split_with_request_options(
+            messages,
+            tools,
+            system_static,
+            system_dynamic,
+            resume_session_id,
+            &jcode_provider_core::RequestOptions::none(),
+        )
+        .await
+    }
+
+    /// Split system prompt completion with per-request transport options.
+    async fn complete_split_with_options(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system_static: &str,
+        system_dynamic: &str,
+        resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
+    ) -> Result<EventStream> {
+        self.complete_split_with_request_options(
+            messages,
+            tools,
+            system_static,
+            system_dynamic,
+            resume_session_id,
+            options,
+        )
+        .await
+    }
+}
+
+impl AnthropicProvider {
+    /// Split request builder shared by plain and option-carrying completions.
+    async fn complete_split_with_request_options(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system_static: &str,
+        system_dynamic: &str,
         _resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
     ) -> Result<EventStream> {
         let (token, is_oauth) = self.get_access_token().await?;
         if is_oauth {
@@ -1859,6 +1914,19 @@ impl Provider for AnthropicProvider {
             self.format_messages_native(messages, is_oauth, &api_tools, !server_tools.is_empty());
         let (thinking, output_config, temperature) =
             self.build_reasoning_request_parts(&model, is_oauth);
+        // A forced fold turn cannot carry extended thinking: Anthropic rejects
+        // the combination. Models that always think keep thinking and let the
+        // harness fall back to extractive folding.
+        let forced_tool = options
+            .tool_choice
+            .as_ref()
+            .map(|tool| tool.name.clone())
+            .filter(|_| !jcode_provider_core::anthropic::anthropic_thinking_always_on(&model));
+        let (thinking, output_config, temperature) = if forced_tool.is_some() {
+            (None, None, is_oauth.then_some(1.0))
+        } else {
+            (thinking, output_config, temperature)
+        };
 
         let request = ApiRequest {
             model: api_model,
@@ -1866,6 +1934,7 @@ impl Provider for AnthropicProvider {
             system: build_system_param_split(system_static, system_dynamic, is_oauth),
             messages: format_messages_with_identity(api_messages, is_oauth),
             tools: jcode_provider_anthropic::request_tools(api_tools, server_tools),
+            tool_choice: forced_tool.map(|name| ApiToolChoice::Tool { name }),
             metadata: if is_oauth {
                 Some(oauth_request_metadata(&self.oauth_session_id))
             } else {

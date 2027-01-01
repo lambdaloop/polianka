@@ -76,320 +76,33 @@ impl Provider for OpenRouterProvider {
         messages: &[Message],
         tools: &[ToolDefinition],
         system: &str,
-        _resume_session_id: Option<&str>,
+        resume_session_id: Option<&str>,
     ) -> Result<EventStream> {
-        if self.profile_id.as_deref() == Some("muse-subscription") {
-            jcode_base::auth::muse::ensure_enabled()?;
-            let client = jcode_base::auth::muse::http_client()?;
-            jcode_base::auth::muse::refresh_if_needed(&client).await?;
-        }
-        if self.builtin_azure {
-            return self.complete_azure_responses(messages, tools, system).await;
-        }
-        let model = self.model.read().await.clone();
-        let responses_api =
-            model_uses_responses_api(&self.api_base, self.profile_id.as_deref(), &model);
-        let extra_body = self.request_extra_body(&model);
-        let reasoning_effort = self.reasoning_effort();
-        let thinking_override = Self::thinking_override();
-        // Moonshot's dedicated Kimi coding endpoint enables thinking server-side
-        // by default and rejects any assistant tool-call message that lacks
-        // `reasoning_content`, even though its model id (`kimi-for-coding`) is
-        // not a moonshotai/kimi-k2 model and the profile runs without OpenRouter
-        // provider features (issue #322). We must attach `reasoning_content` to
-        // those messages, but must NOT add the OpenRouter-specific top-level
-        // `thinking` field (the endpoint already manages thinking itself), so
-        // this is kept separate from `thinking_enabled`.
-        let kimi_coding_endpoint = self.is_kimi_coding_endpoint(&model);
-        let thinking_enabled = thinking_override.or_else(|| {
-            if Self::is_kimi_model(&model) {
-                Some(true)
-            } else {
-                None
-            }
-        });
-        // DeepSeek-family models served through a direct OpenAI-compatible
-        // profile can run thinking mode server-side. Their follow-up requests
-        // must replay the `reasoning_content` returned with an assistant tool
-        // call even though the route has no OpenRouter provider features
-        // (issue #815). Unlike Kimi, this only unlocks stored reasoning: it does
-        // not synthesize the field when the prior turn did not return one.
-        let direct_deepseek_model =
-            !self.supports_provider_features && Self::model_is_deepseek_family(&model);
-        let is_architect = self.profile_id.as_deref() == Some("architect")
-            || self.api_base.contains("inference.ai.exchange");
-        let allow_reasoning = (self.supports_provider_features
-            || kimi_coding_endpoint
-            || direct_deepseek_model
-            || is_architect)
-            && thinking_enabled != Some(false);
+        self.complete_with_tool_choice(messages, tools, system, resume_session_id, None)
+            .await
+    }
 
-        // Some OpenAI-compatible providers (e.g. Mistral) strictly enforce the
-        // OpenAI schema and reject the non-standard `reasoning_content` message
-        // field and top-level `thinking` request field with a 422 error
-        // ("Extra inputs are not permitted"). Suppress both for those endpoints
-        // regardless of any thinking override (issue #261).
-        let strict_openai_schema =
-            Self::strict_openai_schema_endpoint(self.profile_id.as_deref(), &self.api_base);
-        let allow_reasoning = allow_reasoning && !strict_openai_schema;
-        // Replay stored reasoning on every profile/model, including routes
-        // without OpenRouter provider features (for example Architect exchange
-        // aliases like `architect.auto:cheapest`). Dropping reasoning from
-        // follow-up tool turns made models repeat their earlier thinking and
-        // loop. Placeholder synthesis stays limited to endpoints that require
-        // `reasoning_content`, and strict OpenAI-schema endpoints still reject
-        // the non-standard field.
-        let replay_reasoning = thinking_enabled != Some(false) && !strict_openai_schema;
-        let replay_reasoning_details =
-            replay_reasoning && (self.supports_provider_features || is_architect);
-        let inline_reasoning_fallback = replay_reasoning && is_architect;
-        let allow_image_input = self.supports_image_input();
-
-        let mut effective_messages: Vec<Message> = messages.to_vec();
-        let cache_supported = self.model_supports_cache(&model).await;
-        let cache_control_added = if cache_supported {
-            add_cache_breakpoint(&mut effective_messages)
-        } else {
-            false
-        };
-
-        let api_messages = jcode_provider_openrouter::request::build_chat_messages_with_options(
-            &effective_messages,
-            system,
-            jcode_provider_openrouter::request::ChatMessageOptions {
-                replay_reasoning,
-                synthesize_reasoning_content: allow_reasoning,
-                replay_reasoning_details,
-                inline_reasoning_fallback,
-                allow_image_input,
-            },
-        );
-
-        // Build tools in OpenAI format
-        let api_tools: Vec<Value> = tools
-            .iter()
-            .map(|t| {
-                serde_json::json!({
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        // Prompt-visible. Approximate token cost for this field:
-                        // t.description_token_estimate().
-                        "description": t.description,
-                        // Sanitized so bare `{"type":"object"}` MCP tool
-                        // schemas do not 400 on strict endpoints (issue #446).
-                        "parameters": jcode_provider_openrouter::request::sanitize_tool_parameters_schema(&t.input_schema),
-                    }
-                })
-            })
-            .collect();
-
-        // Build request
-        let mut request = serde_json::json!({
-            "model": model,
-            "messages": api_messages,
-            "stream": true,
-        });
-
-        if !self.supports_provider_features {
-            request["stream_options"] = serde_json::json!({
-                "include_usage": true,
-            });
-        }
-
-        if let Some(max_tokens) = self.max_tokens {
-            request["max_tokens"] = serde_json::json!(max_tokens);
-        }
-
-        let sent_reasoning_config = reasoning_effort.as_deref().is_some_and(|effort| {
-            let resolved = jcode_base::prompt::swarm_root_reasoning_effort(effort, &model)
-                .unwrap_or_else(|| effort.to_string());
-            self.apply_resolved_reasoning_effort(&mut request, &resolved, strict_openai_schema)
-        });
-
-        if !api_tools.is_empty() {
-            request["tools"] = serde_json::json!(api_tools);
-            if self.profile_id.as_deref() != Some("fpt") && !self.api_base.contains("fptcloud.com")
-            {
-                request["tool_choice"] = serde_json::json!("auto");
-            }
-        }
-
-        // Optional thinking override for OpenRouter (provider-specific).
-        // Skip for strict OpenAI-schema endpoints (e.g. Mistral) which reject
-        // the non-standard top-level `thinking` field with a 422 (issue #261).
-        if let Some(enable) = thinking_enabled
-            && !sent_reasoning_config
-            && !strict_openai_schema
-        {
-            request["thinking"] = serde_json::json!({
-                "type": if enable { "enabled" } else { "disabled" }
-            });
-        }
-
-        // Add provider routing if configured and supported by backend.
-        let mut provider_obj = None;
-        if self.supports_provider_features {
-            let routing = self.effective_routing(&model).await;
-            if !routing.is_empty() {
-                let mut obj = serde_json::json!({});
-                if let Some(ref order) = routing.order {
-                    obj["order"] = serde_json::json!(order);
-                }
-                if !routing.allow_fallbacks {
-                    obj["allow_fallbacks"] = serde_json::json!(false);
-                }
-                if let Some(ref sort) = routing.sort {
-                    obj["sort"] = serde_json::json!(sort);
-                }
-                if let Some(min_tp) = routing.preferred_min_throughput {
-                    obj["preferred_min_throughput"] = serde_json::json!(min_tp);
-                }
-                if let Some(max_latency) = routing.preferred_max_latency {
-                    obj["preferred_max_latency"] = serde_json::json!(max_latency);
-                }
-                if let Some(max_price) = routing.max_price {
-                    obj["max_price"] = serde_json::json!(max_price);
-                }
-                if let Some(require_parameters) = routing.require_parameters {
-                    obj["require_parameters"] = serde_json::json!(require_parameters);
-                }
-                provider_obj = Some(obj);
-            }
-        }
-
-        if cache_control_added && self.supports_provider_features {
-            let mut obj = provider_obj.unwrap_or_else(|| serde_json::json!({}));
-            obj["require_parameters"] = serde_json::json!(true);
-            provider_obj = Some(obj);
-        }
-
-        if let Some(obj) = provider_obj {
-            request["provider"] = obj;
-        }
-
-        if is_architect {
-            let sid = self.effective_session_id();
-            let sid = truncate_session_id(&sid, 256);
-            if !sid.is_empty() {
-                request["session_id"] = serde_json::json!(sid);
-            }
-        }
-
-        // Merge user-configured extra request-body fields last so they can
-        // satisfy non-standard backend requirements (e.g. NVIDIA NIM
-        // DeepSeek-V4 `chat_template_kwargs`) and intentionally override any
-        // jcode-generated field with the same key (issue #341).
-        if let Some(extra) = extra_body.as_ref()
-            && let Some(request_obj) = request.as_object_mut()
-        {
-            for (key, value) in extra {
-                request_obj.insert(key.clone(), value.clone());
-            }
-        }
-
-        // OpenCode Go exposes a small model-specific subset through the
-        // Responses API. Build that protocol after the generic chat request so
-        // provider-only fields cannot leak into `/responses`; configured extra
-        // body fields remain an intentional escape hatch and are merged last.
-        if responses_api {
-            request = super::opencode_go_responses::build_request(
-                &effective_messages,
-                tools,
-                system,
-                &model,
-                reasoning_effort.as_deref(),
-                self.max_tokens,
-                jcode_provider_openrouter::request::sanitize_tool_parameters_schema,
-            );
-            if let Some(extra) = extra_body.as_ref()
-                && let Some(request_obj) = request.as_object_mut()
-            {
-                for (key, value) in extra {
-                    request_obj.insert(key.clone(), value.clone());
-                }
-            }
-        }
-
-        let applied_reasoning_exclusions =
-            super::reasoning_drop_routing::apply_reasoning_drop_exclusions(
-                &mut request,
-                &self.api_base,
-                &model,
-                self.supports_provider_features,
-            );
-
-        let (message_items, system_value, tools_value, tool_count) =
-            canonical_input_parts(&request);
-        jcode_provider_core::fingerprint::log_provider_canonical_input(
-            if self.supports_provider_features {
-                "openrouter"
-            } else {
-                "openai-compatible"
-            },
-            &model,
-            if responses_api {
-                "responses"
-            } else {
-                "chat_completions"
-            },
-            &request,
-            message_items,
-            system_value,
-            tools_value,
-            Some(tool_count),
-            &[
-                ("cache_supported", cache_supported.to_string()),
-                ("cache_control_added", cache_control_added.to_string()),
-                ("thinking_enabled", format!("{:?}", thinking_enabled)),
-                (
-                    "provider_features",
-                    self.supports_provider_features.to_string(),
-                ),
-            ],
-        );
-
-        // OpenRouter uses HTTPS/SSE transport only
-        jcode_base::logging::info("OpenRouter transport: HTTPS (SSE)");
-
-        let (tx, rx) = mpsc::channel::<Result<StreamEvent>>(100);
-        let client = self.client.clone();
-        let api_base = self.api_base.clone();
-        let auth = (self.auth)()?;
-        let send_openrouter_headers = self.send_openrouter_headers;
-        let conversation_id = self.effective_session_id();
-        let request_for_retries = request;
-        let model_for_stream = model.clone();
-        let provider_pin = Arc::clone(&self.provider_pin);
-
-        tokio::spawn(async move {
-            if tx
-                .send(Ok(StreamEvent::ConnectionType {
-                    connection: "https/sse".to_string(),
-                }))
-                .await
-                .is_err()
-            {
-                return;
-            }
-            run_stream_with_retries(
-                client,
-                api_base,
-                auth,
-                send_openrouter_headers,
-                conversation_id,
-                request_for_retries,
-                false,
-                tx,
-                provider_pin,
-                model_for_stream,
-                responses_api,
-                applied_reasoning_exclusions,
-            )
-            .await;
-        });
-
-        Ok(Box::pin(ReceiverStream::new(rx)))
+    /// Split system prompt completion with per-request transport options.
+    async fn complete_split_with_options(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system_static: &str,
+        system_dynamic: &str,
+        resume_session_id: Option<&str>,
+        options: &jcode_provider_core::RequestOptions,
+    ) -> Result<EventStream> {
+        let messages =
+            jcode_message_types::messages_with_dynamic_system_context(messages, system_dynamic);
+        let tool_choice = options.tool_choice.as_ref().map(|tool| tool.name.as_str());
+        self.complete_with_tool_choice(
+            &messages,
+            tools,
+            system_static,
+            resume_session_id,
+            tool_choice,
+        )
+        .await
     }
 
     fn name(&self) -> &str {
@@ -1011,6 +724,7 @@ impl OpenRouterProvider {
         messages: &[Message],
         tools: &[ToolDefinition],
         system: &str,
+        tool_choice: Option<&str>,
     ) -> Result<EventStream> {
         use jcode_provider_openai::request::{
             build_responses_input, build_tools, downgrade_web_search_calls, insert_additional_tools,
@@ -1032,7 +746,10 @@ impl OpenRouterProvider {
             "include": ["reasoning.encrypted_content"],
         });
         if !api_tools.is_empty() {
-            request["tool_choice"] = serde_json::json!("auto");
+            request["tool_choice"] = match tool_choice {
+                Some(name) => serde_json::json!({ "type": "function", "name": name }),
+                None => serde_json::json!("auto"),
+            };
         }
         if let Some(max_tokens) = self.max_tokens {
             request["max_output_tokens"] = serde_json::json!(max_tokens);
@@ -1223,3 +940,335 @@ fn declares_image_input(model: &jcode_provider_openrouter::ModelInfo) -> bool {
 #[cfg(test)]
 #[path = "openrouter_canonical_input_tests.rs"]
 mod canonical_input_tests;
+
+
+impl OpenRouterProvider {
+    /// Stream a completion, optionally forcing one tool call on this turn.
+    async fn complete_with_tool_choice(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system: &str,
+        _resume_session_id: Option<&str>,
+        tool_choice: Option<&str>,
+    ) -> Result<EventStream> {
+        if self.profile_id.as_deref() == Some("muse-subscription") {
+            jcode_base::auth::muse::ensure_enabled()?;
+            let client = jcode_base::auth::muse::http_client()?;
+            jcode_base::auth::muse::refresh_if_needed(&client).await?;
+        }
+        if self.builtin_azure {
+            return self
+                .complete_azure_responses(messages, tools, system, tool_choice)
+                .await;
+        }
+        let model = self.model.read().await.clone();
+        let responses_api =
+            model_uses_responses_api(&self.api_base, self.profile_id.as_deref(), &model);
+        let extra_body = self.request_extra_body(&model);
+        let reasoning_effort = self.reasoning_effort();
+        let thinking_override = Self::thinking_override();
+        // Moonshot's dedicated Kimi coding endpoint enables thinking server-side
+        // by default and rejects any assistant tool-call message that lacks
+        // `reasoning_content`, even though its model id (`kimi-for-coding`) is
+        // not a moonshotai/kimi-k2 model and the profile runs without OpenRouter
+        // provider features (issue #322). We must attach `reasoning_content` to
+        // those messages, but must NOT add the OpenRouter-specific top-level
+        // `thinking` field (the endpoint already manages thinking itself), so
+        // this is kept separate from `thinking_enabled`.
+        let kimi_coding_endpoint = self.is_kimi_coding_endpoint(&model);
+        let thinking_enabled = thinking_override.or_else(|| {
+            if Self::is_kimi_model(&model) {
+                Some(true)
+            } else {
+                None
+            }
+        });
+        // DeepSeek-family models served through a direct OpenAI-compatible
+        // profile can run thinking mode server-side. Their follow-up requests
+        // must replay the `reasoning_content` returned with an assistant tool
+        // call even though the route has no OpenRouter provider features
+        // (issue #815). Unlike Kimi, this only unlocks stored reasoning: it does
+        // not synthesize the field when the prior turn did not return one.
+        let direct_deepseek_model =
+            !self.supports_provider_features && Self::model_is_deepseek_family(&model);
+        let is_architect = self.profile_id.as_deref() == Some("architect")
+            || self.api_base.contains("inference.ai.exchange");
+        let allow_reasoning = (self.supports_provider_features
+            || kimi_coding_endpoint
+            || direct_deepseek_model
+            || is_architect)
+            && thinking_enabled != Some(false);
+
+        // Some OpenAI-compatible providers (e.g. Mistral) strictly enforce the
+        // OpenAI schema and reject the non-standard `reasoning_content` message
+        // field and top-level `thinking` request field with a 422 error
+        // ("Extra inputs are not permitted"). Suppress both for those endpoints
+        // regardless of any thinking override (issue #261).
+        let strict_openai_schema =
+            Self::strict_openai_schema_endpoint(self.profile_id.as_deref(), &self.api_base);
+        let allow_reasoning = allow_reasoning && !strict_openai_schema;
+        // Replay stored reasoning on every profile/model, including routes
+        // without OpenRouter provider features (for example Architect exchange
+        // aliases like `architect.auto:cheapest`). Dropping reasoning from
+        // follow-up tool turns made models repeat their earlier thinking and
+        // loop. Placeholder synthesis stays limited to endpoints that require
+        // `reasoning_content`, and strict OpenAI-schema endpoints still reject
+        // the non-standard field.
+        let replay_reasoning = thinking_enabled != Some(false) && !strict_openai_schema;
+        let replay_reasoning_details =
+            replay_reasoning && (self.supports_provider_features || is_architect);
+        let inline_reasoning_fallback = replay_reasoning && is_architect;
+        let allow_image_input = self.supports_image_input();
+
+        let mut effective_messages: Vec<Message> = messages.to_vec();
+        let cache_supported = self.model_supports_cache(&model).await;
+        let cache_control_added = if cache_supported {
+            add_cache_breakpoint(&mut effective_messages)
+        } else {
+            false
+        };
+
+        let api_messages = jcode_provider_openrouter::request::build_chat_messages_with_options(
+            &effective_messages,
+            system,
+            jcode_provider_openrouter::request::ChatMessageOptions {
+                replay_reasoning,
+                synthesize_reasoning_content: allow_reasoning,
+                replay_reasoning_details,
+                inline_reasoning_fallback,
+                allow_image_input,
+            },
+        );
+
+        // Build tools in OpenAI format
+        let api_tools: Vec<Value> = tools
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        // Prompt-visible. Approximate token cost for this field:
+                        // t.description_token_estimate().
+                        "description": t.description,
+                        // Sanitized so bare `{"type":"object"}` MCP tool
+                        // schemas do not 400 on strict endpoints (issue #446).
+                        "parameters": jcode_provider_openrouter::request::sanitize_tool_parameters_schema(&t.input_schema),
+                    }
+                })
+            })
+            .collect();
+
+        // Build request
+        let mut request = serde_json::json!({
+            "model": model,
+            "messages": api_messages,
+            "stream": true,
+        });
+
+        if !self.supports_provider_features {
+            request["stream_options"] = serde_json::json!({
+                "include_usage": true,
+            });
+        }
+
+        if let Some(max_tokens) = self.max_tokens {
+            request["max_tokens"] = serde_json::json!(max_tokens);
+        }
+
+        let sent_reasoning_config = reasoning_effort.as_deref().is_some_and(|effort| {
+            let resolved = jcode_base::prompt::swarm_root_reasoning_effort(effort, &model)
+                .unwrap_or_else(|| effort.to_string());
+            self.apply_resolved_reasoning_effort(&mut request, &resolved, strict_openai_schema)
+        });
+
+        if !api_tools.is_empty() {
+            request["tools"] = serde_json::json!(api_tools);
+            if let Some(name) = tool_choice {
+                // Forced fold turn (plan 7.2): the model must call this tool.
+                request["tool_choice"] = serde_json::json!({ "type": "function", "name": name });
+            } else if self.profile_id.as_deref() != Some("fpt")
+                && !self.api_base.contains("fptcloud.com")
+            {
+                request["tool_choice"] = serde_json::json!("auto");
+            }
+        }
+
+        // Optional thinking override for OpenRouter (provider-specific).
+        // Skip for strict OpenAI-schema endpoints (e.g. Mistral) which reject
+        // the non-standard top-level `thinking` field with a 422 (issue #261).
+        if let Some(enable) = thinking_enabled
+            && !sent_reasoning_config
+            && !strict_openai_schema
+        {
+            request["thinking"] = serde_json::json!({
+                "type": if enable { "enabled" } else { "disabled" }
+            });
+        }
+
+        // Add provider routing if configured and supported by backend.
+        let mut provider_obj = None;
+        if self.supports_provider_features {
+            let routing = self.effective_routing(&model).await;
+            if !routing.is_empty() {
+                let mut obj = serde_json::json!({});
+                if let Some(ref order) = routing.order {
+                    obj["order"] = serde_json::json!(order);
+                }
+                if !routing.allow_fallbacks {
+                    obj["allow_fallbacks"] = serde_json::json!(false);
+                }
+                if let Some(ref sort) = routing.sort {
+                    obj["sort"] = serde_json::json!(sort);
+                }
+                if let Some(min_tp) = routing.preferred_min_throughput {
+                    obj["preferred_min_throughput"] = serde_json::json!(min_tp);
+                }
+                if let Some(max_latency) = routing.preferred_max_latency {
+                    obj["preferred_max_latency"] = serde_json::json!(max_latency);
+                }
+                if let Some(max_price) = routing.max_price {
+                    obj["max_price"] = serde_json::json!(max_price);
+                }
+                if let Some(require_parameters) = routing.require_parameters {
+                    obj["require_parameters"] = serde_json::json!(require_parameters);
+                }
+                provider_obj = Some(obj);
+            }
+        }
+
+        if cache_control_added && self.supports_provider_features {
+            let mut obj = provider_obj.unwrap_or_else(|| serde_json::json!({}));
+            obj["require_parameters"] = serde_json::json!(true);
+            provider_obj = Some(obj);
+        }
+
+        if let Some(obj) = provider_obj {
+            request["provider"] = obj;
+        }
+
+        if is_architect {
+            let sid = self.effective_session_id();
+            let sid = truncate_session_id(&sid, 256);
+            if !sid.is_empty() {
+                request["session_id"] = serde_json::json!(sid);
+            }
+        }
+
+        // Merge user-configured extra request-body fields last so they can
+        // satisfy non-standard backend requirements (e.g. NVIDIA NIM
+        // DeepSeek-V4 `chat_template_kwargs`) and intentionally override any
+        // jcode-generated field with the same key (issue #341).
+        if let Some(extra) = extra_body.as_ref()
+            && let Some(request_obj) = request.as_object_mut()
+        {
+            for (key, value) in extra {
+                request_obj.insert(key.clone(), value.clone());
+            }
+        }
+
+        // OpenCode Go exposes a small model-specific subset through the
+        // Responses API. Build that protocol after the generic chat request so
+        // provider-only fields cannot leak into `/responses`; configured extra
+        // body fields remain an intentional escape hatch and are merged last.
+        if responses_api {
+            request = super::opencode_go_responses::build_request(
+                &effective_messages,
+                tools,
+                system,
+                &model,
+                reasoning_effort.as_deref(),
+                self.max_tokens,
+                jcode_provider_openrouter::request::sanitize_tool_parameters_schema,
+            );
+            if let Some(extra) = extra_body.as_ref()
+                && let Some(request_obj) = request.as_object_mut()
+            {
+                for (key, value) in extra {
+                    request_obj.insert(key.clone(), value.clone());
+                }
+            }
+        }
+
+        let applied_reasoning_exclusions =
+            super::reasoning_drop_routing::apply_reasoning_drop_exclusions(
+                &mut request,
+                &self.api_base,
+                &model,
+                self.supports_provider_features,
+            );
+
+        let (message_items, system_value, tools_value, tool_count) =
+            canonical_input_parts(&request);
+        jcode_provider_core::fingerprint::log_provider_canonical_input(
+            if self.supports_provider_features {
+                "openrouter"
+            } else {
+                "openai-compatible"
+            },
+            &model,
+            if responses_api {
+                "responses"
+            } else {
+                "chat_completions"
+            },
+            &request,
+            message_items,
+            system_value,
+            tools_value,
+            Some(tool_count),
+            &[
+                ("cache_supported", cache_supported.to_string()),
+                ("cache_control_added", cache_control_added.to_string()),
+                ("thinking_enabled", format!("{:?}", thinking_enabled)),
+                (
+                    "provider_features",
+                    self.supports_provider_features.to_string(),
+                ),
+            ],
+        );
+
+        // OpenRouter uses HTTPS/SSE transport only
+        jcode_base::logging::info("OpenRouter transport: HTTPS (SSE)");
+
+        let (tx, rx) = mpsc::channel::<Result<StreamEvent>>(100);
+        let client = self.client.clone();
+        let api_base = self.api_base.clone();
+        let auth = (self.auth)()?;
+        let send_openrouter_headers = self.send_openrouter_headers;
+        let conversation_id = self.effective_session_id();
+        let request_for_retries = request;
+        let model_for_stream = model.clone();
+        let provider_pin = Arc::clone(&self.provider_pin);
+
+        tokio::spawn(async move {
+            if tx
+                .send(Ok(StreamEvent::ConnectionType {
+                    connection: "https/sse".to_string(),
+                }))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            run_stream_with_retries(
+                client,
+                api_base,
+                auth,
+                send_openrouter_headers,
+                conversation_id,
+                request_for_retries,
+                false,
+                tx,
+                provider_pin,
+                model_for_stream,
+                responses_api,
+                applied_reasoning_exclusions,
+            )
+            .await;
+        });
+
+        Ok(Box::pin(ReceiverStream::new(rx)))
+    }
+}
