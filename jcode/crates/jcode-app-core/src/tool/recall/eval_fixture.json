@@ -1,0 +1,503 @@
+{
+ "messages": [
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Task: add exponential backoff retries to the anthropic client so transient 529 overload errors are retried instead of failing the whole turn."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "reasoning",
+     "text": "Planning the retry loop: jitter should be full jitter with a cap of thirty seconds and a base of 500 ms."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "tool_use",
+     "name": "read",
+     "input": {
+      "file_path": "crates/jcode-provider-anthropic/src/client.rs"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "tool_result",
+     "text": "pub async fn send(&self, req: Request) -> Result<Response> { self.inner.retry(req).await }"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Decision: keep retry policy configuration local to the client builder, not in the shared provider config, because only anthropic returns 529 overloads."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Please also make the backoff base configurable via JCODE_ANTHROPIC_RETRY_BASE_MS."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "tool_use",
+     "name": "bash",
+     "input": {
+      "command": "cargo test -p jcode-provider-anthropic retry"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "tool_result",
+     "text": "error[E0308]: mismatched types --> crates/jcode-provider-anthropic/src/retry.rs:42: expected u32, found usize"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "The E0308 comes from the attempt counter being usize; switch to u32 to match the header format."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "tool_use",
+     "name": "apply_patch",
+     "input": {
+      "path": "crates/jcode-provider-anthropic/src/retry.rs",
+      "patch": "- let attempt: usize = 0;\n+ let attempt: u32 = 0;"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "tool_result",
+     "text": "test result: ok. 17 passed; 0 failed; 0 ignored; finished in 0.41s"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "請記住：快取失效必須發生在 fold_changed 裡，而且要保留舊的 fold 摘要避免閃退。"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Noted: cache invalidation moves into fold_changed and the previous fold summary is preserved as a superseded fold."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "unrelated: weather is sunny and the build is quiet"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "tool_use",
+     "name": "agentgrep",
+     "input": {
+      "pattern": "fold_policy",
+      "path": "crates/jcode-base/src/compaction/folding.rs"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "tool_result",
+     "text": "crates/jcode-base/src/compaction/folding.rs:522: let policy = self.fold_policy();"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Found the policy hook at folding.rs:522; we will call it from the candidate sweep."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "What about the pinned messages table name?"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "The pins table is stored in session metadata under context_pins."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "reasoning",
+     "text": "kestrel remember: kestrel is the internal codename for the summary compactor; the kestrel rollout waits for the eval fixture."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Keep the compactor rollout behind the kestrel flag until the eval passes."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "tool_result",
+     "text": "calibration drift measured at 0.94 across three turns; summary tokens dropped from 920 to 410."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Fold applied: the kestrel range is summarised with the kestrel flag intact."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Also document the memory boundary: only printed stdout enters model context, recall results stay in the kernel."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Documented: recall read returns a Python string, and the cell must print only the lines it needs."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "tool_use",
+     "name": "bash",
+     "input": {
+      "command": "cargo test -p jcode-app-core --lib recall"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "tool_result",
+     "text": "test result: ok. 25 passed; 0 failed; finished in 2.13s"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "All recall tests pass; the retry work is ready for review."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "謝謝，把遷移期限定在星期五。"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "blocks": [
+    {
+     "kind": "text",
+     "text": "Decision: migration deadline is Friday, April 18th; retries ship behind the kestrel flag before then."
+    }
+   ]
+  }
+ ],
+ "folds": [
+  {
+   "id": 1,
+   "start": 18,
+   "end": 22,
+   "summary": "Pins live in context_pins; kestrel compactor rollout and calibration drift summary.",
+   "active": true,
+   "auto": true,
+   "kind": "model"
+  }
+ ],
+ "past_sessions": [
+  {
+   "id": "past-incident",
+   "messages": [
+    {
+     "role": "user",
+     "text": "Prepare the database failover checklist before the maintenance window."
+    },
+    {
+     "role": "assistant",
+     "text": "The deploy rollback incident postmortem lives in docs/incidents/2026-11.md and lists every failed step."
+    }
+   ]
+  }
+ ],
+ "queries": [
+  {
+   "query": "exponential backoff retries 529 overload",
+   "expected": [
+    "m00001"
+   ],
+   "category": "task_brief"
+  },
+  {
+   "query": "transient errors failing turn retry",
+   "expected": [
+    "m00001"
+   ],
+   "category": "task_brief"
+  },
+  {
+   "query": "error[E0308] mismatched types retry.rs:42",
+   "expected": [
+    "m00008"
+   ],
+   "category": "exact_error"
+  },
+  {
+   "query": "expected u32 found usize attempt counter",
+   "expected": [
+    "m00008",
+    "m00009"
+   ],
+   "category": "exact_error"
+  },
+  {
+   "query": "crates/jcode-provider-anthropic/src/client.rs",
+   "expected": [
+    "m00003"
+   ],
+   "category": "file_path"
+  },
+  {
+   "query": "crates/jcode-provider-anthropic/src/retry.rs apply_patch",
+   "expected": [
+    "m00010",
+    "m00008"
+   ],
+   "category": "file_path"
+  },
+  {
+   "query": "folding.rs fold_policy agentgrep",
+   "expected": [
+    "m00015",
+    "m00016",
+    "m00017"
+   ],
+   "category": "file_path"
+  },
+  {
+   "query": "retry policy configuration client builder",
+   "expected": [
+    "m00005"
+   ],
+   "category": "decision"
+  },
+  {
+   "query": "cache invalidation fold_changed superseded",
+   "expected": [
+    "m00013",
+    "m00012"
+   ],
+   "category": "decision"
+  },
+  {
+   "query": "migration deadline Friday April",
+   "expected": [
+    "m00030"
+   ],
+   "category": "decision"
+  },
+  {
+   "query": "17 passed 0 failed finished 0.41s",
+   "expected": [
+    "m00011"
+   ],
+   "category": "tool_output"
+  },
+  {
+   "query": "test result ok 25 passed recall",
+   "expected": [
+    "m00027"
+   ],
+   "category": "tool_output"
+  },
+  {
+   "query": "calibration drift 0.94 summary tokens",
+   "expected": [
+    "m00022"
+   ],
+   "category": "tool_output"
+  },
+  {
+   "query": "context_pins session metadata",
+   "expected": [
+    "m00019"
+   ],
+   "category": "tool_output"
+  },
+  {
+   "query": "full jitter cap thirty seconds",
+   "expected": [
+    "m00002"
+   ],
+   "category": "tool_output"
+  },
+  {
+   "query": "快取失效 fold_changed 保留舊的 fold 摘要",
+   "expected": [
+    "m00012"
+   ],
+   "category": "cjk"
+  },
+  {
+   "query": "遷移期限 星期五",
+   "expected": [
+    "m00029"
+   ],
+   "category": "cjk"
+  },
+  {
+   "query": "kestrel codename summary compactor",
+   "expected": [
+    "m00020"
+   ],
+   "category": "folded_only"
+  },
+  {
+   "query": "kestrel rollout waits eval fixture",
+   "expected": [
+    "m00020",
+    "m00021"
+   ],
+   "category": "folded_only"
+  },
+  {
+   "query": "rollout behind kestrel flag",
+   "expected": [
+    "m00021"
+   ],
+   "category": "folded_only"
+  },
+  {
+   "query": "memory boundary printed stdout model context",
+   "expected": [
+    "m00024"
+   ],
+   "category": "decision"
+  },
+  {
+   "query": "JCODE_ANTHROPIC_RETRY_BASE_MS",
+   "expected": [
+    "m00006"
+   ],
+   "category": "task_brief"
+  },
+  {
+   "query": "deploy rollback incident postmortem",
+   "expected": [
+    "sess_past-incident:m00002"
+   ],
+   "category": "cross_session",
+   "scope": "past"
+  },
+  {
+   "query": "database failover checklist maintenance window",
+   "expected": [
+    "sess_past-incident:m00001"
+   ],
+   "category": "cross_session",
+   "scope": "past"
+  },
+  {
+   "query": "policy hook candidate sweep folding.rs:522",
+   "expected": [
+    "m00016",
+    "m00017"
+   ],
+   "category": "file_path"
+  }
+ ]
+}

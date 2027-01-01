@@ -31,17 +31,39 @@ pub const BM25_B: f64 = 0.75;
 /// Hits scoring below this fraction of the top score are dropped.
 pub const RELATIVE_FLOOR: f64 = 0.2;
 
+/// Legacy `session_search` filter keys accepted alongside `scope=past|all`.
+pub const PAST_FILTER_KEYS: &[&str] = &[
+    "working_dir",
+    "include_current",
+    "include_system",
+    "max_per_session",
+    "provider",
+    "model",
+    "after",
+    "before",
+    "saved",
+    "debug",
+    "canary",
+    "source",
+    "include_external",
+    "context_before",
+    "context_after",
+    "max_scan_sessions",
+    "exhaustive",
+    "filters",
+];
+
 /// Tool description for the model. First sentence is 11 tokens.
 pub const DESCRIPTION: &str = "\
 Recall original transcript messages, search the session, or inspect fold state. \
 Actions: read (default when refs or turns are given) returns originals verbatim within a token budget; \
 search (query) ranks content blocks; status (no args) returns the context meter, folds tree, pins, candidates and boundary. \
-Refs: mNNNNN is 1-based, ranges are inclusive (m00040..m00092), f12 reads a fold's source messages, sess_<id>:mNNNNN is parsed only. \
+Refs: mNNNNN is 1-based, ranges are inclusive (m00040..m00092), f12 reads a fold's source messages, sess_<id>:mNNNNN reads a message from another session. \
 [context-ref: mNNNNN] tags printed in the transcript jump straight to recall(read, refs=[\"m00040\"]). \
 read: budget_tokens default 4000, max 12000; output ceiling 50000 bytes; paging via cursor/next_cursor; clipped blocks say content_incomplete and n_chars, and a fold summary is never substituted for an original. \
-search: BM25-lite OR ranking over content blocks including tool args and reasoning; limit default 10, max 50; scope=current (past/all not wired yet, needs session_search), region=all|folded|active, role=user|assistant; regex is safe-checked and falls back to keywords. \
+search: BM25-lite OR ranking over content blocks including tool args and reasoning; limit default 10, max 50; scope=current, or past/all over past sessions (include_current false for past); region=all|folded|active, role=user|assistant (metadata allowed for past); regex is safe-checked and falls back to keywords. \
 Prefer read when you know the ref; search first, then read the winning ref verbatim. \
-Legacy conversation_search fields (query, turns{start,end} zero-based end-exclusive, stats=true, limit, role, context_before/after, include_tools, include_current, include_system, source, max_per_session) are accepted; unused or unknown fields are echoed under ignored. \
+Legacy conversation_search and session_search fields (query, filters, turns{start,end} zero-based end-exclusive, stats=true, limit, role, context_before/after, include_tools, include_current, include_system, source, max_per_session, working_dir, provider, model, after, before) are accepted; unused or unknown fields are echoed under ignored. \
 Inside ipython, recall(...) returns the same result as a Python dict/str, so you can read a large range and print only the lines you need.";
 
 /// One parsed reference from a `refs` argument.
@@ -55,7 +77,7 @@ pub enum RefItem {
     Fold(u64),
     /// Inclusive fold id range, rendered `f12..f18`.
     FoldRange(u64, u64),
-    /// Cross-session ref, parsed only; execution is a seam to the past scope.
+    /// Cross-session ref `sess_<id>:mNNNNN`, read from the past-session store.
     CrossSession { session: String, message: usize },
 }
 
@@ -127,6 +149,8 @@ pub struct ParsedRecallInput {
     pub limit_explicit: bool,
     /// Legacy `conversation_search` switch; false skips tool blocks in search.
     pub include_tools: bool,
+    /// Legacy `session_search`-compatible filters, populated for scope past|all.
+    pub past: Map<String, Value>,
     /// Fields the chosen action did not consume, echoed so nothing is dropped.
     pub ignored: Map<String, Value>,
 }
@@ -153,6 +177,8 @@ pub struct RecallView<'a> {
     pub candidates: &'a [FoldCandidate],
     /// Caller-supplied session turn count; 0 derives from user-role messages.
     pub turns: usize,
+    /// Current session id, used to exclude itself from scope=past searches.
+    pub session_id: &'a str,
 }
 
 impl<'a> RecallView<'a> {
@@ -166,6 +192,7 @@ impl<'a> RecallView<'a> {
             boundary: RecallBoundary::default(),
             candidates: &[],
             turns: 0,
+            session_id: "",
         }
     }
 
@@ -197,6 +224,11 @@ impl<'a> RecallView<'a> {
 
     pub fn with_turns(mut self, turns: usize) -> Self {
         self.turns = turns;
+        self
+    }
+
+    pub fn with_session_id(mut self, session_id: &'a str) -> Self {
+        self.session_id = session_id;
         self
     }
 }
@@ -472,22 +504,6 @@ pub fn parse_input(input: &Value) -> Result<ParsedRecallInput, String> {
         None => infer_action(map),
     };
 
-    // Which keys the selected action consumes; everything else is echoed.
-    let mut consumed: Vec<&str> = vec!["action", "scope"];
-    match action {
-        RecallAction::Status => consumed.push("stats"),
-        RecallAction::Search => consumed.extend([
-            "query",
-            "regex",
-            "region",
-            "role",
-            "limit",
-            "cursor",
-            "include_tools",
-        ]),
-        RecallAction::Read => consumed.extend(["refs", "turns", "budget_tokens", "cursor"]),
-    }
-
     let scope = take_string(map, "scope")?
         .map(|s| s.trim().to_ascii_lowercase())
         .unwrap_or_else(|| "current".to_string());
@@ -495,6 +511,26 @@ pub fn parse_input(input: &Value) -> Result<ParsedRecallInput, String> {
         return Err(format!(
             "`scope` must be current, past, or all; got \"{scope}\""
         ));
+    }
+    if action == RecallAction::Status && scope != "current" {
+        return Err(format!(
+            "status reports the current session only; scope={scope} applies to search (and cross-session reads)"
+        ));
+    }
+
+    // Which keys the selected action consumes; everything else is echoed.
+    let mut consumed: Vec<&str> = vec!["action", "scope"];
+    match action {
+        RecallAction::Status => consumed.push("stats"),
+        RecallAction::Search => {
+            consumed.extend(["query", "regex", "role", "limit", "cursor", "include_tools"]);
+            if scope == "current" {
+                consumed.push("region");
+            } else {
+                consumed.extend(PAST_FILTER_KEYS);
+            }
+        }
+        RecallAction::Read => consumed.extend(["refs", "turns", "budget_tokens", "cursor"]),
     }
 
     let mut parsed = ParsedRecallInput {
@@ -513,6 +549,7 @@ pub fn parse_input(input: &Value) -> Result<ParsedRecallInput, String> {
         limit: SEARCH_LIMIT_DEFAULT,
         limit_explicit: false,
         include_tools: true,
+        past: Map::new(),
         ignored: Map::new(),
     };
 
@@ -521,23 +558,34 @@ pub fn parse_input(input: &Value) -> Result<ParsedRecallInput, String> {
         RecallAction::Search => {
             parsed.query = take_string(map, "query")?;
             parsed.regex = take_bool(map, "regex")?.unwrap_or(false);
-            parsed.region = take_string(map, "region")?
-                .map(|s| s.trim().to_ascii_lowercase())
-                .unwrap_or_else(|| "all".to_string());
-            if !matches!(parsed.region.as_str(), "all" | "folded" | "active") {
-                return Err(format!(
-                    "`region` must be all, folded, or active; got \"{}\"",
-                    parsed.region
-                ));
+            if parsed.scope == "current" {
+                parsed.region = take_string(map, "region")?
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_else(|| "all".to_string());
+                if !matches!(parsed.region.as_str(), "all" | "folded" | "active") {
+                    return Err(format!(
+                        "`region` must be all, folded, or active; got \"{}\"",
+                        parsed.region
+                    ));
+                }
             }
             parsed.role = take_string(map, "role")?
                 .map(|s| s.trim().to_ascii_lowercase())
                 .filter(|s| !s.is_empty());
             if let Some(role) = &parsed.role {
-                if !matches!(role.as_str(), "user" | "assistant") {
-                    return Err(format!(
-                        "`role` must be user or assistant; got \"{role}\""
-                    ));
+                let ok = if parsed.scope == "current" {
+                    matches!(role.as_str(), "user" | "assistant")
+                } else {
+                    matches!(role.as_str(), "all" | "user" | "assistant" | "metadata")
+                };
+                if !ok {
+                    return Err(if parsed.scope == "current" {
+                        format!("`role` must be user or assistant; got \"{role}\"")
+                    } else {
+                        format!(
+                            "`role` must be one of all, user, assistant, or metadata; got \"{role}\""
+                        )
+                    });
                 }
             }
             if let Some(limit) = take_u64(map, "limit")? {
@@ -549,14 +597,61 @@ pub fn parse_input(input: &Value) -> Result<ParsedRecallInput, String> {
                 }
                 parsed.limit = (limit as usize).min(SEARCH_LIMIT_MAX);
             }
-            parsed.include_tools = take_bool(map, "include_tools")?.unwrap_or(true);
+            parsed.include_tools = take_bool(map, "include_tools")?
+                .unwrap_or(parsed.scope == "current");
             parsed.cursor = take_string(map, "cursor")?;
+
+            if parsed.scope != "current" {
+                // Collect every legacy session_search filter for the backend.
+                for key in PAST_FILTER_KEYS {
+                    if *key == "filters" {
+                        continue;
+                    }
+                    if let Some(value) = map.get(*key) {
+                        parsed.past.insert((*key).to_string(), value.clone());
+                    }
+                }
+                if let Some(role) = &parsed.role {
+                    parsed.past.insert("role".to_string(), json!(role));
+                } else if !map.get("role").map(|v| v.is_null()).unwrap_or(true) {
+                    parsed.past
+                        .insert("role".to_string(), Value::String("all".to_string()));
+                }
+                parsed
+                    .past
+                    .insert("limit".to_string(), json!(parsed.limit as i64));
+                parsed.past.insert(
+                    "include_tools".to_string(),
+                    Value::Bool(parsed.include_tools),
+                );
+                if !parsed.past.contains_key("include_current") {
+                    parsed
+                        .past
+                        .insert("include_current".to_string(), json!(parsed.scope == "all"));
+                }
+                if let Some(Value::Object(filters)) = map.get("filters") {
+                    for (key, value) in filters {
+                        if key == "query" {
+                            continue;
+                        }
+                        if PAST_FILTER_KEYS.contains(&key.as_str())
+                            || matches!(key.as_str(), "role" | "limit" | "include_tools")
+                        {
+                            parsed.past.entry(key.clone()).or_insert_with(|| value.clone());
+                        }
+                    }
+                }
+            }
         }
         RecallAction::Read => {
             parsed.refs = parse_refs(map.get("refs"))?;
             parsed.turns = parse_turns(map.get("turns"))?;
             if !parsed.refs.is_empty() && parsed.turns.is_some() {
                 // refs win; keep legacy turns visible under ignored.
+                if let Some(value) = map.get("turns") {
+                    parsed.ignored.insert("turns".to_string(), value.clone());
+                }
+                parsed.turns = None;
             } else if parsed.refs.is_empty() {
                 if let Some((start, end)) = parsed.turns.take() {
                     if end > start {
@@ -887,15 +982,9 @@ fn resolve_refs(view: &RecallView<'_>, refs: &[RefItem]) -> Result<(Vec<usize>, 
                 }
                 labels.push(item.render());
             }
-            RefItem::CrossSession { session, message } => {
-                return Err(format!(
-                    "ref {} points at another session: cross-session reads are not wired into recall yet; use the session_search tool with source=\"{session}\" (include_current=false by default) for past sessions",
-                    RefItem::CrossSession {
-                        session: session.clone(),
-                        message: *message
-                    }
-                    .render()
-                ));
+            RefItem::CrossSession { .. } => {
+                // Loaded from the past-session store by read_action.
+                labels.push(item.render());
             }
         }
     }
@@ -903,7 +992,10 @@ fn resolve_refs(view: &RecallView<'_>, refs: &[RefItem]) -> Result<(Vec<usize>, 
 }
 
 struct ReadBlock {
+    /// 0-based local message index; `usize::MAX` for cross-session blocks.
     idx: usize,
+    /// Ref used for `next_cursor` (local `mNNNNN` or `sess_<id>:mNNNNN`).
+    ref_str: String,
     header: String,
     body: String,
 }
@@ -919,6 +1011,7 @@ fn build_read_blocks(view: &RecallView<'_>, indices: &[usize]) -> Vec<ReadBlock>
             let body = block_text(block);
             blocks.push(ReadBlock {
                 idx,
+                ref_str: message_ref(idx),
                 header: format!("{head_ref} {role} {kind}"),
                 body,
             });
@@ -969,13 +1062,72 @@ const READ_MIN_CLIP_CHARS: usize = 200;
 pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<String, String> {
     let len = view.messages.len();
     let context = context_header(view);
-    if len == 0 {
+    let ignored_note_text = ignored_note(&parsed.ignored);
+    let has_cross = parsed
+        .refs
+        .iter()
+        .any(|r| matches!(r, RefItem::CrossSession { .. }));
+    if len == 0 && !has_cross {
         return Ok(format!(
             "{context}\n[read: transcript is empty; no messages to read]\n[end of range]"
         ));
     }
     let (indices, label) = resolve_refs(view, &parsed.refs)?;
-    let blocks = build_read_blocks(view, &indices);
+    let mut blocks = build_read_blocks(view, &indices);
+
+    let mut cross_loaded: std::collections::HashMap<String, Result<Vec<Message>, String>> =
+        std::collections::HashMap::new();
+    for item in &parsed.refs {
+        if let RefItem::CrossSession { session, message } = item {
+            let loaded = cross_loaded.entry(session.clone()).or_insert_with(|| {
+                if !view.session_id.is_empty() && session == view.session_id {
+                    Ok(view.messages.to_vec())
+                } else {
+                    super::session_search::load_past_session(session)
+                }
+            });
+            let messages = match loaded {
+                Ok(messages) => messages,
+                Err(err) => {
+                    return Err(format!("ref {} cannot be read: {err}", item.render()));
+                }
+            };
+            if *message >= messages.len() {
+                let legal = if messages.is_empty() {
+                    "none".to_string()
+                } else {
+                    format!(
+                        "sess_{}:m00001..sess_{}:{}",
+                        session,
+                        session,
+                        message_ref(messages.len() - 1)
+                    )
+                };
+                return Err(format!(
+                    "ref {} does not exist: session {} has {} messages (legal {legal})",
+                    item.render(),
+                    session,
+                    messages.len()
+                ));
+            }
+            let msg = &messages[*message];
+            let role = role_str(&msg.role);
+            for block in msg.content.iter() {
+                blocks.push(ReadBlock {
+                    idx: usize::MAX,
+                    ref_str: item.render(),
+                    header: format!("{} {role} {}", item.render(), block_kind(block)),
+                    body: block_text(block),
+                });
+            }
+        }
+    }
+    if blocks.is_empty() {
+        return Ok(format!(
+            "{context}\n[read: requested refs contain no content blocks; {label}]\n[end of range]"
+        ));
+    }
+
     let total_chars: usize = blocks
         .iter()
         .map(|b| b.header.chars().count() + b.body.chars().count() + 2)
@@ -984,11 +1136,29 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
     let total_tokens = total_chars.div_ceil(CHARS_PER_TOKEN).max(1);
     let pages = total_tokens.div_ceil(parsed.budget_tokens).max(1);
 
+    // Reserve room for the header, notice, ignored note and markers so the
+    // final response never exceeds the byte ceiling.
+    let reserve = context.len()
+        + ignored_note_text.as_ref().map(String::len).unwrap_or(0)
+        + 1024;
+    let byte_budget = RECALL_OUTPUT_BYTES.saturating_sub(reserve);
+
+    let local_last_idx = blocks
+        .iter()
+        .filter(|b| b.idx != usize::MAX)
+        .map(|b| b.idx)
+        .max();
+    let local_first_idx = blocks
+        .iter()
+        .filter(|b| b.idx != usize::MAX)
+        .map(|b| b.idx)
+        .min();
+
     let mut start_block = 0usize;
     let mut notice: Option<String> = None;
     if let Some(cursor) = &parsed.cursor {
         let mut idx = parse_cursor(cursor)?;
-        if idx >= len {
+        if idx >= len && idx < usize::MAX && local_last_idx.is_some() {
             notice = Some(format!(
                 "cursor {} is past the end ({}); showing the last page instead",
                 message_ref(idx),
@@ -996,9 +1166,26 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
             ));
             idx = len - 1;
         }
-        start_block = blocks.partition_point(|b| b.idx < idx);
-        if start_block >= blocks.len() {
-            start_block = blocks.len().saturating_sub(1);
+        if let Some(first) = local_first_idx {
+            if idx < first {
+                notice = Some(format!(
+                    "cursor {} is before the requested range (legal: {}); showing {} instead",
+                    message_ref(idx),
+                    label,
+                    message_ref(first)
+                ));
+                start_block = 0;
+            } else {
+                start_block = blocks.partition_point(|b| b.idx < idx);
+                if start_block >= blocks.len() && local_last_idx.is_some() {
+                    notice = Some(format!(
+                        "cursor {} is past the requested range (legal: {}); showing the last block instead",
+                        message_ref(idx),
+                        label
+                    ));
+                    start_block = blocks.len() - 1;
+                }
+            }
         }
     }
 
@@ -1009,6 +1196,7 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
     let part = (chars_before / budget_chars.max(1) + 1).min(pages);
 
     let mut used = 0usize;
+    let mut used_bytes = 0usize;
     let mut out_blocks: Vec<String> = Vec::new();
     let mut next_ref: Option<String> = None;
     let mut emitted_any = false;
@@ -1017,36 +1205,50 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
         let block = &blocks[i];
         let rendered = format!("{}\n{}", block.header, block.body);
         let cost = rendered.chars().count() + 2;
-        if used + cost <= budget_chars {
+        if used + cost <= budget_chars && used_bytes + rendered.len() + 2 <= byte_budget {
             used += cost;
+            used_bytes += rendered.len() + 2;
             out_blocks.push(rendered);
             emitted_any = true;
             i += 1;
             continue;
         }
         let remaining = budget_chars.saturating_sub(used);
-        if remaining >= READ_MIN_CLIP_CHARS || !emitted_any {
+        let remaining_bytes = byte_budget.saturating_sub(used_bytes);
+        if remaining >= READ_MIN_CLIP_CHARS
+            || remaining_bytes >= READ_MIN_CLIP_CHARS
+            || !emitted_any
+        {
             let header_cost = block.header.chars().count() + 1;
             let body_budget = remaining
                 .saturating_sub(header_cost)
                 .max(READ_MIN_CLIP_CHARS)
                 .min(budget_chars.saturating_sub(header_cost).max(READ_MIN_CLIP_CHARS));
             let total_body_chars = block.body.chars().count();
-            if total_body_chars > body_budget {
-                let (clipped, _) = truncate_chars(&block.body, body_budget);
-                let ref_str = message_ref(block.idx);
+            let mut clipped = truncate_chars(&block.body, body_budget).0;
+            // Leave room for the marker inside the byte ceiling.
+            let marker_room = remaining_bytes.saturating_sub(256);
+            if clipped.len() > marker_room && marker_room > 0 {
+                clipped = clip_at_bytes(&clipped, marker_room);
+            }
+            let n = clipped.chars().count();
+            if n < total_body_chars {
+                let ref_str = block.ref_str.clone();
                 out_blocks.push(format!(
-                    "{}\n{clipped}\n[clipped at {} of {} chars; next_cursor={ref_str}; pass the cursor (optionally with a larger budget_tokens) to continue]",
-                    block.header,
-                    clipped.chars().count(),
-                    total_body_chars
+                    "{}\n{clipped}\n[clipped at {n} of {total_body_chars} chars; content_incomplete: true; n_chars={total_body_chars}; next_cursor={ref_str}; pass the cursor (optionally with a larger budget_tokens) to continue]",
+                    block.header
                 ));
                 next_ref = Some(ref_str);
+                i += 1;
+            } else {
+                // The body fit whole; continue from the next block rather than
+                // re-emitting this one on the following page.
+                out_blocks.push(format!("{}\n{clipped}", block.header));
                 i += 1;
             }
         }
         if next_ref.is_none() && i < blocks.len() {
-            next_ref = Some(message_ref(blocks[i].idx));
+            next_ref = Some(blocks[i].ref_str.clone());
         }
         break;
     }
@@ -1076,16 +1278,22 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
     if next_ref.is_none() {
         out.push_str("[end of range]\n");
     }
-    if let Some(note) = ignored_note(&parsed.ignored) {
-        out.push_str(&note);
+    if let Some(note) = &ignored_note_text {
+        out.push_str(note);
         out.push('\n');
     }
 
     if out.len() > RECALL_OUTPUT_BYTES {
-        let clipped = clip_at_bytes(&out, RECALL_OUTPUT_BYTES);
-        return Ok(format!(
-            "{clipped}\n[truncated to {RECALL_OUTPUT_BYTES} bytes; pass a smaller budget_tokens or use the cursor]"
-        ));
+        let cursor = next_ref
+            .clone()
+            .or_else(|| blocks.last().map(|b| b.ref_str.clone()))
+            .unwrap_or_else(|| message_ref(0));
+        let fallback = format!(
+            "\n[truncated to {RECALL_OUTPUT_BYTES} bytes; content_incomplete: true; next_cursor={cursor}; pass the cursor (optionally with a smaller budget_tokens) to continue]"
+        );
+        let keep = RECALL_OUTPUT_BYTES.saturating_sub(fallback.len());
+        let clipped = clip_at_bytes(&out, keep);
+        return Ok(format!("{clipped}{fallback}"));
     }
     Ok(out)
 }
@@ -1094,20 +1302,170 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
 pub fn execute(input: &Value, view: &RecallView<'_>) -> Result<String, String> {
     let parsed = parse_input(input)?;
     match parsed.scope.as_str() {
-        "current" => {}
-        "past" | "all" => {
-            return Err(format!(
-                "scope={} is not implemented in recall yet: it delegates to the session_search backend (include_current=false for past, true for all); use the session_search tool instead",
+        "current" => match parsed.action {
+            RecallAction::Read => read_action(&parsed, view),
+            RecallAction::Search => search_action(&parsed, view),
+            RecallAction::Status => status_action(&parsed, view),
+        },
+        "past" | "all" => match parsed.action {
+            RecallAction::Read => read_action(&parsed, view),
+            RecallAction::Search => past_search_action(&parsed, view.session_id),
+            RecallAction::Status => Err(format!(
+                "status reports the current session only; scope={} applies to search (and cross-session reads)",
                 parsed.scope
-            ));
-        }
-        other => return Err(format!("unknown scope \"{other}\"")),
+            )),
+        },
+        other => Err(format!("unknown scope \"{other}\"")),
+    }
+}
+
+/// Dispatch a `scope=past|all` search against the session store. Call from a
+/// blocking context (`spawn_blocking`) because it reads session files.
+pub fn execute_past_search(input: &Value, current_session_id: &str) -> Result<String, String> {
+    let parsed = parse_input(input)?;
+    if parsed.scope == "current" {
+        return Err("execute_past_search requires scope=past or scope=all".to_string());
     }
     match parsed.action {
-        RecallAction::Read => read_action(&parsed, view),
-        RecallAction::Search => search_action(&parsed, view),
-        RecallAction::Status => status_action(&parsed, view),
+        RecallAction::Search => past_search_action(&parsed, current_session_id),
+        RecallAction::Status => Err(format!(
+            "status reports the current session only; scope={} applies to search (and cross-session reads)",
+            parsed.scope
+        )),
+        RecallAction::Read => Err(
+            "scope=past reads use cross-session refs (sess_<id>:mNNNNN) with scope=current".to_string(),
+        ),
     }
+}
+
+/// Rewrite a legacy tool call (`session_search`, `conversation_search`) into
+/// the equivalent recall input. Unknown tools are returned unchanged.
+pub fn shim_legacy_tool_input(tool_name: &str, input: Value) -> Value {
+    let raw = tool_name
+        .strip_prefix("functions.")
+        .unwrap_or(tool_name)
+        .trim();
+    let canonical = jcode_tool_types::resolve_tool_name(raw);
+    if canonical != "recall" {
+        return input;
+    }
+    let legacy_search = raw == "session_search";
+    let mut map = match input {
+        Value::Object(map) => map,
+        Value::Null => Map::new(),
+        other => return other,
+    };
+    if let Some(Value::Object(filters)) = map.remove("filters") {
+        for (key, value) in filters {
+            map.entry(key).or_insert(value);
+        }
+    }
+    if raw == "conversation_search" || legacy_search {
+        map.entry("action".to_string())
+            .or_insert_with(|| json!("search"));
+    }
+    if legacy_search {
+        map.entry("scope".to_string())
+            .or_insert_with(|| json!("past"));
+    }
+    Value::Object(map)
+}
+
+fn past_search_action(parsed: &ParsedRecallInput, current_session_id: &str) -> Result<String, String> {
+    let query = parsed
+        .query
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    if query.is_empty() {
+        return Err("search requires a non-empty `query`".to_string());
+    }
+    if parsed.regex {
+        return Err(
+            "scope=past|all does not support `regex`; drop regex or use scope=current".to_string(),
+        );
+    }
+    let mut params = parsed.past.clone();
+    params.insert("query".to_string(), json!(query));
+    let report = super::session_search::recall_past_search(params, current_session_id)?;
+    let total_known = report.results.len();
+    let limit = parsed.limit.clamp(1, SEARCH_LIMIT_MAX);
+    let mut offset = 0usize;
+    let mut note: Option<String> = None;
+    if let Some(cursor) = &parsed.cursor {
+        offset = parse_search_cursor(cursor)?;
+        if offset >= total_known && total_known > 0 {
+            note = Some(format!(
+                "cursor {cursor} is past the end ({total_known} hits; legal cursors: o0..o{}); showing the last page",
+                total_known - 1
+            ));
+            offset = total_known.saturating_sub(limit);
+        } else if offset > total_known {
+            offset = total_known;
+        }
+    }
+    let page: Vec<_> = report.results.iter().skip(offset).take(limit).collect();
+    let returned = page.len();
+    let more_results = report.truncated || total_known >= SEARCH_LIMIT_MAX;
+    let truncated = offset + returned < total_known || (more_results && returned > 0);
+    let next_cursor = if truncated && returned > 0 {
+        Some(format!("o{}", offset + returned))
+    } else {
+        None
+    };
+    if total_known == 0 && note.is_none() {
+        note = Some("no past-session hits for this query".to_string());
+    }
+    let hits: Vec<Value> = page
+        .iter()
+        .map(|result| {
+            let ref_str = match result.message_index {
+                Some(index) => format!("sess_{}:{}", result.session_id, message_ref(index)),
+                None => format!("sess_{}", result.session_id),
+            };
+            json!({
+                "ref": ref_str,
+                "session": result.session_id,
+                "source": result.source,
+                "title": result.title,
+                "short_name": result.short_name,
+                "session_id": result.message_id,
+                "role": result.role,
+                "kind": if result.message_index.is_some() { "message" } else { "metadata" },
+                "score": (result.score * 10_000.0).round() / 10_000.0,
+                "snippet": result.snippet,
+                "matched_terms": result.matched_terms,
+                "exact_match": result.exact_match,
+                "fold": Value::Null,
+                "n_chars": Value::Null,
+                "content_incomplete": Value::Null,
+            })
+        })
+        .collect();
+    let mut out = json!({
+        "context": format!("[context scope={}; sessions scanned={}; external sessions scanned={}]", parsed.scope, report.scanned_jcode_sessions, report.scanned_external_sessions),
+        "query": query,
+        "scope": parsed.scope,
+        "region": "all",
+        "total": total_known,
+        "returned": returned,
+        "truncated": truncated,
+        "next_cursor": next_cursor,
+        "hits": hits,
+    });
+    if report.read_errors > 0 || report.parse_errors > 0 {
+        out["backend_errors"] = json!({
+            "read_errors": report.read_errors,
+            "parse_errors": report.parse_errors,
+        });
+    }
+    if let Some(note) = &note {
+        out["note"] = json!(note);
+    }
+    if !parsed.ignored.is_empty() {
+        out["ignored"] = Value::Object(parsed.ignored.clone());
+    }
+    serde_json::to_string_pretty(&out).map_err(|e| format!("failed to serialize search results: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1330,47 +1688,80 @@ struct SearchDoc {
     len: usize,
 }
 
-fn build_search_docs(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Vec<SearchDoc> {
-    let mut docs = Vec::new();
-    for (msg_idx, msg) in view.messages.iter().enumerate() {
-        let role = role_str(&msg.role);
-        if let Some(want) = &parsed.role {
-            if want != role {
-                continue;
+impl SearchIndex {
+    /// Index every content block in the view (all roles, tool blocks included).
+    /// Role, `include_tools` and `region` filters are applied per query.
+    pub fn build(view: &RecallView<'_>) -> Self {
+        let mut docs = Vec::new();
+        for (msg_idx, msg) in view.messages.iter().enumerate() {
+            let role = role_str(&msg.role);
+            let fold = fold_covering(view, msg_idx);
+            let active = !view
+                .folds
+                .iter()
+                .any(|f| f.active && f.start <= msg_idx && msg_idx <= f.end);
+            for (block_idx, block) in msg.content.iter().enumerate() {
+                let kind = block_kind(block);
+                let text = block_text(block);
+                let tokens = tokenize(&text);
+                let mut tf = std::collections::HashMap::new();
+                for t in &tokens {
+                    *tf.entry(t.clone()).or_insert(0) += 1;
+                }
+                docs.push(SearchDoc {
+                    msg_idx,
+                    block_idx,
+                    role,
+                    kind,
+                    fold,
+                    folded: fold.is_some(),
+                    active,
+                    n_chars: text.chars().count(),
+                    text,
+                    tf,
+                    len: tokens.len(),
+                });
             }
         }
-        let fold = fold_covering(view, msg_idx);
-        let active = !view
-            .folds
-            .iter()
-            .any(|f| f.active && f.start <= msg_idx && msg_idx <= f.end);
-        for (block_idx, block) in msg.content.iter().enumerate() {
-            let kind = block_kind(block);
-            if !parsed.include_tools && matches!(kind, "tool_use" | "tool_result") {
-                continue;
-            }
-            let text = block_text(block);
-            let tokens = tokenize(&text);
-            let mut tf = std::collections::HashMap::new();
-            for t in &tokens {
-                *tf.entry(t.clone()).or_insert(0) += 1;
-            }
-            docs.push(SearchDoc {
-                msg_idx,
-                block_idx,
-                role,
-                kind,
-                fold,
-                folded: fold.is_some(),
-                active,
-                n_chars: text.chars().count(),
-                text,
-                tf,
-                len: tokens.len(),
-            });
-        }
+        Self { docs }
     }
-    docs
+
+    pub fn len(&self) -> usize {
+        self.docs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.docs.is_empty()
+    }
+}
+
+/// Reusable in-memory search index over a view's content blocks.
+///
+/// Build once from the view and cache it keyed by the snapshot revision in the
+/// owning manager; pass it to [`search_action_with_index`] so repeat searches do
+/// not re-tokenize the transcript.
+pub struct SearchIndex {
+    docs: Vec<SearchDoc>,
+}
+
+struct DocFilter<'a> {
+    role: Option<&'a str>,
+    include_tools: bool,
+    region: &'a str,
+}
+
+impl DocFilter<'_> {
+    fn allows(&self, doc: &SearchDoc) -> bool {
+        if let Some(want) = self.role {
+            if want != doc.role {
+                return false;
+            }
+        }
+        if !self.include_tools && matches!(doc.kind, "tool_use" | "tool_result") {
+            return false;
+        }
+        region_matches(doc, self.region)
+    }
 }
 
 fn region_matches(doc: &SearchDoc, region: &str) -> bool {
@@ -1422,6 +1813,15 @@ fn parse_search_cursor(cursor: &str) -> Result<usize, String> {
 
 /// Execute the `search` action: BM25-lite ranking over content blocks.
 pub fn search_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<String, String> {
+    search_action_with_index(parsed, view, None)
+}
+
+/// Search with an optional prebuilt [`SearchIndex`] (cache it by revision).
+pub fn search_action_with_index(
+    parsed: &ParsedRecallInput,
+    view: &RecallView<'_>,
+    index: Option<&SearchIndex>,
+) -> Result<String, String> {
     let query = parsed
         .query
         .as_deref()
@@ -1430,7 +1830,20 @@ pub fn search_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Resul
     if query.is_empty() {
         return Err("search requires a non-empty `query`".to_string());
     }
-    let docs = build_search_docs(parsed, view);
+    let owned_index;
+    let index = match index {
+        Some(index) => index,
+        None => {
+            owned_index = SearchIndex::build(view);
+            &owned_index
+        }
+    };
+    let docs = &index.docs;
+    let filter = DocFilter {
+        role: parsed.role.as_deref(),
+        include_tools: parsed.include_tools,
+        region: &parsed.region,
+    };
     let terms = query_terms(query);
     let mut note: Option<String> = None;
 
@@ -1447,7 +1860,7 @@ pub fn search_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Resul
         match compiled {
             Some(re) => {
                 for (di, doc) in docs.iter().enumerate() {
-                    if !region_matches(doc, &parsed.region) {
+                    if !filter.allows(doc) {
                         continue;
                     }
                     let count = re.find_iter(&doc.text).take(100).count();
@@ -1469,11 +1882,11 @@ pub fn search_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Resul
                 note = Some(format!("{reason}; fell back to keyword search"));
                 let kw = query_terms(query);
                 total_matching_terms = kw.len();
-                ranked = bm25_rank(&docs, &kw, &parsed.region);
+                ranked = bm25_rank(docs, &kw, &filter);
             }
         }
     } else {
-        ranked = bm25_rank(&docs, &terms, &parsed.region);
+        ranked = bm25_rank(docs, &terms, &filter);
     }
 
     // Deterministic ordering: score desc, recency desc, block order asc.
@@ -1492,46 +1905,91 @@ pub fn search_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Resul
 
     // Weak-match note: every query term exists somewhere, but no single block
     // matched them all (or no hits at all).
-    if total == 0 {
-        let present = terms.iter().filter(|t| docs.iter().any(|d| d.tf.contains_key(*t))).count();
-        if !terms.is_empty() && present == terms.len() {
-            note = Some(format!(
-                "all {} query terms occur in the transcript, but no block matched; try a shorter query or read the nearest ref",
-                terms.len()
-            ));
-        }
-    } else if !parsed.regex && total_matching_terms > 1 {
-        let best_doc = &docs[ranked[0].1];
-        let matched = terms
+    if !parsed.regex && !terms.is_empty() {
+        let present = terms
             .iter()
-            .filter(|t| best_doc.tf.contains_key(*t))
+            .filter(|t| docs.iter().filter(|d| filter.allows(d)).any(|d| d.tf.contains_key(*t)))
             .count();
-        if matched < terms.len() {
-            note = Some(format!(
-                "weak match: all {} query terms occur somewhere, but the best hit {} matched only {matched}/{}; best ref={}",
-                terms.len(),
-                message_ref(best_doc.msg_idx),
-                terms.len(),
-                message_ref(best_doc.msg_idx)
-            ));
+        let all_present = present == terms.len();
+        let matched_in = |doc: &SearchDoc| terms.iter().filter(|t| doc.tf.contains_key(*t)).count();
+        let best_any = docs
+            .iter()
+            .enumerate()
+            .filter(|(_, doc)| filter.allows(doc))
+            .max_by(|(ai, a), (bi, b)| {
+                matched_in(a)
+                    .cmp(&matched_in(b))
+                    .then_with(|| b.msg_idx.cmp(&a.msg_idx))
+                    .then_with(|| b.block_idx.cmp(&a.block_idx))
+                    .then_with(|| bi.cmp(ai))
+            });
+        if total == 0 {
+            if all_present {
+                if let Some((_, best)) = best_any {
+                    note = Some(format!(
+                        "all {} query terms occur in the transcript, but no single block matched; best ref={} (matched {}/{} terms); read it or try a shorter query",
+                        terms.len(),
+                        message_ref(best.msg_idx),
+                        matched_in(best),
+                        terms.len()
+                    ));
+                }
+            } else if present > 0 {
+                note = Some(format!(
+                    "only {present}/{} query terms occur in the transcript; try a shorter query",
+                    terms.len()
+                ));
+            }
+        } else if total_matching_terms > 1 {
+            let best_doc = &docs[ranked[0].1];
+            let matched = matched_in(best_doc);
+            if matched < terms.len() {
+                let best_ref = message_ref(best_doc.msg_idx);
+                note = Some(if all_present {
+                    format!(
+                        "weak match: all {} query terms occur somewhere in the transcript, but the best hit {best_ref} matched only {matched}/{}; best ref={best_ref}",
+                        terms.len(),
+                        terms.len()
+                    )
+                } else {
+                    format!(
+                        "weak match: only {present}/{} query terms occur in the transcript, and the best hit {best_ref} matched {matched}/{}; best ref={best_ref}",
+                        terms.len(),
+                        terms.len()
+                    )
+                });
+            }
         }
     }
 
-    // Cursor paging (widen-on-empty: past-end cursor returns the last page).
+    // Cursor paging (widen-on-empty: past-end cursor returns the last page and
+    // reports the legal cursor bounds).
     let limit = parsed.limit.clamp(1, SEARCH_LIMIT_MAX);
     let mut offset = 0usize;
     if let Some(cursor) = &parsed.cursor {
         offset = parse_search_cursor(cursor)?;
-        if offset >= total && total > 0 {
-            let clamped = total.saturating_sub(limit);
-            let notice = format!(
-                "cursor {cursor} is past the end ({total} hits); showing the last page"
-            );
-            note = Some(match note {
+        let merge_note = |note: &mut Option<String>, notice: String| {
+            *note = Some(match note.take() {
                 Some(prev) => format!("{prev}; {notice}"),
                 None => notice,
             });
+        };
+        if offset >= total && total > 0 {
+            let clamped = total.saturating_sub(limit);
+            merge_note(
+                &mut note,
+                format!(
+                    "cursor {cursor} is past the end ({total} hits; legal cursors: o0..o{}); showing the last page",
+                    total - 1
+                ),
+            );
             offset = clamped;
+        } else if total == 0 {
+            merge_note(
+                &mut note,
+                format!("cursor {cursor} ignored because there are no hits (legal cursor: o0)"),
+            );
+            offset = 0;
         } else if offset > total {
             offset = total;
         }
@@ -1586,23 +2044,30 @@ pub fn search_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Resul
 fn bm25_rank(
     docs: &[SearchDoc],
     terms: &[String],
-    region: &str,
+    filter: &DocFilter<'_>,
 ) -> Vec<(f64, usize, Option<usize>)> {
-    if terms.is_empty() || docs.is_empty() {
+    let allowed: Vec<usize> = docs
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| filter.allows(d))
+        .map(|(i, _)| i)
+        .collect();
+    if terms.is_empty() || allowed.is_empty() {
         return Vec::new();
     }
-    let n = docs.len() as f64;
-    let avgdl = docs.iter().map(|d| d.len).sum::<usize>() as f64 / n;
+    let n = allowed.len() as f64;
+    let avgdl = allowed.iter().map(|&i| docs[i].len).sum::<usize>() as f64 / n;
     let mut df: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
     for term in terms {
-        let count = docs.iter().filter(|d| d.tf.contains_key(term)).count() as u32;
+        let count = allowed
+            .iter()
+            .filter(|&&i| docs[i].tf.contains_key(term))
+            .count() as u32;
         df.insert(term.as_str(), count);
     }
     let mut ranked = Vec::new();
-    for (di, doc) in docs.iter().enumerate() {
-        if !region_matches(doc, region) {
-            continue;
-        }
+    for di in allowed {
+        let doc = &docs[di];
         let mut score = 0.0f64;
         let mut matched = 0usize;
         for term in terms {
@@ -1798,7 +2263,11 @@ pub fn verify_summary_refs(
                 let digits_s: String = chars[i + 1..j].iter().collect();
                 let token: String = chars[i..j].iter().collect();
                 let num: usize = digits_s.parse().unwrap_or(0);
-                if num >= 1 && resolve(num - 1) {
+                let idx = num.saturating_sub(1);
+                let lo = range.0.min(range.1);
+                let hi = range.0.max(range.1);
+                let in_range = num >= 1 && idx >= lo && idx <= hi;
+                if in_range && resolve(idx) {
                     out.push_str(&token);
                 } else if strict {
                     unverified.push(token);
@@ -2040,6 +2509,7 @@ mod tests {
             auto: false,
             kind: Default::default(),
             superseded_by: None,
+            ..Default::default()
         }
     }
 
@@ -2125,6 +2595,8 @@ mod tests {
         assert!(out.contains("next_cursor=m00001"), "{out}");
         assert!(out.contains("next=m00001"), "{out}");
         assert!(out.contains("of 5000 chars"), "{out}");
+        assert!(out.contains("content_incomplete: true"), "{out}");
+        assert!(out.contains("n_chars=5000"), "{out}");
         assert!(out.len() < 2_000, "clipped output stays near budget: {}", out.len());
     }
 
@@ -2164,16 +2636,154 @@ mod tests {
         assert!(err.contains("first_foldable=m00002"), "{err}");
     }
 
+    fn with_temp_home<T>(f: impl FnOnce(&std::path::Path) -> T) -> T {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp dir");
+        let previous_home = std::env::var("JCODE_HOME").ok();
+        crate::env::set_var("JCODE_HOME", temp.path());
+        std::fs::create_dir_all(temp.path().join("sessions")).expect("create sessions dir");
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(temp.path())));
+        if let Some(previous_home) = previous_home {
+            crate::env::set_var("JCODE_HOME", previous_home);
+        } else {
+            crate::env::remove_var("JCODE_HOME");
+        }
+        result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    }
+
+    fn save_past_session(id: &str, messages: Vec<(crate::message::Role, String)>) {
+        let mut session = crate::session::Session::create_with_id(id.to_string(), None, None);
+        session.short_name = Some(format!("short-{id}"));
+        for (role, body) in messages {
+            session.add_message(
+                role,
+                vec![crate::message::ContentBlock::Text {
+                    text: body,
+                    cache_control: None,
+                }],
+            );
+        }
+        session.save().expect("save past session");
+    }
+
     #[test]
-    fn read_cross_session_and_past_scope_are_seams() {
-        let msgs = transcript(3, 40);
-        let view = RecallView::new(&msgs, &[]);
-        let err = execute(&json!({"refs": ["sess_abc:m00001"]}), &view).unwrap_err();
-        assert!(err.contains("session_search"), "{err}");
-        assert!(err.contains("sess_abc:m00001"), "{err}");
-        let err = execute(&json!({"query": "hello", "scope": "past"}), &view).unwrap_err();
-        assert!(err.contains("session_search"), "{err}");
-        assert!(err.contains("scope=past"), "{err}");
+    fn read_cross_session_ref_loads_past_session() {
+        with_temp_home(|_home| {
+            save_past_session(
+                "past-alpha",
+                vec![
+                    (crate::message::Role::Assistant, "alpha target line".to_string()),
+                    (crate::message::Role::User, "second past note".to_string()),
+                ],
+            );
+            let msgs = transcript(2, 40);
+            let view = RecallView::new(&msgs, &[]).with_session_id("current-session");
+            let out = execute(
+                &json!({"refs": ["sess_past-alpha:m00001"]}),
+                &view,
+            )
+            .unwrap();
+            assert!(out.contains("sess_past-alpha:m00001"), "{out}");
+            assert!(out.contains("alpha target line"), "{out}");
+            assert!(out.contains("[context "), "{out}");
+
+            let err = execute(
+                &json!({"refs": ["sess_past-alpha:m00099"]}),
+                &view,
+            )
+            .unwrap_err();
+            assert!(err.contains("sess_past-alpha:m00099"), "{err}");
+            assert!(err.contains("does not exist"), "{err}");
+            assert!(err.contains("legal"), "{err}");
+
+            let err = execute(&json!({"refs": ["sess_missing:m00001"]}), &view).unwrap_err();
+            assert!(err.contains("sess_missing:m00001"), "{err}");
+            assert!(err.contains("cannot be read") || err.contains("does not exist"), "{err}");
+        });
+    }
+
+    #[test]
+    fn past_scope_search_returns_cross_session_refs_and_filters() {
+        with_temp_home(|_home| {
+            save_past_session(
+                "past-beta",
+                vec![(
+                    crate::message::Role::Assistant,
+                    "deploy failed with error code 42 on prod".to_string(),
+                )],
+            );
+            let out = execute_past_search(
+                &json!({"query": "deploy failed error code 42", "scope": "past", "limit": 5}),
+                "current-session",
+            )
+            .unwrap();
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["scope"], "past");
+            assert_eq!(v["returned"], 1, "{v}");
+            assert_eq!(v["hits"][0]["ref"], "sess_past-beta:m00001", "{v}");
+            assert_eq!(v["hits"][0]["kind"], "message", "{v}");
+            assert_eq!(v["next_cursor"], Value::Null, "{v}");
+
+            // include_current defaults to false for scope=past.
+            let excluded = execute_past_search(
+                &json!({"query": "deploy failed error code 42", "scope": "past"}),
+                "past-beta",
+            )
+            .unwrap();
+            let v: Value = serde_json::from_str(&excluded).unwrap();
+            assert_eq!(v["total"], 0, "{v}");
+            assert!(v["note"].as_str().unwrap().contains("no past-session hits"), "{v}");
+
+            // scope=all includes the current session by default.
+            let included = execute_past_search(
+                &json!({"query": "deploy failed error code 42", "scope": "all"}),
+                "past-beta",
+            )
+            .unwrap();
+            let v: Value = serde_json::from_str(&included).unwrap();
+            assert!(v["total"].as_u64().unwrap() >= 1, "{v}");
+
+            // status and regex are rejected on past scope.
+            let err = execute(
+                &json!({"action": "status", "scope": "past"}),
+                &RecallView::new(&[], &[]),
+            )
+            .unwrap_err();
+            assert!(err.contains("current session only"), "{err}");
+            let err = execute_past_search(
+                &json!({"query": "d.*", "scope": "past", "regex": true}),
+                "current-session",
+            )
+            .unwrap_err();
+            assert!(err.contains("does not support `regex`"), "{err}");
+        });
+    }
+
+    #[test]
+    fn shim_legacy_tool_input_maps_session_search_fields() {
+        let out = shim_legacy_tool_input(
+            "session_search",
+            json!({
+                "query": "needle",
+                "filters": {"limit": 3, "source": "claude"},
+                "limit": 7,
+                "include_current": true
+            }),
+        );
+        assert_eq!(out["action"], "search");
+        assert_eq!(out["scope"], "past");
+        assert_eq!(out["limit"], 7);
+        assert_eq!(out["source"], "claude");
+        assert_eq!(out["include_current"], true);
+        assert!(out.get("filters").is_none(), "{out}");
+
+        let out = shim_legacy_tool_input("conversation_search", json!({"query": "needle"}));
+        assert_eq!(out["action"], "search");
+        assert!(out.get("scope").is_none(), "conversation_search stays current-scope: {out}");
+
+        let plain = shim_legacy_tool_input("recall", json!({"query": "needle"}));
+        assert!(plain.get("action").is_none());
+        assert!(plain.get("scope").is_none());
     }
 
     #[test]
@@ -2564,8 +3174,157 @@ mod tests {
         let empty = |_idx: usize| false;
         let out = verify_summary_refs("see m00007", (0, 3), &empty, false).unwrap();
         assert_eq!(out, "see [unverified: m00007]");
+        // A ref the resolver accepts but that lies outside the folded range is caught.
+        let out_range = |idx: usize| (39..=41).contains(&idx);
+        let out = verify_summary_refs("see m00040", (0, 3), &out_range, false).unwrap();
+        assert_eq!(out, "see [unverified: m00040]");
+        let err = verify_summary_refs("see m00040", (0, 3), &out_range, true).unwrap_err();
+        assert!(err.contains("m00040"), "{err}");
+        assert!(err.contains("m00001..m00004"), "{err}");
         // Literal "m" or long digit runs are left alone.
         let passthrough = verify_summary_refs("mode m read 1000m1 m1234567", (0, 3), &empty, false).unwrap();
         assert_eq!(passthrough, "mode m read 1000m1 m1234567");
     }
+
+    fn fixture_block(block: &Value, idx: usize) -> ContentBlock {
+        match block["kind"].as_str().unwrap_or("text") {
+            "reasoning" => ContentBlock::Reasoning {
+                text: block["text"].as_str().unwrap_or("").to_string(),
+            },
+            "tool_use" => ContentBlock::ToolUse {
+                id: format!("call-{idx}"),
+                name: block["name"].as_str().unwrap_or("tool").to_string(),
+                input: block["input"].clone(),
+                thought_signature: None,
+            },
+            "tool_result" => ContentBlock::ToolResult {
+                tool_use_id: format!("call-{idx}"),
+                content: block["text"].as_str().unwrap_or("").to_string(),
+                is_error: None,
+            },
+            _ => ContentBlock::Text {
+                text: block["text"].as_str().unwrap_or("").to_string(),
+                cache_control: None,
+            },
+        }
+    }
+
+    fn fixture_messages(raw: &Value) -> Vec<Message> {
+        raw.as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(idx, msg)| {
+                let role = match msg["role"].as_str().unwrap_or("user") {
+                    "assistant" => crate::message::Role::Assistant,
+                    _ => crate::message::Role::User,
+                };
+                let blocks: Vec<ContentBlock> = msg["blocks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|block| fixture_block(block, idx))
+                    .collect();
+                Message {
+                    role,
+                    content: blocks.into(),
+                    timestamp: None,
+                    tool_duration_ms: None,
+                }
+            })
+            .collect()
+    }
+
+    fn fixture_hit_refs(output: &str) -> Vec<String> {
+        let v: Value = serde_json::from_str(output).expect("search returns JSON");
+        v["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|hit| hit["ref"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// Plan 8.8: hand-scored retrieval fixture. Top-5 accuracy per category and
+    /// overall must stay at or above 90%.
+    #[test]
+    fn eval_fixture_top5_accuracy() {
+        with_temp_home(|_home| {
+            let fx: Value =
+                serde_json::from_str(include_str!("recall/eval_fixture.json")).unwrap();
+            for session in fx["past_sessions"].as_array().unwrap() {
+                let id = session["id"].as_str().unwrap();
+                let messages: Vec<(crate::message::Role, String)> = session["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| {
+                        let role = match m["role"].as_str().unwrap_or("user") {
+                            "assistant" => crate::message::Role::Assistant,
+                            _ => crate::message::Role::User,
+                        };
+                        (role, m["text"].as_str().unwrap_or("").to_string())
+                    })
+                    .collect();
+                save_past_session(id, messages);
+            }
+            let msgs = fixture_messages(&fx["messages"]);
+            let folds: Vec<ContextFold> = fx["folds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| serde_json::from_value(f.clone()).expect("fixture fold parses"))
+                .collect();
+            let view = RecallView::new(&msgs, &folds);
+
+            let mut total = 0usize;
+            let mut passed = 0usize;
+            let mut per_category: std::collections::BTreeMap<String, (usize, usize)> =
+                std::collections::BTreeMap::new();
+            for q in fx["queries"].as_array().unwrap() {
+                let query = q["query"].as_str().unwrap();
+                let category = q["category"].as_str().unwrap_or("other").to_string();
+                let expected: Vec<String> = q["expected"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect();
+                let output = if q["scope"].as_str() == Some("past") {
+                    execute_past_search(
+                        &json!({"query": query, "scope": "past", "limit": 10}),
+                        "current-session",
+                    )
+                } else {
+                    execute(&json!({"action": "search", "query": query, "limit": 10}), &view)
+                }
+                .unwrap_or_else(|e| panic!("query {query:?} failed: {e}"));
+                let hits = fixture_hit_refs(&output);
+                let top5 = &hits[..hits.len().min(5)];
+                let ok = expected.iter().any(|want| top5.contains(want));
+                let entry = per_category.entry(category).or_insert((0, 0));
+                entry.0 += 1;
+                total += 1;
+                if ok {
+                    entry.1 += 1;
+                    passed += 1;
+                } else {
+                    eprintln!("MISS {query:?} expected {expected:?} got top5 {hits:?}");
+                }
+            }
+            for (category, (count, ok)) in &per_category {
+                let rate = *ok as f64 * 100.0 / *count as f64;
+                assert!(
+                    rate >= 80.0,
+                    "category {category} top-5 accuracy {rate:.1}% below 80% ({ok}/{count})"
+                );
+            }
+            let overall = passed as f64 * 100.0 / total as f64;
+            assert!(
+                overall >= 90.0,
+                "eval fixture top-5 accuracy {overall:.1}% below 90% ({passed}/{total}); per-category {per_category:?}"
+            );
+        });
+    }
+
 }

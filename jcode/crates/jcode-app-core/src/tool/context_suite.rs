@@ -116,6 +116,42 @@ impl Tool for RecallTool {
                 "stats": {
                     "type": "boolean",
                     "description": "Legacy alias for action=status."
+                },
+                "working_dir": {
+                    "type": "string",
+                    "description": "scope=past|all: restrict sessions to this working directory."
+                },
+                "include_current": {
+                    "type": "boolean",
+                    "description": "scope=past|all: include the active session (default false for past, true for all)."
+                },
+                "include_system": {
+                    "type": "boolean",
+                    "description": "scope=past|all: include system and display messages."
+                },
+                "max_per_session": {
+                    "type": "integer",
+                    "description": "scope=past|all: max hits per session (default 1, max 20)."
+                },
+                "source": {
+                    "type": "string",
+                    "description": "scope=past|all: source filter (jcode, claude, codex, pi, opencode, cursor, all)."
+                },
+                "after": {
+                    "type": "string",
+                    "description": "scope=past|all: only sessions updated at or after this date/time."
+                },
+                "before": {
+                    "type": "string",
+                    "description": "scope=past|all: only sessions updated at or before this date/time."
+                },
+                "exhaustive": {
+                    "type": "boolean",
+                    "description": "scope=past|all: scan every session instead of the recent index."
+                },
+                "filters": {
+                    "type": "object",
+                    "description": "scope=past|all: legacy session_search filters map (merged into the other fields)."
                 }
             },
             "required": ["intent"]
@@ -125,6 +161,40 @@ impl Tool for RecallTool {
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
         let manager = manager_for(&self.registry, &ctx.session_id)?;
         let guard = manager.read().await;
+
+        // Aliases (`session_search`, `conversation_search`) resolve to this tool
+        // in `jcode_tool_types::resolve_tool_name`, so recover the original tool
+        // name from the pending tool_use block to shim legacy arguments.
+        let mut original_name = None;
+        if !ctx.tool_call_id.is_empty() {
+            'scan: for message in guard.history() {
+                for block in message.content.iter() {
+                    if let crate::message::ContentBlock::ToolUse { id, name, .. } = block
+                        && id == &ctx.tool_call_id
+                    {
+                        original_name = Some(name.clone());
+                        break 'scan;
+                    }
+                }
+            }
+        }
+        let input = match original_name.as_deref() {
+            Some(name) => recall::shim_legacy_tool_input(name, input),
+            None => input,
+        };
+
+        let parsed = recall::parse_input(&input).map_err(|e| anyhow::anyhow!(e))?;
+        if parsed.scope != "current" && parsed.action == recall::RecallAction::Search {
+            let session_id = ctx.session_id.clone();
+            let output = tokio::task::spawn_blocking(move || {
+                recall::execute_past_search(&input, &session_id)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("past-session search task failed: {e}"))?
+            .map_err(|e| anyhow::anyhow!(e))?;
+            return Ok(ToolOutput::new(output));
+        }
+
         let snapshot = guard.context_snapshot();
         let candidates = guard.current_candidates(CONTEXT_CANDIDATE_PREVIEW);
         let (keep_messages, first_foldable, _history_len) = guard.fold_boundary();
@@ -139,7 +209,8 @@ impl Tool for RecallTool {
             .with_pins(guard.pins())
             .with_snapshot(&snapshot)
             .with_boundary(boundary)
-            .with_candidates(&candidates);
+            .with_candidates(&candidates)
+            .with_session_id(&ctx.session_id);
         let output = recall::execute(&input, &view).map_err(|e| anyhow::anyhow!(e))?;
         Ok(ToolOutput::new(output))
     }

@@ -414,107 +414,14 @@ impl Tool for SessionSearchTool {
             Ok(limit) => limit,
             Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
         };
-        let max_per_session = match validate_bounded_usize(
-            params.max_per_session,
-            DEFAULT_MAX_PER_SESSION,
-            1,
-            MAX_MAX_PER_SESSION,
-            "max_per_session",
-        ) {
-            Ok(max_per_session) => max_per_session.min(limit),
+        let (query, options) = match prepare_search(&params, &ctx.session_id, limit) {
+            Ok(prepared) => prepared,
             Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
         };
-        let context_before = match validate_bounded_usize(
-            params.context_before,
-            0,
-            0,
-            MAX_CONTEXT_MESSAGES,
-            "context_before",
-        ) {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let context_after = match validate_bounded_usize(
-            params.context_after,
-            0,
-            0,
-            MAX_CONTEXT_MESSAGES,
-            "context_after",
-        ) {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let exhaustive = params.exhaustive.unwrap_or(false);
-        let max_scan_sessions = match validate_bounded_usize(
-            params.max_scan_sessions,
-            DEFAULT_MAX_SCAN_SESSIONS,
-            1,
-            MAX_MAX_SCAN_SESSIONS,
-            "max_scan_sessions",
-        ) {
-            Ok(value) => {
-                if exhaustive {
-                    usize::MAX
-                } else {
-                    value
-                }
-            }
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let role_filter = match parse_role_filter(params.role.as_deref()) {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let source_filter = match normalize_source_filter(params.source.as_deref()) {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let after = match parse_datetime_filter(params.after.as_deref(), "after") {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-        let before = match parse_datetime_filter(params.before.as_deref(), "before") {
-            Ok(value) => value,
-            Err(message) => return Ok(ToolOutput::new(message).with_title("session_search")),
-        };
-
-        let query = QueryProfile::new(&params.query);
-        if query.is_empty() {
-            return Ok(ToolOutput::new("Query cannot be empty.").with_title("session_search"));
-        }
-        if !query.is_actionable() {
-            return Ok(ToolOutput::new(format!(
-                "Query '{}' is too generic after removing common stop words. Add at least one distinctive keyword.",
-                params.query.trim()
-            ))
-            .with_title("session_search"));
-        }
 
         let sessions_dir = storage::jcode_dir()?.join("sessions");
-
-        let options = SearchOptions {
-            current_session_id: ctx.session_id.clone(),
-            working_dir_filter: params.working_dir.clone(),
-            limit,
-            max_per_session,
-            include_current: params.include_current.unwrap_or(false),
-            include_tools: params.include_tools.unwrap_or(false),
-            include_system: params.include_system.unwrap_or(false),
-            include_external: params.include_external.unwrap_or(true),
-            role_filter,
-            provider_filter: normalize_optional_filter(params.provider),
-            model_filter: normalize_optional_filter(params.model),
-            source_filter,
-            saved_filter: params.saved,
-            debug_filter: params.debug,
-            canary_filter: params.canary,
-            after,
-            before,
-            context_before,
-            context_after,
-            max_scan_sessions,
-            exhaustive,
-        };
+        let options = options.clone();
+        let sessions_dir = sessions_dir.clone();
 
         let report = tokio::task::spawn_blocking({
             let session_id = ctx.session_id.clone();
@@ -539,6 +446,122 @@ impl Tool for SessionSearchTool {
 #[path = "session_search_filters.rs"]
 mod session_search_filters;
 use session_search_filters::*;
+
+/// Validate legacy `session_search` filters and build the backend options.
+fn prepare_search(
+    params: &SearchInput,
+    current_session_id: &str,
+    limit: usize,
+) -> Result<(QueryProfile, SearchOptions), String> {
+    let max_per_session =
+        validate_bounded_usize(params.max_per_session, DEFAULT_MAX_PER_SESSION, 1, MAX_MAX_PER_SESSION, "max_per_session")?
+            .min(limit);
+    let context_before = validate_bounded_usize(params.context_before, 0, 0, MAX_CONTEXT_MESSAGES, "context_before")?;
+    let context_after = validate_bounded_usize(params.context_after, 0, 0, MAX_CONTEXT_MESSAGES, "context_after")?;
+    let exhaustive = params.exhaustive.unwrap_or(false);
+    let max_scan_sessions = {
+        let value = validate_bounded_usize(params.max_scan_sessions, DEFAULT_MAX_SCAN_SESSIONS, 1, MAX_MAX_SCAN_SESSIONS, "max_scan_sessions")?;
+        if exhaustive { usize::MAX } else { value }
+    };
+    let role_filter = parse_role_filter(params.role.as_deref())?;
+    let source_filter = normalize_source_filter(params.source.as_deref())?;
+    let after = parse_datetime_filter(params.after.as_deref(), "after")?;
+    let before = parse_datetime_filter(params.before.as_deref(), "before")?;
+
+    let query = QueryProfile::new(&params.query);
+    if query.is_empty() {
+        return Err("Query cannot be empty.".to_string());
+    }
+    if !query.is_actionable() {
+        return Err(format!(
+            "Query '{}' is too generic after removing common stop words. Add at least one distinctive keyword.",
+            params.query.trim()
+        ));
+    }
+
+    let options = SearchOptions {
+        current_session_id: current_session_id.to_string(),
+        working_dir_filter: params.working_dir.clone(),
+        limit,
+        max_per_session,
+        include_current: params.include_current.unwrap_or(false),
+        include_tools: params.include_tools.unwrap_or(false),
+        include_system: params.include_system.unwrap_or(false),
+        include_external: params.include_external.unwrap_or(true),
+        role_filter,
+        provider_filter: normalize_optional_filter(params.provider.clone()),
+        model_filter: normalize_optional_filter(params.model.clone()),
+        source_filter,
+        saved_filter: params.saved,
+        debug_filter: params.debug,
+        canary_filter: params.canary,
+        after,
+        before,
+        context_before,
+        context_after,
+        max_scan_sessions,
+        exhaustive,
+    };
+    Ok((query, options))
+}
+
+/// Report returned to the recall tool for a `scope=past|all` search.
+pub(super) struct PastRecallReport {
+    pub(super) results: Vec<SearchResult>,
+    pub(super) truncated: bool,
+    pub(super) scanned_jcode_sessions: usize,
+    pub(super) scanned_external_sessions: usize,
+    pub(super) read_errors: usize,
+    pub(super) parse_errors: usize,
+}
+
+/// Run the legacy session search backend for a recall `scope=past|all` query.
+/// Returns at most `MAX_LIMIT` grouped results; recall pages them with a cursor.
+pub(super) fn recall_past_search(
+    params: serde_json::Map<String, Value>,
+    current_session_id: &str,
+) -> Result<PastRecallReport, String> {
+    let input: SearchInput = serde_json::from_value(Value::Object(params))
+        .map_err(|err| format!("invalid past-session filters: {err}"))?;
+    let (query, options) = prepare_search(&input, current_session_id, MAX_LIMIT)?;
+    let sessions_dir = storage::jcode_dir()
+        .map_err(|err| format!("cannot locate session storage: {err}"))?
+        .join("sessions");
+    let report = search_sessions_blocking(&sessions_dir, &query, &options, current_session_id)
+        .map_err(|err| format!("past-session search failed: {err}"))?;
+    Ok(PastRecallReport {
+        results: report.results,
+        truncated: report.truncated,
+        scanned_jcode_sessions: report.scanned_jcode_sessions,
+        scanned_external_sessions: report.scanned_external_sessions,
+        read_errors: report.read_errors,
+        parse_errors: report.parse_errors,
+    })
+}
+
+/// Load every message of a past jcode session for cross-session `read` refs.
+pub(super) fn load_past_session(session_id: &str) -> Result<Vec<crate::message::Message>, String> {
+    if session_id.is_empty()
+        || !session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!(
+            "session {session_id} is not a jcode session id; external sessions are search-only"
+        ));
+    }
+    let base = storage::jcode_dir().map_err(|err| format!("cannot locate session storage: {err}"))?;
+    let path = base.join("sessions").join(format!("{session_id}.json"));
+    if !path.exists() {
+        return Err(format!(
+            "session {session_id} does not exist (no snapshot at {})",
+            path.display()
+        ));
+    }
+    let session = Session::load_from_path(&path)
+        .map_err(|err| format!("session {session_id} failed to load: {err}"))?;
+    Ok(session.messages.iter().map(|m| m.to_message()).collect())
+}
 
 /// Synchronous search across session files with parallel raw pre-filtering and
 /// journal-aware session loading.
