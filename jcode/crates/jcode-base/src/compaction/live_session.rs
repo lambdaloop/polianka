@@ -70,3 +70,47 @@ pub fn take_dirty(session_id: &str) -> bool {
         Err(poisoned) => poisoned.into_inner().remove(session_id),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manager() -> SharedCompaction {
+        Arc::new(RwLock::new(CompactionManager::new()))
+    }
+
+    #[test]
+    fn sessions_resolve_their_own_manager_and_never_a_parent() {
+        let parent = manager();
+        let child = manager();
+        publish("isolation-parent", &parent);
+        publish("isolation-child", &child);
+        let resolved_parent = resolve("isolation-parent").expect("parent manager");
+        let resolved_child = resolve("isolation-child").expect("child manager");
+        assert!(Arc::ptr_eq(&resolved_parent, &parent));
+        assert!(Arc::ptr_eq(&resolved_child, &child));
+        assert!(!Arc::ptr_eq(&resolved_parent, &resolved_child));
+        assert!(resolve("isolation-nobody").is_none());
+    }
+
+    #[test]
+    fn a_finished_session_stops_resolving() {
+        let session = "isolation-finished";
+        {
+            let manager = manager();
+            publish(session, &manager);
+            assert!(resolve(session).is_some());
+        }
+        assert!(resolve(session).is_none(), "weak entry must not outlive its agent");
+    }
+
+    #[test]
+    fn dirty_marks_are_per_session_and_taken_once() {
+        mark_dirty("dirty-a");
+        mark_dirty("dirty-b");
+        assert!(take_dirty("dirty-a"));
+        assert!(!take_dirty("dirty-a"));
+        assert!(take_dirty("dirty-b"));
+        assert!(!take_dirty("dirty-b"));
+    }
+}
