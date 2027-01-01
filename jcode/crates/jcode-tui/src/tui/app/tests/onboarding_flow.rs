@@ -766,10 +766,20 @@ fn startup_check_ignores_synthetic_scaffolding_messages() {
             !app.display_messages.is_empty(),
             "precondition: scaffolding messages present"
         );
-        assert!(app.onboarding_startup_checked);
+        assert!(
+            app.onboarding_startup_checked,
+            "startup check guard must be committed"
+        );
         assert!(
             app.onboarding_flow_active(),
-            "scaffolding-only sessions must still enter first-run onboarding"
+            "scaffolding-only sessions must still enter first-run onboarding \
+             (flow={:?}, new_user={}, is_processing={}, input={:?}, auth_available={}, canary={})",
+            app.onboarding_flow.as_ref().map(|flow| flow.phase.clone()),
+            crate::tui::app::App::is_new_user_install(),
+            app.is_processing,
+            app.input,
+            crate::auth::AuthStatus::check_fast().has_any_available(),
+            app.is_selfdev_canary_session(),
         );
     });
 }

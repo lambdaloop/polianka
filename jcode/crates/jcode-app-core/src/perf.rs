@@ -124,8 +124,12 @@ impl SystemProfile {
 }
 
 static PROFILE: OnceLock<SystemProfile> = OnceLock::new();
+static PINNED_PROFILE: OnceLock<SystemProfile> = OnceLock::new();
 
 pub fn profile() -> &'static SystemProfile {
+    if let Some(pinned) = PINNED_PROFILE.get() {
+        return pinned;
+    }
     PROFILE.get_or_init(detect)
 }
 
@@ -133,11 +137,14 @@ pub fn profile() -> &'static SystemProfile {
 ///
 /// Test harnesses call this so rendered output (perf badge, animation policy,
 /// idle status facts) does not depend on the host's load average or free
-/// memory at the moment the test process first touched `profile()`. First
-/// initialization wins: calling this after `profile()` has already run is a
-/// no-op, and production code paths never call it.
+/// memory at the moment the test process first touched `profile()`.
+///
+/// The pinned profile takes precedence over the detected one even when a
+/// parallel test already triggered `detect()` first (before this override, the
+/// pin silently became a no-op and tier-dependent assertions could see a
+/// load-dependent tier). Production code paths never call it.
 pub fn pin_full_profile_for_tests() {
-    let _ = PROFILE.set(synthetic_profile(SyntheticSystemProfile::Native));
+    let _ = PINNED_PROFILE.set(synthetic_profile(SyntheticSystemProfile::Native));
 }
 
 pub fn synthetic_profile(kind: SyntheticSystemProfile) -> SystemProfile {

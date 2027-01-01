@@ -428,18 +428,58 @@ const FLICKER_LOG_INTERVAL_MS: u64 = 500;
 #[cfg(not(test))]
 const FLICKER_UI_NOTICE_MAX_AGE_MS: u64 = 30_000;
 
+#[cfg(not(test))]
 static FRAME_PERF_STATS: OnceLock<Mutex<FramePerfStats>> = OnceLock::new();
+#[cfg(not(test))]
 static SLOW_FRAME_HISTORY: OnceLock<Mutex<SlowFrameHistory>> = OnceLock::new();
 #[cfg(not(test))]
 static FLICKER_FRAME_HISTORY: OnceLock<Mutex<FlickerFrameHistory>> = OnceLock::new();
+#[cfg(not(test))]
 static FRAME_RESOURCE_START: OnceLock<Mutex<Option<FrameResourceStart>>> = OnceLock::new();
 
-fn frame_perf_stats() -> &'static Mutex<FramePerfStats> {
-    FRAME_PERF_STATS.get_or_init(|| Mutex::new(FramePerfStats::default()))
+/// Access the frame perf counters.
+///
+/// Under `cfg(test)` the counters are thread-local so that parallel tests
+/// which draw frames (and reset the metrics from `clear_test_render_state`)
+/// cannot perturb each other's assertions, such as
+/// `reload_long_transcript_prepares_once_and_preserves_frame` counting
+/// `prep_prepare_at_calls`.
+fn with_frame_perf_stats<R>(f: impl FnOnce(&mut FramePerfStats) -> R) -> R {
+    #[cfg(test)]
+    {
+        thread_local! {
+            static TEST_FRAME_PERF_STATS: std::cell::RefCell<FramePerfStats> =
+                std::cell::RefCell::new(FramePerfStats::default());
+        }
+        TEST_FRAME_PERF_STATS.with(|stats| f(&mut stats.borrow_mut()))
+    }
+    #[cfg(not(test))]
+    {
+        let mut stats = FRAME_PERF_STATS
+            .get_or_init(|| Mutex::new(FramePerfStats::default()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut stats)
+    }
 }
 
-fn slow_frame_history() -> &'static Mutex<SlowFrameHistory> {
-    SLOW_FRAME_HISTORY.get_or_init(|| Mutex::new(SlowFrameHistory::default()))
+fn with_slow_frame_history<R>(f: impl FnOnce(&mut SlowFrameHistory) -> R) -> R {
+    #[cfg(test)]
+    {
+        thread_local! {
+            static TEST_SLOW_FRAME_HISTORY: std::cell::RefCell<SlowFrameHistory> =
+                std::cell::RefCell::new(SlowFrameHistory::default());
+        }
+        TEST_SLOW_FRAME_HISTORY.with(|history| f(&mut history.borrow_mut()))
+    }
+    #[cfg(not(test))]
+    {
+        let mut history = SLOW_FRAME_HISTORY
+            .get_or_init(|| Mutex::new(SlowFrameHistory::default()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut history)
+    }
 }
 
 /// Access the flicker frame history.
@@ -470,8 +510,23 @@ fn with_flicker_frame_history<R>(f: impl FnOnce(&mut FlickerFrameHistory) -> R) 
     }
 }
 
-fn frame_resource_start() -> &'static Mutex<Option<FrameResourceStart>> {
-    FRAME_RESOURCE_START.get_or_init(|| Mutex::new(None))
+fn with_frame_resource_start<R>(f: impl FnOnce(&mut Option<FrameResourceStart>) -> R) -> R {
+    #[cfg(test)]
+    {
+        thread_local! {
+            static TEST_FRAME_RESOURCE_START: std::cell::RefCell<Option<FrameResourceStart>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        TEST_FRAME_RESOURCE_START.with(|start| f(&mut start.borrow_mut()))
+    }
+    #[cfg(not(test))]
+    {
+        let mut start = FRAME_RESOURCE_START
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut start)
+    }
 }
 
 pub(crate) fn wall_clock_ms() -> u64 {
@@ -516,10 +571,7 @@ fn flicker_detection_enabled() -> bool {
 }
 
 fn with_frame_perf_stats_mut(f: impl FnOnce(&mut FramePerfStats)) {
-    let mut stats = frame_perf_stats()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    f(&mut stats);
+    with_frame_perf_stats(f);
 }
 
 pub(super) fn reset_frame_perf_stats() {
@@ -527,20 +579,16 @@ pub(super) fn reset_frame_perf_stats() {
 }
 
 pub(super) fn begin_frame_resource_sample() {
-    let mut start = frame_resource_start()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *start = Some(FrameResourceStart {
-        process_cpu_ticks: process_cpu_ticks(),
-        ticks_per_second: clock_ticks_per_second(),
+    with_frame_resource_start(|start| {
+        *start = Some(FrameResourceStart {
+            process_cpu_ticks: process_cpu_ticks(),
+            ticks_per_second: clock_ticks_per_second(),
+        });
     });
 }
 
 pub(super) fn frame_perf_stats_snapshot() -> FramePerfStats {
-    frame_perf_stats()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
+    with_frame_perf_stats(|stats| stats.clone())
 }
 
 pub(super) fn note_full_prep_request() {
@@ -854,10 +902,7 @@ fn cache_kind_label(kind: CacheEntryKind) -> &'static str {
 }
 
 fn frame_resource_attribution(total_elapsed: Duration) -> FrameResourceAttribution {
-    let start = frame_resource_start()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
+    let start = with_frame_resource_start(|start| start.take());
     let end_ticks = process_cpu_ticks();
     let tick_hz = start
         .and_then(|start| start.ticks_per_second)
@@ -1224,82 +1269,79 @@ pub(crate) fn recent_flicker_copy_target_for_key(key: char) -> Option<VisibleCop
 }
 
 pub(crate) fn record_slow_frame_sample(sample: SlowFrameSample) {
-    let mut history = slow_frame_history()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    history.samples.push_back(sample.clone());
-    while history.samples.len() > SLOW_FRAME_HISTORY_MAX_SAMPLES {
-        history.samples.pop_front();
-    }
-
-    let severe = sample.total_ms >= sample.threshold_ms * 2.0;
-    let should_log = severe
-        || history
-            .last_log_at_ms
-            .map(|last| sample.timestamp_ms.saturating_sub(last) >= SLOW_FRAME_LOG_INTERVAL_MS)
-            .unwrap_or(true);
-    if should_log {
-        history.last_log_at_ms = Some(sample.timestamp_ms);
-        if let Ok(payload) = serde_json::to_string(&sample) {
-            crate::logging::warn(&format!("TUI_SLOW_FRAME {}", payload));
-        } else {
-            crate::logging::warn(&format!(
-                "TUI_SLOW_FRAME total_ms={:.2} prepare_ms={:.2} draw_ms={:.2}",
-                sample.total_ms, sample.prepare_ms, sample.draw_ms
-            ));
+    with_slow_frame_history(|history| {
+        history.samples.push_back(sample.clone());
+        while history.samples.len() > SLOW_FRAME_HISTORY_MAX_SAMPLES {
+            history.samples.pop_front();
         }
-    }
+
+        let severe = sample.total_ms >= sample.threshold_ms * 2.0;
+        let should_log = severe
+            || history
+                .last_log_at_ms
+                .map(|last| sample.timestamp_ms.saturating_sub(last) >= SLOW_FRAME_LOG_INTERVAL_MS)
+                .unwrap_or(true);
+        if should_log {
+            history.last_log_at_ms = Some(sample.timestamp_ms);
+            if let Ok(payload) = serde_json::to_string(&sample) {
+                crate::logging::warn(&format!("TUI_SLOW_FRAME {}", payload));
+            } else {
+                crate::logging::warn(&format!(
+                    "TUI_SLOW_FRAME total_ms={:.2} prepare_ms={:.2} draw_ms={:.2}",
+                    sample.total_ms, sample.prepare_ms, sample.draw_ms
+                ));
+            }
+        }
+    });
 }
 
 pub(crate) fn debug_slow_frame_history(limit: usize) -> serde_json::Value {
-    let history = slow_frame_history()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let take = limit.clamp(1, SLOW_FRAME_HISTORY_MAX_SAMPLES);
-    let samples: Vec<SlowFrameSample> = history
-        .samples
-        .iter()
-        .rev()
-        .take(take)
-        .cloned()
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+    with_slow_frame_history(|history| {
+        let take = limit.clamp(1, SLOW_FRAME_HISTORY_MAX_SAMPLES);
+        let samples: Vec<SlowFrameSample> = history
+            .samples
+            .iter()
+            .rev()
+            .take(take)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
 
-    let max_total_ms = samples
-        .iter()
-        .map(|sample| sample.total_ms)
-        .fold(0.0, f64::max);
-    let max_prepare_ms = samples
-        .iter()
-        .map(|sample| sample.prepare_ms)
-        .fold(0.0, f64::max);
-    let max_draw_ms = samples
-        .iter()
-        .map(|sample| sample.draw_ms)
-        .fold(0.0, f64::max);
+        let max_total_ms = samples
+            .iter()
+            .map(|sample| sample.total_ms)
+            .fold(0.0, f64::max);
+        let max_prepare_ms = samples
+            .iter()
+            .map(|sample| sample.prepare_ms)
+            .fold(0.0, f64::max);
+        let max_draw_ms = samples
+            .iter()
+            .map(|sample| sample.draw_ms)
+            .fold(0.0, f64::max);
 
-    serde_json::json!({
-        "threshold_ms": slow_frame_threshold_ms(),
-        "buffered_samples": history.samples.len(),
-        "returned_samples": samples.len(),
-        "summary": {
-            "max_total_ms": max_total_ms,
-            "max_prepare_ms": max_prepare_ms,
-            "max_draw_ms": max_draw_ms,
-        },
-        "samples": samples,
+        serde_json::json!({
+            "threshold_ms": slow_frame_threshold_ms(),
+            "buffered_samples": history.samples.len(),
+            "returned_samples": samples.len(),
+            "summary": {
+                "max_total_ms": max_total_ms,
+                "max_prepare_ms": max_prepare_ms,
+                "max_draw_ms": max_draw_ms,
+            },
+            "samples": samples,
+        })
     })
 }
 
 #[cfg(test)]
 pub(crate) fn clear_slow_frame_history_for_tests() {
-    let mut history = slow_frame_history()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    history.samples.clear();
-    history.last_log_at_ms = None;
+    with_slow_frame_history(|history| {
+        history.samples.clear();
+        history.last_log_at_ms = None;
+    });
     reset_frame_perf_stats();
     set_last_chat_scrollbar_visible(false);
 }
