@@ -541,9 +541,19 @@ impl CompactionManager {
         SweepRange {
             start,
             end,
-            tokens,
+            // Candidate tokens are a raw chars/CHARS_PER_TOKEN count while the
+            // projected prompt is calibrated from provider-reported usage. Scale
+            // the cut by the same calibration so both sides are comparable.
+            tokens: self.calibrated_tokens(tokens),
             prose,
         }
+    }
+
+    /// Scale a raw character estimate into the same calibrated token units the
+    /// context snapshot reports for the projected prompt.
+    fn calibrated_tokens(&self, raw_tokens: usize) -> usize {
+        let calibration = self.estimate_calibration.max(0.0) as f64;
+        ((raw_tokens as f64) * calibration).round() as usize
     }
 
     /// Ranges inside the protected tail, for the hard-overflow backstop only:
@@ -633,33 +643,54 @@ impl CompactionManager {
 
     /// Commit the ranges a `FoldNow` decision names as extractive folds. No
     /// provider call, no message is dropped. Resets the two sweep counters.
+    ///
+    /// The ranges are committed in order; if one fails the folds already
+    /// applied stay applied (each one is a valid fold) and the returned error
+    /// names the failing range. A failure also charges a full cooldown window so
+    /// the gate does not re-decide `FoldNow` on every request assembly.
     pub fn commit_sweep(&mut self, decision: &SweepDecision) -> Result<usize, String> {
         let SweepDecision::FoldNow { ranges, .. } = decision else {
             return Ok(0);
         };
         let mut folded = 0usize;
         let mut saved = 0u64;
+        let mut failure: Option<String> = None;
         for range in ranges {
             let start = message_ref(range.start);
             let end = message_ref(range.end);
             // Extractive folds derive their own summary from the range. The
             // trigger names the sweep so the fold offer and nudge state survive.
-            self.compress_context_with_trigger(
+            match self.compress_context_with_trigger(
                 &start,
                 &end,
                 FoldKind::Extractive,
                 String::new(),
                 true,
                 "sweep_fold",
-            )?;
-            folded += 1;
-            saved = saved.saturating_add(range.tokens as u64);
+            ) {
+                Ok(_) => {
+                    folded += 1;
+                    saved = saved.saturating_add(range.tokens as u64);
+                }
+                Err(err) => {
+                    failure = Some(format!("sweep fold {start}..{end} failed: {err}"));
+                    break;
+                }
+            }
         }
         if folded > 0 {
             self.calls_since_last_fold = 0;
             self.tokens_since_nudge = 0;
             self.last_fold_saved_tokens = saved;
             self.last_gate_effective = None;
+        }
+        if let Some(err) = failure {
+            let cooldown = (self.compaction_config.sweep_max_calls_between as u32)
+                .max(self.break_even_calls())
+                .max(1);
+            self.calls_since_last_fold = self.calls_since_last_fold.max(cooldown);
+            crate::logging::warn(&format!("[compaction] sweep commit failed: {err}"));
+            return Err(err);
         }
         Ok(folded)
     }
@@ -762,7 +793,7 @@ impl CompactionManager {
         Some(SweepRange {
             start,
             end,
-            tokens: visible / CHARS_PER_TOKEN,
+            tokens: self.calibrated_tokens(visible / CHARS_PER_TOKEN),
             prose,
         })
     }

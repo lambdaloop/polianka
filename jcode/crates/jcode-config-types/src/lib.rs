@@ -314,7 +314,9 @@ pub struct CompactionConfig {
     /// Never fold anything inside the newest N tokens of the transcript.
     pub fold_keep_tail_tokens: usize,
 
-    /// Allow automatic sweeps at a turn boundary.
+    /// Allow automatic sweeps at a turn boundary. When false, no automatic
+    /// folding runs at all: the soft target, the hard ceiling and automatic
+    /// consolidation are all disabled (manual `/compact` still folds).
     pub sweep_enabled: bool,
 
     /// After a sweep the projected prompt must fall to at most this fraction
@@ -330,16 +332,19 @@ pub struct CompactionConfig {
     /// Soft prompt-size ceiling in tokens. When the projected prompt is above
     /// it the gate folds back down to `sweep_target_usage * ceiling`, so a
     /// large-window model still keeps a small working context. 0 = no soft
-    /// ceiling (the model window is the only limit).
+    /// ceiling (the model window is the only limit). Requires `sweep_enabled`.
     pub sweep_soft_limit_tokens: usize,
 
     /// Hard prompt-size ceiling in tokens. Above it the gate folds immediately,
     /// ignoring cooldown and the minimum cut fraction. 0 = no hard ceiling.
+    /// Requires `sweep_enabled`: turning automatic sweeps off disables the
+    /// ceiling with them, so nothing folds behind the user's back.
     pub sweep_hard_limit_tokens: usize,
 
     /// Automatic consolidation: once the active fold summaries exceed this many
     /// tokens, the oldest contiguous group of folds is merged into one
-    /// extractive summary. 0 = never consolidate automatically.
+    /// extractive summary. 0 = never consolidate automatically. Requires
+    /// `sweep_enabled`.
     pub sweep_consolidate_summary_tokens: usize,
 
     /// Forced `tool_choice: fold` turn (last resort, tier-gated).
