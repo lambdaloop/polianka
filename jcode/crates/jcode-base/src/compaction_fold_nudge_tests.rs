@@ -373,6 +373,68 @@ async fn auto_fold_folds_marks_auto_and_is_decompressible() {
 }
 
 #[tokio::test]
+async fn auto_fold_prompt_shows_rich_range_and_retention_system_prompt() {
+    // The summarizer has to see tool output past the old 500-byte cut, the exit
+    // code and the error lines, and it gets the detailed retention prompt.
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let mut messages = history(36, 2_000);
+    let late_fact = "late tool fact past the old 500-byte truncation: src/sweep.rs:71";
+    messages[1] = Message {
+        role: Role::Assistant,
+        content: vec![ContentBlock::ToolUse {
+            id: "c1".into(),
+            name: "bash".into(),
+            input: serde_json::json!({ "command": "cargo test" }),
+            thought_signature: None,
+        }]
+        .into(),
+        timestamp: None,
+        tool_duration_ms: None,
+    };
+    messages[2] = Message {
+        role: Role::User,
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: "c1".into(),
+            content: format!("exit code: 101\n{}{late_fact}", "log line\n".repeat(120)),
+            is_error: None,
+        }]
+        .into(),
+        timestamp: None,
+        tool_duration_ms: None,
+    };
+    {
+        let mut m = manager.write().await;
+        assert!(nudge(&mut m, &messages).is_some());
+    }
+    let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let folded = run_auto_fold(
+        &manager,
+        Arc::new(FoldSummaryProvider {
+            captured: Some(captured.clone()),
+            ..Default::default()
+        }),
+    )
+    .await;
+    assert!(folded >= 1);
+    let prompts = captured
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (prompt, system) = prompts.first().expect("one summary call");
+    assert!(
+        prompt.contains(late_fact),
+        "auto-fold prompt lost the late tool fact: {prompt}"
+    );
+    assert!(
+        system.contains("decisions with their reasons"),
+        "auto-fold must use the detailed retention system prompt: {system}"
+    );
+    assert!(
+        prompt.contains(jcode_compaction_core::voice::RETENTION_SENTENCE),
+        "the per-call instruction carries the retention sentence: {prompt}"
+    );
+}
+
+#[tokio::test]
 async fn auto_fold_rejects_a_stub_summary() {
     // A three-word reply hides the range and keeps none of it: the auto-fold
     // path applies the same floor as the fold tool and `/compact`.
