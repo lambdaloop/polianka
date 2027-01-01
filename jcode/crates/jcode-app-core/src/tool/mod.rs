@@ -51,6 +51,7 @@ mod open;
 mod panel;
 mod patch;
 mod read;
+mod recall;
 pub mod remote_exec;
 mod scholar;
 pub(crate) mod sdk;
