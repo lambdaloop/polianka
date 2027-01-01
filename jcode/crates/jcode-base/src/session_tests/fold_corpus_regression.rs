@@ -110,8 +110,15 @@ fn fold_corpus_loads_and_keeps_fold_invariants() {
             let mut manager = CompactionManager::new();
             manager.restore_persisted_state_with(state, &messages);
             let snapshot = manager.context_snapshot_with(&messages);
+            // Unmeasured static prefixes charge SYSTEM_OVERHEAD_TOKENS; the
+            // per-message bound is generous so images and legacy summaries fit.
+            // A legacy summary payload (including an OpenAI native compaction
+            // checkpoint, charged OPENAI_COMPACTION_TOKEN_COST) is on top.
+            let overhead = jcode_compaction_core::SYSTEM_OVERHEAD_TOKENS as u64
+                + jcode_compaction_core::OPENAI_COMPACTION_TOKEN_COST as u64;
             assert!(
-                snapshot.estimated_tokens <= (messages.len() as u64).saturating_mul(2_000),
+                snapshot.estimated_tokens
+                    <= overhead + (messages.len() as u64).saturating_mul(2_000),
                 "{}: estimated tokens {} implausible for {} messages",
                 path.display(),
                 snapshot.estimated_tokens,

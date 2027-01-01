@@ -88,6 +88,31 @@ pub fn telemetry_row_path(session_id: &str) -> Option<PathBuf> {
 
 static LOGGED_WRITE_FAILURE: AtomicBool = AtomicBool::new(false);
 
+/// Rotate a sidecar once it grows past this size (plan 9.6).
+pub const TELEMETRY_MAX_BYTES: u64 = 50 * 1024 * 1024;
+/// Rotate a sidecar that has not been written for this many days (plan 9.6).
+pub const TELEMETRY_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Move an oversized or stale sidecar to `<name>.1`, replacing the previous
+/// rotation. Best-effort: errors leave the file in place.
+fn rotate_telemetry_file_if_needed(path: &std::path::Path, max_bytes: u64, max_age: std::time::Duration) {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    let too_big = metadata.len() >= max_bytes;
+    let too_old = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age >= max_age);
+    if !too_big && !too_old {
+        return;
+    }
+    let mut rotated = path.as_os_str().to_os_string();
+    rotated.push(".1");
+    let _ = std::fs::rename(path, PathBuf::from(rotated));
+}
+
 /// Append one row best-effort. Write failures are logged once and never fatal.
 pub fn append_context_telemetry_row(row: &ContextTelemetryRow) {
     let Some(path) = telemetry_row_path(&row.session) else {
@@ -97,6 +122,7 @@ pub fn append_context_telemetry_row(row: &ContextTelemetryRow) {
         return;
     };
     line.push('\n');
+    rotate_telemetry_file_if_needed(&path, TELEMETRY_MAX_BYTES, TELEMETRY_MAX_AGE);
     let result = (|| -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -177,5 +203,55 @@ mod tests {
         assert!(telemetry_row_path("../escape").is_none());
         assert!(telemetry_row_path("has/slash").is_none());
         assert!(telemetry_row_path("session_ok-1").is_some());
+    }
+
+    #[test]
+    fn telemetry_sidecar_rotates_when_oversized() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("s.jsonl");
+        std::fs::write(&path, "{\"turn\":1}\n").unwrap();
+        rotate_telemetry_file_if_needed(&path, 4, std::time::Duration::from_secs(60 * 60));
+        assert!(!path.exists(), "oversized sidecar moved aside");
+        let mut rotated = path.as_os_str().to_os_string();
+        rotated.push(".1");
+        assert!(std::fs::metadata(std::path::PathBuf::from(rotated)).is_ok());
+        // A fresh sidecar under the limit is left alone.
+        std::fs::write(&path, "x").unwrap();
+        rotate_telemetry_file_if_needed(&path, 1024, std::time::Duration::from_secs(60 * 60));
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn telemetry_sidecar_replay_is_idempotent_and_numbers_only() {
+        let row = ContextTelemetryRow {
+            session: "session_replay".to_string(),
+            turn: 1,
+            call: 1,
+            observed_tokens: Some(1000),
+            estimated_tokens: Some(900),
+            miss_reason: Some("harness:_prefix_changed".to_string()),
+            fold_kind: Some("model_driven".to_string()),
+            ..Default::default()
+        };
+        let line = serde_json::to_string(&row).unwrap();
+        let parsed: ContextTelemetryRow = serde_json::from_str(&line).unwrap();
+        assert_eq!(parsed, row);
+        // Parsing the same line twice yields the same row (idempotent replay).
+        let again: ContextTelemetryRow = serde_json::from_str(&line).unwrap();
+        assert_eq!(parsed, again);
+        // The row carries no message text or tool-argument payloads.
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let object = value.as_object().unwrap();
+        for key in ["text", "content", "prompt", "arguments", "messages", "tool_input"] {
+            assert!(!object.contains_key(key), "unexpected payload key {key}");
+        }
+        for value in object.values() {
+            if let Some(text) = value.as_str() {
+                assert!(
+                    !text.contains(' ') || text.len() < 64,
+                    "telemetry string values are short labels: {text}"
+                );
+            }
+        }
     }
 }
