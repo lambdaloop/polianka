@@ -42,5 +42,6 @@ mod tool_image_decay;
 
 mod compaction_elision;
 mod fold_corpus_regression;
+mod fold_schema_shapes;
 mod compaction_usage;
 mod export_sharing;
