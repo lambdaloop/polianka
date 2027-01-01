@@ -409,12 +409,22 @@ async fn stream_response(
             if let StreamEvent::Error {
                 message,
                 retry_after_secs,
+                ..
             } = &event
             {
                 return Err(azure_response_failure(message, *retry_after_secs));
             }
             if matches!(event, StreamEvent::MessageEnd { .. }) {
                 saw_message_end = true;
+            }
+        } else if let StreamEvent::Error {
+            message, retryable, ..
+        } = &event
+        {
+            if stream_event_error_is_retryable(*retryable, message) {
+                return Err(anyhow::Error::new(TransientStreamEventError {
+                    message: message.clone(),
+                }));
             }
         }
         if tx.send(Ok(event)).await.is_err() {
@@ -497,6 +507,33 @@ impl std::error::Error for ProviderExclusionRefusal {
     }
 }
 
+/// A retryable error reported inside an SSE stream that already returned HTTP
+/// 200 (for example Architect's `empty_response`: the model stopped after its
+/// reasoning with no text and no tool call). The provider retry loop rolls
+/// back any partial output and retries with exponential backoff.
+#[derive(Debug)]
+struct TransientStreamEventError {
+    message: String,
+}
+
+impl std::fmt::Display for TransientStreamEventError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for TransientStreamEventError {}
+
+fn stream_event_error_is_retryable(retryable: Option<bool>, message: &str) -> bool {
+    if let Some(retryable) = retryable {
+        return retryable;
+    }
+    let lower = message.to_ascii_lowercase();
+    lower.contains("stopped the answer after its reasoning")
+        || lower.contains("no text and no tool call")
+        || lower.contains("empty_response")
+}
+
 fn body_reports_blocked_provider_refusal(body: &str) -> bool {
     let lower = body.to_ascii_lowercase();
     if lower.contains("no allowed providers") || lower.contains("no endpoints found") {
@@ -535,6 +572,9 @@ fn body_reports_blocked_provider_refusal(body: &str) -> bool {
 fn retryable_stream_failure(error: &anyhow::Error) -> bool {
     if let Some(failure) = error.downcast_ref::<AzureResponseFailure>() {
         return failure.retryable;
+    }
+    if error.downcast_ref::<TransientStreamEventError>().is_some() {
+        return true;
     }
     // A provider-blocked refusal is a request-exclusion problem, not a
     // transient market condition. The retry loop already handles our own
@@ -800,6 +840,24 @@ mod tests {
         ));
         let plain = "openai-compatible chat request failed\n  status: 400 bad request\n  response: invalid assistant message";
         assert!(!is_retryable_error(plain));
+    }
+
+    #[test]
+    fn stream_event_error_retryability_uses_provider_flag_or_empty_response() {
+        assert!(stream_event_error_is_retryable(Some(true), "anything"));
+        assert!(!stream_event_error_is_retryable(
+            Some(false),
+            "empty_response"
+        ));
+        assert!(stream_event_error_is_retryable(
+            None,
+            "the provider stopped the answer after its reasoning, with no text and no tool call"
+        ));
+        assert!(stream_event_error_is_retryable(
+            None,
+            "upstream empty_response"
+        ));
+        assert!(!stream_event_error_is_retryable(None, "invalid request"));
     }
 
     #[test]

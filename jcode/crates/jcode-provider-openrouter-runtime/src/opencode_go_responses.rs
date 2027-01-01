@@ -364,6 +364,7 @@ impl ResponsesStream {
                 self.pending.push(StreamEvent::Error {
                     message: message.to_string(),
                     retry_after_secs: None,
+                    retryable: None,
                 });
                 self.ended = true;
             }

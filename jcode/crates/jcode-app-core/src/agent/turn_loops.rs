@@ -925,6 +925,7 @@ impl Agent {
                     StreamEvent::Error {
                         message,
                         retry_after_secs,
+                        ..
                     } => {
                         if trace {
                             eprintln!("[trace] stream_error {}", message);

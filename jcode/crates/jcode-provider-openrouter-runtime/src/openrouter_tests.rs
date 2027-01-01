@@ -926,7 +926,7 @@ fn architect_alias_replays_stored_reasoning_in_history() {
     assert_eq!(
         assistant.get("content").and_then(|value| value.as_str()),
         Some(
-            "<think>\nI already inspected this workspace.\n</think>\nThe workspace has two files."
+            "[internal reasoning]\nI already inspected this workspace.\n[/internal reasoning]\nThe workspace has two files."
         ),
         "Architect alias requests must replay stored reasoning once in content: {assistant}"
     );
@@ -2144,6 +2144,98 @@ fn architect_no_eligible_offer_retries_with_exponential_backoff() {
                 .and_then(|providers| providers.get("exclude"))
                 .is_none(),
             "{label} request must not add reasoning-drop exclusions for a market refusal: {body}"
+        );
+    }
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
+fn architect_retryable_stream_error_event_retries_after_partial_output() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let model = "deepseek-v4.1-flash-1214-empty-response-test";
+    let (api_base, request_rx) = spawn_sse_sequence_server(vec![
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking before failure\"}}]}\n\n",
+            "data: {\"error\":{\"message\":\"the provider stopped the answer after its reasoning, with no text and no tool call\",\"type\":\"architect_error\",\"code\":\"empty_response\",\"retryable\":true}}\n\n",
+        ),
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ),
+    ]);
+    let provider = OpenRouterProvider {
+        api_base: api_base.clone(),
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new(model.to_string())),
+        reasoning_effort: Arc::new(RwLock::new(Some("high".to_string()))),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"}
+            }
+        })
+        .as_object()
+        .cloned(),
+        ..make_custom_compatible_provider()
+    };
+
+    let messages = vec![Message::user("continue")];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let events = rt.block_on(async {
+        let mut stream = provider.complete(&messages, &[], "", None).await?;
+        let mut events = Vec::new();
+        while let Some(event) = stream.next().await {
+            let event = event?;
+            let done = matches!(event, StreamEvent::MessageEnd { .. });
+            events.push(event);
+            if done {
+                break;
+            }
+        }
+        Ok::<_, anyhow::Error>(events)
+    });
+    let events = events.expect("retryable SSE error should be retried and succeed");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::RetryRollback { .. })),
+        "partial reasoning output must be rolled back before retry: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::TextDelta(text) if text == "recovered")),
+        "retried attempt must deliver the recovered answer: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, StreamEvent::Error { .. })),
+        "retryable SSE error must not surface to the agent: {events:?}"
+    );
+
+    let first = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture first request"),
+    );
+    let second = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture retried request"),
+    );
+    for (label, body) in [("first", &first), ("retried", &second)] {
+        assert_eq!(body["model"], model, "{label} request model: {body}");
+        assert_eq!(
+            body["reasoning_effort"],
+            serde_json::json!("high"),
+            "{label} request keeps reasoning on retry: {body}"
         );
     }
     jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
@@ -4880,7 +4972,7 @@ fn architect_wire_request_inlines_unsourced_reasoning_details_in_content() {
         .expect("assistant turn");
     assert_eq!(
         assistant["content"],
-        "<think>\nprior thought\n</think>\nchecking files"
+        "[internal reasoning]\nprior thought\n[/internal reasoning]\nchecking files"
     );
     assert_eq!(assistant["reasoning_content"], " ");
     assert!(

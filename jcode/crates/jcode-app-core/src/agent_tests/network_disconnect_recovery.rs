@@ -56,6 +56,7 @@ impl Provider for ScriptedNetworkProvider {
                 let events: Vec<Result<StreamEvent>> = vec![Ok(StreamEvent::Error {
                     message,
                     retry_after_secs: None,
+                    retryable: None,
                 })];
                 Ok(Box::pin(futures::stream::iter(events)))
             }

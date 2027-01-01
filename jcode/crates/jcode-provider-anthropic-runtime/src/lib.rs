@@ -2586,6 +2586,7 @@ fn process_sse_event(
             events.push(StreamEvent::Error {
                 message: event.data.clone(),
                 retry_after_secs: None,
+                retryable: None,
             });
         }
         _ => {

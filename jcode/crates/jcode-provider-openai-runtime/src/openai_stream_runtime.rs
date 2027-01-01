@@ -120,7 +120,7 @@ pub(super) async fn recover_opaque_ws_rejection(
                 finished = true;
             }
             event = recovery_rx.recv() => match event {
-                Some(Ok(StreamEvent::Error { message, retry_after_secs: retry_after })) => {
+                Some(Ok(StreamEvent::Error { message, retry_after_secs: retry_after, .. })) => {
                     failed = true;
                     failure_detail = Some(message);
                     retry_after_secs = retry_after;
@@ -150,6 +150,7 @@ pub(super) async fn recover_opaque_ws_rejection(
                     failure_detail.as_deref().unwrap_or("unknown failure")
                 ),
                 retry_after_secs,
+                retryable: None,
             }))
             .await;
     }

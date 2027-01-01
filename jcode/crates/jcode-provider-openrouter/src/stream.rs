@@ -518,9 +518,11 @@ impl OpenRouterStream {
                     .and_then(|v| v.as_str())
                     .unwrap_or("OpenRouter error")
                     .to_string();
+                let retryable = error.get("retryable").and_then(Value::as_bool);
                 return Some(StreamEvent::Error {
                     message,
                     retry_after_secs: None,
+                    retryable,
                 });
             }
 

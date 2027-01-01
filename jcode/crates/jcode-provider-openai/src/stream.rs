@@ -226,6 +226,7 @@ fn inconsistent_tool_arguments() -> Option<StreamEvent> {
     Some(StreamEvent::Error {
         message: "OpenAI tool argument snapshot differs from streamed arguments".to_string(),
         retry_after_secs: None,
+        retryable: None,
     })
 }
 
@@ -358,6 +359,7 @@ fn parse_openai_response_event_inner(
         return Some(StreamEvent::Error {
             message: data.to_string(),
             retry_after_secs: None,
+            retryable: None,
         });
     }
 
@@ -562,6 +564,7 @@ fn parse_openai_response_event_inner(
             return Some(StreamEvent::Error {
                 message,
                 retry_after_secs,
+                retryable: None,
             });
         }
         _ => {}

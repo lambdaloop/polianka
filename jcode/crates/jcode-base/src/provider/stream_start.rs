@@ -35,6 +35,7 @@ async fn await_stream_start(mut stream: EventStream) -> Result<EventStream> {
         if let StreamEvent::Error {
             message,
             retry_after_secs,
+            ..
         } = event
         {
             return Err(jcode_agent_runtime::StreamError::new(message, retry_after_secs).into());
@@ -95,6 +96,7 @@ mod tests {
         let stream: EventStream = Box::pin(futures::stream::iter(vec![Ok(StreamEvent::Error {
             message: "rate limit exceeded".into(),
             retry_after_secs: Some(60),
+            retryable: None,
         })]));
         let err = await_stream_start(stream)
             .await

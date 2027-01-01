@@ -28,6 +28,7 @@ impl Provider for AccountRoutingStreamProvider {
             Some(error) if error.starts_with("event:") => events.push(Ok(StreamEvent::Error {
                 message: error.trim_start_matches("event:").into(),
                 retry_after_secs: Some(60),
+                retryable: None,
             })),
             Some(error) => events.push(Err(anyhow!("{error}"))),
             None => {

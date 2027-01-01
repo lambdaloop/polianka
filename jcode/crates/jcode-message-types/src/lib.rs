@@ -923,6 +923,9 @@ pub enum StreamEvent {
         message: String,
         /// Seconds until rate limit resets (if this is a rate limit error)
         retry_after_secs: Option<u64>,
+        /// Whether the provider says sending the same request again can
+        /// succeed. Absent when the provider does not say.
+        retryable: Option<bool>,
     },
     /// Provider session ID (for conversation resume)
     SessionId(String),
