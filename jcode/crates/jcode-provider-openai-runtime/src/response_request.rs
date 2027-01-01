@@ -39,8 +39,8 @@ impl OpenAIProvider {
         // value the API understands.
         let api_reasoning_effort = self.api_reasoning_effort(reasoning_effort.as_deref());
         let service_tier = self.effective_service_tier(model_id);
-        let native_compaction_threshold = if tools.iter().any(|tool| tool.name == "compress")
-            && tools.iter().any(|tool| tool.name == "context_status")
+        let native_compaction_threshold = if tools.iter().any(|tool| tool.name == "fold")
+            || tools.iter().any(|tool| tool.name == "compress")
         {
             None
         } else {

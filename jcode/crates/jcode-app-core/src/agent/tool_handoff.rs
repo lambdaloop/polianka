@@ -17,7 +17,7 @@ pub(super) fn auto_background_allowed(
     // finish in the live turn that owns the response channel.
     let never = matches!(
         name,
-        "ask_user" | "todo" | "compress" | "decompress" | "context_status" | "selfdev" | "batch"
+        "ask_user" | "todo" | "fold" | "recall" | "selfdev" | "batch"
     ) || name.starts_with("hub_")
         || (name == "bg" && input.get("action").and_then(|value| value.as_str()) == Some("wait"))
         || (name == "swarm"

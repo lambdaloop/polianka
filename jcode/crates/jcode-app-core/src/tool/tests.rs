@@ -617,11 +617,12 @@ async fn tool_descriptions_stay_under_token_cap() {
     // bash steers search scope (never `find /`, keep ignore rules), because
     // models otherwise run unbounded searches over NFS and home directories.
     // ipython documents its persistent-kernel semantics, helpers and timeouts.
-    // compress documents when and how to fold context ranges.
+    // fold documents when and how to fold context ranges; recall is a manual.
     const EXEMPT: &[&str] = &[
         "bash",
         "ipython",
-        "compress",
+        "fold",
+        "recall",
         "integration_tools",
         "swarm",
         "batch",

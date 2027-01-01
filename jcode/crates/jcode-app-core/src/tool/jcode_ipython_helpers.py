@@ -20,7 +20,7 @@ import sys
 import threading
 from typing import Any, Iterable
 
-__all__ = ["show_image", "rg_files", "rg_search", "read_lines", "sh", "swarm", "jcode_tool", "tools", "store", "state", "reset_state"]
+__all__ = ["show_image", "rg_files", "rg_search", "read_lines", "sh", "swarm", "recall", "fold", "jcode_tool", "tools", "store", "state", "reset_state"]
 
 _RG_TIMEOUT_SECONDS = 60
 _RG_MAX_LINE_CHARS = 400
@@ -286,6 +286,29 @@ def swarm(action: str, **kwargs: Any) -> str:
     return jcode_tool("swarm", action=action, **kwargs)
 
 
+def recall(**kwargs: Any) -> Any:
+    """Read originals, search the session, or inspect fold state (jcode `recall` tool).
+
+    Returns a dict for status/search and a str for read. Examples:
+        recall(action="status")
+        recall(action="search", query="migration deadline")
+        recall(action="read", refs=["m00040..m00092"], budget_tokens=4000)
+    """
+    return _decode_tool_output(jcode_tool("recall", **kwargs))
+
+
+def fold(**kwargs: Any) -> Any:
+    """Fold consumed ranges, consolidate folds, unfold or pin (jcode `fold` tool).
+
+    Returns a dict. Examples:
+        fold(ranges=[{"start": "m00040", "end": "m00092", "summary": "..."}])
+        fold(dry_run=True, ranges=[{"start": "m00040", "end": "m00092"}])
+        fold(folds=["f12", "f13"], summary="...")
+        fold(unfold=["f12"])
+    """
+    return _decode_tool_output(jcode_tool("fold", **kwargs))
+
+
 def _decode_tool_output(text: str) -> Any:
     stripped = text.strip()
     if stripped[:1] in ("{", "["):
@@ -317,8 +340,8 @@ class _ToolsProxy:
         text = jcode_tool("__jcode_tools__", **args)
         return _decode_tool_output(text)
 
-    def describe(self, name: str) -> Any:
-        return _decode_tool_output(jcode_tool("__jcode_tools__", action="describe", name=name))
+    def describe(self, tool_name: str) -> Any:
+        return _decode_tool_output(jcode_tool("__jcode_tools__", action="describe", name=tool_name))
 
     def parallel(self, calls: list) -> list:
         """Run independent calls concurrently: calls=[("read", {"file_path": p}), ...]."""

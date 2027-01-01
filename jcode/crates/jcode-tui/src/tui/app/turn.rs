@@ -968,7 +968,7 @@ impl App {
                                         pre_tokens,
                                         openai_encrypted_content,
                                     } => {
-                                        if let Some(encrypted_content) = openai_encrypted_content.filter(|_| !tools.iter().any(|tool| tool.name == "compress")) {
+                                        if let Some(encrypted_content) = openai_encrypted_content.filter(|_| !tools.iter().any(|tool| tool.name == "fold")) {
                                             openai_native_compaction
                                                 .get_or_insert_with(|| {
                                                     (encrypted_content, self.local_transcript_message_count())

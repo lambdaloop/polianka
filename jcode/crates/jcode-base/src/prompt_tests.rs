@@ -925,5 +925,5 @@ fn bash_tool_wording_follows_capability() {
 #[test]
 fn default_prompt_has_context_management_guidance() {
     assert!(DEFAULT_SYSTEM_PROMPT.contains("Keep your context lean"));
-    assert!(DEFAULT_SYSTEM_PROMPT.contains("compress"));
+    assert!(DEFAULT_SYSTEM_PROMPT.contains("fold"));
 }

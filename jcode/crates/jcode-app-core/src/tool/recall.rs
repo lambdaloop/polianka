@@ -60,6 +60,7 @@ pub enum RefItem {
 }
 
 impl RefItem {
+    #[allow(dead_code)]
     pub fn is_cross_session(&self) -> bool {
         matches!(self, Self::CrossSession { .. })
     }
@@ -87,6 +88,7 @@ pub enum RecallAction {
 }
 
 impl RecallAction {
+    #[allow(dead_code)]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Status => "status",
@@ -785,7 +787,7 @@ fn resolve_refs(view: &RecallView<'_>, refs: &[RefItem]) -> Result<(Vec<usize>, 
     let mut indices: Vec<usize> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut labels: Vec<String> = Vec::new();
-    let mut push = |idx: usize, indices: &mut Vec<usize>, seen: &mut std::collections::HashSet<usize>| {
+    let push = |idx: usize, indices: &mut Vec<usize>, seen: &mut std::collections::HashSet<usize>| {
         if seen.insert(idx) {
             indices.push(idx);
         }
@@ -1040,7 +1042,6 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
                     total_body_chars
                 ));
                 next_ref = Some(ref_str);
-                emitted_any = true;
                 i += 1;
             }
         }

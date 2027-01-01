@@ -1239,7 +1239,7 @@ pub(super) fn get_tool_summary_with_budget(
                 )
             })
             .unwrap_or_default(),
-        "conversation_search" => {
+        "conversation_search" | "recall" => {
             if let Some(q) = tool.input.get("query").and_then(|v| v.as_str()) {
                 format!(
                     "'{}'",

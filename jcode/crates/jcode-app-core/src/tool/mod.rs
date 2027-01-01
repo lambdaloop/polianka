@@ -23,8 +23,7 @@ mod communicate;
 #[cfg(target_os = "macos")]
 mod computer;
 mod config_edit_notice;
-mod context_folding;
-mod conversation_search;
+mod context_suite;
 mod debug_socket;
 mod desktop_selfdev;
 mod discover;
@@ -33,6 +32,7 @@ mod edit;
 mod edit_stats;
 mod file_diff;
 pub(crate) mod file_lock;
+mod fold;
 mod ipython;
 mod registry_session_tools;
 pub mod schedule;

@@ -60,6 +60,8 @@ interrupted after 20s by default: set timeout_seconds for slower cells (git, car
 Preloaded: show_image(path|fig|PIL|bytes) attaches an image to the result; \
 swarm(action, **kwargs) calls the native swarm tool with its exact schema, e.g. \
 swarm(\"spawn\", label=\"auth-review\", prompt=\"Review auth\") or swarm(\"await_members\", mode=\"all\"); \
+recall(**kwargs) reads or searches transcript originals or inspects folds (read returns str, \
+status/search return dict) and fold(**kwargs) folds, consolidates, unfolds or pins ranges (dict); \
 jcode_tool(name, **args) or tools.<name>(**args) calls any tool; tools.list()/describe()/parallel([...]) \
 inspect and fan out calls. sh(cmd) runs a shell command in its own process group. store[k]=v is a \
 JSON session store shared with codemode; state() summarizes variables and reset_state() clears them. \

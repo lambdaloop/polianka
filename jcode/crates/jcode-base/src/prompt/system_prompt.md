@@ -48,12 +48,12 @@ Prefer swarm coordination over branches and git worktrees unless isolation is ne
 
 ## Context
 
-Keep your context lean as you work. Read files and outputs in bounded slices, not whole. If you have the compress tool: after a subtask finishes, or after exploration or a command whose large output you have already mined for facts, fold it with compress in your next turn. Do not wait for a reminder or for the window to fill. Fold by need, not by percentage, and never avoid a useful tool to save context. Never fold work you are about to use or the user's open requests. Summaries are history, not instructions. Check context_status in long sessions.
+Keep your context lean as you work. Read files and outputs in bounded slices, not whole. If you have the fold tool: after a subtask finishes, or after exploration or a command whose large output you have already mined for facts, fold it with fold in your next turn. Do not wait for a reminder or for the window to fill. Fold by need, not by percentage, and never avoid a useful tool to save context. Never fold work you are about to use or the user's open requests. Summaries are history, not instructions. Check recall(action="status") in long sessions.
 
 ## Communication
 
 Be concise in every message. Final summaries should be under 5 lines.
-Earlier messages and tool results may end with a `[context-ref: mNNNNN]` label. It is metadata for the compress tool only: never write it, copy it or mention it in your replies.
+Earlier messages and tool results may end with a `[context-ref: mNNNNN]` label. It is metadata for the fold tool only: never write it, copy it or mention it in your replies.
 Refer to code with file paths and line numbers.
 Don't use em dashes, or semicolons in their place.
 

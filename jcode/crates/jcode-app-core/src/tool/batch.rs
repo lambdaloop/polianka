@@ -375,7 +375,7 @@ async fn execute_batch_subcall(
     let budget = Duration::from_millis(crate::config::config().tools.auto_background_timeout_ms);
     let excluded = matches!(
         tool_name.as_str(),
-        "ask_user" | "todo" | "compress" | "decompress" | "context_status" | "selfdev"
+        "ask_user" | "todo" | "fold" | "recall" | "selfdev"
     ) || tool_name.starts_with("hub_")
         || (tool_name == "bg" && parameters.get("action").and_then(Value::as_str) == Some("wait"))
         || (tool_name == "swarm"

@@ -558,6 +558,43 @@ impl CompactionManager {
         folding::message_ref(self.foldable_floor())
     }
 
+    /// Read-only access to the manager's transcript history snapshot.
+    pub fn history(&self) -> &[Message] {
+        &self.folding.history
+    }
+
+    /// Read-only access to all stored folds, active and inactive.
+    pub fn folds(&self) -> &[ContextFold] {
+        &self.folding.folds
+    }
+
+    /// Pinned ranges (inclusive, zero-based transcript ordinals).
+    pub fn pins(&self) -> &[(usize, usize)] {
+        &self.folding.pins
+    }
+
+    /// Foldable window bounds: `(keep_recent_messages, first_foldable_index, message_count)`.
+    pub fn fold_boundary(&self) -> (usize, usize, usize) {
+        (
+            folding::KEEP_RECENT_MESSAGES,
+            self.foldable_floor(),
+            self.folding.history.len(),
+        )
+    }
+
+    /// Context snapshot computed over the manager's current history snapshot.
+    pub fn context_snapshot(&self) -> ContextSnapshot {
+        self.context_snapshot_with(&self.folding.history)
+    }
+
+    /// Preview a fold range after tool-pair expansion: `(message_count, visible_chars)`.
+    pub fn fold_preview(&self, start: &str, end: &str) -> Result<(usize, usize), String> {
+        let start = folding::parse_ref(start)?;
+        let end = folding::parse_ref(end)?;
+        let (start, end) = folding::safe_range(&self.folding.history, start, end)?;
+        Ok((end - start + 1, self.visible_chars_in(start, end)))
+    }
+
     /// Messages a stored fold replaces, after the core widened the range.
     pub fn fold_message_count(&self, fold_id: u64) -> Option<usize> {
         self.folding
@@ -598,7 +635,7 @@ impl CompactionManager {
             if let Some(active) = self.folding.folds.iter_mut().find(|f| f.id == fold_id) {
                 active.active = true;
             }
-            return Err("Restoring this fold would exceed the context budget. Fold other history first or use conversation_search to retrieve a smaller excerpt.".into());
+            return Err("Restoring this fold would exceed the context budget. Fold other history first or use recall to retrieve a smaller excerpt.".into());
         }
         self.folding.decompressed.push(DecompressedRange {
             start: fold.start,

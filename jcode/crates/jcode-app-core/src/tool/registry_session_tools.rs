@@ -1,7 +1,8 @@
 //! Tools whose state belongs to a single session rather than the base cache.
 
 use super::*;
-use context_folding::{ContextFoldingTool, FoldAction};
+use context_suite::RecallTool;
+use fold::FoldTool;
 
 impl Registry {
     pub(super) fn insert_session_tools(&self, tools: &mut HashMap<String, Arc<dyn Tool>>) {
@@ -13,18 +14,10 @@ impl Registry {
         );
         Self::insert_tool(
             tools,
-            "conversation_search",
-            conversation_search::ConversationSearchTool::new(self.compaction.clone()),
+            "recall",
+            RecallTool::new(self.downgrade()),
         );
-        for action in [
-            FoldAction::Compress,
-            FoldAction::Decompress,
-            FoldAction::Status,
-        ] {
-            let tool = ContextFoldingTool::new(self.downgrade(), action);
-            let name = tool.name().to_owned();
-            Self::insert_tool(tools, &name, tool);
-        }
+        Self::insert_tool(tools, "fold", FoldTool::new(self.downgrade()));
         // Codemode is opt-in. When off, it never reaches the model.
         if codemode::enabled() {
             Self::insert_tool(

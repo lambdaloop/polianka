@@ -70,7 +70,7 @@ impl Agent {
         tools: &[ToolDefinition],
         messages: &mut Vec<Message>,
     ) {
-        if !tools.iter().any(|tool| tool.name == "compress") {
+        if !tools.iter().any(|tool| tool.name == "fold") {
             return;
         }
         let compaction = self.registry.compaction();
@@ -88,7 +88,7 @@ impl Agent {
         tools: &[ToolDefinition],
         messages: &mut Vec<Message>,
     ) {
-        if !tools.iter().any(|tool| tool.name == "compress") {
+        if !tools.iter().any(|tool| tool.name == "fold") {
             return;
         }
         let compaction = self.registry.compaction();

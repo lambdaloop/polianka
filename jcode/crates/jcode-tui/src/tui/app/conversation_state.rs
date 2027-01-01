@@ -315,7 +315,7 @@ impl App {
         tools: &[ToolDefinition],
         messages: &mut Vec<Message>,
     ) {
-        if self.is_remote || !tools.iter().any(|tool| tool.name == "compress") {
+        if self.is_remote || !tools.iter().any(|tool| tool.name == "fold") {
             return;
         }
         let compaction = self.registry.compaction();
@@ -324,7 +324,7 @@ impl App {
             crate::compaction::live_session::mark_dirty(&self.session.id);
             *messages = self.messages_for_provider().0;
             self.push_display_message(DisplayMessage::system(format!(
-                "Auto-folded {folded} consumed context range(s); decompress restores them."
+                "Auto-folded {folded} consumed context range(s); fold(unfold=...) restores them."
             )));
         }
     }
@@ -334,7 +334,7 @@ impl App {
         tools: &[ToolDefinition],
         messages: &mut Vec<Message>,
     ) {
-        if !tools.iter().any(|tool| tool.name == "compress") {
+        if !tools.iter().any(|tool| tool.name == "fold") {
             return;
         }
         let compaction = self.registry.compaction();

@@ -383,8 +383,8 @@ pub fn apply_fold_op(
                     .find(|f| f.active && f.start <= start && end <= f.end)
                 {
                     return Err(format!(
-                        "already folded as fold {} (this range is nested inside it). Decompress fold {} first to replace its summary.",
-                        fold.id, fold.id
+                        "already folded as fold {} (this range is nested inside it). Unfold fold {} first or pass folds: [\"f{}\"].",
+                        fold.id, fold.id, fold.id
                     ));
                 }
                 if folds.iter().any(|f| {
@@ -393,7 +393,7 @@ pub fn apply_fold_op(
                         && start <= f.end
                         && !(start <= f.start && f.end <= end)
                 }) {
-                    return Err("Include the whole active fold or decompress it first.".into());
+                    return Err("Include the whole active fold or unfold it first with fold(unfold=[...]).".into());
                 }
                 if let Some(problem) = summary_problem(summary) {
                     // Extractive summaries open with their own bracketed range
@@ -760,7 +760,7 @@ pub fn render_nudge(candidates: &[FoldCandidate], growth_tokens: usize, urgent: 
         }
     }
     text.push_str("Fold a range once you have extracted what you need from it: finished tool outputs, dead-end exploration, repeated reads, resolved threads, completed phases. Fold by need, not by percentage. Do not avoid tools to save context: fold consumed outputs instead. Keep content the current step is actively using, and keep recent work verbatim. If you are mid-debug and need it all, skip and fold at the next boundary. Several ranges can go in one compress call.\n");
-    text.push_str("When you fold, keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. Originals stay searchable with conversation_search and restorable with decompress.</system-reminder>");
+    text.push_str("When you fold, keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. Originals stay readable with recall and restorable with fold(unfold=...).</system-reminder>");
     text
 }
 
