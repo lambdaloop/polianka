@@ -90,8 +90,7 @@ fn kv_cache_signature_ignores_non_transmitted_message_metadata() {
 
     // A boundary assistant message that has already been sent upstream. The
     // provider only ever receives its `Text` block; the struct-level timestamp
-    // and tool_duration_ms, plus any history-only ReasoningTrace block, are
-    // never part of the prompt token stream.
+    // and tool_duration_ms are never part of the prompt token stream.
     let baseline_messages = vec![
         Message::user("first prompt"),
         Message {
@@ -114,17 +113,11 @@ fn kv_cache_signature_ignores_non_transmitted_message_metadata() {
         Message::user("first prompt"),
         Message {
             role: Role::Assistant,
-            content: vec![
-                ContentBlock::Text {
-                    text: "boundary answer".to_string(),
-                    // Ephemeral cache breakpoint that hops to the newest message.
-                    cache_control: Some(crate::message::CacheControl::ephemeral(None)),
-                },
-                // History-only reasoning trace, never replayed to a provider.
-                ContentBlock::ReasoningTrace {
-                    text: "internal scratch thinking".to_string(),
-                },
-            ]
+            content: vec![ContentBlock::Text {
+                text: "boundary answer".to_string(),
+                // Ephemeral cache breakpoint that hops to the newest message.
+                cache_control: Some(crate::message::CacheControl::ephemeral(None)),
+            }]
             .into(),
             // Backfilled after the tool ran / a newer turn was committed.
             timestamp: Some(chrono::Utc::now() + chrono::Duration::seconds(5)),
@@ -145,6 +138,61 @@ fn kv_cache_signature_ignores_non_transmitted_message_metadata() {
         App::kv_cache_common_prefix_messages(&current, &baseline),
         baseline_messages.len(),
         "the whole prior request should still count as a common prefix"
+    );
+}
+
+#[test]
+fn kv_cache_signature_tracks_replayed_reasoning_trace() {
+    use crate::message::{ContentBlock, Message, Role};
+
+    // A `ReasoningTrace` block is replayed to the provider as ordinary
+    // assistant context, so appending one to an already-sent boundary message
+    // changes the transmitted prompt bytes and legitimately invalidates the
+    // cached prefix from that message onward.
+    let baseline_messages = vec![
+        Message::user("first prompt"),
+        Message {
+            role: Role::Assistant,
+            content: vec![ContentBlock::Text {
+                text: "boundary answer".to_string(),
+                cache_control: None,
+            }]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        },
+    ];
+    let current_messages = vec![
+        Message::user("first prompt"),
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Text {
+                    text: "boundary answer".to_string(),
+                    cache_control: None,
+                },
+                ContentBlock::ReasoningTrace {
+                    text: "replayed reasoning".to_string(),
+                },
+            ]
+            .into(),
+            timestamp: None,
+            tool_duration_ms: None,
+        },
+        Message::user("follow up"),
+    ];
+
+    let baseline = App::kv_cache_request_signature(&baseline_messages, &[], "system", "");
+    let current = App::kv_cache_request_signature(&current_messages, &[], "system", "");
+
+    assert!(
+        !App::kv_cache_signatures_prefix_match(&current, &baseline),
+        "replayed reasoning changes the transmitted prompt, so it must break the prefix"
+    );
+    assert_eq!(
+        App::kv_cache_common_prefix_messages(&current, &baseline),
+        1,
+        "only the untouched user turn before the changed boundary message is shared"
     );
 }
 
@@ -438,7 +486,9 @@ fn kv_cache_baseline_stores_reusable_prompt_tokens() {
     // For split-accounting providers (Anthropic), the reported `input` is only
     // the uncached remainder of the request. The baseline drives the cold-cache
     // warning and miss comparison, so only the read/written boundary is reusable.
-    let mut app = create_test_app();
+    // Accounting is declared by provider identity, so the fixture must actually
+    // be an Anthropic app rather than the name-less mock default.
+    let mut app = create_named_provider_test_app("anthropic", "claude-opus-4-6");
     crate::provider::anthropic::set_cache_ttl_1h(true);
 
     let messages = vec![Message::user("first prompt")];

@@ -65,7 +65,10 @@ fn cache_accounting_cancelled_request_without_usage_keeps_previous_cache_state()
 
 #[test]
 fn cache_accounting_claude_reuses_written_boundary_not_uncached_tail() {
-    let mut app = create_test_app();
+    // Accounting is declared per provider identity, so this fixture must be a
+    // real Anthropic/Claude app; the name-less mock default declares inclusive
+    // accounting.
+    let mut app = create_named_provider_test_app("anthropic", "claude-opus-4-6");
     let first = vec![Message::user("first")];
     app.begin_kv_cache_request(&first, &[], "system", "");
     app.streaming.streaming_input_tokens = 2_482;
@@ -96,6 +99,39 @@ fn cache_accounting_claude_reuses_written_boundary_not_uncached_tail() {
     assert_eq!(app.kv_cache.kv_cache_miss_samples.len(), 1);
     assert_eq!(app.kv_cache.kv_cache_miss_samples[0].missed_tokens, 1_782);
     assert_eq!(app.kv_cache.kv_cache_miss_samples[0].reason, KvCacheMissReason::LowRead);
+}
+
+#[test]
+fn cache_accounting_inclusive_provider_treats_reported_input_as_prompt() {
+    // Inclusive-accounting providers already count cached tokens inside
+    // `input`. The same report that a split provider expands must stay at the
+    // reported input for the prompt, the reusable boundary and the miss check.
+    let mut app = cache_accounting_openai_app();
+    let first = vec![Message::user("first")];
+    app.begin_kv_cache_request(&first, &[], "system", "");
+    app.streaming.streaming_input_tokens = 619_486;
+    app.streaming.streaming_cache_read_tokens = Some(615_629);
+    app.streaming.streaming_cache_creation_tokens = Some(1_375);
+    assert!(record_reported_test_cache_usage(&mut app));
+    assert_eq!(app.token_accounting.last_cache_prompt_tokens, Some(619_486));
+    assert_eq!(app.token_accounting.cache_next_optimal_input_tokens, Some(619_486));
+    assert_eq!(
+        app.kv_cache.kv_cache_baseline.as_ref().unwrap().input_tokens,
+        619_486
+    );
+
+    let mut second = first;
+    second.push(Message::user("next"));
+    app.begin_kv_cache_request(&second, &[], "system", "");
+    app.kv_cache.current_api_usage_recorded = false;
+    app.streaming.streaming_input_tokens = 620_252;
+    app.streaming.streaming_cache_read_tokens = Some(619_486);
+    app.streaming.streaming_cache_creation_tokens = Some(1_375);
+    assert!(record_reported_test_cache_usage(&mut app));
+    assert!(
+        app.kv_cache.kv_cache_miss_samples.is_empty(),
+        "a report whose read covers the recorded inclusive prompt is not a cache miss"
+    );
 }
 
 #[test]
