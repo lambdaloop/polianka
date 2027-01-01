@@ -274,7 +274,6 @@ impl App {
         }
         let base_messages = self.materialized_provider_messages();
         let compaction = self.registry.compaction();
-        let mut folds_changed = false;
         let result = match compaction.try_write() {
             Ok(mut manager) => {
                 let folding = manager.mode() == crate::config::CompactionMode::ModelDriven;
@@ -306,16 +305,10 @@ impl App {
                 if event.is_some() || discarded_oversized_native || folded {
                     self.sync_session_compaction_state_from_manager(&manager);
                 }
-                folds_changed = folded;
                 (messages, event)
             }
             Err(_) => (base_messages, None),
         };
-        // The manager guard is released, so the transcript can redraw one
-        // collapsed row per active fold (model tool calls mark the session dirty).
-        if folds_changed {
-            self.sync_local_context_folds();
-        }
         result
     }
 
@@ -337,7 +330,6 @@ impl App {
             self.push_display_message(DisplayMessage::system(format!(
                 "Auto-folded {folded} consumed context range(s); fold(unfold=...) restores them."
             )));
-            self.sync_local_context_folds();
         }
     }
 

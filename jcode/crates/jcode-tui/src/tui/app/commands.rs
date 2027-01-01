@@ -3073,7 +3073,6 @@ pub(super) fn handle_compaction_command(app: &mut App, trimmed: &str) -> bool {
                 crate::compaction::live_session::mark_dirty(&app.session.id);
                 app.set_status_notice(outcome.message.clone());
                 app.push_display_message(DisplayMessage::system(outcome.message));
-                app.sync_local_context_folds();
             } else {
                 app.push_display_message(DisplayMessage::error(outcome.message));
             }

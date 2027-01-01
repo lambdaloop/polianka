@@ -72,7 +72,6 @@ mod commands_improve;
 mod commands_overnight;
 mod commands_plan;
 mod commands_review;
-mod context_folds;
 mod conversation_state;
 mod copy_selection;
 mod debug;
@@ -1023,12 +1022,6 @@ pub struct App {
     // Latest fold-aware accounting snapshot published by the compaction engine
     // (remote: from `ServerEvent::ContextState`; local: read from the manager).
     context_state: Option<crate::compaction::ContextSnapshot>,
-    // Active folds published with `context_state` (remote) or read from the
-    // in-process engine (local). Each renders as one collapsed transcript row.
-    context_folds: Vec<context_folds::FoldRow>,
-    // Fold rows already rendered into `display_messages`, as `(fold id, row
-    // text)`, so a repeated `context_state` never duplicates them.
-    fold_rows_pushed: Vec<(u64, String)>,
     // Track last streaming activity for "stale" detection
     last_stream_activity: Option<Instant>,
     // Wall-clock time when the last assistant response was completed/pushed
