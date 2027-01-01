@@ -924,11 +924,15 @@ fn architect_alias_replays_stored_reasoning_in_history() {
         .expect("request should retain the assistant turn");
 
     assert_eq!(
-        assistant
-            .get("reasoning_content")
-            .and_then(|value| value.as_str()),
-        Some("I already inspected this workspace."),
-        "Architect alias requests must replay stored reasoning: {assistant}"
+        assistant.get("content").and_then(|value| value.as_str()),
+        Some(
+            "<think>\nI already inspected this workspace.\n</think>\nThe workspace has two files."
+        ),
+        "Architect alias requests must replay stored reasoning once in content: {assistant}"
+    );
+    assert!(
+        assistant.get("reasoning_content").is_none(),
+        "the inlined reasoning must not also be sent as reasoning_content: {assistant}"
     );
 }
 
@@ -4653,7 +4657,7 @@ fn run_architect_capture(messages: Vec<Message>, session_id: &str) -> serde_json
 }
 
 #[test]
-fn architect_wire_request_replays_sourced_reasoning_details_and_inlines_think_fallback() {
+fn architect_wire_request_replays_reasoning_once_in_content() {
     let _lock = ENV_LOCK.lock();
     let details = serde_json::json!([{
         "index": 0,
@@ -4676,11 +4680,17 @@ fn architect_wire_request_replays_sourced_reasoning_details_and_inlines_think_fa
         body["exchange"]["session"]["sticky"],
         serde_json::json!(true)
     );
-    assert_eq!(assistant["reasoning_details"], details);
-    assert_eq!(assistant["reasoning_content"], "prior thought");
     assert_eq!(
         assistant["content"], "<think>\nprior thought\n</think>",
-        "Architect subproviders disagree on replayed reasoning fields, so the readable text is also inlined: {assistant}"
+        "Architect subproviders disagree on replayed reasoning fields, so the readable text is inlined: {assistant}"
+    );
+    assert_eq!(
+        assistant["reasoning_content"], " ",
+        "the reasoning_content field stays present for DeepSeek thinking tool history with only a placeholder: {assistant}"
+    );
+    assert!(
+        assistant.get("reasoning_details").is_none(),
+        "the inlined reasoning must not be duplicated into reasoning_details: {assistant}"
     );
 }
 
@@ -4702,10 +4712,14 @@ fn architect_wire_request_inlines_unsourced_reasoning_details_in_content() {
         .iter()
         .find(|message| message["role"] == "assistant")
         .expect("assistant turn");
-    assert_eq!(assistant["reasoning_details"], details);
     assert_eq!(
         assistant["content"],
         "<think>\nprior thought\n</think>\nchecking files"
+    );
+    assert_eq!(assistant["reasoning_content"], " ");
+    assert!(
+        assistant.get("reasoning_details").is_none(),
+        "the inlined reasoning must not be duplicated into reasoning_details: {assistant}"
     );
 }
 

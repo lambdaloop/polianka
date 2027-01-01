@@ -308,9 +308,16 @@ pub fn build_chat_messages_with_options(
                 let has_reasoning_content = !reasoning_content.is_empty();
                 let has_reasoning_details = !reasoning_details.is_empty();
                 let mut effective_text_content = text_content;
-                if replay_reasoning
-                    && inline_reasoning_fallback
-                    && has_reasoning_content
+                // When the inline fallback is active (Architect), the readable
+                // reasoning travels in `content` as a <think> block. Do not
+                // repeat the same text in `reasoning_content` or
+                // `reasoning_details`: that triples the prompt cost and buys
+                // no compatibility. Keep encrypted-only details, and keep the
+                // tiny placeholder below for tool-call history that needs the
+                // field present.
+                let readable_reasoning_in_content =
+                    replay_reasoning && inline_reasoning_fallback && has_reasoning_content;
+                if readable_reasoning_in_content
                     && !effective_text_content.trim_start().starts_with("<think>")
                 {
                     if effective_text_content.is_empty() {
@@ -332,13 +339,17 @@ pub fn build_chat_messages_with_options(
                     assistant_msg["tool_calls"] = serde_json::json!(tool_calls);
                 }
 
-                if has_reasoning_content && replay_reasoning {
+                if has_reasoning_content && replay_reasoning && !readable_reasoning_in_content {
                     assistant_msg["reasoning_content"] = serde_json::json!(reasoning_content);
                 } else if synthesize_reasoning_content && !tool_calls.is_empty() {
                     assistant_msg["reasoning_content"] = serde_json::json!(" ");
                 }
 
-                if replay_reasoning && replay_reasoning_details && has_reasoning_details {
+                if replay_reasoning
+                    && replay_reasoning_details
+                    && has_reasoning_details
+                    && !readable_reasoning_in_content
+                {
                     assistant_msg["reasoning_details"] = serde_json::json!(reasoning_details);
                 }
 
@@ -846,7 +857,7 @@ mod request_tests {
     }
 
     #[test]
-    fn sourced_reasoning_details_replay_verbatim_and_inline_think_fallback() {
+    fn inline_reasoning_fallback_sends_reasoning_only_once_in_content() {
         let details = vec![
             json!({
                 "index": 0,
@@ -903,11 +914,17 @@ mod request_tests {
             .find(|message| message["role"] == "assistant")
             .expect("assistant turn");
 
-        assert_eq!(assistant["reasoning_details"], json!(details));
-        assert_eq!(assistant["reasoning_content"], "prior thought");
         assert_eq!(
             assistant["content"], "<think>\nprior thought\n</think>",
             "Architect fallback must inline readable reasoning even when details are sourced: {assistant}"
+        );
+        assert!(
+            assistant.get("reasoning_details").is_none(),
+            "inlined reasoning must not also be replayed as reasoning_details: {assistant}"
+        );
+        assert!(
+            assistant.get("reasoning_content").is_none(),
+            "inlined reasoning must not also be replayed as reasoning_content: {assistant}"
         );
     }
 
@@ -960,10 +977,17 @@ mod request_tests {
             .iter()
             .find(|message| message["role"] == "assistant")
             .expect("assistant turn");
-        assert_eq!(assistant["reasoning_details"], details);
         assert_eq!(
             assistant["content"],
             "<think>\nunsourced prior thought\n</think>\nchecking files"
+        );
+        assert!(
+            assistant.get("reasoning_details").is_none(),
+            "inlined reasoning must not also be replayed as reasoning_details: {assistant}"
+        );
+        assert!(
+            assistant.get("reasoning_content").is_none(),
+            "inlined reasoning must not also be replayed as reasoning_content: {assistant}"
         );
 
         // Without the Architect fallback flag, content is left untouched.
@@ -980,6 +1004,57 @@ mod request_tests {
             .find(|message| message["role"] == "assistant")
             .expect("assistant turn");
         assert_eq!(assistant["content"], "checking files");
+        assert_eq!(assistant["reasoning_content"], "unsourced prior thought");
+        assert_eq!(assistant["reasoning_details"], details);
+    }
+
+    #[test]
+    fn encrypted_only_reasoning_details_still_replay_with_inline_fallback() {
+        let details = json!([{
+            "index": 0,
+            "type": "reasoning.encrypted",
+            "data": "opaque",
+            "format": "openai-responses-v1"
+        }]);
+        let messages = vec![
+            Message::user("first"),
+            Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::ProviderNative {
+                        provider: PROVIDER_NATIVE_OPENROUTER_REASONING.to_string(),
+                        item: json!({"type": "reasoning_details", "details": details}),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "call_1".to_string(),
+                        name: "read".to_string(),
+                        input: json!({"path": "a.txt"}),
+                        thought_signature: None,
+                    },
+                ]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            },
+            Message::tool_result("call_1", "file body", false),
+        ];
+        let api_messages = build_chat_messages_with_options(
+            &messages,
+            "",
+            ChatMessageOptions {
+                replay_reasoning: true,
+                synthesize_reasoning_content: false,
+                replay_reasoning_details: true,
+                inline_reasoning_fallback: true,
+                allow_image_input: false,
+            },
+        );
+        let assistant = api_messages
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("assistant turn");
+        assert_eq!(assistant["reasoning_details"], details);
+        assert!(assistant.get("content").is_none());
     }
 }
 
