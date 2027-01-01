@@ -148,9 +148,7 @@ impl App {
         }
         let compaction = self.registry.compaction();
         if let Ok(mut manager) = compaction.try_write() {
-            if self.provider.uses_jcode_compaction()
-                || manager.mode() == crate::config::CompactionMode::ModelDriven
-            {
+            if manager.mode() == crate::config::CompactionMode::ModelDriven {
                 manager.notify_message_added_with(&message);
             }
         };
@@ -179,9 +177,7 @@ impl App {
     }
 
     pub(super) fn reseed_compaction_from_provider_messages(&mut self) {
-        if self.is_remote
-            || (!self.provider.uses_jcode_compaction() && self.session.compaction.is_none())
-        {
+        if self.is_remote {
             return;
         }
         let provider_messages = self.materialized_provider_messages();
@@ -282,7 +278,7 @@ impl App {
                 }
                 let discarded_oversized_native =
                     manager.discard_oversized_openai_native_compaction();
-                if folding || self.provider.uses_jcode_compaction() {
+                if folding {
                     let action = manager.ensure_context_fits(&base_messages, self.provider.clone());
                     match action {
                         crate::compaction::CompactionAction::BackgroundStarted { trigger } => {
@@ -982,6 +978,25 @@ mod tests {
         assert_eq!(
             App::format_compaction_complete_message(&event, 200_000),
             "📦 Compacted (emergency): ~0 tokens (0.0%) → ~0 tokens (0.0%)"
+        );
+    }
+
+    #[test]
+    fn compaction_message_clamps_percent_at_one_hundred() {
+        let event = crate::compaction::CompactionEvent {
+            trigger: "reactive".to_string(),
+            pre_tokens: Some(350_000),
+            post_tokens: Some(210_000),
+            tokens_saved: Some(140_000),
+            duration_ms: Some(0),
+            messages_dropped: None,
+            messages_compacted: Some(20),
+            summary_chars: Some(100),
+            active_messages: Some(5),
+        };
+        assert_eq!(
+            App::format_compaction_complete_message(&event, 200_000),
+            "📦 Compacted (reactive): ~350,000 tokens (100.0%) → ~210,000 tokens (100.0%)"
         );
     }
 
