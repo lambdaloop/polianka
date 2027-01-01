@@ -837,3 +837,237 @@ impl Tool for FoldTool {
         Ok(ToolOutput::new(out.to_string()))
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool::{Registry, ToolExecutionMode};
+    use jcode_message_types::{ContentBlock, Message, Role};
+
+    fn history(count: usize, tokens: usize) -> Vec<Message> {
+        (0..count)
+            .map(|i| Message {
+                role: if i % 2 == 0 { Role::User } else { Role::Assistant },
+                content: vec![ContentBlock::Text {
+                    text: format!(
+                        "{i:04}{}",
+                        "x".repeat((tokens - 1) * crate::compaction::CHARS_PER_TOKEN)
+                    ),
+                    cache_control: None,
+                }]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            })
+            .collect()
+    }
+
+    fn ctx(session: &str) -> ToolContext {
+        ToolContext {
+            session_id: session.into(),
+            message_id: "test".into(),
+            tool_call_id: "test".into(),
+            working_dir: None,
+            stdin_request_tx: None,
+            graceful_shutdown_signal: None,
+            execution_mode: ToolExecutionMode::Direct,
+            execution_control: Default::default(),
+        }
+    }
+
+    /// A fold tool attached to a registry whose manager holds `messages`.
+    /// The registry stays alive for the test so `upgrade()` resolves it.
+    async fn tool_with(
+        messages: &[Message],
+    ) -> (FoldTool, Registry, Arc<RwLock<CompactionManager>>) {
+        let registry = Registry::empty();
+        let manager = registry.compaction();
+        {
+            let mut guard = manager.write().await;
+            guard.set_mode(crate::config::CompactionMode::ModelDriven);
+            guard.set_fold_keep_recent(2);
+            guard.set_fold_keep_candidate_recent(2);
+            guard.set_fold_keep_tail_tokens(0);
+            guard.prepare_context_folds(messages);
+        }
+        let tool = FoldTool::new(registry.downgrade());
+        (tool, registry, manager)
+    }
+
+    fn output_json(output: &ToolOutput) -> Value {
+        serde_json::from_str(&output.output).expect("fold output is JSON")
+    }
+
+    #[tokio::test]
+    async fn empty_request_is_rejected_with_the_boundary_hint() {
+        let messages = history(20, 2_000);
+        let (tool, _registry, _manager) = tool_with(&messages).await;
+        let error = tool
+            .execute(json!({"intent": "tidy"}), ctx("fold-empty"))
+            .await
+            .expect_err("an empty fold request must fail");
+        let text = error.to_string();
+        assert!(text.contains("Nothing to do"), "{text}");
+        assert!(text.contains("candidates:"), "the hint names candidates: {text}");
+    }
+
+    #[tokio::test]
+    async fn unknown_fields_are_echoed_in_ignored_instead_of_dropped() {
+        let messages = history(20, 2_000);
+        let (tool, _registry, _manager) = tool_with(&messages).await;
+        let output = tool
+            .execute(
+                json!({
+                    "intent": "tidy",
+                    "ranges": ["m00001..m00008"],
+                    "query": "recall-only",
+                    "mystery": 7
+                }),
+                ctx("fold-ignored"),
+            )
+            .await
+            .expect("fold succeeds");
+        let data = output_json(&output);
+        assert_eq!(data["ignored"]["query"]["ignored"], "that is a recall field; fold only folds, consolidates, unfolds or pins");
+        assert_eq!(data["ignored"]["mystery"]["ignored"], "unknown field");
+        assert_eq!(data["folded"][0]["range"], "m00001..m00008");
+    }
+
+    #[tokio::test]
+    async fn model_kind_without_summary_reports_the_error_and_folds_nothing() {
+        let messages = history(20, 2_000);
+        let (tool, _registry, manager) = tool_with(&messages).await;
+        let error = tool
+            .execute(
+                json!({
+                    "intent": "tidy",
+                    "ranges": [{"start": "m00001", "end": "m00008", "kind": "model"}]
+                }),
+                ctx("fold-model-error"),
+            )
+            .await
+            .expect_err("model kind without summary must fail");
+        let text = error.to_string();
+        assert!(text.contains("kind=\"model\" needs summary"), "{text}");
+        assert!(manager.read().await.folds().is_empty());
+    }
+
+    #[tokio::test]
+    async fn invalid_range_reports_the_latest_foldable_message() {
+        let messages = history(20, 2_000);
+        let (tool, _registry, manager) = tool_with(&messages).await;
+        let error = tool
+            .execute(
+                json!({"intent": "tidy", "ranges": ["m00001..m00019"]}),
+                ctx("fold-range-error"),
+            )
+            .await
+            .expect_err("folding into the protected tail must fail");
+        let text = error.to_string();
+        assert!(text.contains("latest foldable message is m00018"), "{text}");
+        assert!(manager.read().await.folds().is_empty());
+    }
+
+    #[tokio::test]
+    async fn extractive_fold_is_recorded_and_dry_run_previews_without_mutating() {
+        let messages = history(20, 2_000);
+        let (tool, _registry, manager) = tool_with(&messages).await;
+        let preview = tool
+            .execute(
+                json!({"intent": "tidy", "ranges": ["m00001..m00008"], "dry_run": true}),
+                ctx("fold-ok"),
+            )
+            .await
+            .expect("dry run succeeds");
+        let preview = output_json(&preview);
+        assert_eq!(preview["dry_run"], true);
+        assert_eq!(preview["plan"][0]["operation"], "fold");
+        assert!(preview.get("folded").is_none());
+        assert!(manager.read().await.folds().is_empty());
+
+        let output = tool
+            .execute(
+                json!({"intent": "tidy", "ranges": ["m00001..m00008"]}),
+                ctx("fold-ok"),
+            )
+            .await
+            .expect("extractive fold succeeds");
+        let data = output_json(&output);
+        assert_eq!(data["folded"][0]["ref"], "f1");
+        assert_eq!(data["folded"][0]["kind"], "extractive");
+        assert_eq!(data["folded"][0]["range"], "m00001..m00008");
+        let guard = manager.read().await;
+        assert_eq!(guard.folds().len(), 1);
+        assert!(guard.folds()[0].active);
+    }
+
+    #[tokio::test]
+    async fn pin_and_unpin_round_trip_through_the_manager() {
+        let messages = history(20, 2_000);
+        let (tool, _registry, manager) = tool_with(&messages).await;
+        let output = tool
+            .execute(
+                json!({"intent": "protect the brief", "pin": ["m00001..m00004"]}),
+                ctx("fold-pin"),
+            )
+            .await
+            .expect("pin succeeds");
+        let data = output_json(&output);
+        assert_eq!(data["pinned"][0]["range"], "m00001..m00004");
+        assert_eq!(data["pinned"][0]["pinned"], true);
+        assert_eq!(manager.read().await.pins(), &[(0, 3)]);
+
+        let output = tool
+            .execute(
+                json!({"intent": "release", "unpin": ["m00001..m00004"]}),
+                ctx("fold-pin"),
+            )
+            .await
+            .expect("unpin succeeds");
+        let data = output_json(&output);
+        assert_eq!(data["pinned"][0]["pinned"], false);
+        assert!(manager.read().await.pins().is_empty());
+    }
+
+    #[tokio::test]
+    async fn unfold_restores_a_folded_range() {
+        let messages = history(20, 2_000);
+        let (tool, _registry, manager) = tool_with(&messages).await;
+        tool.execute(
+            json!({"intent": "tidy", "ranges": ["m00001..m00008"]}),
+            ctx("fold-unfold"),
+        )
+        .await
+        .expect("fold succeeds");
+
+        let output = tool
+            .execute(
+                json!({"intent": "bring it back", "unfold": ["f1"]}),
+                ctx("fold-unfold"),
+            )
+            .await
+            .expect("unfold succeeds");
+        let data = output_json(&output);
+        assert_eq!(data["unfolded"][0]["fold_id"], 1);
+        assert_eq!(data["unfolded"][0]["restored_messages"], 8);
+        let guard = manager.read().await;
+        let fold = guard.folds().iter().find(|fold| fold.id == 1).unwrap();
+        assert!(!fold.active);
+        assert!(fold.decompressed_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn unfold_of_an_unknown_fold_is_an_error() {
+        let messages = history(20, 2_000);
+        let (tool, _registry, _manager) = tool_with(&messages).await;
+        let error = tool
+            .execute(
+                json!({"intent": "bring it back", "unfold": ["f99"]}),
+                ctx("fold-unfold-missing"),
+            )
+            .await
+            .expect_err("unfolding a missing fold must fail");
+        assert!(error.to_string().contains("No fold with id 99"), "{error}");
+    }
+}

@@ -1214,3 +1214,105 @@ fn candidates_and_the_first_foldable_ref_answer_the_fold_tool() {
     m.compacted_count = 4;
     assert_eq!(m.first_foldable_ref(), "m00005");
 }
+
+
+#[test]
+fn small_sweep_ceilings_fold_a_long_window_and_commit_sweep_commits() {
+    // `/autocompact soft 1000` and `hard 2000` are the knobs the gate reads: on a
+    // 1M routed window the model limit would never trip, so only the ceilings can
+    // make the 80K prompt overflow.
+    let messages = history(40, 2_000);
+    let mut m = manager(1_000_000);
+    m.set_context_cap_override(Some(1_000_000));
+    m.compaction_config.sweep_soft_limit_tokens = 1_000;
+    m.compaction_config.sweep_hard_limit_tokens = 2_000;
+    m.set_fold_keep_tail_tokens(0);
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+
+    let decision = m.sweep_gate(&messages, 1_000_000, 8_192, true);
+    match &decision {
+        SweepDecision::FoldNow {
+            ranges, overflow, ..
+        } => {
+            assert!(*overflow, "the 2K hard ceiling overflows: {decision:?}");
+            assert!(!ranges.is_empty(), "{decision:?}");
+        }
+        other => panic!("expected fold_now under the small ceilings: {other:?}"),
+    }
+
+    let before = m.context_usage_with(&messages);
+    let folded = m.commit_sweep(&decision).expect("commit the ceiling sweep");
+    assert!(folded > 0, "commit_sweep must fold at least one range");
+    assert!(
+        m.context_usage_with(&messages) < before,
+        "the sweep fold must shrink the prompt"
+    );
+    assert_eq!(m.calls_since_last_fold, 0);
+    assert!(
+        m.folds().iter().any(|fold| fold.active),
+        "the committed sweep leaves active folds"
+    );
+}
+
+#[test]
+fn extractive_consolidation_commit_merges_the_oldest_fold_group() {
+    // The automatic consolidate path (no model call) supersedes the oldest
+    // contiguous fold group and leaves the newest fold alone.
+    use jcode_compaction_core::folding::FoldKind;
+    let messages = history(60, 2_000);
+    let mut m = manager(200_000);
+    m.set_context_cap_override(Some(200_000));
+    m.compaction_config.sweep_consolidate_summary_tokens = 1;
+    m.set_fold_keep_tail_tokens(0);
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    let mut ids = Vec::new();
+    for (start, end) in [
+        ("m00001", "m00009"),
+        ("m00010", "m00018"),
+        ("m00019", "m00027"),
+        ("m00028", "m00036"),
+        ("m00037", "m00045"),
+    ] {
+        ids.push(
+            m.compress_context_with(start, end, FoldKind::Extractive, String::new(), true)
+                .expect("extractive fold"),
+        );
+    }
+
+    let decision = m.sweep_gate(&messages, 200_000, 8_192, true);
+    assert!(decision.is_consolidate_now(), "{decision:?}");
+    let before = m.context_usage_with(&messages);
+    let committed = m
+        .commit_consolidation(&decision)
+        .expect("commit the extractive consolidation");
+    assert_eq!(committed, 1);
+
+    let active: Vec<_> = m.folds().iter().filter(|fold| fold.active).collect();
+    // Four oldest folds merged into one summary; the newest stays active.
+    assert_eq!(active.len(), 2, "active folds after consolidation: {active:?}");
+    let merged = active
+        .iter()
+        .find(|fold| !ids.contains(&fold.id))
+        .expect("the replacement fold");
+    assert_eq!(merged.kind, FoldKind::Extractive);
+    assert_eq!(merged.start, 0);
+    assert!(!merged.summary.is_empty(), "the merged summary must carry text");
+    assert_eq!(merged.children.len(), 4, "{merged:?}");
+    for id in &ids[..ids.len() - 1] {
+        let old = m.folds().iter().find(|fold| fold.id == *id).unwrap();
+        assert!(!old.active, "child fold {id} goes inactive");
+        assert_eq!(old.superseded_by, Some(merged.id));
+    }
+    let newest = m
+        .folds()
+        .iter()
+        .find(|fold| Some(fold.id) == ids.last().copied())
+        .unwrap();
+    assert!(newest.active, "the newest fold is never merged");
+    assert!(
+        m.context_usage_with(&messages) <= before,
+        "consolidation never grows the context"
+    );
+}
