@@ -45,7 +45,7 @@ fn active_fold_replaces_its_range_with_the_summary_and_wrapper() {
         0,
         1,
         0,
-        "Fold of the first two messages, decisions and paths kept.".into(),
+        "Fold of the first two messages: src/setup.rs:12-40 decision kept, config read once at startup, and cache invalidation is an open TODO.".into(),
     )
     .unwrap();
 
@@ -224,7 +224,7 @@ fn snapshot_fold_position_matches_the_renderer() {
         0,
         0,
         0,
-        "First fold: setup reviewed and paths kept.".into(),
+        "Reviewed src/setup.rs:12-40 and kept the config path. Decision: read config once at startup. Open TODO: cache invalidation.".into(),
     )
     .unwrap();
     compress(
@@ -233,7 +233,7 @@ fn snapshot_fold_position_matches_the_renderer() {
         1,
         1,
         0,
-        "Second fold: config reviewed and paths kept.".into(),
+        "Replacement summary: src/setup.rs:12-40 reviewed, the decision to read config once is kept, and cache invalidation stays an open TODO.".into(),
     )
     .unwrap();
     let snap = snapshot(&history, &folds, 0, StaticPrefix::measured(0, 0), 200_000);

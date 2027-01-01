@@ -518,6 +518,79 @@ fn extractive_fold_is_deterministic_and_uses_custom_refs() {
 }
 
 // ---------------------------------------------------------------------------
+// Prose retention
+// ---------------------------------------------------------------------------
+
+#[test]
+fn extractive_fold_keeps_user_requirements_and_decisions_over_tool_noise() {
+    // An extractive fold has to keep the sentence a user asked for and the
+    // decision with its reason even when tool output floods the range.
+    let requirement = "Requirement: the sweep must stop folding prose ranges extractively.";
+    let decision = "Decision: skip prose ranges in the sweep gate and let the model route own them, because an extractive bullet drops the reason.";
+    let mut messages = vec![Message::user(requirement)];
+    messages.push(msg(
+        Role::Assistant,
+        vec![text_block(decision), tool_use("c1", "bash", json!({ "command": "cargo build" }))],
+    ));
+    messages.push(msg(
+        Role::User,
+        vec![tool_result(
+            "c1",
+            &format!(
+                "error[E0308]: mismatched types\n  --> src/a.rs:10:5\ntest result: FAILED. 1 passed; 9 failed\n{}",
+                "ok line\n".repeat(200)
+            ),
+            false,
+        )],
+    ));
+    // Enough tool noise to push every prose block past the block cap if prose
+    // did not outrank it.
+    for n in 0..30 {
+        messages.extend(bash_pair(
+            &format!("cargo test -p crate{n}"),
+            "error[E0308]: mismatched types\nexit code: 101\n",
+            &format!("t{n}"),
+        ));
+    }
+
+    let out = calls_with_ref(&messages);
+    assert!(
+        out.contains("Requirement: the sweep must stop folding prose ranges extractively."),
+        "user requirement lost: {out}"
+    );
+    assert!(
+        out.contains("let the model route own them, because an extractive bullet drops the reason"),
+        "decision with its reason lost: {out}"
+    );
+}
+
+#[test]
+fn prose_blocks_are_scored_above_tool_facts() {
+    let mut messages = vec![Message::user("Goal: keep the fold facts.")];
+    messages.extend(bash_pair(
+        "cargo test -p jcode-compaction-core",
+        "error[E0308]: mismatched types\nexit code: 101\n",
+        "c1",
+    ));
+    // A tiny budget forces the ranking to choose: prose wins, so the error
+    // fact is what gets dropped.
+    let out = extractive_fold_with_budget(&messages, &|index: usize| format!("m{:05}", index + 1), Some(180));
+    assert!(out.contains("Goal: keep the fold facts."), "{out}");
+    assert!(out.len() <= 180, "{out}");
+}
+
+#[test]
+fn extractive_prose_excerpt_keeps_more_than_the_old_cap() {
+    let tail = "the per-call instruction keeps RETENTION_SENTENCE";
+    // The tail sits past the old 220-char cap but inside the new one.
+    let text = format!("Requirement: {}{tail}", "detail ".repeat(30));
+    let messages = vec![Message::user(&text)];
+    let out = calls_with_ref(&messages);
+    assert!(out.contains(tail), "prose excerpt truncated too early: {out}");
+    assert!(EXTRACTIVE_PROSE_EXCERPT_CHARS > 220);
+}
+
+// ---------------------------------------------------------------------------
 // Kind rule
 // ---------------------------------------------------------------------------
 

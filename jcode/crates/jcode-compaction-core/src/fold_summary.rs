@@ -55,6 +55,10 @@ pub const EXTRACTIVE_TOOL_ONLY_BUDGET: usize = 1_200;
 pub const EXTRACTIVE_PROSE_BUDGET: usize = 2_400;
 /// Maximum bullets the extractive fold emits.
 pub const EXTRACTIVE_MAX_BLOCKS: usize = 16;
+/// Chars kept from one prose block (user or assistant text) in the extractive
+/// fold. Prose is where goals, requirements and decisions with their reasons
+/// live, so it is quoted longer than a tool fact.
+pub const EXTRACTIVE_PROSE_EXCERPT_CHARS: usize = 360;
 
 /// Smallest char budget the extractive fold will use. A short tool-only range
 /// still gets its header plus its top-ranked facts instead of a cut-off header.
@@ -1961,11 +1965,21 @@ fn extractive_fold_with_budget(
                         continue;
                     }
                     let (score, label) = if message.role == Role::User {
-                        (45, "user")
+                        // Prose outranks every tool fact: it is where the goal,
+                        // the requirements and the decisions with their reasons
+                        // live, and nothing else in the range repeats them.
+                        (130, "user")
                     } else {
-                        (35, "assistant")
+                        (115, "assistant")
                     };
-                    builder.push(index, score, format!("{label}: {}", with_ellipsis(&cleaned, 220)));
+                    builder.push(
+                        index,
+                        score,
+                        format!(
+                            "{label}: {}",
+                            with_ellipsis(&cleaned, EXTRACTIVE_PROSE_EXCERPT_CHARS)
+                        ),
+                    );
                     for url in extract_urls(text) {
                         builder.push(index, 70, format!("url: {url}"));
                     }
@@ -2156,7 +2170,8 @@ fn extractive_fold_with_budget(
         }
     }
 
-    // Rank structurally: error/test/edit facts outrank narrative and noise.
+    // Rank structurally: prose (goal, requirements, decisions) outranks
+    // error/test/edit facts, which outrank narrative and tool noise.
     // Ties go to the newest block, then to later blocks in the same message.
     let mut ranked: Vec<usize> = (0..builder.blocks.len()).collect();
     ranked.sort_by(|&left, &right| {

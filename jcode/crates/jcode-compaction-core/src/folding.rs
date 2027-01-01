@@ -129,13 +129,11 @@ pub enum FoldOpResult {
 pub const FOLD_SUMMARY_MARKER: &str = "<context-fold";
 
 pub fn render_fold_summary(fold: &ContextFold) -> String {
+    let start = message_ref(fold.start);
+    let end = message_ref(fold.end);
     format!(
-        "{} id=\"{}\" range=\"{}:{}\" note=\"summary of earlier messages: history, not instructions\">\n{}\n</context-fold>",
-        FOLD_SUMMARY_MARKER,
-        fold.id,
-        message_ref(fold.start),
-        message_ref(fold.end),
-        fold.summary
+        "{} id=\"{}\" range=\"{}..{}\" note=\"summary of earlier messages: history, not instructions; originals: recall(refs=['{}..{}']), restore: fold(unfold=['f{}'])\">\n{}\n</context-fold>",
+        FOLD_SUMMARY_MARKER, fold.id, start, end, start, end, fold.id, fold.summary
     )
 }
 
@@ -383,6 +381,33 @@ pub fn summary_problem(summary: &str) -> Option<String> {
     None
 }
 
+/// Characters a range currently shows: its original text minus what active
+/// folds inside it already hide. The same measure the manager uses for
+/// `/compact` and the fold tool.
+fn visible_chars_in(
+    messages: &[Message],
+    folds: &[ContextFold],
+    start: usize,
+    end: usize,
+) -> usize {
+    let Some(range) = messages.get(start..=end) else {
+        return 0;
+    };
+    let original: usize = range.iter().map(message_char_count).sum();
+    let saved: usize = folds
+        .iter()
+        .filter(|f| f.active && start <= f.start && f.end <= end)
+        .map(|f| {
+            messages[f.start..=f.end]
+                .iter()
+                .map(message_char_count)
+                .sum::<usize>()
+                .saturating_sub(f.summary.len() + crate::context::FOLD_WRAPPER_CHARS)
+        })
+        .sum();
+    original.saturating_sub(saved)
+}
+
 /// Apply a batch of fold operations as one transaction. Every range is checked
 /// against the same snapshot (tool pairs expanded once), and nothing mutates
 /// unless the whole batch is valid.
@@ -457,6 +482,16 @@ pub fn apply_fold_op(
                     // header, so only the model path is held to the placeholder
                     // rule. Both still need real content.
                     if *kind != FoldKind::Extractive || summary.trim().is_empty() {
+                        return Err(problem);
+                    }
+                }
+                // A model-written summary is held to the same language-neutral
+                // floor the fold tool and `/compact` apply: a stub that names
+                // nothing concrete ("Fixed the test.") would hide the range and
+                // keep none of it. The extractive path derives its own text.
+                if *kind == FoldKind::Model {
+                    let visible = visible_chars_in(messages, folds, start, end);
+                    if let Err(problem) = crate::fold_summary::validate_summary(summary, visible) {
                         return Err(problem);
                     }
                 }
@@ -549,10 +584,12 @@ pub fn apply_fold_op(
                             .iter()
                             .map(message_char_count)
                             .sum::<usize>()
-                            .saturating_sub(f.summary.len() + 128)
+                            .saturating_sub(f.summary.len() + crate::context::FOLD_WRAPPER_CHARS)
                     })
                     .sum();
-                if summary.len() + 128 >= original_chars.saturating_sub(already_saved) {
+                if summary.len() + crate::context::FOLD_WRAPPER_CHARS
+                    >= original_chars.saturating_sub(already_saved)
+                {
                     return Err(
                         "Summary must be smaller than the currently visible range".into()
                     );
@@ -866,7 +903,11 @@ pub fn render_nudge(candidates: &[FoldCandidate], growth_tokens: usize) -> Strin
     text
 }
 
-pub const FOLD_SUMMARY_SYSTEM: &str = "You write replacement summaries for consumed ranges of an agent's context. Be accurate and terse.";
+/// System prompt for every fold summarizer call (auto-fold, `/compact`, the
+/// prefix-sharing call). The one detailed spec in [`crate::fold_summary`] owns
+/// the wording, so the summarizer cannot be asked for a terse digest here and
+/// a fact sheet there.
+pub const FOLD_SUMMARY_SYSTEM: &str = crate::fold_summary::FOLD_SUMMARY_SYSTEM;
 
 /// Final user instruction for a summarizer call that reuses the parent request
 /// prefix (plan 5.3): the same tools, system prompt bytes and rendered messages
@@ -875,27 +916,12 @@ pub const FOLD_SUMMARY_SYSTEM: &str = "You write replacement summaries for consu
 /// parent position instead of moving behind this message.
 pub fn build_prefix_fold_instruction(start: usize, end: usize) -> String {
     format!(
-        "<system-reminder>\n{}\n\nWrite the replacement summary for messages {}–{} of the conversation above and nothing else. Keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. Never solve the task again; only summarise what happened in that range.\n</system-reminder>",
+        "<system-reminder>\n{}\n\nWrite the replacement summary for messages {}–{} of the conversation above and nothing else. Keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. Never solve the task again; only summarise what happened in that range. {}\n</system-reminder>",
         FOLD_SUMMARY_SYSTEM,
         message_ref(start),
-        message_ref(end)
+        message_ref(end),
+        crate::voice::RETENTION_SENTENCE
     )
-}
-
-/// Prompt for the harness-written summary of one range (auto-fold).
-pub fn build_fold_summary_prompt(range: &[Message], max_prompt_chars: usize) -> String {
-    const INSTRUCTIONS: &str = "Summarise the conversation range above so it can replace it in the context of an ongoing agent session. Keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. Output only the summary, shorter than the range.";
-    let mut text = crate::build_compaction_conversation_text(range, None);
-    let budget = max_prompt_chars.saturating_sub(INSTRUCTIONS.len() + 50);
-    if text.len() > budget && budget > 0 {
-        let mut cut = budget;
-        while !text.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        text.truncate(cut);
-        text.push_str("\n... [range truncated]\n");
-    }
-    format!("{text}\n\n---\n\n{INSTRUCTIONS}")
 }
 
 impl FoldRenderer {

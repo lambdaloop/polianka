@@ -17,7 +17,7 @@ use jcode_message_types::{ContentBlock, Message, Role};
 
 /// Characters charged for the synthetic `<context-fold ...>` message the
 /// renderer substitutes for a folded range (opening tag, note and closing tag).
-pub const FOLD_WRAPPER_CHARS: usize = 128;
+pub const FOLD_WRAPPER_CHARS: usize = 224;
 
 /// EWMA weight applied to each `observed / estimated` calibration sample.
 pub const CALIBRATION_ALPHA: f32 = 0.2;

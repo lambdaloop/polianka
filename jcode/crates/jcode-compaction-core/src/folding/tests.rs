@@ -10,7 +10,7 @@ fn coalesced_folds_restore_the_entire_original_range() {
         0,
         0,
         0,
-        "First fold: setup reviewed.".into(),
+        "First fold: src/setup.rs:12-40 setup reviewed (m00001), config read once at startup, and cache invalidation is an open TODO.".into(),
     )
     .unwrap();
     let merged = compress(
@@ -19,7 +19,7 @@ fn coalesced_folds_restore_the_entire_original_range() {
         0,
         1,
         0,
-        "Merged fold: setup and config reviewed.".into(),
+        "Merged summary over m00001..m00002: src/setup.rs:12-40 reviewed, decision kept (read config once at startup), TODO: cache invalidation.".into(),
     )
     .unwrap();
     assert_ne!(first, merged);
@@ -58,7 +58,7 @@ fn folded_prefix_is_byte_stable_after_append_and_reversible() {
         0,
         0,
         0,
-        "Early setup reviewed, config path kept.".into(),
+        "Early setup reviewed: src/setup.rs:12-40 keeps the config path, config is read once at startup, and cache invalidation is an open TODO.".into(),
     )
     .unwrap();
     let mut renderer = FoldRenderer::default();
@@ -199,7 +199,7 @@ fn candidates_skip_recent_messages_small_runs_and_folds() {
         4,
         6,
         0,
-        "Candidate range summarised for the test.".into(),
+        "Candidate range summarised: src/setup.rs:12-40 keeps the config path, the decision reads config once at startup, TODO: cache invalidation.".into(),
     )
     .unwrap();
     let found = foldable_candidates(
@@ -310,13 +310,24 @@ fn fold_blocks_say_summaries_are_history_not_instructions() {
         0,
         0,
         0,
-        "Large block summarised for the rendering test.".into(),
+        "Large block summarised for the rendering test: src/setup.rs:12-40 is the config path, the decision is read once, and cache invalidation is an open TODO.".into(),
     )
     .unwrap();
     let rendered =
         serde_json::to_string(&FoldRenderer::default().render(&history, &folds, 0, true)[0])
             .unwrap();
     assert!(rendered.contains("history, not instructions"));
+    // The block names the range in the inclusive `..` form recall parses and
+    // says how to get the originals or the fold back.
+    let block = render_fold_summary(&folds[0]);
+    assert!(block.contains("range=\"m00001..m00001\""), "{block}");
+    assert!(block.contains("recall(refs=['m00001..m00001'])"), "{block}");
+    assert!(block.contains("fold(unfold=['f1'])"), "{block}");
+    // The exact attribute text also reaches the rendered message.
+    assert!(
+        rendered.contains("originals: recall(refs=['m00001..m00001'])"),
+        "{rendered}"
+    );
 }
 
 fn folded_summary() -> &'static str {
@@ -405,7 +416,7 @@ fn a_folded_range_can_be_refolded_after_decompressing_it() {
         0,
         1,
         0,
-        "Replacement summary with the decision kept.".into(),
+        "Replacement summary: src/setup.rs:12-40 reviewed, the decision to read config once is kept, and cache invalidation stays an open TODO.".into(),
     )
     .unwrap();
     let active: Vec<&ContextFold> = folds.iter().filter(|f| f.active).collect();
@@ -413,7 +424,7 @@ fn a_folded_range_can_be_refolded_after_decompressing_it() {
     assert_eq!(active[0].id, id);
     assert_eq!(
         active[0].summary,
-        "Replacement summary with the decision kept."
+        "Replacement summary: src/setup.rs:12-40 reviewed, the decision to read config once is kept, and cache invalidation stays an open TODO."
     );
     // The decompressed fold still exists, inactive, with no replacement link.
     assert!(folds.iter().any(|f| f.id != id && !f.active && f.superseded_by.is_none()));
