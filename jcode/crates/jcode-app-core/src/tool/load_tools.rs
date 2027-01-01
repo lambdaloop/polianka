@@ -34,7 +34,6 @@ pub(crate) const RARELY_USED_TOOLS: &[&str] = &[
     "scholar_references",
     "scholar_related",
     "scholar_search",
-    "session_search",
     "webfetch",
 ];
 

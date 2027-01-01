@@ -158,9 +158,11 @@ fn openai_native_checkpoint_restores_without_dirtying_persisted_state() -> anyho
 #[test]
 fn cjk_summary_survives_roundtrip() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    let mut session = base_session("fixture_cjk", 10);
+    let mut session = base_session("fixture_cjk", 12);
     let summary = "折叠摘要：修复了上下文计量错误，并保留了全部原始消息以便回溯。";
-    session.compaction = Some(Arc::new(state(vec![fold(1, 0, 5, summary, true)], 0)));
+    // The fold must cover more characters than the summary plus the rendered
+    // recall-note wrapper, or it saves nothing on this fixture.
+    session.compaction = Some(Arc::new(state(vec![fold(1, 0, 8, summary, true)], 0)));
     let loaded = roundtrip(dir.path(), "cjk", &session);
     let stored = loaded.compaction.as_ref().expect("compaction kept");
     assert_eq!(stored.folds[0].summary, summary);

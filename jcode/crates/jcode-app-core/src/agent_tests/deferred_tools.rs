@@ -379,8 +379,11 @@ async fn native_deferral_moves_rare_builtins_behind_the_loader() {
         .filter(|t| t.defer_loading && !t.name.starts_with("mcp__"))
         .map(|t| t.name.as_str())
         .collect();
-    for rare in ["session_search", "browser", "webfetch"] {
-        assert!(deferred.contains(&rare), "{rare} should be deferred");
+    // Every built-in the loader claims to defer must really be registered and
+    // deferred; a stale entry silently strands the model behind a loader that
+    // names a tool the registry no longer offers.
+    for rare in crate::tool::load_tools::RARELY_USED_TOOLS {
+        assert!(deferred.contains(rare), "{rare} should be deferred");
     }
     let loader = tools
         .iter()

@@ -26,6 +26,13 @@ impl EnvVarGuard {
         crate::env::set_var(key, value);
         Self { key, prev }
     }
+
+    /// Unset `key` for the guarded scope, restoring the previous value on drop.
+    fn remove(key: &'static str) -> Self {
+        let prev = std::env::var_os(key);
+        crate::env::remove_var(key);
+        Self { key, prev }
+    }
 }
 
 impl Drop for EnvVarGuard {
@@ -167,6 +174,26 @@ fn swarm_effort_display_label_follows_model_family_default_not_low() {
 #[test]
 fn detected_resume_terminal_recognizes_handterm_term_program() {
     let _env_lock = crate::storage::lock_test_env();
+    // Multiplexer and terminal markers outrank TERM_PROGRAM in detection, and
+    // the process running the tests often lives inside one of them (herdr sets
+    // HERDR_ENV/HERDR_PANE_ID), so clear them for this check.
+    let _cleared = [
+        "HERDR_ENV",
+        "HERDR_PANE_ID",
+        "HANDTERM_SESSION",
+        "HANDTERM_PID",
+        "ZELLIJ",
+        "ZELLIJ_PANE_ID",
+        "ZELLIJ_SESSION_NAME",
+        "STY",
+        "KITTY_PID",
+        "WEZTERM_EXECUTABLE",
+        "WEZTERM_PANE",
+        "ALACRITTY_WINDOW_ID",
+        "GHOSTTY_RESOURCES_DIR",
+        "GHOSTTY_BIN_DIR",
+    ]
+    .map(EnvVarGuard::remove);
     let _guard = EnvVarGuard::set_value("TERM_PROGRAM", "handterm");
     assert_eq!(detected_resume_terminal().as_deref(), Some("handterm"));
 }

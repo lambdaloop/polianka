@@ -530,19 +530,19 @@ async fn context_limit_recovery_announces_measured_token_counts() {
     let provider: Arc<dyn Provider> = Arc::new(NativeCompactionStreamProvider);
     let registry = Registry::new(provider.clone()).await;
     let mut agent = Agent::new(provider, registry);
-    agent
-        .registry
-        .compaction()
-        .write()
-        .await
-        .set_standard_compaction_enabled(true);
-    // These tests cover the standard (reactive) compaction path, not folding.
-    agent
-        .registry
-        .compaction()
-        .write()
-        .await
-        .set_mode(crate::config::CompactionMode::Reactive);
+    // Context-limit recovery folds through the sweep path. Standard
+    // (reactive) compaction is gone, so recovery runs in the default
+    // model-driven folding mode.
+    {
+        let compaction = agent.registry.compaction();
+        let mut manager = compaction.write().await;
+        manager.set_mode(crate::config::CompactionMode::ModelDriven);
+        // This fixture is far smaller than the 64k-token retention tail, so the
+        // keep budgets shrink to leave recovery a range to fold.
+        manager.set_fold_keep_recent(2);
+        manager.set_fold_keep_candidate_recent(2);
+        manager.set_fold_keep_tail_tokens(0);
+    }
     for idx in 0..40 {
         agent.add_message(
             if idx % 2 == 0 {
