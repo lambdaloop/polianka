@@ -13,6 +13,7 @@ fn large_state(tag: &str) -> StoredCompactionState {
         covers_up_to_turn: 3,
         original_turn_count: 7,
         compacted_count: 2,
+        pins: Vec::new(),
     }
 }
 

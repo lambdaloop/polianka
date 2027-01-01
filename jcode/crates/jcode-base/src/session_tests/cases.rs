@@ -607,6 +607,7 @@ fn test_save_persists_compaction_state() -> Result<()> {
             covers_up_to_turn: 8,
             original_turn_count: 8,
             compacted_count: 8,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -651,6 +652,7 @@ fn test_startup_stub_save_preserves_compaction_state() -> Result<()> {
             covers_up_to_turn: 3,
             original_turn_count: 3,
             compacted_count: 3,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -1510,6 +1512,7 @@ fn failed_wake_errors_follow_compacted_history_window() {
             covers_up_to_turn: 20,
             original_turn_count: 20,
             compacted_count: 100,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -1749,6 +1752,7 @@ fn test_render_messages_shows_recent_compacted_history_by_default() {
             covers_up_to_turn: 2,
             original_turn_count: 2,
             compacted_count: 2,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -1802,6 +1806,7 @@ fn test_render_messages_can_expand_compacted_history_window() {
             covers_up_to_turn: 2,
             original_turn_count: 2,
             compacted_count: 2,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -1882,6 +1887,7 @@ fn test_compacted_history_truncates_only_when_long_and_many_turns() {
             covers_up_to_turn: prefix_turns,
             original_turn_count: prefix_turns,
             compacted_count,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -1955,6 +1961,7 @@ fn test_compacted_history_never_truncates_single_long_turn() {
             covers_up_to_turn: 1,
             original_turn_count: 1,
             compacted_count,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -2019,6 +2026,7 @@ fn test_compacted_history_window_counts_renderable_messages_not_hidden_reminders
             covers_up_to_turn: 4,
             original_turn_count: 4,
             compacted_count: 4,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -2628,6 +2636,7 @@ fn restored_tool_image_boundaries_follow_returned_history_rows() {
             covers_up_to_turn: 1,
             original_turn_count: 1,
             compacted_count: 1,
+            pins: Vec::new(),
         }
         .into(),
     );
@@ -3057,6 +3066,7 @@ fn big_compaction(tag: &str) -> std::sync::Arc<crate::session::StoredCompactionS
         covers_up_to_turn: 3,
         original_turn_count: 3,
         compacted_count: 3,
+        pins: Vec::new(),
     }
     .into()
 }

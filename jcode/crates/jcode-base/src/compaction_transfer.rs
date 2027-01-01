@@ -40,5 +40,7 @@ pub async fn build_transfer_compaction_state(
         covers_up_to_turn: 0,
         original_turn_count: total_turns,
         compacted_count: 0,
+        // Pins describe ranges in the transcript being left behind.
+        pins: Vec::new(),
     }))
 }

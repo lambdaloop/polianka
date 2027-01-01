@@ -31,6 +31,7 @@ fn compacted_tool_session(turns: usize) -> Session {
             covers_up_to_turn: turns,
             original_turn_count: turns,
             compacted_count: session.messages.len(),
+            pins: Vec::new(),
         }
         .into(),
     );

@@ -680,6 +680,7 @@ fn persisted_state_restore_and_exports_share_encrypted_body() {
         covers_up_to_turn: 3,
         original_turn_count: 7,
         compacted_count: 2,
+        pins: Vec::new(),
     };
     let before = serde_json::to_vec(&state).unwrap();
     let mut manager = CompactionManager::new();
@@ -729,6 +730,7 @@ fn test_persisted_state_matches_is_exact_for_every_field_and_absence() {
         covers_up_to_turn: 3,
         original_turn_count: 7,
         compacted_count: 2,
+        pins: Vec::new(),
     };
     assert!(!manager.persisted_state_matches(Some(&state)));
     manager.restore_persisted_state(&state, 10);
@@ -774,6 +776,7 @@ fn persisted_state_comparison_probe() {
         covers_up_to_turn: 3,
         original_turn_count: 7,
         compacted_count: 2,
+        pins: Vec::new(),
     };
     let mut manager = CompactionManager::new();
     manager.restore_persisted_state(&state, 10);
@@ -1220,6 +1223,7 @@ fn restore_resets_summary_coverage_that_hides_no_turns() {
         covers_up_to_turn: 6,
         original_turn_count: 6,
         compacted_count: 0,
+        pins: Vec::new(),
     };
     let mut manager = CompactionManager::new();
     manager.restore_persisted_state(&state, 6);

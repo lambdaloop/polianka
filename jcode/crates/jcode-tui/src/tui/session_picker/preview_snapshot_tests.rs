@@ -90,6 +90,7 @@ fn foreign_or_changed_route_snapshots_are_rejected() {
                         covers_up_to_turn: 2,
                         original_turn_count: 3,
                         compacted_count: 2,
+                        pins: Vec::new(),
                     }
                     .into(),
                 )

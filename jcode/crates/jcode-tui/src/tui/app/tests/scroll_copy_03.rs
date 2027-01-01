@@ -855,6 +855,7 @@ fn compacted_history_app_with_remaining(turns: usize) -> App {
             covers_up_to_turn: turns,
             original_turn_count: turns,
             compacted_count,
+            pins: Vec::new(),
         }
         .into(),
     );

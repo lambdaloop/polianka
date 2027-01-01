@@ -597,3 +597,171 @@ fn status_stays_under_100ms_on_a_13_800_message_transcript() {
         "warm status took {warm:?} on 13,800 messages"
     );
 }
+
+
+#[test]
+fn apply_fold_ops_rejects_an_overlapping_batch_and_changes_nothing() {
+    use jcode_compaction_core::folding::{FoldKind, FoldOp};
+    let messages = history(40, 2_000);
+    let mut m = manager(200_000);
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    let before = m.context_revision();
+    let overlapping = [
+        FoldOp::Fold {
+            start: 0,
+            end: 6,
+            kind: FoldKind::Model,
+            summary: "First folded range kept paths and decisions.".into(),
+            auto: false,
+        },
+        FoldOp::Fold {
+            start: 5,
+            end: 12,
+            kind: FoldKind::Model,
+            summary: "Second folded range kept different facts twice.".into(),
+            auto: false,
+        },
+    ];
+    let error = m.apply_fold_ops(&overlapping, "model_driven").unwrap_err();
+    assert!(error.contains("overlap"), "unexpected error: {error}");
+    assert!(
+        error.contains("m00006") && error.contains("m00007"),
+        "must name both ranges: {error}"
+    );
+    assert!(m.folding.folds.is_empty());
+    assert_eq!(m.context_revision(), before);
+
+    let disjoint = [
+        FoldOp::Fold {
+            start: 0,
+            end: 6,
+            kind: FoldKind::Model,
+            summary: "First folded range kept paths and decisions.".into(),
+            auto: false,
+        },
+        FoldOp::Fold {
+            start: 8,
+            end: 14,
+            kind: FoldKind::Model,
+            summary: "Second folded range kept different facts twice.".into(),
+            auto: false,
+        },
+    ];
+    let results = m.apply_fold_ops(&disjoint, "model_driven").unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(m.folding.folds.iter().filter(|f| f.active).count(), 2);
+    assert!(m.context_revision() > before);
+}
+
+#[test]
+fn extractive_fold_needs_no_summary_and_is_deterministic() {
+    use jcode_compaction_core::folding::FoldKind;
+    let messages = history(40, 2_000);
+    let mut first = manager(200_000);
+    first.prepare_context_folds(&messages);
+    first.seed_restored_messages_with(&messages);
+    let id = first
+        .compress_context_with("m00001", "m00010", FoldKind::Extractive, String::new(), false)
+        .expect("extractive fold");
+    let fold = first.folding.folds.iter().find(|f| f.id == id).unwrap().clone();
+    assert_eq!(fold.kind, FoldKind::Extractive);
+    assert!(fold.summary.starts_with("[folds "), "summary: {}", fold.summary);
+
+    let mut second = manager(200_000);
+    second.prepare_context_folds(&messages);
+    second.seed_restored_messages_with(&messages);
+    second
+        .compress_context_with("m00001", "m00010", FoldKind::Extractive, String::new(), false)
+        .expect("extractive fold");
+    let repeat = second.folding.folds.iter().find(|f| f.id == id).unwrap().clone();
+    assert_eq!(fold.summary, repeat.summary);
+}
+
+#[test]
+fn supersede_needs_a_thirty_percent_cut_and_keeps_the_old_folds() {
+    use jcode_compaction_core::folding::FoldKind;
+    let messages = history(40, 2_000);
+    let mut m = manager(200_000);
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    let first = m
+        .compress_context(
+            "m00002",
+            "m00007",
+            "Folded range kept the build path and decisions A.".into(),
+        )
+        .unwrap();
+    let second = m
+        .compress_context(
+            "m00008",
+            "m00013",
+            "Folded range kept the test command and decisions B.".into(),
+        )
+        .unwrap();
+
+    let too_big = "B".repeat(900);
+    let error = m
+        .supersede_folds("m00002", "m00013", FoldKind::Model, too_big)
+        .unwrap_err();
+    assert!(error.contains("30%"), "unexpected error: {error}");
+    assert_eq!(m.folding.folds.iter().filter(|f| f.active).count(), 2);
+
+    let merged = m
+        .supersede_folds(
+            "m00002",
+            "m00013",
+            FoldKind::Model,
+            "Merged: build and test paths with decisions A and B.".into(),
+        )
+        .expect("consolidate");
+    let active: Vec<_> = m.folding.folds.iter().filter(|f| f.active).collect();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].id, merged);
+    for id in [first, second] {
+        let old = m.folding.folds.iter().find(|f| f.id == id).unwrap();
+        assert!(!old.active);
+        assert_eq!(old.superseded_by, Some(merged));
+    }
+}
+
+#[test]
+fn pins_survive_a_persisted_state_round_trip() {
+    let messages = history(40, 2_000);
+    let mut m = manager(200_000);
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    m.pin_refs("m00001", "m00005").unwrap();
+    let state = m.persisted_state().expect("pins are persisted state");
+    assert_eq!(state.pins, vec![(0, 4)]);
+
+    let mut restored = manager(200_000);
+    restored.restore_persisted_state_with(&state, &messages);
+    restored.prepare_context_folds(&messages);
+    assert_eq!(restored.persisted_state().unwrap().pins, vec![(0, 4)]);
+    assert!(restored.persisted_state_matches(Some(&state)));
+    assert_eq!(
+        restored.context_fold_status()["pinned"],
+        serde_json::json!([{"start": "m00001", "end": "m00005"}])
+    );
+
+    restored.unpin_refs("m00001", "m00005").unwrap();
+    assert!(restored.persisted_state().is_none());
+    assert!(!restored.persisted_state_matches(Some(&state)));
+}
+
+#[test]
+fn candidates_and_the_first_foldable_ref_answer_the_fold_tool() {
+    let messages = history(40, 2_000);
+    let mut m = manager(200_000);
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    assert_eq!(m.first_foldable_ref(), "m00001");
+    let all = m.current_candidates(usize::MAX);
+    assert!(!all.is_empty());
+    assert_eq!(all[0].start, 0);
+    assert_eq!(m.current_candidates(1).len(), 1);
+
+    m.compacted_count = 4;
+    assert_eq!(m.first_foldable_ref(), "m00005");
+}

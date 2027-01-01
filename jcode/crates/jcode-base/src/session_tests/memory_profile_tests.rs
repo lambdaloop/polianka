@@ -116,6 +116,7 @@ fn test_debug_memory_profile_reports_messages_and_provider_cache() {
             covers_up_to_turn: 7,
             original_turn_count: 9,
             compacted_count: 7,
+            pins: Vec::new(),
         }
         .into(),
     );

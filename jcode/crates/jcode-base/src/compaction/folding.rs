@@ -11,6 +11,12 @@ enum TranscriptEdit {
     Replace,
 }
 
+/// Characters a rendered fold summary adds around the summary text itself.
+const FOLD_WRAPPER_CHARS: usize = 128;
+/// A consolidated summary has to hide at least this much of what the range
+/// currently shows, so a supersede always shrinks the context.
+const MIN_SUPERSEDE_CUT_PERCENT: usize = 30;
+
 /// A range the model unfolded on purpose. Auto-fold holds off on it until new
 /// material has piled up after it, so an unfold is never undone next turn.
 #[derive(Debug, Clone, Copy)]
@@ -127,6 +133,7 @@ impl CompactionManager {
         // rendered or repaired. Everything else is kept: folds are records, not
         // caches, so the repair pass deactivates instead of deleting.
         self.folding.folds.retain(|fold| fold.start <= fold.end);
+        self.folding.pins.clone_from(&state.pins);
         self.repair_fold_overlaps();
         self.clamp_compacted_count_to_folds();
     }
@@ -324,6 +331,20 @@ impl CompactionManager {
         end: &str,
         summary: String,
     ) -> Result<u64, String> {
+        self.compress_context_with(start, end, FoldKind::Model, summary, false)
+    }
+
+    /// Fold a range with an explicit kind. An extractive fold needs no summary
+    /// from the caller: the summary is derived deterministically from the
+    /// validated range so it costs nothing and never varies between runs.
+    pub fn compress_context_with(
+        &mut self,
+        start: &str,
+        end: &str,
+        kind: FoldKind,
+        summary: String,
+        auto: bool,
+    ) -> Result<u64, String> {
         if self.mode != crate::config::CompactionMode::ModelDriven {
             return Err("Enable model_driven compaction first".into());
         }
@@ -335,6 +356,180 @@ impl CompactionManager {
                 folding::message_ref(self.compacted_count)
             ));
         }
+        self.ensure_not_reserved(start, end)?;
+        let summary = self.fold_summary_for(start, end, kind, summary)?;
+        let ops = [FoldOp::Fold {
+            start,
+            end,
+            kind,
+            summary,
+            auto,
+        }];
+        let results = folding::apply_fold_op(
+            &mut self.folding.folds,
+            &self.folding.history,
+            &ops,
+            self.compacted_count,
+        )?;
+        let id = match results.first() {
+            Some(FoldOpResult::Folded { id, .. }) => *id,
+            _ => return Err("Fold produced no result".into()),
+        };
+        self.fold_changed(if auto { "auto_fold" } else { "model_driven" });
+        Ok(id)
+    }
+
+    /// Apply a batch of fold-engine operations as one transaction. Every
+    /// operation is validated against one snapshot of the transcript, so a
+    /// batch commits whole or leaves the fold table untouched.
+    pub fn apply_fold_ops(
+        &mut self,
+        ops: &[folding::FoldOp],
+        trigger: &str,
+    ) -> Result<Vec<folding::FoldOpResult>, String> {
+        if self.mode != crate::config::CompactionMode::ModelDriven {
+            return Err("Enable model_driven compaction first".into());
+        }
+        if ops.is_empty() {
+            return Ok(Vec::new());
+        }
+        for op in ops {
+            if let FoldOp::Fold { start, end, .. } | FoldOp::Supersede { start, end, .. } = op {
+                if *start < self.compacted_count {
+                    return Err(format!(
+                        "Range starts behind the summary boundary. Start at {} or later.",
+                        folding::message_ref(self.compacted_count)
+                    ));
+                }
+                self.ensure_not_reserved(*start, *end)?;
+            }
+        }
+        let results = folding::apply_fold_op(
+            &mut self.folding.folds,
+            &self.folding.history,
+            ops,
+            self.compacted_count,
+        )?;
+        self.fold_changed(trigger);
+        Ok(results)
+    }
+
+    /// Replace a contiguous run of active folds with one summary. The merged
+    /// summary has to cut at least 30% of what the range shows today, so a
+    /// consolidation never leaves the context the same size.
+    pub fn supersede_folds(
+        &mut self,
+        start: &str,
+        end: &str,
+        kind: FoldKind,
+        summary: String,
+    ) -> Result<u64, String> {
+        if self.mode != crate::config::CompactionMode::ModelDriven {
+            return Err("Enable model_driven compaction first".into());
+        }
+        let start_ref = start;
+        let end_ref = end;
+        let start = folding::parse_ref(start)?;
+        let end = folding::parse_ref(end)?;
+        if start < self.compacted_count {
+            return Err(format!(
+                "Range starts behind the summary boundary. Start at {} or later.",
+                folding::message_ref(self.compacted_count)
+            ));
+        }
+        self.ensure_not_reserved(start, end)?;
+        let (expanded_start, expanded_end) =
+            folding::safe_range(&self.folding.history, start, end)?;
+        if !self.folding.folds.iter().any(|f| {
+            f.active && expanded_start <= f.start && f.end <= expanded_end
+        }) {
+            return Err(format!(
+                "No active fold inside {start_ref}–{end_ref}. Use fold to summarise raw messages."
+            ));
+        }
+        let summary = self.fold_summary_for(start, end, kind, summary)?;
+        let visible = self.visible_chars_in(expanded_start, expanded_end);
+        let new_chars = summary.len() + FOLD_WRAPPER_CHARS;
+        let cut_percent = visible
+            .saturating_sub(new_chars)
+            .saturating_mul(100)
+            / visible.max(1);
+        if cut_percent < MIN_SUPERSEDE_CUT_PERCENT {
+            return Err(format!(
+                "Consolidated summary would cut only {cut_percent}% of {visible} visible chars (new summary {new_chars} chars). A supersede must cut at least {MIN_SUPERSEDE_CUT_PERCENT}%. Try kind=extractive or narrow the range."
+            ));
+        }
+        let ops = [FoldOp::Supersede {
+            start,
+            end,
+            kind,
+            summary,
+            auto: false,
+        }];
+        let results = folding::apply_fold_op(
+            &mut self.folding.folds,
+            &self.folding.history,
+            &ops,
+            self.compacted_count,
+        )?;
+        let id = match results.first() {
+            Some(FoldOpResult::Folded { id, .. }) => *id,
+            _ => return Err("Supersede produced no result".into()),
+        };
+        self.fold_changed("model_driven");
+        Ok(id)
+    }
+
+    /// Characters the range currently shows: original text minus what folds
+    /// inside it already hide.
+    fn visible_chars_in(&self, start: usize, end: usize) -> usize {
+        let history = &self.folding.history;
+        let Some(range) = history.get(start..=end) else {
+            return 0;
+        };
+        let original: usize = range.iter().map(message_char_count).sum();
+        let saved: usize = self
+            .folding
+            .folds
+            .iter()
+            .filter(|f| f.active && start <= f.start && f.end <= end)
+            .map(|f| {
+                history[f.start..=f.end]
+                    .iter()
+                    .map(message_char_count)
+                    .sum::<usize>()
+                    .saturating_sub(f.summary.len() + FOLD_WRAPPER_CHARS)
+            })
+            .sum();
+        original.saturating_sub(saved)
+    }
+
+    /// A model fold uses the summary the caller wrote; an extractive fold builds
+    /// one from the validated range so no provider call is required.
+    fn fold_summary_for(
+        &self,
+        start: usize,
+        end: usize,
+        kind: FoldKind,
+        summary: String,
+    ) -> Result<String, String> {
+        match kind {
+            FoldKind::Model => Ok(summary),
+            FoldKind::Extractive => {
+                let (start, end) = folding::safe_range(&self.folding.history, start, end)?;
+                let range = self
+                    .folding
+                    .history
+                    .get(start..=end)
+                    .ok_or("Invalid message range")?;
+                Ok(jcode_compaction_core::fold_summary::extractive_fold_at(
+                    range, start,
+                ))
+            }
+        }
+    }
+
+    fn ensure_not_reserved(&self, start: usize, end: usize) -> Result<(), String> {
         if let Some((reserved_start, reserved_end)) = self
             .folding
             .reserved
@@ -348,25 +543,19 @@ impl CompactionManager {
                 folding::message_ref(reserved_end)
             ));
         }
-        let ops = [FoldOp::Fold {
-            start,
-            end,
-            kind: FoldKind::Model,
-            summary,
-            auto: false,
-        }];
-        let results = folding::apply_fold_op(
-            &mut self.folding.folds,
-            &self.folding.history,
-            &ops,
-            self.compacted_count,
-        )?;
-        let id = match results.first() {
-            Some(FoldOpResult::Folded { id, .. }) => *id,
-            _ => return Err("Fold produced no result".into()),
-        };
-        self.fold_changed("model_driven");
-        Ok(id)
+        Ok(())
+    }
+
+    /// Foldable candidates for the current foldable window, oldest first.
+    pub fn current_candidates(&self, max: usize) -> Vec<folding::FoldCandidate> {
+        let mut candidates = self.foldable_view(self.foldable_end()).candidates;
+        candidates.truncate(max);
+        candidates
+    }
+
+    /// First ref a fold may start at: the legacy compaction boundary.
+    pub fn first_foldable_ref(&self) -> String {
+        folding::message_ref(self.foldable_floor())
     }
 
     /// Messages a stored fold replaces, after the core widened the range.
@@ -439,6 +628,20 @@ impl CompactionManager {
             .pins
             .retain(|p| !ranges_overlap(*p, (start, end)));
         self.folding.pins.len() != before
+    }
+
+    /// Pin a ref range (`m00001`–`m00004`).
+    pub fn pin_refs(&mut self, start: &str, end: &str) -> Result<(), String> {
+        let start = folding::parse_ref(start)?;
+        let end = folding::parse_ref(end)?;
+        self.pin_range(start, end)
+    }
+
+    /// Drop a pin named by refs (`m00001`–`m00004`).
+    pub fn unpin_refs(&mut self, start: &str, end: &str) -> Result<bool, String> {
+        let start = folding::parse_ref(start)?;
+        let end = folding::parse_ref(end)?;
+        Ok(self.unpin_range(start, end))
     }
 
     /// Release a range a fold attempt reserved before calling a summarizer.
@@ -805,10 +1008,15 @@ impl CompactionManager {
         state: Option<&crate::session::StoredCompactionState>,
     ) -> bool {
         match state {
-            None => self.active_summary.is_none() && self.folding.folds.is_empty(),
+            None => {
+                self.active_summary.is_none()
+                    && self.folding.folds.is_empty()
+                    && self.folding.pins.is_empty()
+            }
             Some(state) => {
                 self.compacted_count == state.compacted_count
                     && self.folding.folds == state.folds
+                    && self.folding.pins == state.pins
                     && match &self.active_summary {
                         Some(summary) => {
                             summary.text == state.summary_text
@@ -828,7 +1036,10 @@ impl CompactionManager {
     }
 
     pub fn persisted_state(&self) -> Option<crate::session::StoredCompactionState> {
-        if self.active_summary.is_none() && self.folding.folds.is_empty() {
+        if self.active_summary.is_none()
+            && self.folding.folds.is_empty()
+            && self.folding.pins.is_empty()
+        {
             return None;
         }
         let summary = self.active_summary.as_ref();
@@ -839,6 +1050,7 @@ impl CompactionManager {
             original_turn_count: summary.map(|s| s.original_turn_count).unwrap_or(0),
             compacted_count: self.compacted_count,
             folds: self.folding.folds.clone(),
+            pins: self.folding.pins.clone(),
         })
     }
 

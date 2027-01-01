@@ -550,6 +550,7 @@ async fn enter_creates_selfdev_session_in_test_mode() {
             original_turn_count: 1,
             compacted_count: 1,
             folds: Vec::new(),
+            pins: Vec::new(),
         }
         .into(),
     );

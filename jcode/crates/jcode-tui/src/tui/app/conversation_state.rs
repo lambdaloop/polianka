@@ -246,6 +246,7 @@ impl App {
             covers_up_to_turn: compacted_count,
             original_turn_count: compacted_count,
             compacted_count,
+            pins: Vec::new(),
         };
 
         self.session.compaction = Some(Arc::new(state.clone()));

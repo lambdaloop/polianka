@@ -353,14 +353,16 @@ pub fn apply_fold_op(
             FoldOp::Fold {
                 start,
                 end,
+                kind,
                 summary,
-                ..
+                auto: _,
             }
             | FoldOp::Supersede {
                 start,
                 end,
+                kind,
                 summary,
-                ..
+                auto: _,
             } => {
                 let (start, end) = index.expand(messages.len(), *start, *end)?;
                 if start < min_start {
@@ -394,7 +396,12 @@ pub fn apply_fold_op(
                     return Err("Include the whole active fold or decompress it first.".into());
                 }
                 if let Some(problem) = summary_problem(summary) {
-                    return Err(problem);
+                    // Extractive summaries open with their own bracketed range
+                    // header, so only the model path is held to the placeholder
+                    // rule. Both still need real content.
+                    if *kind != FoldKind::Extractive || summary.trim().is_empty() {
+                        return Err(problem);
+                    }
                 }
                 // A rendered fold summary is not transcript text; folding it
                 // again would hide the summary behind a summary of itself.

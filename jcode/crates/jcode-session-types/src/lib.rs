@@ -332,6 +332,9 @@ pub struct StoredCompactionState {
     pub covers_up_to_turn: usize,
     pub original_turn_count: usize,
     pub compacted_count: usize,
+    /// Ranges the model pinned so auto-fold leaves them alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<(usize, usize)>,
 }
 
 impl StoredMessage {
