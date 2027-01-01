@@ -23,10 +23,20 @@ fn coalesced_folds_restore_the_entire_original_range() {
     )
     .unwrap();
     assert_ne!(first, merged);
-    assert_eq!(folds.len(), 1);
+    // Superseding keeps the replaced fold, inactive and pointing at its
+    // replacement, so no stored summary is dropped silently.
+    assert_eq!(folds.len(), 2);
+    assert_eq!(folds[0].id, first);
+    assert!(!folds[0].active);
+    assert_eq!(folds[0].superseded_by, Some(merged));
+    let active: Vec<&ContextFold> = folds.iter().filter(|f| f.active).collect();
+    assert_eq!(active.len(), 1);
+    assert_eq!((active[0].id, active[0].start, active[0].end), (merged, 0, 1));
     let mut renderer = FoldRenderer::default();
     assert_eq!(renderer.render(&history, &folds, 0, true).len(), 3);
-    folds[0].active = false;
+    for fold in folds.iter_mut() {
+        fold.active = false;
+    }
     let restored = renderer.render(&history, &folds, 0, false);
     assert_eq!(
         serde_json::to_vec(&history).unwrap(),
@@ -398,12 +408,15 @@ fn a_folded_range_can_be_refolded_after_decompressing_it() {
         "Replacement summary with the decision kept.".into(),
     )
     .unwrap();
-    assert_eq!(folds.len(), 1);
-    assert_eq!(folds[0].id, id);
+    let active: Vec<&ContextFold> = folds.iter().filter(|f| f.active).collect();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].id, id);
     assert_eq!(
-        folds[0].summary,
+        active[0].summary,
         "Replacement summary with the decision kept."
     );
+    // The decompressed fold still exists, inactive, with no replacement link.
+    assert!(folds.iter().any(|f| f.id != id && !f.active && f.superseded_by.is_none()));
 }
 
 /// A real summary over an identical folded range used to replace the fold and

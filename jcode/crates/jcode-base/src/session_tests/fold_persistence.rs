@@ -16,6 +16,8 @@ fn state() -> StoredCompactionState {
             summary: "folded context".into(),
             active: true,
             auto: false,
+            kind: jcode_compaction_core::folding::FoldKind::Model,
+            superseded_by: None,
         }],
     }
 }

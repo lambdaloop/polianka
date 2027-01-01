@@ -79,6 +79,8 @@ fn inactive_and_unrendered_folds_are_ignored() {
         summary: "inactive".into(),
         active: false,
         auto: false,
+        kind: crate::folding::FoldKind::Model,
+        superseded_by: None,
     }];
     let base = snapshot(&history, &folds, 0, StaticPrefix::measured(0, 0), 200_000);
     assert_eq!(base.active_folds, 0);

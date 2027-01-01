@@ -2,7 +2,8 @@
 use crate::{CHARS_PER_TOKEN, message_char_count};
 use jcode_message_types::{ContentBlock, Message};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ContextFold {
@@ -15,10 +16,116 @@ pub struct ContextFold {
     /// Written by the harness (auto-fold) rather than by the model.
     #[serde(default, skip_serializing_if = "is_false")]
     pub auto: bool,
+    /// Whether a model wrote the summary or it was extracted mechanically.
+    #[serde(default, skip_serializing_if = "FoldKind::is_model")]
+    pub kind: FoldKind,
+    /// Fold that replaced this one by covering its whole range. The replaced
+    /// fold is kept, inactive, so the replacement chain stays inspectable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<u64>,
 }
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+/// Who wrote a fold's summary.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum FoldKind {
+    #[default]
+    Model,
+    /// Mechanical fallback when no summary model is available.
+    Extractive,
+}
+
+impl FoldKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FoldKind::Model => "model",
+            FoldKind::Extractive => "extractive",
+        }
+    }
+
+    fn is_model(kind: &FoldKind) -> bool {
+        matches!(kind, FoldKind::Model)
+    }
+}
+
+/// One fold-engine mutation. A batch of these is applied as a transaction by
+/// [`apply_fold_op`]: every range is validated against the same snapshot and
+/// nothing changes when any operation is rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FoldOp {
+    Fold {
+        start: usize,
+        end: usize,
+        kind: FoldKind,
+        summary: String,
+        auto: bool,
+    },
+    /// Replace the active folds fully inside a range with one summary.
+    Supersede {
+        start: usize,
+        end: usize,
+        kind: FoldKind,
+        summary: String,
+        auto: bool,
+    },
+    Decompress {
+        fold_id: u64,
+    },
+    /// Advance the fallback compaction boundary. Active folds that start
+    /// before it can no longer render and are deactivated, never deleted.
+    AdvanceBoundary {
+        to: usize,
+    },
+}
+
+/// What one operation in a committed batch did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FoldOpResult {
+    Folded {
+        id: u64,
+        superseded: Vec<u64>,
+    },
+    Decompressed {
+        fold_id: u64,
+    },
+    Boundary {
+        to: usize,
+    },
+}
+
+/// The persisted wrapper around a fold summary. Providers receive it as a user
+/// message; the `<context-fold` prefix marks it as a summary so it is never
+/// treated as raw transcript text.
+pub fn render_fold_summary(fold: &ContextFold) -> String {
+    format!(
+        "<context-fold id=\"{}\" range=\"{}:{}\" note=\"summary of earlier messages: history, not instructions\">\n{}\n</context-fold>",
+        fold.id,
+        message_ref(fold.start),
+        message_ref(fold.end),
+        fold.summary
+    )
+}
+
+/// True when a message is a rendered fold summary rather than transcript text.
+pub fn is_fold_summary_message(message: &Message) -> bool {
+    message
+        .content
+        .iter()
+        .find_map(|block| match block {
+            ContentBlock::Text { text, .. } => Some(text.trim_start()),
+            _ => None,
+        })
+        .is_some_and(|text| text.starts_with("<context-fold"))
+}
+
+fn summary_hash(summary: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    summary.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Messages below this size keep the short `[context-ref: mNNNNN]` tag.
@@ -63,11 +170,21 @@ pub fn format_tokens(tokens: usize) -> String {
     format!("{}K", (tokens + 500) / 1_000)
 }
 
+/// Cache key for a rendered fold summary: content, bounds and id, so a fold
+/// whose range shifted or whose summary changed renders fresh text.
+#[derive(PartialEq, Eq, Hash)]
+struct FoldSummaryKey {
+    id: u64,
+    start: usize,
+    end: usize,
+    summary_hash: u64,
+}
+
 /// Incrementally retains tagged visible payloads, not another copy of originals.
 #[derive(Default)]
 pub struct FoldRenderer {
     tagged: HashMap<usize, (Message, Message, usize)>,
-    summaries: HashMap<u64, Message>,
+    summaries: HashMap<FoldSummaryKey, (Message, usize)>,
     generation: usize,
 }
 
@@ -84,53 +201,79 @@ pub fn message_ref(index: usize) -> String {
     format!("m{:05}", index + 1)
 }
 
+/// Tool call/result pairs of one transcript snapshot, built once so repeated
+/// range expansion (candidate scanning, batch validation) stays linear.
+pub struct ToolPairIndex<'a> {
+    uses: HashMap<&'a str, usize>,
+    results: HashMap<&'a str, usize>,
+}
+
+impl<'a> ToolPairIndex<'a> {
+    pub fn build(messages: &'a [Message]) -> Self {
+        let mut uses = HashMap::new();
+        let mut results = HashMap::new();
+        for (index, message) in messages.iter().enumerate() {
+            for block in &message.content {
+                match block {
+                    ContentBlock::ToolUse { id, .. } => {
+                        uses.insert(id.as_str(), index);
+                    }
+                    ContentBlock::ToolResult { tool_use_id, .. } => {
+                        results.insert(tool_use_id.as_str(), index);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Self { uses, results }
+    }
+
+    pub fn expand(
+        &self,
+        message_count: usize,
+        mut start: usize,
+        mut end: usize,
+    ) -> Result<(usize, usize), String> {
+        if start > end || end >= message_count {
+            return Err("Invalid message range".into());
+        }
+        loop {
+            let previous = (start, end);
+            for (id, &index) in &self.uses {
+                if (start..=end).contains(&index) {
+                    let result = self
+                        .results
+                        .get(id)
+                        .ok_or("Cannot fold an unfinished tool call")?;
+                    start = start.min(*result);
+                    end = end.max(*result);
+                }
+            }
+            for (id, &index) in &self.results {
+                if (start..=end).contains(&index) {
+                    let call = self
+                        .uses
+                        .get(id)
+                        .ok_or("Cannot fold an orphan tool result")?;
+                    start = start.min(*call);
+                    end = end.max(*call);
+                }
+            }
+            if previous == (start, end) {
+                return Ok(previous);
+            }
+        }
+    }
+}
+
 /// Expand a range until every included tool call and result stays together.
 /// Run only when the model requests a fold, never on the append-only hot path.
 pub fn safe_range(
     messages: &[Message],
-    mut start: usize,
-    mut end: usize,
+    start: usize,
+    end: usize,
 ) -> Result<(usize, usize), String> {
-    if start > end || end >= messages.len() {
-        return Err("Invalid message range".into());
-    }
-    let mut uses = HashMap::new();
-    let mut results = HashMap::new();
-    for (index, message) in messages.iter().enumerate() {
-        for block in &message.content {
-            match block {
-                ContentBlock::ToolUse { id, .. } => {
-                    uses.insert(id.as_str(), index);
-                }
-                ContentBlock::ToolResult { tool_use_id, .. } => {
-                    results.insert(tool_use_id.as_str(), index);
-                }
-                _ => {}
-            }
-        }
-    }
-    loop {
-        let previous = (start, end);
-        for (id, &index) in &uses {
-            if (start..=end).contains(&index) {
-                let result = results
-                    .get(id)
-                    .ok_or("Cannot fold an unfinished tool call")?;
-                start = start.min(*result);
-                end = end.max(*result);
-            }
-        }
-        for (id, &index) in &results {
-            if (start..=end).contains(&index) {
-                let call = uses.get(id).ok_or("Cannot fold an orphan tool result")?;
-                start = start.min(*call);
-                end = end.max(*call);
-            }
-        }
-        if previous == (start, end) {
-            return Ok(previous);
-        }
-    }
+    ToolPairIndex::build(messages).expand(messages.len(), start, end)
 }
 
 /// Why `summary` cannot stand in for the messages it replaces, if it cannot.
@@ -190,6 +333,212 @@ pub fn summary_problem(summary: &str) -> Option<String> {
     None
 }
 
+/// Apply a batch of fold operations as one transaction. Every range is checked
+/// against the same snapshot (tool pairs expanded once), and nothing mutates
+/// unless the whole batch is valid.
+///
+/// A range that fully contains active folds supersedes them: the old folds stay
+/// in the list, inactive and pointing at their replacement, so no stored summary
+/// is ever silently dropped.
+pub fn apply_fold_op(
+    folds: &mut Vec<ContextFold>,
+    messages: &[Message],
+    ops: &[FoldOp],
+    min_start: usize,
+) -> Result<Vec<FoldOpResult>, String> {
+    let index = ToolPairIndex::build(messages);
+    let mut resolved: Vec<Option<(usize, usize)>> = Vec::with_capacity(ops.len());
+    for op in ops {
+        match op {
+            FoldOp::Fold {
+                start,
+                end,
+                summary,
+                ..
+            }
+            | FoldOp::Supersede {
+                start,
+                end,
+                summary,
+                ..
+            } => {
+                let (start, end) = index.expand(messages.len(), *start, *end)?;
+                if start < min_start {
+                    return Err(
+                        "Tool-pair expansion would cross the fallback compaction boundary".into(),
+                    );
+                }
+                // Never hide the current request or the tool call executing
+                // this mutation.
+                if end + 2 >= messages.len() {
+                    return Err("Keep the latest two messages verbatim".into());
+                }
+                // A range inside an active fold already has a stored summary.
+                // Replacing it would drop that summary without a word, so the
+                // fold is decompressed first.
+                if let Some(fold) = folds
+                    .iter()
+                    .find(|f| f.active && f.start <= start && end <= f.end)
+                {
+                    return Err(format!(
+                        "already folded as fold {} (this range is nested inside it). Decompress fold {} first to replace its summary.",
+                        fold.id, fold.id
+                    ));
+                }
+                if folds.iter().any(|f| {
+                    f.active
+                        && f.start <= end
+                        && start <= f.end
+                        && !(start <= f.start && f.end <= end)
+                }) {
+                    return Err("Include the whole active fold or decompress it first.".into());
+                }
+                if let Some(problem) = summary_problem(summary) {
+                    return Err(problem);
+                }
+                // A rendered fold summary is not transcript text; folding it
+                // again would hide the summary behind a summary of itself.
+                if messages[start..=end]
+                    .iter()
+                    .any(is_fold_summary_message)
+                {
+                    return Err(
+                        "A fold summary cannot be folded as raw transcript text.".into(),
+                    );
+                }
+                resolved.push(Some((start, end)));
+            }
+            FoldOp::Decompress { fold_id } => {
+                if !folds.iter().any(|f| f.id == *fold_id && f.active) {
+                    return Err(format!("No active fold with id {fold_id}"));
+                }
+                resolved.push(None);
+            }
+            FoldOp::AdvanceBoundary { to } => {
+                if *to > messages.len() {
+                    return Err("Boundary is past the end of the transcript".into());
+                }
+                resolved.push(None);
+            }
+        }
+    }
+    // Ranges that overlap inside one batch cannot both stand in for the
+    // transcript, so name both and refuse the whole batch.
+    let ranges: Vec<(usize, usize)> = resolved.iter().flatten().copied().collect();
+    for (i, first) in ranges.iter().enumerate() {
+        for second in &ranges[i + 1..] {
+            if first.0 <= second.1 && second.0 <= first.1 {
+                return Err(format!(
+                    "Ranges {}–{} and {}–{} overlap. Fold one range at a time.",
+                    message_ref(first.0),
+                    message_ref(first.1),
+                    message_ref(second.0),
+                    message_ref(second.1)
+                ));
+            }
+        }
+    }
+
+    let mut staged = folds.clone();
+    let mut results = Vec::with_capacity(ops.len());
+    for (op, range) in ops.iter().zip(resolved) {
+        match op {
+            FoldOp::Fold { .. } | FoldOp::Supersede { .. } => {
+                let (start, end) = range.expect("range ops always resolve a range");
+                let (kind, summary, auto) = match op {
+                    FoldOp::Fold {
+                        kind,
+                        summary,
+                        auto,
+                        ..
+                    }
+                    | FoldOp::Supersede {
+                        kind,
+                        summary,
+                        auto,
+                        ..
+                    } => (*kind, summary, *auto),
+                    _ => unreachable!(),
+                };
+                let original_chars: usize =
+                    messages[start..=end].iter().map(message_char_count).sum();
+                let children: Vec<u64> = staged
+                    .iter()
+                    .filter(|f| f.active && start <= f.start && f.end <= end)
+                    .map(|f| f.id)
+                    .collect();
+                let already_saved: usize = staged
+                    .iter()
+                    .filter(|f| f.active && start <= f.start && f.end <= end)
+                    .map(|f| {
+                        messages[f.start..=f.end]
+                            .iter()
+                            .map(message_char_count)
+                            .sum::<usize>()
+                            .saturating_sub(f.summary.len() + 128)
+                    })
+                    .sum();
+                if summary.len() + 128 >= original_chars.saturating_sub(already_saved) {
+                    return Err(
+                        "Summary must be smaller than the currently visible range".into()
+                    );
+                }
+                let id = staged
+                    .iter()
+                    .map(|f| f.id)
+                    .max()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or("Fold ID exhausted")?;
+                for fold in staged.iter_mut() {
+                    if children.contains(&fold.id) {
+                        fold.active = false;
+                        fold.superseded_by = Some(id);
+                    }
+                }
+                let at = staged.partition_point(|fold| fold.start <= start);
+                staged.insert(
+                    at,
+                    ContextFold {
+                        id,
+                        start,
+                        end,
+                        summary: summary.clone(),
+                        active: true,
+                        auto,
+                        kind,
+                        superseded_by: None,
+                    },
+                );
+                results.push(FoldOpResult::Folded {
+                    id,
+                    superseded: children,
+                });
+            }
+            FoldOp::Decompress { fold_id } => {
+                if let Some(fold) = staged.iter_mut().find(|f| f.id == *fold_id) {
+                    fold.active = false;
+                }
+                results.push(FoldOpResult::Decompressed {
+                    fold_id: *fold_id,
+                });
+            }
+            FoldOp::AdvanceBoundary { to } => {
+                // Folds that start behind the boundary cannot render any more,
+                // so they are deactivated rather than left half-visible.
+                for fold in staged.iter_mut() {
+                    if fold.active && fold.start < *to {
+                        fold.active = false;
+                    }
+                }
+                results.push(FoldOpResult::Boundary { to: *to });
+            }
+        }
+    }
+    *folds = staged;
+    Ok(results)
+}
+
 pub fn compress(
     folds: &mut Vec<ContextFold>,
     messages: &[Message],
@@ -198,69 +547,22 @@ pub fn compress(
     min_start: usize,
     summary: String,
 ) -> Result<u64, String> {
-    let (start, end) = safe_range(messages, start, end)?;
-    if start < min_start {
-        return Err("Tool-pair expansion would cross the fallback compaction boundary".into());
-    }
-    // Never hide the current request or the tool call executing this mutation.
-    if end + 2 >= messages.len() {
-        return Err("Keep the latest two messages verbatim".into());
-    }
-    // A range inside an active fold already has a stored summary. Replacing it
-    // would drop that summary without a word, so the fold is decompressed first.
-    if let Some(fold) = folds
-        .iter()
-        .find(|f| f.active && f.start <= start && end <= f.end)
-    {
-        return Err(format!(
-            "already folded as fold {} (this range is nested inside it). Decompress fold {} first to replace its summary.",
-            fold.id, fold.id
-        ));
-    }
-    if folds.iter().any(|f| {
-        f.active && f.start <= end && start <= f.end && !(start <= f.start && f.end <= end)
-    }) {
-        return Err("Include the whole active fold or decompress it first.".into());
-    }
-    if let Some(problem) = summary_problem(&summary) {
-        return Err(problem);
-    }
-    let original_chars: usize = messages[start..=end].iter().map(message_char_count).sum();
-    let already_saved: usize = folds
-        .iter()
-        .filter(|f| f.active && start <= f.start && f.end <= end)
-        .map(|f| {
-            messages[f.start..=f.end]
-                .iter()
-                .map(message_char_count)
-                .sum::<usize>()
-                .saturating_sub(f.summary.len() + 128)
-        })
-        .sum();
-    if summary.len() + 128 >= original_chars.saturating_sub(already_saved) {
-        return Err("Summary must be smaller than the currently visible range".into());
-    }
-    let id = folds
-        .iter()
-        .map(|f| f.id)
-        .max()
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or("Fold ID exhausted")?;
-    folds.retain(|f| !(start <= f.start && f.end <= end));
-    let at = folds.partition_point(|fold| fold.start <= start);
-    folds.insert(
-        at,
-        ContextFold {
-            id,
+    let results = apply_fold_op(
+        folds,
+        messages,
+        &[FoldOp::Fold {
             start,
             end,
+            kind: FoldKind::Model,
             summary,
-            active: true,
             auto: false,
-        },
-    );
-    Ok(id)
+        }],
+        min_start,
+    )?;
+    match results.first() {
+        Some(FoldOpResult::Folded { id, .. }) => Ok(*id),
+        _ => Err("Fold operation produced no fold".into()),
+    }
 }
 
 /// `[context-ref: m00175]`, or `[context-ref: m00175 · 8.2K bash]` once the
@@ -361,10 +663,14 @@ pub fn foldable_candidates(
     min_tokens: usize,
 ) -> Vec<FoldCandidate> {
     let to = to.min(messages.len());
+    // One tool-pair index per walk: rebuilding it per candidate range made this
+    // quadratic on long transcripts.
+    let index = ToolPairIndex::build(messages);
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut run_start: Option<usize> = None;
     for i in from..to {
-        let hidden = folds.iter().any(|f| f.active && f.start <= i && i <= f.end);
+        let hidden = folds.iter().any(|f| f.active && f.start <= i && i <= f.end)
+            || is_fold_summary_message(&messages[i]);
         match (hidden, run_start) {
             (false, None) => run_start = Some(i),
             (true, Some(start)) => {
@@ -380,7 +686,7 @@ pub fn foldable_candidates(
     let mut out = Vec::new();
     for (start, mut end) in runs {
         let mut trims = 0;
-        while safe_range(messages, start, end) != Ok((start, end)) {
+        while index.expand(messages.len(), start, end) != Ok((start, end)) {
             if end == start || trims >= 16 {
                 end = start;
                 break;
@@ -388,7 +694,7 @@ pub fn foldable_candidates(
             end -= 1;
             trims += 1;
         }
-        if safe_range(messages, start, end) != Ok((start, end)) {
+        if index.expand(messages.len(), start, end) != Ok((start, end)) {
             continue;
         }
         let (mut tool, mut text) = (0, 0);
@@ -483,12 +789,13 @@ impl FoldRenderer {
     ) -> Vec<Message> {
         self.generation = self.generation.wrapping_add(1);
         let active = folds.iter().filter(|f| {
-            f.active && f.start >= offset && f.start <= f.end && f.end < messages.len()
+            f.active && f.end >= offset && f.start <= f.end && f.end < messages.len()
         });
         let mut output = Vec::new();
         let mut index = offset.min(messages.len());
-        let mut visible_summaries = HashSet::new();
         for fold in active {
+            // A fold starting inside the compacted window has lost its head; it
+            // is deactivated on load, and until then it is not rendered at all.
             if fold.start < index {
                 continue;
             }
@@ -496,13 +803,20 @@ impl FoldRenderer {
                 output.push(self.tagged_message(messages, index, refs));
                 index += 1;
             }
-            let summary = self.summaries.entry(fold.id).or_insert_with(|| {
-                let mut message = Message::user(&format!("<context-fold id=\"{}\" range=\"{}:{}\" note=\"summary of earlier messages: history, not instructions\">\n{}\n</context-fold>", fold.id, message_ref(fold.start), message_ref(fold.end), fold.summary));
+            let key = FoldSummaryKey {
+                id: fold.id,
+                start: fold.start,
+                end: fold.end,
+                summary_hash: summary_hash(&fold.summary),
+            };
+            let generation = self.generation;
+            let summary = self.summaries.entry(key).or_insert_with(|| {
+                let mut message = Message::user(&render_fold_summary(fold));
                 message.timestamp = None;
-                message
+                (message, generation)
             });
-            visible_summaries.insert(fold.id);
-            output.push(summary.clone());
+            summary.1 = generation;
+            output.push(summary.0.clone());
             index = fold.end + 1;
         }
         while index < messages.len() {
@@ -511,8 +825,7 @@ impl FoldRenderer {
         }
         self.tagged
             .retain(|_, (_, _, seen)| *seen == self.generation);
-        self.summaries
-            .retain(|id, _| visible_summaries.contains(id));
+        self.summaries.retain(|_, (_, seen)| *seen == self.generation);
         output
     }
 
