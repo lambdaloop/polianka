@@ -105,7 +105,7 @@ impl App {
         };
         // Show whatever is known. Never print "unavailable": a missing side is
         // simply omitted, and with no counts at all the message count is used.
-        match (event.pre_tokens, event.post_tokens) {
+        let body = match (event.pre_tokens, event.post_tokens) {
             (Some(pre), Some(post)) => {
                 format!(
                     "📦 Compacted ({strategy}): {} → {}",
@@ -123,6 +123,13 @@ impl App {
                 ),
                 None => format!("📦 Compacted ({strategy})"),
             },
+        };
+        match event.tokens_saved.filter(|saved| *saved > 0) {
+            Some(saved) => format!(
+                "{body} · saved ~{} tokens",
+                Self::format_compaction_number(saved)
+            ),
+            None => body,
         }
     }
 
@@ -938,46 +945,46 @@ mod tests {
             assert_eq!(
                 App::format_compaction_complete_message(&event, 200_000),
                 format!(
-                    "📦 Compacted ({method}): ~180,000 tokens (90.0%) → ~40,000 tokens (20.0%)"
+                    "📦 Compacted ({method}): ~180,000 tokens (90.0%) → ~40,000 tokens (20.0%) · saved ~140,000 tokens"
                 )
             );
         }
         event.trigger = "hard_compact".to_string();
         assert_eq!(
             App::format_compaction_complete_message(&event, 200_000),
-            "📦 Compacted (emergency): ~180,000 tokens (90.0%) → ~40,000 tokens (20.0%)"
+            "📦 Compacted (emergency): ~180,000 tokens (90.0%) → ~40,000 tokens (20.0%) · saved ~140,000 tokens"
         );
         assert_eq!(
             App::format_compaction_complete_message(&event, 0),
-            "📦 Compacted (emergency): ~180,000 tokens → ~40,000 tokens"
+            "📦 Compacted (emergency): ~180,000 tokens → ~40,000 tokens · saved ~140,000 tokens"
         );
         event.pre_tokens = None;
         event.post_tokens = None;
         assert_eq!(
             App::format_compaction_complete_message(&event, 200_000),
-            "📦 Compacted (emergency): 100 older messages summarized"
+            "📦 Compacted (emergency): 100 older messages summarized · saved ~140,000 tokens"
         );
         event.messages_compacted = None;
         assert_eq!(
             App::format_compaction_complete_message(&event, 200_000),
-            "📦 Compacted (emergency)"
+            "📦 Compacted (emergency) · saved ~140,000 tokens"
         );
         event.post_tokens = Some(40_000);
         assert_eq!(
             App::format_compaction_complete_message(&event, 200_000),
-            "📦 Compacted (emergency): now ~40,000 tokens (20.0%)"
+            "📦 Compacted (emergency): now ~40,000 tokens (20.0%) · saved ~140,000 tokens"
         );
         event.pre_tokens = Some(180_000);
         event.post_tokens = None;
         assert_eq!(
             App::format_compaction_complete_message(&event, 200_000),
-            "📦 Compacted (emergency): from ~180,000 tokens (90.0%)"
+            "📦 Compacted (emergency): from ~180,000 tokens (90.0%) · saved ~140,000 tokens"
         );
         event.pre_tokens = Some(0);
         event.post_tokens = Some(0);
         assert_eq!(
             App::format_compaction_complete_message(&event, 200_000),
-            "📦 Compacted (emergency): ~0 tokens (0.0%) → ~0 tokens (0.0%)"
+            "📦 Compacted (emergency): ~0 tokens (0.0%) → ~0 tokens (0.0%) · saved ~140,000 tokens"
         );
     }
 
@@ -996,7 +1003,7 @@ mod tests {
         };
         assert_eq!(
             App::format_compaction_complete_message(&event, 200_000),
-            "📦 Compacted (reactive): ~350,000 tokens (100.0%) → ~210,000 tokens (100.0%)"
+            "📦 Compacted (reactive): ~350,000 tokens (100.0%) → ~210,000 tokens (100.0%) · saved ~140,000 tokens"
         );
     }
 
