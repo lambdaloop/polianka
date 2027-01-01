@@ -311,12 +311,13 @@ impl Provider for OpenRouterProvider {
             }
         }
 
-        super::reasoning_drop_routing::apply_reasoning_drop_exclusions(
-            &mut request,
-            &self.api_base,
-            &model,
-            self.supports_provider_features,
-        );
+        let applied_reasoning_exclusions =
+            super::reasoning_drop_routing::apply_reasoning_drop_exclusions(
+                &mut request,
+                &self.api_base,
+                &model,
+                self.supports_provider_features,
+            );
 
         let (message_items, system_value, tools_value, tool_count) =
             canonical_input_parts(&request);
@@ -383,6 +384,7 @@ impl Provider for OpenRouterProvider {
                 provider_pin,
                 model_for_stream,
                 responses_api,
+                applied_reasoning_exclusions,
             )
             .await;
         });
@@ -1087,6 +1089,7 @@ impl OpenRouterProvider {
                 provider_pin,
                 model,
                 false,
+                Vec::new(),
             )
             .await;
         });

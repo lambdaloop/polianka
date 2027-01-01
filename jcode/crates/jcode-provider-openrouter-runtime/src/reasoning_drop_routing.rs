@@ -3,23 +3,62 @@
 use jcode_provider_openrouter::reasoning_feedback;
 use serde_json::Value;
 
+/// Add reasoning-drop quarantined providers to the outgoing request and return
+/// the exclusions this call actually added (entries the caller had already
+/// supplied are not reported, so a refusal fallback never strips user routing).
 pub(super) fn apply_reasoning_drop_exclusions(
     request: &mut Value,
     api_base: &str,
     model: &str,
     supports_provider_features: bool,
-) {
+) -> Vec<String> {
     if !reasoning_feedback::request_expects_reasoning(request) {
-        return;
+        return Vec::new();
     }
     let excluded = reasoning_feedback::excluded_providers(api_base, model);
     if excluded.is_empty() {
-        return;
+        return Vec::new();
     }
+    let applied: Vec<String> = excluded
+        .iter()
+        .filter(|provider| {
+            !request_already_excludes_provider(request, provider, supports_provider_features)
+        })
+        .cloned()
+        .collect();
     if supports_provider_features {
         apply_openrouter_provider_ignore(request, &excluded);
     }
     apply_exchange_provider_exclusions(request, &excluded);
+    applied
+}
+
+fn request_already_excludes_provider(
+    request: &Value,
+    provider: &str,
+    supports_provider_features: bool,
+) -> bool {
+    let named = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|candidate| candidate.trim().eq_ignore_ascii_case(provider))
+    };
+    if supports_provider_features
+        && request
+            .get("provider")
+            .and_then(|object| object.get("ignore"))
+            .and_then(Value::as_array)
+            .is_some_and(|ignore| ignore.iter().any(named))
+    {
+        return true;
+    }
+    request
+        .get("exchange")
+        .and_then(|exchange| exchange.get("candidates"))
+        .and_then(|candidates| candidates.get("providers"))
+        .and_then(|providers| providers.get("exclude"))
+        .and_then(Value::as_array)
+        .is_some_and(|exclude| exclude.iter().any(named))
 }
 
 /// Remove quarantine entries we added from a request body so a refused
@@ -179,4 +218,46 @@ fn remove_exchange_provider_exclusions(request: &mut Value, excluded: &[String])
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        jcode_base::storage::lock_test_env()
+    }
+
+    #[test]
+    fn apply_reports_only_new_exclusions_and_removal_keeps_user_routing() {
+        let _lock = lock();
+        reasoning_feedback::clear_reasoning_drops_for_tests();
+        let api_base = "http://routing-unit-test.invalid/v1";
+        let model = "routing-unit-model";
+        for _ in 0..2 {
+            reasoning_feedback::record_reasoning_drop(api_base, model, "alpha-sh");
+        }
+        let mut request = serde_json::json!({
+            "model": model,
+            "reasoning_effort": "high",
+            "exchange": {
+                "candidates": {
+                    "providers": {"exclude": ["user-provider"]}
+                }
+            }
+        });
+        let applied = apply_reasoning_drop_exclusions(&mut request, api_base, model, false);
+        assert_eq!(applied, vec!["alpha-sh".to_string()]);
+        assert_eq!(
+            request["exchange"]["candidates"]["providers"]["exclude"],
+            serde_json::json!(["user-provider", "alpha-sh"])
+        );
+        assert!(remove_reasoning_drop_exclusions(&mut request, &applied));
+        assert_eq!(
+            request["exchange"]["candidates"]["providers"]["exclude"],
+            serde_json::json!(["user-provider"]),
+            "user-supplied exclusions must survive the fallback"
+        );
+        reasoning_feedback::clear_reasoning_drops_for_tests();
+    }
 }

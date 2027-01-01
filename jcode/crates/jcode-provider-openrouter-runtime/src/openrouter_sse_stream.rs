@@ -68,6 +68,7 @@ pub(super) async fn run_stream_with_retries(
     provider_pin: Arc<Mutex<Option<ProviderPin>>>,
     model: String,
     responses_api: bool,
+    applied_reasoning_exclusions: Vec<String>,
 ) {
     let mut last_error = None;
     let mut next_retry_delay = None;
@@ -148,10 +149,11 @@ pub(super) async fn run_stream_with_retries(
                 if !retried_without_reasoning_exclusions
                     && e.downcast_ref::<ProviderExclusionRefusal>().is_some()
                 {
-                    let excluded =
-                        jcode_provider_openrouter::reasoning_feedback::excluded_providers(
-                            &api_base, &model,
-                        );
+                    // Strip exactly the quarantine entries this request carried.
+                    // Another session may have already cleared the shared
+                    // registry after a concurrent refusal, so reading it here
+                    // would come back empty and lose the fallback.
+                    let excluded = applied_reasoning_exclusions.clone();
                     if super::reasoning_drop_routing::remove_reasoning_drop_exclusions(
                         &mut request,
                         &excluded,

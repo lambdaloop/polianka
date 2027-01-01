@@ -1979,6 +1979,93 @@ fn architect_reasoning_exclusion_refusal_retries_without_exclusions() {
 }
 
 #[test]
+fn architect_refusal_fallback_survives_concurrent_quarantine_clear() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+    let model = "deepseek-v4.1-flash-1214-concurrent-fallback-test";
+    let refusal_body = r#"{"error":{"message":"no offer met the requirements","type":"architect_error","code":"no_eligible_offer","param":"exchange.max_output_usd_per_mtok","retryable":false,"eligibility":{"excluded":[{"provider":"alpha-sh","reason":"provider_blocked","count":1},{"provider":"boundless","reason":"provider_blocked","count":1},{"provider":"marscompute","reason":"provider_blocked","count":1}]}},"fixes":[{"reason":"provider_blocked","offers":3,"message":"`exchange.excluded_providers` blocks the providers of the offers; remove one","param":"exchange.excluded_providers","owner":{"kind":"request"},"admits":["boundless","marscompute"]}]}"#;
+    let (api_base, request_rx) =
+        spawn_exclusion_refusal_then_stream_server(refusal_body, "data: [DONE]\n\n");
+    for provider in ["alpha-sh", "boundless", "marscompute"] {
+        assert!(
+            !jcode_provider_openrouter::reasoning_feedback::record_reasoning_drop(
+                &api_base, model, provider
+            )
+        );
+        assert!(
+            jcode_provider_openrouter::reasoning_feedback::record_reasoning_drop(
+                &api_base, model, provider
+            )
+        );
+    }
+    let provider = OpenRouterProvider {
+        api_base: api_base.clone(),
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new(model.to_string())),
+        reasoning_effort: Arc::new(RwLock::new(Some("high".to_string()))),
+        extra_body: serde_json::json!({
+            "exchange": {
+                "candidates": {"service_tier": "standard"}
+            }
+        })
+        .as_object()
+        .cloned(),
+        ..make_custom_compatible_provider()
+    };
+
+    let messages = vec![Message::user("continue")];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let result = rt.block_on(async {
+        let mut stream = provider.complete(&messages, &[], "", None).await?;
+        // Another session's refusal fallback clears the shared quarantine
+        // while this request (already carrying the exclusions) is in flight.
+        jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops(&api_base, &model);
+        while let Some(event) = stream.next().await {
+            if let Err(err) = event {
+                return Err(err);
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+    assert!(
+        result.is_ok(),
+        "fallback must strip the exclusions this request carried even after a concurrent clear: {result:?}"
+    );
+
+    let first = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture first request"),
+    );
+    assert_eq!(
+        first["exchange"]["candidates"]["providers"]["exclude"]
+            .as_array()
+            .map(|exclude| exclude.len()),
+        Some(3),
+        "first request should carry the quarantined providers: {first}"
+    );
+    let second = parse_captured_request_body(
+        &request_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("capture retried request"),
+    );
+    assert!(
+        second["exchange"]["candidates"]
+            .get("providers")
+            .and_then(|providers| providers.get("exclude"))
+            .is_none(),
+        "retry must drop the captured exclusions: {second}"
+    );
+    jcode_provider_openrouter::reasoning_feedback::clear_reasoning_drops_for_tests();
+}
+
+#[test]
 fn architect_no_eligible_offer_retries_with_exponential_backoff() {
     let _lock = ENV_LOCK.lock();
     let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
@@ -3946,6 +4033,7 @@ fn midstream_transport_fault_emits_retry_rollback_before_replay() {
             Arc::new(Mutex::new(None)),
             "test-model".to_string(),
             false,
+            Vec::new(),
         )
         .await;
 

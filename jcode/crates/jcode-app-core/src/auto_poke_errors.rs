@@ -16,6 +16,14 @@ pub fn is_non_retryable_auto_poke_error(error: &str) -> bool {
     }
     let lower = error.to_ascii_lowercase();
 
+    // Architect's exchange answers `no_eligible_offer` with HTTP 400 when no
+    // resting offer satisfies the routing request. That is a transient market
+    // state (offers free up, recover, or change price), not a malformed
+    // request, so auto-poke must keep retrying instead of pausing the session.
+    if lower.contains("no_eligible_offer") || lower.contains("no offer met the requirements") {
+        return false;
+    }
+
     // These failures are deterministic for the current request/session shape. Retrying the same
     // auto-poke cannot help and can create an infinite spam loop.
     let deterministic_markers = [
@@ -109,4 +117,27 @@ pub fn is_fatal_model_endpoint_error(error: &str) -> bool {
     model_endpoint_markers
         .iter()
         .any(|marker| lower.contains(marker))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn architect_market_refusal_remains_retryable_despite_bad_request() {
+        let error = "OpenAI-compatible chat request failed\n  endpoint: \
+            https://router.inference.ai.exchange/v1/chat/completions\n  model: \
+            deepseek-v4.1-flash-1214\n  status: 400 Bad Request\n  response: \
+            {\"error\":{\"message\":\"no offer met the requirements\",\"type\":\"architect_error\",\
+            \"code\":\"no_eligible_offer\",\"retryable\":false}}";
+        assert!(!is_non_retryable_auto_poke_error(error));
+        assert!(!is_fatal_model_endpoint_error(error));
+    }
+
+    #[test]
+    fn malformed_request_is_still_non_retryable() {
+        let error = "OpenAI-compatible chat request failed\n  status: 400 Bad Request\n  response: \
+            {\"error\":{\"code\":\"invalid_request_error\"}}";
+        assert!(is_non_retryable_auto_poke_error(error));
+    }
 }
