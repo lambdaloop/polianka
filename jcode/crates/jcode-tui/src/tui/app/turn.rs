@@ -44,7 +44,7 @@ impl PendingStreamingTools {
 impl App {
     /// Sweep gate (plan 5.1/5.2): commit a deterministic extractive fold when the
     /// gate says a fold is due. Remote sessions run the gate on the server.
-    fn apply_sweep_gate(&mut self) {
+    async fn apply_sweep_gate(&mut self) {
         if self.is_remote {
             return;
         }
@@ -53,37 +53,140 @@ impl App {
         let max_output_tokens = self.provider.max_output_tokens();
         let base_messages = self.materialized_provider_messages();
         let at_turn_boundary = !crate::compaction::ends_with_tool_result(&base_messages);
-        let mut manager = match compaction.try_write() {
-            Ok(manager) => manager,
-            Err(_) => return,
+        // A reachable summarizer model lets the gate leave prose ranges to the
+        // model route (nudge, auto-fold) instead of folding them extractively.
+        let decision = {
+            let mut manager = match compaction.try_write() {
+                Ok(manager) => manager,
+                Err(_) => return,
+            };
+            let summarizer_available = manager.aux_summarizer_model().is_some()
+                || !self.provider.model().trim().is_empty();
+            manager.set_summarizer_available(summarizer_available);
+            manager.sweep_gate(
+                &base_messages,
+                routed_window,
+                max_output_tokens,
+                at_turn_boundary,
+            )
         };
-        let decision = manager.sweep_gate(
-            &base_messages,
-            routed_window,
-            max_output_tokens,
-            at_turn_boundary,
-        );
         if decision.is_consolidate_now() {
-            match manager.commit_consolidation(&decision) {
-                Ok(0) => {}
-                Ok(_) => crate::logging::info(
-                    "TUI sweep consolidation committed: oldest fold group merged extractively",
-                ),
-                Err(err) => {
-                    crate::logging::warn(&format!("TUI sweep consolidation failed: {}", err))
-                }
-            }
+            self.commit_sweep_consolidation(&decision, routed_window, max_output_tokens)
+                .await;
             return;
         }
         if !decision.is_fold_now() {
             return;
         }
+        let mut manager = match compaction.try_write() {
+            Ok(manager) => manager,
+            Err(_) => return,
+        };
         match manager.commit_sweep(&decision) {
             Ok(folded) => crate::logging::info(&format!(
                 "TUI sweep fold committed: {} message(s) folded",
                 folded
             )),
             Err(err) => crate::logging::warn(&format!("TUI sweep fold failed: {}", err)),
+        }
+    }
+
+    /// Commit a `ConsolidateNow` decision. A group holding model-written
+    /// summaries is merged by the model from the child summaries; the
+    /// extractive merge stays the fallback.
+    async fn commit_sweep_consolidation(
+        &self,
+        decision: &crate::compaction::SweepDecision,
+        routed_window: usize,
+        max_output_tokens: u32,
+    ) {
+        let compaction = self.registry.compaction();
+        let (group, prompt_chars) = {
+            let manager = match compaction.try_read() {
+                Ok(manager) => manager,
+                Err(_) => return,
+            };
+            let usable_window = jcode_provider_core::usable_window(
+                manager.token_budget(),
+                routed_window,
+                max_output_tokens,
+            );
+            let window = usable_window.max(8_000);
+            let summary_tokens = manager
+                .compaction_config()
+                .fold_summary_token_limit(window);
+            let prompt_tokens = window
+                .saturating_sub(summary_tokens)
+                .clamp(2_000, 48_000);
+            (
+                manager.consolidation_group(decision),
+                prompt_tokens * crate::compaction::CHARS_PER_TOKEN,
+            )
+        };
+        let mut kind = crate::compaction::FoldKind::Extractive;
+        let mut summary = String::new();
+        if let Some(group) = group {
+            let model_written = group
+                .folds
+                .iter()
+                .any(|fold| fold.kind == crate::compaction::FoldKind::Model);
+            if model_written && !self.provider.model().trim().is_empty() {
+                match crate::compaction::summarize_consolidation(
+                    &self.provider,
+                    &group.folds,
+                    prompt_chars,
+                    None,
+                )
+                .await
+                {
+                    Ok(text) => {
+                        match crate::compaction::validate_fold_summary(
+                            &text,
+                            group.visible_chars,
+                        ) {
+                            Ok(()) => {
+                                kind = crate::compaction::FoldKind::Model;
+                                summary = text;
+                            }
+                            Err(error) => crate::logging::warn(&format!(
+                                "TUI sweep consolidation summary rejected: {}",
+                                error
+                            )),
+                        }
+                    }
+                    Err(error) => crate::logging::warn(&format!(
+                        "TUI sweep consolidation summarizer failed: {}",
+                        error
+                    )),
+                }
+            }
+        }
+        let mut manager = match compaction.try_write() {
+            Ok(manager) => manager,
+            Err(_) => return,
+        };
+        let mut committed = manager.commit_consolidation_with(decision, kind, summary);
+        if committed.is_err() && kind == crate::compaction::FoldKind::Model {
+            crate::logging::warn(&format!(
+                "TUI sweep consolidation rejected the model summary: {}",
+                committed.err().unwrap_or_default()
+            ));
+            committed = manager.commit_consolidation_with(
+                decision,
+                crate::compaction::FoldKind::Extractive,
+                String::new(),
+            );
+        }
+        match committed {
+            Ok(0) => {}
+            Ok(_) => crate::logging::info(if kind == crate::compaction::FoldKind::Model {
+                "TUI sweep consolidation committed: oldest fold group merged by the model"
+            } else {
+                "TUI sweep consolidation committed: oldest fold group merged extractively"
+            }),
+            Err(err) => {
+                crate::logging::warn(&format!("TUI sweep consolidation failed: {}", err))
+            }
         }
     }
 
@@ -136,7 +239,7 @@ impl App {
                 return Ok(());
             }
 
-            self.apply_sweep_gate();
+            self.apply_sweep_gate().await;
             let (mut provider_messages, compaction_event) = self.messages_for_provider();
             if let Some(event) = compaction_event {
                 self.handle_compaction_event(event);

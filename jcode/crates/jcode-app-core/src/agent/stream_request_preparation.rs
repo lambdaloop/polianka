@@ -1,6 +1,7 @@
 //! Provider transport prewarming and post-compaction request metadata.
 
 use super::*;
+use jcode_compaction_core::folding::FoldKind;
 
 impl Agent {
     pub(super) async fn prepare_stream_request(
@@ -22,7 +23,7 @@ impl Agent {
         // Every request starts from plain transport defaults; the sweep gate
         // below may ask for a forced fold turn (plan 7.2).
         self.request_options = jcode_provider_core::RequestOptions::none();
-        self.apply_sweep_gate(&tools);
+        self.apply_sweep_gate(&tools).await;
         let (mut messages, compaction_event) = self.messages_for_provider();
         self.drop_foreign_replay_blocks(&mut messages);
         if let Some(event) = compaction_event {
@@ -67,32 +68,40 @@ impl Agent {
     /// is due before this request and commit it. Running at the request
     /// boundary keeps folds off mid tool loops unless overflow forces a stricter
     /// split-turn fold. Manual `/compact` and model-issued folds bypass the gate.
-    pub(crate) fn apply_sweep_gate(&mut self, tools: &[ToolDefinition]) {
+    pub(crate) async fn apply_sweep_gate(&mut self, tools: &[ToolDefinition]) {
         let compaction = self.registry.compaction();
         let routed_window = self.provider.context_window();
         let max_output_tokens = self.provider.max_output_tokens();
         let at_turn_boundary =
             !crate::compaction::ends_with_tool_result(self.session.provider_messages());
+        // The gate needs to know whether prose ranges can wait for a
+        // model-written summary: with a summarizer reachable it skips them and
+        // leaves them to the fold nudge / auto-fold / forced fold turn, without
+        // one it folds everything extractively.
+        let decision = {
+            let mut manager = match compaction.try_write() {
+                Ok(manager) => manager,
+                Err(_) => return,
+            };
+            let summarizer_available = manager.aux_summarizer_model().is_some()
+                || !self.provider.model().trim().is_empty();
+            manager.set_summarizer_available(summarizer_available);
+            manager.sweep_gate(
+                self.session.provider_messages(),
+                routed_window,
+                max_output_tokens,
+                at_turn_boundary,
+            )
+        };
+        if decision.is_consolidate_now() {
+            self.commit_sweep_consolidation(&decision, max_output_tokens)
+                .await;
+            return;
+        }
         let mut manager = match compaction.try_write() {
             Ok(manager) => manager,
             Err(_) => return,
         };
-        let decision = manager.sweep_gate(
-            self.session.provider_messages(),
-            routed_window,
-            max_output_tokens,
-            at_turn_boundary,
-        );
-        if decision.is_consolidate_now() {
-            match manager.commit_consolidation(&decision) {
-                Ok(0) => {}
-                Ok(_) => logging::info(
-                    "Sweep consolidation committed: oldest fold group merged extractively",
-                ),
-                Err(err) => logging::warn(&format!("Sweep consolidation failed: {}", err)),
-            }
-            return;
-        }
         if !decision.is_fold_now() {
             return;
         }
@@ -117,6 +126,100 @@ impl Agent {
                 folded
             )),
             Err(err) => logging::warn(&format!("Sweep fold failed: {}", err)),
+        }
+    }
+
+    /// Commit a `ConsolidateNow` decision. When the group holds model-written
+    /// summaries and a summarizer model is reachable, the merged summary is
+    /// written by the model from the child summaries; the extractive merge
+    /// stays the fallback when the model is unavailable or its summary is
+    /// rejected.
+    async fn commit_sweep_consolidation(
+        &self,
+        decision: &crate::compaction::SweepDecision,
+        max_output_tokens: u32,
+    ) {
+        let compaction = self.registry.compaction();
+        let routed_window = self.provider.context_window();
+        let (group, prompt_chars) = {
+            let manager = match compaction.try_read() {
+                Ok(manager) => manager,
+                Err(_) => return,
+            };
+            let usable_window = jcode_provider_core::usable_window(
+                manager.token_budget(),
+                routed_window,
+                max_output_tokens,
+            );
+            (
+                manager.consolidation_group(decision),
+                super::compaction::fold_prompt_chars(&manager, usable_window),
+            )
+        };
+        let mut kind = FoldKind::Extractive;
+        let mut summary = String::new();
+        if let Some(group) = group {
+            let model_written = group
+                .folds
+                .iter()
+                .any(|fold| fold.kind == FoldKind::Model);
+            if model_written && !self.provider.model().trim().is_empty() {
+                match super::compaction::summarize_consolidation(
+                    &self.provider,
+                    &group.folds,
+                    prompt_chars,
+                    None,
+                )
+                .await
+                {
+                    Ok(text) => {
+                        match jcode_compaction_core::fold_summary::validate_summary(
+                            &text,
+                            group.visible_chars,
+                        ) {
+                            Ok(()) => {
+                                kind = FoldKind::Model;
+                                summary = text;
+                            }
+                            Err(error) => logging::warn(&format!(
+                                "Sweep consolidation summary rejected: {}",
+                                error
+                            )),
+                        }
+                    }
+                    Err(error) => logging::warn(&format!(
+                        "Sweep consolidation summarizer failed: {}",
+                        error
+                    )),
+                }
+            }
+        }
+        let mut manager = match compaction.try_write() {
+            Ok(manager) => manager,
+            Err(_) => return,
+        };
+        let mut committed = manager.commit_consolidation_with(decision, kind, summary.clone());
+        if committed.is_err() && kind == FoldKind::Model {
+            // The model summary did not clear the supersede cut: fall back to
+            // the deterministic merge instead of leaving the group unmerged.
+            logging::warn(&format!(
+                "Sweep consolidation rejected the model summary: {}",
+                committed.err().unwrap_or_default()
+            ));
+            committed = manager.commit_consolidation_with(
+                decision,
+                FoldKind::Extractive,
+                String::new(),
+            );
+        }
+        match committed {
+            Ok(0) => {}
+            Ok(_) => logging::info(if kind == FoldKind::Model {
+                "Sweep consolidation committed: oldest fold group merged by the model"
+            } else {
+                "Sweep consolidation committed: oldest fold group merged extractively"
+            }),
+            Err(err) => logging::warn(&format!("Sweep consolidation failed: {}", err)),
         }
     }
 

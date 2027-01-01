@@ -875,7 +875,15 @@ async fn run_manual_fold(
         let mut summary = String::new();
 
         if kind == FoldKind::Model {
-            match summarize_range(provider, &range, prompt_chars, request.focus.as_deref()).await {
+            match summarize_range(
+                provider,
+                &range,
+                candidate.start,
+                prompt_chars,
+                request.focus.as_deref(),
+            )
+            .await
+            {
                 Ok(text) => {
                     match jcode_compaction_core::fold_summary::validate_summary(&text, visible_chars)
                     {
@@ -1124,7 +1132,6 @@ async fn run_manual_consolidate(
         match summarize_consolidation(
             provider,
             &group,
-            folds_chars,
             prompt_chars,
             request.focus.as_deref(),
         )
@@ -1230,7 +1237,7 @@ async fn run_manual_consolidate(
 }
 
 /// Prompt budget for one fold summary call, in characters.
-fn fold_prompt_chars(
+pub(super) fn fold_prompt_chars(
     manager: &crate::compaction::CompactionManager,
     usable_window: usize,
 ) -> usize {
@@ -1245,6 +1252,7 @@ fn fold_prompt_chars(
 async fn summarize_range(
     provider: &Arc<dyn Provider>,
     range: &[Message],
+    start_index: usize,
     prompt_chars: usize,
     focus: Option<&str>,
 ) -> Result<String, String> {
@@ -1252,64 +1260,35 @@ async fn summarize_range(
     let budget = prompt_chars.saturating_sub(
         focus.map(|focus| focus.len() + 96).unwrap_or(0),
     );
-    let mut prompt = jcode_compaction_core::folding::build_fold_summary_prompt(range, budget.max(1_000));
+    // Same renderer the fold tool and auto-fold use: 8 KiB tool-result
+    // excerpts with exit codes, error lines and reasoning instead of a
+    // 500-byte tool-result truncation.
+    let mut prompt = jcode_compaction_core::fold_summary::build_fold_summary_prompt_at(
+        range,
+        None,
+        start_index,
+        budget.max(1_000),
+    );
     if let Some(focus) = focus {
         prompt.push_str(&format!("\n\nFocus this summary on: {focus}"));
     }
     let (text, _usage) = provider
         .complete_simple_with_usage(
             &prompt,
-            jcode_compaction_core::folding::FOLD_SUMMARY_SYSTEM,
+            jcode_compaction_core::fold_summary::FOLD_SUMMARY_SYSTEM,
         )
         .await
         .map_err(|error| error.to_string())?;
     Ok(text)
 }
 
-const CONSOLIDATE_INSTRUCTIONS: &str = "You are consolidating fold summaries from one coding-agent session into a single replacement summary of the whole range.\n\
-- Merge the summaries below and de-duplicate.\n\
-- Keep every decision, file path, identifier, command, error and unresolved TODO verbatim.\n\
-- Keep message references like m00042 that the summaries cite.\n\
-- The result must be at most 60% of the combined length of the summaries: a consolidation is only accepted when it cuts at least 30% of the visible range.\n\
-- Output only the summary.";
-
-async fn summarize_consolidation(
+pub(super) async fn summarize_consolidation(
     provider: &Arc<dyn Provider>,
     group: &[jcode_compaction_core::folding::ContextFold],
-    folds_chars: usize,
     prompt_chars: usize,
     focus: Option<&str>,
 ) -> Result<String, String> {
-    let focus = focus.map(str::trim).filter(|focus| !focus.is_empty());
-    let mut text = String::new();
-    for fold in group {
-        text.push_str(&format!(
-            "[f{} {}..{} · {} · {} chars]\n{}\n\n",
-            fold.id,
-            message_ref(fold.start),
-            message_ref(fold.end),
-            fold.kind.as_str(),
-            fold.summary.chars().count(),
-            fold.summary
-        ));
-    }
-    let budget = prompt_chars.saturating_sub(CONSOLIDATE_INSTRUCTIONS.len() + 64);
-    if text.len() > budget && budget > 0 {
-        text.truncate(budget);
-    }
-    let mut prompt = format!("{CONSOLIDATE_INSTRUCTIONS}\n\n---\n\n{text}");
-    if let Some(focus) = focus {
-        prompt.push_str(&format!("\n\nFocus this consolidation on: {focus}"));
-    }
-    let (text, _usage) = provider
-        .complete_simple_with_usage(
-            &prompt,
-            jcode_compaction_core::folding::FOLD_SUMMARY_SYSTEM,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    let _ = folds_chars;
-    Ok(text)
+    crate::compaction::summarize_consolidation(provider, group, prompt_chars, focus).await
 }
 
 /// `/context` payload: the `recall(status)` JSON shape (plan 7.1) plus the

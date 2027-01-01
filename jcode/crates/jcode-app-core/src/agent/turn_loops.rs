@@ -193,7 +193,7 @@ impl Agent {
             // path, so `jcode run`, swarm workers and ambient runs are
             // covered too.
             self.request_options = jcode_provider_core::RequestOptions::none();
-            self.apply_sweep_gate(&tools);
+            self.apply_sweep_gate(&tools).await;
             let (mut messages, compaction_event) = self.messages_for_provider();
             self.drop_foreign_replay_blocks(&mut messages);
             if let Some(event) = compaction_event {

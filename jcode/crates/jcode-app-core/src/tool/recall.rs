@@ -58,7 +58,7 @@ pub const DESCRIPTION: &str = "\
 Recall original transcript messages, search the session, or inspect fold state. \
 Actions: read (default when refs or turns are given) returns originals verbatim within a token budget; \
 search (query) ranks content blocks; status (no args) returns the context meter, folds tree, pins, candidates and boundary. \
-Refs: mNNNNN is 1-based, ranges are inclusive (m00040..m00092), f12 reads a fold's source messages, sess_<id>:mNNNNN reads a message from another session. \
+Refs: mNNNNN is 1-based, ranges are inclusive (m00040..m00092), f12 reads a fold's source messages (and the summary text itself when a consolidation superseded that fold), sess_<id>:mNNNNN reads a message from another session. \
 [context-ref: mNNNNN] tags printed in the transcript jump straight to recall(read, refs=[\"m00040\"]). \
 read: budget_tokens default 4000, max 12000; output ceiling 50000 bytes; paging via cursor/next_cursor; clipped blocks say content_incomplete and n_chars, and a fold summary is never substituted for an original. \
 search: BM25-lite OR ranking over content blocks including tool args and reasoning; limit default 10, max 50; scope=current, or past/all over past sessions (include_current false for past); region=all|folded|active, role=user|assistant (metadata allowed for past); regex is safe-checked and falls back to keywords. \
@@ -948,8 +948,12 @@ fn resolve_refs(view: &RecallView<'_>, refs: &[RefItem]) -> Result<(Vec<usize>, 
                     message_ref(fold.start),
                     message_ref(hi)
                 ));
-                for idx in fold.start..=hi {
-                    push(idx, &mut indices, &mut seen);
+                // A superseded fold reads back its own summary text instead of
+                // its originals: the summary is what the consolidation replaced.
+                if fold.active {
+                    for idx in fold.start..=hi {
+                        push(idx, &mut indices, &mut seen);
+                    }
                 }
             }
             RefItem::FoldRange(start, end) => {
@@ -957,7 +961,7 @@ fn resolve_refs(view: &RecallView<'_>, refs: &[RefItem]) -> Result<(Vec<usize>, 
                 for id in *start..=*end {
                     if let Some(fold) = view.folds.iter().find(|f| f.id == id) {
                         any = true;
-                        if fold.start < len {
+                        if fold.active && fold.start < len {
                             let hi = fold.end.min(len - 1);
                             for idx in fold.start..=hi {
                                 push(idx, &mut indices, &mut seen);
@@ -998,6 +1002,41 @@ struct ReadBlock {
     ref_str: String,
     header: String,
     body: String,
+}
+
+/// One read block per superseded fold named by `refs`: the summary that fold
+/// wrote, which a later consolidation replaced but which is not stored in the
+/// transcript anymore.
+fn superseded_fold_blocks(view: &RecallView<'_>, refs: &[RefItem]) -> Vec<ReadBlock> {
+    let mut ids: Vec<u64> = Vec::new();
+    for item in refs {
+        match item {
+            RefItem::Fold(id) => ids.push(*id),
+            RefItem::FoldRange(start, end) => ids.extend(*start..=*end),
+            _ => {}
+        }
+    }
+    let mut blocks = Vec::new();
+    for id in ids {
+        let Some(fold) = view.folds.iter().find(|f| f.id == id && !f.active) else {
+            continue;
+        };
+        let replacement = fold
+            .superseded_by
+            .map(|parent| format!("superseded by f{parent}"))
+            .unwrap_or_else(|| "superseded".to_string());
+        blocks.push(ReadBlock {
+            idx: fold.start,
+            ref_str: format!("f{id}"),
+            header: format!(
+                "f{id} summary ({replacement}; range {}..{})",
+                message_ref(fold.start),
+                message_ref(fold.end)
+            ),
+            body: fold.summary.clone(),
+        });
+    }
+    blocks
 }
 
 fn build_read_blocks(view: &RecallView<'_>, indices: &[usize]) -> Vec<ReadBlock> {
@@ -1074,6 +1113,10 @@ pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<
     }
     let (indices, label) = resolve_refs(view, &parsed.refs)?;
     let mut blocks = build_read_blocks(view, &indices);
+    for block in superseded_fold_blocks(view, &parsed.refs) {
+        blocks.push(block);
+    }
+    blocks.sort_by_key(|block| block.idx);
 
     let mut cross_loaded: std::collections::HashMap<String, Result<Vec<Message>, String>> =
         std::collections::HashMap::new();
@@ -2160,7 +2203,7 @@ pub fn status_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Resul
                 .map(|g| g.id)
                 .collect();
             let chars = f.summary.chars().count();
-            json!({
+            let mut entry = json!({
                 "id": f.id,
                 "ref": format!("f{}", f.id),
                 "range": ref_range(f.start, f.end.min(len.saturating_sub(1))),
@@ -2173,7 +2216,13 @@ pub fn status_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Resul
                 "children": children,
                 "summary_chars": chars,
                 "summary_tokens": chars / CHARS_PER_TOKEN,
-            })
+            });
+            // A superseded fold's summary is not in the transcript anymore, so
+            // status carries its text; read it back with `recall(refs=["f12"])`.
+            if !f.active {
+                entry["summary"] = Value::String(f.summary.clone());
+            }
+            entry
         })
         .collect();
 
@@ -2617,6 +2666,43 @@ mod tests {
         let missing = execute(&json!({"refs": ["f99"]}), &view).unwrap_err();
         assert!(missing.contains("fold f99 does not exist"), "{missing}");
         assert!(missing.contains("f12"), "{missing}");
+    }
+
+    #[test]
+    fn read_superseded_fold_returns_its_summary_text() {
+        // A consolidation replaces the child summaries; the fold ref still has
+        // to return the text that fold wrote, not the messages under it.
+        let msgs = transcript(6, 60);
+        let mut child = fold(12, 1, 2);
+        child.active = false;
+        child.superseded_by = Some(13);
+        child.summary = "Kept: the sweep gate skips prose ranges in crates/jcode-base/src/compaction/sweep.rs:276.".to_string();
+        let mut parent = fold(13, 0, 3);
+        parent.superseded_by = None;
+        parent.summary = "Merged summary of f12 and f11.".to_string();
+        let folds = vec![child, parent];
+        let view = RecallView::new(&msgs, &folds);
+
+        let read = execute(&json!({"refs": ["f12"]}), &view).unwrap();
+        assert!(read.contains("f12 summary (superseded by f13"), "{read}");
+        assert!(
+            read.contains("sweep.rs:276"),
+            "the superseded summary text must be returned: {read}"
+        );
+        // The originals of that range are not replayed in its place.
+        assert!(!read.contains("message 1"), "{read}");
+
+        let status = execute(&json!({"action": "status"}), &view).unwrap();
+        let parsed: Value = serde_json::from_str(&status).unwrap();
+        let folds = parsed["folds"].as_array().unwrap();
+        let child = folds.iter().find(|f| f["id"] == 12).unwrap();
+        assert_eq!(child["active"], false);
+        assert!(
+            child["summary"].as_str().unwrap().contains("sweep.rs:276"),
+            "status carries the superseded summary: {child}"
+        );
+        let parent = folds.iter().find(|f| f["id"] == 13).unwrap();
+        assert!(parent["summary"].is_null(), "active folds stay out of status");
     }
 
     #[test]
