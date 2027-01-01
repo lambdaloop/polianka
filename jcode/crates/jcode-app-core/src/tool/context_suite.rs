@@ -83,11 +83,9 @@ impl Tool for RecallTool {
                     "description": "Restrict search hits to one message role."
                 },
                 "refs": {
-                    "anyOf": [
-                        { "type": "string" },
-                        { "type": "array", "items": { "type": "string" } }
-                    ],
-                    "description": "Message refs or ranges to read: \"m00040\", [\"m00040\", \"m00045..m00092\"], \"f12\" for a fold."
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Message refs or ranges to read: [\"m00040\", \"m00045..m00092\"], \"f12\" for a fold."
                 },
                 "turns": {
                     "type": "object",
@@ -151,6 +149,17 @@ impl Tool for RecallTool {
                 },
                 "filters": {
                     "type": "object",
+                    "properties": {
+                        "limit": { "type": "integer" },
+                        "role": { "type": "string" },
+                        "source": { "type": "string" },
+                        "provider": { "type": "string" },
+                        "model": { "type": "string" },
+                        "include_current": { "type": "boolean" },
+                        "include_system": { "type": "boolean" },
+                        "include_tools": { "type": "boolean" },
+                        "max_per_session": { "type": "integer" }
+                    },
                     "description": "scope=past|all: legacy session_search filters map (merged into the other fields)."
                 }
             },
