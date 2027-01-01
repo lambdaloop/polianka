@@ -1629,8 +1629,197 @@ fn bm25_rank(
 }
 
 
-pub fn status_action(_parsed: &ParsedRecallInput, _view: &RecallView<'_>) -> Result<String, String> {
-    Err("status is not implemented yet".to_string())
+pub fn status_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<String, String> {
+    let len = view.messages.len();
+    let active_count = view.folds.iter().filter(|f| f.active).count();
+
+    let context = match view.snapshot {
+        Some(s) => json!({
+            "observed": s.observed_tokens,
+            "estimated": s.estimated_tokens,
+            "effective": s.effective_tokens(),
+            "limit": s.limit,
+            "source": s.source.as_str(),
+            "revision": s.revision,
+            "calibration": s.calibration,
+            "folds": s.active_folds,
+            "saved_chars": s.folded_chars_saved,
+            "summary_chars": s.summary_chars,
+            "compacted_count": s.compacted_count,
+        }),
+        None => {
+            let estimated = view
+                .messages
+                .iter()
+                .map(message_char_count)
+                .sum::<usize>()
+                / CHARS_PER_TOKEN;
+            json!({
+                "observed": null,
+                "estimated": estimated,
+                "effective": estimated,
+                "limit": null,
+                "source": "estimated",
+                "revision": null,
+                "calibration": null,
+                "folds": active_count,
+                "saved_chars": null,
+                "summary_chars": null,
+                "compacted_count": view.compacted_count,
+                "header": context_header(view),
+            })
+        }
+    };
+
+    let pins: Vec<Value> = view
+        .pins
+        .iter()
+        .map(|&(start, end)| {
+            json!({
+                "start": start,
+                "end": end,
+                "range": ref_range(start, end),
+            })
+        })
+        .collect();
+
+    let folds: Vec<Value> = view
+        .folds
+        .iter()
+        .map(|f| {
+            let children: Vec<u64> = view
+                .folds
+                .iter()
+                .filter(|g| g.superseded_by == Some(f.id))
+                .map(|g| g.id)
+                .collect();
+            let chars = f.summary.chars().count();
+            json!({
+                "id": f.id,
+                "ref": format!("f{}", f.id),
+                "range": ref_range(f.start, f.end.min(len.saturating_sub(1))),
+                "start": f.start,
+                "end": f.end,
+                "active": f.active,
+                "auto": f.auto,
+                "kind": f.kind.as_str(),
+                "parent": f.superseded_by,
+                "children": children,
+                "summary_chars": chars,
+                "summary_tokens": chars / CHARS_PER_TOKEN,
+            })
+        })
+        .collect();
+
+    let candidates: Vec<Value> = view
+        .candidates
+        .iter()
+        .map(|c| {
+            json!({
+                "start": c.start,
+                "end": c.end,
+                "range": ref_range(c.start, c.end),
+                "msgs": c.msgs(),
+                "tokens": c.tokens,
+                "tool_percent": c.tool_percent(),
+            })
+        })
+        .collect();
+
+    let turns = if view.turns > 0 {
+        view.turns
+    } else {
+        view.messages
+            .iter()
+            .filter(|m| m.role == Role::User)
+            .count()
+    };
+
+    let last_fold = view.folds.iter().map(|f| f.id).max();
+
+    let mut out = json!({
+        "context": context,
+        "pins": pins,
+        "folds": folds,
+        "candidates": candidates,
+        "boundary": {
+            "keep_messages": view.boundary.keep_messages,
+            "keep_tail_tokens": view.boundary.keep_tail_tokens,
+            "compacted_count": view.boundary.compacted_count,
+            "first_foldable": view.boundary.first_foldable,
+            "first_foldable_ref": message_ref(view.boundary.first_foldable),
+        },
+        "session": {
+            "turns": turns,
+            "messages": len,
+        },
+        "last_fold": last_fold,
+    });
+
+    if !parsed.ignored.is_empty() {
+        out["ignored"] = Value::Object(parsed.ignored.clone());
+    }
+
+    Ok(serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?)
+}
+
+/// `"m00040..m00092"` for an inclusive range.
+fn ref_range(start: usize, end: usize) -> String {
+    format!("{}..{}", message_ref(start), message_ref(end.max(start)))
+}
+
+/// Verify refs inside a fold summary (plan 8.7).
+///
+/// `resolve` answers whether message index `idx` still exists in the session's
+/// ref map. Unresolvable `mNNNNN` tokens are rewritten to `[unverified: mNNNNN]`;
+/// with `strict = true` the call fails instead and lists them. `range` is the
+/// folded inclusive range, used in diagnostics.
+pub fn verify_summary_refs(
+    summary: &str,
+    range: (usize, usize),
+    resolve: &dyn Fn(usize) -> bool,
+    strict: bool,
+) -> Result<String, String> {
+    let chars: Vec<char> = summary.chars().collect();
+    let mut out = String::new();
+    let mut unverified: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == 'm' {
+            let prev_ok = i == 0 || !chars[i - 1].is_alphanumeric();
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            let digits = j - (i + 1);
+            let next_ok = j >= chars.len() || !chars[j].is_alphanumeric();
+            if prev_ok && next_ok && (1..=6).contains(&digits) {
+                let digits_s: String = chars[i + 1..j].iter().collect();
+                let token: String = chars[i..j].iter().collect();
+                let num: usize = digits_s.parse().unwrap_or(0);
+                if num >= 1 && resolve(num - 1) {
+                    out.push_str(&token);
+                } else if strict {
+                    unverified.push(token);
+                } else {
+                    out.push_str(&format!("[unverified: {token}]"));
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    if strict && !unverified.is_empty() {
+        return Err(format!(
+            "summary references unverified refs {} (folded range {}..{}); fix or drop them before committing the fold",
+            unverified.join(", "),
+            message_ref(range.0),
+            message_ref(range.1.max(range.0))
+        ));
+    }
+    Ok(out)
 }
 
 
@@ -2232,5 +2421,150 @@ mod tests {
 
         let err = execute(&json!({"action": "search"}), &view).unwrap_err();
         assert!(err.contains("query"), "{err}");
+    }
+
+    // -- status --------------------------------------------------------------
+
+    #[test]
+    fn status_json_shape_without_snapshot() {
+        let mut msgs = transcript(8, 100);
+        msgs[1] = Message::assistant_text("second is assistant");
+        let view = RecallView::new(&msgs, &[])
+            .with_pins(&[(1, 2)])
+            .with_candidates(&[FoldCandidate {
+                start: 0,
+                end: 3,
+                tokens: 2500,
+                tool_chars: 100,
+                text_chars: 900,
+            }])
+            .with_boundary(RecallBoundary {
+                keep_messages: 6,
+                keep_tail_tokens: 1200,
+                compacted_count: 0,
+                first_foldable: 1,
+            });
+        let out = execute(&json!({"stats": true}), &view).unwrap();
+        let v: Value = serde_json::from_str(&out).expect("status returns JSON");
+
+        let ctx = &v["context"];
+        assert!(ctx["observed"].is_null(), "{out}");
+        assert!(ctx["estimated"].as_u64().unwrap() > 0, "{out}");
+        assert_eq!(ctx["estimated"], ctx["effective"]);
+        assert_eq!(ctx["source"], "estimated");
+        assert_eq!(ctx["compacted_count"], 0);
+        assert!(ctx["header"].as_str().unwrap().starts_with("[context "), "{out}");
+
+        assert_eq!(v["pins"][0]["start"], 1);
+        assert_eq!(v["pins"][0]["end"], 2);
+        assert_eq!(v["pins"][0]["range"], "m00002..m00003");
+        assert_eq!(v["folds"].as_array().unwrap().len(), 0);
+
+        let c = &v["candidates"][0];
+        assert_eq!(c["range"], "m00001..m00004");
+        assert_eq!(c["msgs"], 4);
+        assert_eq!(c["tokens"], 2500);
+        assert_eq!(c["tool_percent"], 10);
+
+        let b = &v["boundary"];
+        assert_eq!(b["keep_messages"], 6);
+        assert_eq!(b["keep_tail_tokens"], 1200);
+        assert_eq!(b["compacted_count"], 0);
+        assert_eq!(b["first_foldable"], 1);
+        assert_eq!(b["first_foldable_ref"], "m00002");
+
+        // turns derived from user messages when not given: 8 messages, one
+        // replaced by an assistant message => 7 user turns.
+        assert_eq!(v["session"]["turns"], 7);
+        assert_eq!(v["session"]["messages"], 8);
+        assert!(v["last_fold"].is_null());
+    }
+
+    #[test]
+    fn status_with_snapshot_fold_tree_and_turns() {
+        use crate::compaction::{ContextBuckets, ContextSnapshot, ContextSource};
+        let msgs = transcript(10, 80);
+        let mut child = fold(2, 2, 4);
+        child.active = false;
+        child.superseded_by = Some(1);
+        let folds = vec![fold(1, 0, 4), child];
+        let snap = ContextSnapshot {
+            observed_tokens: Some(5_000),
+            estimated_tokens: 4_800,
+            source: ContextSource::Observed,
+            calibration: 1.0,
+            buckets: ContextBuckets::default(),
+            folded_chars_saved: 2_000,
+            active_folds: 1,
+            compacted_count: 0,
+            summary_chars: 300,
+            revision: 7,
+            limit: 200_000,
+        };
+        let view = RecallView::new(&msgs, &folds)
+            .with_snapshot(&snap)
+            .with_turns(4);
+        let out = execute(&json!({"action": "status"}), &view).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+
+        assert_eq!(v["context"]["observed"], 5_000);
+        assert_eq!(v["context"]["estimated"], 4_800);
+        assert_eq!(v["context"]["effective"], 5_000);
+        assert_eq!(v["context"]["limit"], 200_000);
+        assert_eq!(v["context"]["source"], "observed");
+        assert_eq!(v["context"]["revision"], 7);
+        assert_eq!(v["context"]["folds"], 1);
+        assert_eq!(v["context"]["saved_chars"], 2_000);
+        assert_eq!(v["context"]["summary_chars"], 300);
+
+        let f1 = &v["folds"][0];
+        assert_eq!(f1["id"], 1);
+        assert_eq!(f1["ref"], "f1");
+        assert_eq!(f1["range"], "m00001..m00005");
+        assert_eq!(f1["active"], true);
+        assert_eq!(f1["kind"], "model");
+        assert!(f1["parent"].is_null());
+        assert_eq!(f1["children"][0], 2);
+        assert!(f1["summary_tokens"].as_u64().unwrap() > 0);
+
+        let f2 = &v["folds"][1];
+        assert_eq!(f2["active"], false);
+        assert_eq!(f2["parent"], 1);
+        assert_eq!(f2["children"].as_array().unwrap().len(), 0);
+
+        assert_eq!(v["session"]["turns"], 4);
+        assert_eq!(v["last_fold"], 2);
+        assert!(v.get("ignored").is_none(), "{out}");
+    }
+
+    // -- verify_summary_refs -------------------------------------------------
+
+    #[test]
+    fn verify_summary_refs_rewrites_unresolvable_tokens() {
+        let summary = "m00001 grew, then m00099 (bad) and m00040..m00042; am1 is not a ref.";
+        // Only indices 0 and 39..=41 resolve.
+        let resolve = |idx: usize| idx == 0 || (39..=41).contains(&idx);
+        let out = verify_summary_refs(summary, (0, 41), &resolve, false).unwrap();
+        assert!(out.contains("m00001 grew"), "{out}");
+        assert!(out.contains("[unverified: m00099]"), "{out}");
+        assert!(out.contains("m00040..m00042"), "{out}");
+        assert!(out.contains("am1 is not a ref"), "must not rewrite am1: {out}");
+
+        // Resolvable refs are untouched and strict mode passes.
+        let ok = verify_summary_refs("m00001 and m00040", (0, 41), &resolve, true).unwrap();
+        assert_eq!(ok, "m00001 and m00040");
+
+        // Unresolvable refs fail in strict mode, naming the token.
+        let err = verify_summary_refs("m00001 and m00099", (0, 41), &resolve, true).unwrap_err();
+        assert!(err.contains("m00099"), "{err}");
+        assert!(err.contains("m00001..m00042"), "{err}");
+
+        // Out-of-range ref (higher than any message) is also unverified.
+        let empty = |_idx: usize| false;
+        let out = verify_summary_refs("see m00007", (0, 3), &empty, false).unwrap();
+        assert_eq!(out, "see [unverified: m00007]");
+        // Literal "m" or long digit runs are left alone.
+        let passthrough = verify_summary_refs("mode m read 1000m1 m1234567", (0, 3), &empty, false).unwrap();
+        assert_eq!(passthrough, "mode m read 1000m1 m1234567");
     }
 }

@@ -3033,6 +3033,7 @@ dependencies = [
  "jcode-build-support",
  "jcode-codemode",
  "jcode-command-risk",
+ "jcode-compaction-core",
  "jcode-core",
  "jcode-desktop-open",
  "jcode-docs-data",
