@@ -7,10 +7,10 @@
 //! be added by the registration layer without duplicating logic.
 
 use jcode_compaction_core::folding::{ContextFold, FoldCandidate, message_ref, parse_ref};
-use jcode_message_types::Message;
+use jcode_message_types::{ContentBlock, Message, Role};
 use serde_json::{Map, Value, json};
 
-use crate::compaction::ContextSnapshot;
+use crate::compaction::{CHARS_PER_TOKEN, ContextSnapshot, message_char_count};
 
 /// Hard ceiling for one `read` response, in bytes.
 pub const RECALL_OUTPUT_BYTES: usize = 50_000;
@@ -593,6 +593,531 @@ pub fn parse_input(input: &Value) -> Result<ParsedRecallInput, String> {
     Ok(parsed)
 }
 
+// ---------------------------------------------------------------------------
+// Shared formatting helpers
+// ---------------------------------------------------------------------------
+
+/// Human-friendly token budget label: 4000 -> `4k`, 12000 -> `12k`, 1500 -> `1.5k`.
+fn fmt_budget(tokens: usize) -> String {
+    if tokens % 1000 == 0 {
+        format!("{}k", tokens / 1000)
+    } else {
+        format!("{:.1}k", tokens as f64 / 1000.0)
+    }
+}
+
+fn role_str(role: &Role) -> &'static str {
+    match role {
+        Role::User => "user",
+        Role::Assistant => "assistant",
+    }
+}
+
+/// The one-line context meter printed at the top of every recall response.
+pub fn context_header(view: &RecallView<'_>) -> String {
+    let (observed, estimated, limit, folds, saved) = match view.snapshot {
+        Some(snap) => (
+            snap.observed_tokens
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            snap.estimated_tokens.to_string(),
+            snap.limit.to_string(),
+            snap.active_folds.to_string(),
+            snap.folded_chars_saved.to_string(),
+        ),
+        None => {
+            let chars: usize = view.messages.iter().map(message_char_count).sum();
+            let estimated = chars / CHARS_PER_TOKEN;
+            let active = view.folds.iter().filter(|f| f.active).count();
+            let saved: usize = view
+                .folds
+                .iter()
+                .filter(|f| f.active)
+                .map(|f| {
+                    view.messages
+                        .get(f.start..=f.end.min(view.messages.len().saturating_sub(1)))
+                        .map(|slice| slice.iter().map(message_char_count).sum::<usize>())
+                        .unwrap_or(0)
+                        .saturating_sub(f.summary.len())
+                })
+                .sum();
+            (
+                "-".to_string(),
+                estimated.to_string(),
+                "-".to_string(),
+                active.to_string(),
+                saved.to_string(),
+            )
+        }
+    };
+    format!(
+        "[context observed={observed} estimated={estimated} limit={limit} folds={folds} saved={saved}]"
+    )
+}
+
+/// Kind label for a content block.
+pub fn block_kind(block: &ContentBlock) -> &'static str {
+    match block {
+        ContentBlock::Text { .. } => "text",
+        ContentBlock::Reasoning { .. }
+        | ContentBlock::ReasoningTrace { .. }
+        | ContentBlock::AnthropicThinking { .. }
+        | ContentBlock::OpenAIReasoning { .. } => "reasoning",
+        ContentBlock::ToolUse { .. } => "tool_use",
+        ContentBlock::ToolResult { .. } => "tool_result",
+        ContentBlock::Image { .. } => "image",
+        ContentBlock::OpenAICompaction { .. } => "compaction",
+        ContentBlock::ToolReference { .. } => "tool_reference",
+        ContentBlock::ProviderNative { .. } => "provider_native",
+    }
+}
+
+/// Plain-text rendering of one content block's payload.
+pub fn block_text(block: &ContentBlock) -> String {
+    match block {
+        ContentBlock::Text { text, .. } => text.clone(),
+        ContentBlock::Reasoning { text } | ContentBlock::ReasoningTrace { text } => text.clone(),
+        ContentBlock::AnthropicThinking { thinking, .. } => thinking.clone(),
+        ContentBlock::OpenAIReasoning { summary, .. } => {
+            if summary.is_empty() {
+                "[encrypted reasoning]".to_string()
+            } else {
+                summary.join("\n")
+            }
+        }
+        ContentBlock::ToolUse { id, name, input, .. } => {
+            format!("[tool_use {name} id={id}] {input}")
+        }
+        ContentBlock::ToolResult {
+            tool_use_id,
+            content,
+            is_error,
+        } => {
+            let tag = if is_error.unwrap_or(false) {
+                "tool_result error"
+            } else {
+                "tool_result"
+            };
+            format!("[{tag} id={tool_use_id}]\n{content}")
+        }
+        ContentBlock::Image { media_type, data } => {
+            format!("[image {media_type} {} chars]", data.len())
+        }
+        ContentBlock::OpenAICompaction { encrypted_content } => {
+            format!("[openai compaction {} chars]", encrypted_content.len())
+        }
+        ContentBlock::ToolReference {
+            tool_use_id,
+            tool_name,
+        } => format!("[tool_reference {tool_name} id={tool_use_id}]"),
+        ContentBlock::ProviderNative { provider, item } => {
+            format!("[provider_native {provider}] {item}")
+        }
+    }
+}
+
+/// The active fold covering `idx`, falling back to any fold that covers it.
+pub fn fold_covering(view: &RecallView<'_>, idx: usize) -> Option<u64> {
+    view.folds
+        .iter()
+        .filter(|f| f.active && f.start <= idx && idx <= f.end)
+        .max_by_key(|f| (f.start, f.id))
+        .or_else(|| {
+            view.folds
+                .iter()
+                .filter(|f| f.start <= idx && idx <= f.end)
+                .max_by_key(|f| (f.start, f.id))
+        })
+        .map(|f| f.id)
+}
+
+fn ref_suffix(view: &RecallView<'_>, idx: usize) -> String {
+    match fold_covering(view, idx) {
+        Some(id) => format!("{} (inside fold f{id})", message_ref(idx)),
+        None => message_ref(idx),
+    }
+}
+
+/// Resolve a user-supplied cursor (`mNNNNN`) to a 0-based message index.
+fn parse_cursor(cursor: &str) -> Result<usize, String> {
+    parse_ref(cursor.trim())
+        .map_err(|err| format!("invalid cursor \"{cursor}\": expected the next=mNNNNN ref ({err})"))
+}
+
+fn legal_bounds_note(view: &RecallView<'_>) -> String {
+    let len = view.messages.len();
+    let range = if len == 0 {
+        "none".to_string()
+    } else {
+        format!("{}..{}", message_ref(0), message_ref(len - 1))
+    };
+    format!(
+        "transcript has {} messages ({range}); boundary: compacted_count={}, keep_messages={}, keep_tail_tokens={}, first_foldable={}",
+        len,
+        view.boundary.compacted_count.max(view.compacted_count),
+        view.boundary.keep_messages,
+        view.boundary.keep_tail_tokens,
+        if len == 0 {
+            "-".to_string()
+        } else {
+            message_ref(view.boundary.first_foldable.min(len - 1))
+        }
+    )
+}
+
+fn nearest_refs(view: &RecallView<'_>, idx: usize) -> String {
+    let len = view.messages.len();
+    if len == 0 {
+        return "none".to_string();
+    }
+    let clamped = idx.min(len - 1);
+    let lo = clamped.saturating_sub(2);
+    let hi = clamped.min(len - 1);
+    (lo..=hi)
+        .map(message_ref)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Resolve `refs` into ordered, de-duplicated message indices plus a label.
+fn resolve_refs(view: &RecallView<'_>, refs: &[RefItem]) -> Result<(Vec<usize>, String), String> {
+    let len = view.messages.len();
+    let mut indices: Vec<usize> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut labels: Vec<String> = Vec::new();
+    let mut push = |idx: usize, indices: &mut Vec<usize>, seen: &mut std::collections::HashSet<usize>| {
+        if seen.insert(idx) {
+            indices.push(idx);
+        }
+    };
+    for item in refs {
+        match item {
+            RefItem::Message(idx) => {
+                if *idx >= len {
+                    return Err(format!(
+                        "ref {} does not exist: {}. Nearest legal refs: {}",
+                        message_ref(*idx),
+                        legal_bounds_note(view),
+                        nearest_refs(view, *idx)
+                    ));
+                }
+                labels.push(message_ref(*idx));
+                push(*idx, &mut indices, &mut seen);
+            }
+            RefItem::Range(start, end) => {
+                if *start >= len {
+                    return Err(format!(
+                        "ref {} does not exist: {}. Nearest legal refs: {}",
+                        item.render(),
+                        legal_bounds_note(view),
+                        nearest_refs(view, *start)
+                    ));
+                }
+                let hi = (*end).min(len - 1);
+                labels.push(if hi == *end {
+                    item.render()
+                } else {
+                    format!("{}..{}", message_ref(*start), message_ref(hi))
+                });
+                for idx in *start..=hi {
+                    push(idx, &mut indices, &mut seen);
+                }
+            }
+            RefItem::Fold(id) => {
+                let fold = view.folds.iter().find(|f| f.id == *id).ok_or_else(|| {
+                    let ids = view
+                        .folds
+                        .iter()
+                        .map(|f| format!("f{}", f.id))
+                        .collect::<Vec<_>>();
+                    format!(
+                        "fold f{id} does not exist; known folds: {}",
+                        if ids.is_empty() {
+                            "none".to_string()
+                        } else {
+                            ids.join(", ")
+                        }
+                    )
+                })?;
+                if fold.start >= len {
+                    return Err(format!(
+                        "fold f{id} starts past the end of the transcript: {}",
+                        legal_bounds_note(view)
+                    ));
+                }
+                let hi = fold.end.min(len - 1);
+                labels.push(format!(
+                    "f{id} -> {}..{}",
+                    message_ref(fold.start),
+                    message_ref(hi)
+                ));
+                for idx in fold.start..=hi {
+                    push(idx, &mut indices, &mut seen);
+                }
+            }
+            RefItem::FoldRange(start, end) => {
+                let mut any = false;
+                for id in *start..=*end {
+                    if let Some(fold) = view.folds.iter().find(|f| f.id == id) {
+                        any = true;
+                        if fold.start < len {
+                            let hi = fold.end.min(len - 1);
+                            for idx in fold.start..=hi {
+                                push(idx, &mut indices, &mut seen);
+                            }
+                        }
+                    }
+                }
+                if !any {
+                    return Err(format!(
+                        "no folds exist in {}; known folds: {}",
+                        item.render(),
+                        if view.folds.is_empty() {
+                            "none".to_string()
+                        } else {
+                            view.folds
+                                .iter()
+                                .map(|f| format!("f{}", f.id))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }
+                    ));
+                }
+                labels.push(item.render());
+            }
+            RefItem::CrossSession { session, message } => {
+                return Err(format!(
+                    "ref {} points at another session: cross-session reads are not wired into recall yet; use the session_search tool with source=\"{session}\" (include_current=false by default) for past sessions",
+                    RefItem::CrossSession {
+                        session: session.clone(),
+                        message: *message
+                    }
+                    .render()
+                ));
+            }
+        }
+    }
+    Ok((indices, labels.join(", ")))
+}
+
+struct ReadBlock {
+    idx: usize,
+    header: String,
+    body: String,
+}
+
+fn build_read_blocks(view: &RecallView<'_>, indices: &[usize]) -> Vec<ReadBlock> {
+    let mut blocks = Vec::new();
+    for &idx in indices {
+        let msg = &view.messages[idx];
+        let head_ref = ref_suffix(view, idx);
+        let role = role_str(&msg.role);
+        for block in msg.content.iter() {
+            let kind = block_kind(block);
+            let body = block_text(block);
+            blocks.push(ReadBlock {
+                idx,
+                header: format!("{head_ref} {role} {kind}"),
+                body,
+            });
+        }
+    }
+    blocks
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> (String, bool) {
+    if s.chars().count() <= max_chars {
+        return (s.to_string(), false);
+    }
+    (s.chars().take(max_chars).collect(), true)
+}
+
+fn clip_at_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+fn ignored_note(ignored: &Map<String, Value>) -> Option<String> {
+    if ignored.is_empty() {
+        return None;
+    }
+    let keys: Vec<String> = ignored
+        .iter()
+        .map(|(k, v)| format!("{k}={}", v.to_string()))
+        .collect();
+    let joined = keys.join(", ");
+    let (short, _) = truncate_chars(&joined, 400);
+    Some(format!("[ignored: {short}]"))
+}
+
+// ---------------------------------------------------------------------------
+// read
+// ---------------------------------------------------------------------------
+
+/// Minimum characters worth emitting for a clipped block.
+const READ_MIN_CLIP_CHARS: usize = 200;
+
+/// Execute the `read` action: originals verbatim within a token budget.
+pub fn read_action(parsed: &ParsedRecallInput, view: &RecallView<'_>) -> Result<String, String> {
+    let len = view.messages.len();
+    let context = context_header(view);
+    if len == 0 {
+        return Ok(format!(
+            "{context}\n[read: transcript is empty; no messages to read]\n[end of range]"
+        ));
+    }
+    let (indices, label) = resolve_refs(view, &parsed.refs)?;
+    let blocks = build_read_blocks(view, &indices);
+    let total_chars: usize = blocks
+        .iter()
+        .map(|b| b.header.chars().count() + b.body.chars().count() + 2)
+        .sum();
+    let budget_chars = parsed.budget_tokens.saturating_mul(CHARS_PER_TOKEN);
+    let total_tokens = total_chars.div_ceil(CHARS_PER_TOKEN).max(1);
+    let pages = total_tokens.div_ceil(parsed.budget_tokens).max(1);
+
+    let mut start_block = 0usize;
+    let mut notice: Option<String> = None;
+    if let Some(cursor) = &parsed.cursor {
+        let mut idx = parse_cursor(cursor)?;
+        if idx >= len {
+            notice = Some(format!(
+                "cursor {} is past the end ({}); showing the last page instead",
+                message_ref(idx),
+                legal_bounds_note(view)
+            ));
+            idx = len - 1;
+        }
+        start_block = blocks.partition_point(|b| b.idx < idx);
+        if start_block >= blocks.len() {
+            start_block = blocks.len().saturating_sub(1);
+        }
+    }
+
+    let chars_before: usize = blocks[..start_block]
+        .iter()
+        .map(|b| b.header.chars().count() + b.body.chars().count() + 2)
+        .sum();
+    let part = (chars_before / budget_chars.max(1) + 1).min(pages);
+
+    let mut used = 0usize;
+    let mut out_blocks: Vec<String> = Vec::new();
+    let mut next_ref: Option<String> = None;
+    let mut emitted_any = false;
+    let mut i = start_block;
+    while i < blocks.len() {
+        let block = &blocks[i];
+        let rendered = format!("{}\n{}", block.header, block.body);
+        let cost = rendered.chars().count() + 2;
+        if used + cost <= budget_chars {
+            used += cost;
+            out_blocks.push(rendered);
+            emitted_any = true;
+            i += 1;
+            continue;
+        }
+        let remaining = budget_chars.saturating_sub(used);
+        if remaining >= READ_MIN_CLIP_CHARS || !emitted_any {
+            let header_cost = block.header.chars().count() + 1;
+            let body_budget = remaining
+                .saturating_sub(header_cost)
+                .max(READ_MIN_CLIP_CHARS)
+                .min(budget_chars.saturating_sub(header_cost).max(READ_MIN_CLIP_CHARS));
+            let total_body_chars = block.body.chars().count();
+            if total_body_chars > body_budget {
+                let (clipped, _) = truncate_chars(&block.body, body_budget);
+                let ref_str = message_ref(block.idx);
+                out_blocks.push(format!(
+                    "{}\n{clipped}\n[clipped at {} of {} chars; next_cursor={ref_str}; pass the cursor (optionally with a larger budget_tokens) to continue]",
+                    block.header,
+                    clipped.chars().count(),
+                    total_body_chars
+                ));
+                next_ref = Some(ref_str);
+                emitted_any = true;
+                i += 1;
+            }
+        }
+        if next_ref.is_none() && i < blocks.len() {
+            next_ref = Some(message_ref(blocks[i].idx));
+        }
+        break;
+    }
+    let range_header = match &next_ref {
+        Some(next) => format!(
+            "[read {label} part {part}/{pages}; budget {} tokens; next={next}]",
+            fmt_budget(parsed.budget_tokens)
+        ),
+        None => format!(
+            "[read {label} part {part}/{pages}; budget {} tokens]",
+            fmt_budget(parsed.budget_tokens)
+        ),
+    };
+
+    let mut out = String::new();
+    out.push_str(&context);
+    out.push('\n');
+    out.push_str(&range_header);
+    out.push('\n');
+    if let Some(n) = &notice {
+        out.push_str(&format!("[{n}]\n"));
+    }
+    out.push_str(&out_blocks.join("\n\n"));
+    if !out_blocks.is_empty() {
+        out.push('\n');
+    }
+    if next_ref.is_none() {
+        out.push_str("[end of range]\n");
+    }
+    if let Some(note) = ignored_note(&parsed.ignored) {
+        out.push_str(&note);
+        out.push('\n');
+    }
+
+    if out.len() > RECALL_OUTPUT_BYTES {
+        let clipped = clip_at_bytes(&out, RECALL_OUTPUT_BYTES);
+        return Ok(format!(
+            "{clipped}\n[truncated to {RECALL_OUTPUT_BYTES} bytes; pass a smaller budget_tokens or use the cursor]"
+        ));
+    }
+    Ok(out)
+}
+
+/// Dispatch a raw `recall` input against a view.
+pub fn execute(input: &Value, view: &RecallView<'_>) -> Result<String, String> {
+    let parsed = parse_input(input)?;
+    match parsed.scope.as_str() {
+        "current" => {}
+        "past" | "all" => {
+            return Err(format!(
+                "scope={} is not implemented in recall yet: it delegates to the session_search backend (include_current=false for past, true for all); use the session_search tool instead",
+                parsed.scope
+            ));
+        }
+        other => return Err(format!("unknown scope \"{other}\"")),
+    }
+    match parsed.action {
+        RecallAction::Read => read_action(&parsed, view),
+        RecallAction::Search => search_action(&parsed, view),
+        RecallAction::Status => status_action(&parsed, view),
+    }
+}
+
+pub fn search_action(_parsed: &ParsedRecallInput, _view: &RecallView<'_>) -> Result<String, String> {
+    Err("search is not implemented yet".to_string())
+}
+
+pub fn status_action(_parsed: &ParsedRecallInput, _view: &RecallView<'_>) -> Result<String, String> {
+    Err("status is not implemented yet".to_string())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -795,5 +1320,178 @@ mod tests {
         let words = first.split_whitespace().count();
         assert!(words <= 20, "first sentence has {words} tokens: {first}");
         assert!(DESCRIPTION.len() <= 4096);
+    }
+
+    // -- read ---------------------------------------------------------------
+
+    fn fold(id: u64, start: usize, end: usize) -> ContextFold {
+        ContextFold {
+            id,
+            start,
+            end,
+            summary: format!("summary of {start}..{end}"),
+            active: true,
+            auto: false,
+            kind: Default::default(),
+            superseded_by: None,
+        }
+    }
+
+    fn transcript(n: usize, text_len: usize) -> Vec<Message> {
+        (0..n)
+            .map(|i| {
+                let body = format!("message {i} ").repeat(text_len / 10 + 1);
+                Message::user(&body[..body.len().min(text_len)])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn read_pages_with_cursor_until_end() {
+        let msgs = transcript(6, 200);
+        let view = RecallView::new(&msgs, &[]);
+        let first = execute(
+            &json!({"refs": ["m00001..m00006"], "budget_tokens": 150}),
+            &view,
+        )
+        .unwrap();
+        assert!(first.contains("[context "), "{first}");
+        assert!(first.contains("[read m00001..m00006 part 1/"), "{first}");
+        assert!(first.contains("next=m0000"), "{first}");
+        assert!(!first.contains("[ignored"), "consumed fields should not be echoed: {first}");
+        let next = first
+            .lines()
+            .find_map(|l| l.split("next=").nth(1))
+            .map(|s| s.trim_end_matches(']').to_string())
+            .expect("next cursor");
+
+        let mut seen = first.clone();
+        let mut cursor = next;
+        let mut pages = 1;
+        loop {
+            let page = execute(
+                &json!({"action": "read", "refs": ["m00001..m00006"], "budget_tokens": 150, "cursor": cursor}),
+                &view,
+            )
+            .unwrap();
+            pages += 1;
+            seen.push_str(&page);
+            if page.contains("[end of range]") {
+                break;
+            }
+            cursor = page
+                .lines()
+                .find_map(|l| l.split("next=").nth(1))
+                .map(|s| s.trim_end_matches(']').to_string())
+                .expect("next cursor on continuation");
+            assert!(pages < 20, "paging did not terminate");
+        }
+        assert!(pages >= 2, "expected multiple pages");
+        for i in 0..6 {
+            let r = message_ref(i);
+            assert_eq!(seen.matches(&format!("{r} user")).count(), 1, "ref {r} should appear once: {seen}");
+        }
+        // cursor stability: replaying the same cursor yields the same page
+        let a = execute(
+            &json!({"action": "read", "refs": ["m00001..m00006"], "budget_tokens": 150, "cursor": "m00003"}),
+            &view,
+        )
+        .unwrap();
+        let b = execute(
+            &json!({"action": "read", "refs": ["m00001..m00006"], "budget_tokens": 150, "cursor": "m00003"}),
+            &view,
+        )
+        .unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn read_clips_oversized_block_with_next_cursor() {
+        let big = "x".repeat(5_000);
+        let msgs = vec![Message::user(&big)];
+        let view = RecallView::new(&msgs, &[]);
+        let out = execute(
+            &json!({"refs": ["m00001"], "budget_tokens": 100}),
+            &view,
+        )
+        .unwrap();
+        assert!(out.contains("[clipped at "), "{out}");
+        assert!(out.contains("next_cursor=m00001"), "{out}");
+        assert!(out.contains("next=m00001"), "{out}");
+        assert!(out.contains("of 5000 chars"), "{out}");
+        assert!(out.len() < 2_000, "clipped output stays near budget: {}", out.len());
+    }
+
+    #[test]
+    fn read_fold_marker_and_fold_ref() {
+        let msgs = transcript(4, 60);
+        let folds = vec![fold(12, 1, 2)];
+        let view = RecallView::new(&msgs, &folds);
+        let single = execute(&json!({"refs": ["m00002"]}), &view).unwrap();
+        assert!(single.contains("m00002 (inside fold f12) user text"), "{single}");
+        let outside = execute(&json!({"refs": ["m00001"]}), &view).unwrap();
+        assert!(!outside.contains("inside fold"), "{outside}");
+        let folded = execute(&json!({"refs": ["f12"]}), &view).unwrap();
+        assert!(folded.contains("[read f12 -> m00002..m00003 part 1/1"), "{folded}");
+        assert!(folded.contains("m00002 (inside fold f12)"), "{folded}");
+        assert!(folded.contains("m00003 (inside fold f12)"), "{folded}");
+        assert!(folded.contains("[end of range]"), "{folded}");
+        let missing = execute(&json!({"refs": ["f99"]}), &view).unwrap_err();
+        assert!(missing.contains("fold f99 does not exist"), "{missing}");
+        assert!(missing.contains("f12"), "{missing}");
+    }
+
+    #[test]
+    fn read_out_of_range_lists_nearest_refs_and_boundary() {
+        let msgs = transcript(4, 40);
+        let view = RecallView::new(&msgs, &[]).with_boundary(RecallBoundary {
+            keep_messages: 2,
+            keep_tail_tokens: 1000,
+            compacted_count: 1,
+            first_foldable: 1,
+        });
+        let err = execute(&json!({"refs": ["m00099"]}), &view).unwrap_err();
+        assert!(err.contains("does not exist"), "{err}");
+        assert!(err.contains("Nearest legal refs: m00002, m00003, m00004"), "{err}");
+        assert!(err.contains("compacted_count=1"), "{err}");
+        assert!(err.contains("keep_messages=2"), "{err}");
+        assert!(err.contains("first_foldable=m00002"), "{err}");
+    }
+
+    #[test]
+    fn read_cross_session_and_past_scope_are_seams() {
+        let msgs = transcript(3, 40);
+        let view = RecallView::new(&msgs, &[]);
+        let err = execute(&json!({"refs": ["sess_abc:m00001"]}), &view).unwrap_err();
+        assert!(err.contains("session_search"), "{err}");
+        assert!(err.contains("sess_abc:m00001"), "{err}");
+        let err = execute(&json!({"query": "hello", "scope": "past"}), &view).unwrap_err();
+        assert!(err.contains("session_search"), "{err}");
+        assert!(err.contains("scope=past"), "{err}");
+    }
+
+    #[test]
+    fn read_legacy_turns_window_and_byte_ceiling() {
+        let msgs = transcript(8, 100);
+        let view = RecallView::new(&msgs, &[]);
+        let out = execute(&json!({"turns": {"start": 2, "end": 5}}), &view).unwrap();
+        assert!(out.contains("m00003"), "{out}");
+        assert!(out.contains("m00005"), "{out}");
+        assert!(!out.contains("m00002 user"), "{out}");
+        assert!(!out.contains("m00006 user"), "{out}");
+
+        let many = transcript(400, 400);
+        let view = RecallView::new(&many, &[]);
+        let out = execute(
+            &json!({"refs": ["m00001..m00400"], "budget_tokens": 12000}),
+            &view,
+        )
+        .unwrap();
+        assert!(
+            out.len() <= RECALL_OUTPUT_BYTES + 200,
+            "output {} bytes exceeds ceiling",
+            out.len()
+        );
+        assert!(out.contains("next=") || out.contains("[truncated"), "{out}");
     }
 }
