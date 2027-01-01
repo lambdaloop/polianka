@@ -8,7 +8,16 @@ struct FoldSummaryProvider {
     usage: jcode_provider_core::SimpleCompletionUsage,
     /// Reject prompts longer than this many characters like an over-long error.
     max_prompt_chars: Option<usize>,
+    /// Reply of `complete_simple`; `None` returns the default fact sheet.
+    reply: Option<String>,
+    /// Prompts and system text seen by `complete_simple_with_usage`, so a test
+    /// can assert what the summarizer was actually shown.
+    captured: Option<Arc<std::sync::Mutex<Vec<(String, String)>>>>,
 }
+
+/// A fact sheet that clears the summary floor: over 120 chars with a path, a
+/// ref and a decision with its reason.
+const GOOD_FOLD_SUMMARY: &str = "The user's goal is a passing `cargo test -p jcode-base` (m00001). The run exited 101 with `error[E0308]: mismatched types` in crates/jcode-base/src/compaction/sweep.rs:71 (m00003). Decision: skip prose ranges in the sweep gate, because an extractive bullet drops the reason (m00004). Open TODO: add the regression test.";
 
 #[async_trait::async_trait]
 impl Provider for FoldSummaryProvider {
@@ -29,13 +38,18 @@ impl Provider for FoldSummaryProvider {
             fail: self.fail,
             usage: self.usage.clone(),
             max_prompt_chars: self.max_prompt_chars,
+            reply: self.reply.clone(),
+            captured: self.captured.clone(),
         })
     }
     async fn complete_simple(&self, _: &str, _: &str) -> Result<String> {
         if self.fail {
             anyhow::bail!("summary model unavailable")
         }
-        Ok("Auto summary: paths and decisions kept.".into())
+        Ok(self
+            .reply
+            .clone()
+            .unwrap_or_else(|| GOOD_FOLD_SUMMARY.to_string()))
     }
     async fn complete_simple_with_usage(
         &self,
@@ -47,6 +61,12 @@ impl Provider for FoldSummaryProvider {
             .is_some_and(|limit| prompt.len() > limit)
         {
             anyhow::bail!("prompt is too long: {} chars", prompt.len());
+        }
+        if let Some(captured) = &self.captured {
+            captured
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((prompt.to_string(), system.to_string()));
         }
         Ok((
             self.complete_simple(prompt, system).await?,
@@ -249,11 +269,51 @@ fn fold_resets_growth_and_nudge_pending() {
         .compress_context(
             "m00001",
             "m00012",
-            "Early setup and config reviewed in full.".into(),
+            "Early setup and config reviewed in full: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation stays an open TODO.".into(),
         )
         .unwrap();
     assert!(!manager.folding.nudge_pending);
     assert_eq!(manager.context_fold_status()["tokens_since_last_fold"], 0);
+}
+
+#[test]
+fn extractive_sweep_fold_keeps_the_model_offer_state() {
+    // An extractive sweep fold is not the model answering the fold offer: it
+    // must leave the pending nudge and the offered ranges standing, so the
+    // model route (nudge / auto-fold / forced fold turn) still runs this turn.
+    let mut manager = manager(200_000);
+    let messages = history(30, 2_000);
+    assert!(nudge(&mut manager, &messages).is_some());
+    let offered = manager.folding.offered_ends.clone();
+    assert!(manager.folding.nudge_pending);
+    assert!(!offered.is_empty());
+
+    manager
+        .compress_context_with_trigger(
+            "m00001",
+            "m00012",
+            FoldKind::Extractive,
+            String::new(),
+            true,
+            "sweep_fold",
+        )
+        .expect("extractive sweep fold");
+    assert!(
+        manager.folding.nudge_pending,
+        "a sweep fold must not cancel the pending nudge"
+    );
+    assert_eq!(manager.folding.offered_ends, offered);
+
+    // A model-written fold does answer the offer and resets it.
+    manager
+        .compress_context(
+            "m00013",
+            "m00020",
+            "Model fold answered the offer: src/setup.rs:12-40 keeps the config path, the decision reads it once at startup, and cache invalidation stays an open TODO.".into(),
+        )
+        .expect("model fold");
+    assert!(!manager.folding.nudge_pending);
+    assert!(manager.folding.offered_ends.is_empty());
 }
 
 #[test]
@@ -310,6 +370,29 @@ async fn auto_fold_folds_marks_auto_and_is_decompressible() {
     assert!(rendered.len() < messages.len());
     m.decompress_context(1).unwrap();
     assert_eq!(m.messages_for_api_with(&messages).len(), messages.len());
+}
+
+#[tokio::test]
+async fn auto_fold_rejects_a_stub_summary() {
+    // A three-word reply hides the range and keeps none of it: the auto-fold
+    // path applies the same floor as the fold tool and `/compact`.
+    let manager = Arc::new(tokio::sync::RwLock::new(manager(80_000)));
+    let messages = history(36, 2_000);
+    {
+        let mut m = manager.write().await;
+        assert!(nudge(&mut m, &messages).is_some());
+    }
+    let folded = run_auto_fold(
+        &manager,
+        Arc::new(FoldSummaryProvider {
+            fail: false,
+            reply: Some("Fixed the test.".to_string()),
+            ..Default::default()
+        }),
+    )
+    .await;
+    assert_eq!(folded, 0, "a stub summary must not fold the range");
+    assert!(manager.read().await.folding.folds.is_empty());
 }
 
 #[tokio::test]
@@ -392,7 +475,7 @@ fn heeded_nudge_does_not_escalate() {
         .compress_context(
             "m00001",
             "m00030",
-            "Work through message thirty was completed.".into(),
+            "Work through message thirty was completed: src/setup.rs:12-40 keeps the config path, the decision is to read it once at startup, and cache invalidation stays an open TODO.".into(),
         )
         .unwrap();
     manager.seed_restored_messages_with(&messages);
@@ -429,7 +512,11 @@ fn small_fold_is_allowed_under_a_large_unfolded_tail() {
     roomy.prepare_context_folds(&messages);
     roomy.seed_restored_messages_with(&messages);
     roomy
-        .compress_context("m00001", "m00005", "Early setup reviewed in full.".into())
+        .compress_context(
+            "m00001",
+            "m00005",
+            "Early setup reviewed in full: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation stays an open TODO.".into(),
+        )
         .unwrap();
 }
 
@@ -519,7 +606,7 @@ async fn planned_ranges_are_reserved_until_the_fold_commits() {
         .compress_context(
             &jcode_compaction_core::folding::message_ref(plan[0].start),
             &jcode_compaction_core::folding::message_ref(plan[0].end),
-            "Manual summary of a range that is in flight.".into(),
+            "Manual summary of a range that is in flight: src/setup.rs:12-40 keeps the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".into(),
         )
         .unwrap_err();
     assert!(err.contains("being folded right now"), "{err}");
@@ -648,14 +735,14 @@ fn apply_fold_ops_rejects_an_overlapping_batch_and_changes_nothing() {
             start: 0,
             end: 6,
             kind: FoldKind::Model,
-            summary: "First folded range kept paths and decisions.".into(),
+            summary: "First folded range kept paths and decisions: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".into(),
             auto: false,
         },
         FoldOp::Fold {
             start: 5,
             end: 12,
             kind: FoldKind::Model,
-            summary: "Second folded range kept different facts twice.".into(),
+            summary: "Second folded range kept different facts twice: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".into(),
             auto: false,
         },
     ];
@@ -673,14 +760,14 @@ fn apply_fold_ops_rejects_an_overlapping_batch_and_changes_nothing() {
             start: 0,
             end: 6,
             kind: FoldKind::Model,
-            summary: "First folded range kept paths and decisions.".into(),
+            summary: "First folded range kept paths and decisions: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".into(),
             auto: false,
         },
         FoldOp::Fold {
             start: 8,
             end: 14,
             kind: FoldKind::Model,
-            summary: "Second folded range kept different facts twice.".into(),
+            summary: "Second folded range kept different facts twice: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".into(),
             auto: false,
         },
     ];
@@ -725,7 +812,7 @@ fn fold_event_reports_pre_post_and_tokens_saved() {
         "m00001",
         "m00010",
         FoldKind::Model,
-        "Folded summary keeps the build path and decisions.".into(),
+        "Folded summary keeps the build path and decisions: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".into(),
         false,
     )
     .expect("model fold");
@@ -750,14 +837,14 @@ fn supersede_needs_a_thirty_percent_cut_and_keeps_the_old_folds() {
         .compress_context(
             "m00002",
             "m00007",
-            "Folded range kept the build path and decisions A.".into(),
+            "Folded range kept the build path and decisions A: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".into(),
         )
         .unwrap();
     let second = m
         .compress_context(
             "m00008",
             "m00013",
-            "Folded range kept the test command and decisions B.".into(),
+            "Folded range kept the test command and decisions B: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".into(),
         )
         .unwrap();
 
@@ -773,7 +860,7 @@ fn supersede_needs_a_thirty_percent_cut_and_keeps_the_old_folds() {
             "m00002",
             "m00013",
             FoldKind::Model,
-            "Merged: build and test paths with decisions A and B.".into(),
+            "Merged: build and test paths with decisions A and B, src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation stays an open TODO.".into(),
         )
         .expect("consolidate");
     let active: Vec<_> = m.folding.folds.iter().filter(|f| f.active).collect();
@@ -784,6 +871,245 @@ fn supersede_needs_a_thirty_percent_cut_and_keeps_the_old_folds() {
         assert!(!old.active);
         assert_eq!(old.superseded_by, Some(merged));
     }
+}
+
+/// A model-written fold summary long enough that a contiguous group of them
+/// clears the consolidation minimum visible span.
+fn long_fact_summary(fact: &str) -> String {
+    let filler = "Context: src/setup.rs:12-40 keeps the config path; the decision reads it once at startup and cache invalidation stays an open TODO. ";
+    let mut text = format!("{fact} ");
+    while text.len() < 2_600 {
+        text.push_str(filler);
+    }
+    text
+}
+
+#[tokio::test]
+async fn model_consolidation_keeps_the_child_summaries_facts() {
+    // The consolidation passes the child summaries to the model verbatim and
+    // commits its merged summary; the child summaries stay in the fold tree so
+    // nothing the model wrote becomes unreadable.
+    use jcode_compaction_core::folding::FoldKind;
+    let messages = history(60, 2_000);
+    let mut m = manager(200_000);
+    m.set_context_cap_override(Some(200_000));
+    m.compaction_config.sweep_consolidate_summary_tokens = 1;
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    let facts = [
+        "Requirement: automatic compaction must keep the facts in practice.",
+        "Decision: skip prose ranges in the sweep gate, because an extractive bullet drops the reason.",
+        "Failure: error[E0308]: mismatched types at crates/jcode-base/src/compaction/sweep.rs:71.",
+    ];
+    let spans = [
+        ("m00001", "m00009"),
+        ("m00010", "m00018"),
+        ("m00019", "m00027"),
+        ("m00028", "m00036"),
+        ("m00037", "m00045"),
+    ];
+    let mut ids = Vec::new();
+    for (index, (start, end)) in spans.into_iter().enumerate() {
+        ids.push(
+            m.compress_context_with(
+                start,
+                end,
+                FoldKind::Model,
+                long_fact_summary(facts[index % facts.len()]),
+                true,
+            )
+            .expect("model fold"),
+        );
+    }
+
+    let decision = m.sweep_gate(&messages, 200_000, 8_192, true);
+    assert!(decision.is_consolidate_now(), "{decision:?}");
+    let group = m.consolidation_group(&decision).expect("consolidation group");
+    assert_eq!(group.folds.len(), 4);
+    for fact in facts {
+        assert!(
+            group.folds.iter().any(|fold| fold.summary.contains(fact)),
+            "the group must carry the child summary holding {fact:?}"
+        );
+    }
+
+    let merged = format!(
+        "{} (m00001). {} (m00004). {} (m00007). Open TODO: add the regression test.",
+        facts[0], facts[1], facts[2]
+    );
+    let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let provider: Arc<dyn Provider> = Arc::new(FoldSummaryProvider {
+        reply: Some(merged),
+        captured: Some(captured.clone()),
+        ..Default::default()
+    });
+    let text = summarize_consolidation(&provider, &group.folds, 40_000, None)
+        .await
+        .expect("model consolidation");
+    {
+        let prompts = captured
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (prompt, system) = prompts.first().expect("one consolidation call");
+        assert!(prompt.contains("consolidating fold summaries"), "{prompt}");
+        for fact in facts {
+            assert!(
+                prompt.contains(fact),
+                "the summarizer must see the child fact {fact:?}: {prompt}"
+            );
+        }
+        assert!(
+            system.contains("decisions with their reasons"),
+            "the consolidation uses the detailed retention prompt: {system}"
+        );
+    }
+
+    let merged_commits = m
+        .commit_consolidation_with(&decision, FoldKind::Model, text.clone())
+        .expect("commit model consolidation");
+    assert_eq!(merged_commits, 1);
+    let active: Vec<_> = m.folding.folds.iter().filter(|f| f.active).collect();
+    // The newest fold of the run is never merged, so it stays active alongside
+    // the replacement summary.
+    assert_eq!(active.len(), 2);
+    let merged_fold = active
+        .iter()
+        .find(|fold| !ids.contains(&fold.id))
+        .expect("the replacement fold");
+    assert_eq!(merged_fold.kind, FoldKind::Model);
+    assert_eq!(merged_fold.start, 0);
+    assert_eq!(merged_fold.end, ids.len().min(4) * 9 - 1);
+    for fact in facts {
+        assert!(
+            merged_fold.summary.contains(fact),
+            "the merged summary lost {fact:?}: {}",
+            merged_fold.summary
+        );
+    }
+    // Every merged child goes inactive and keeps its summary text for recall;
+    // the newest fold was not part of the group and stays active.
+    for id in &ids[..ids.len() - 1] {
+        let old = m.folding.folds.iter().find(|f| f.id == *id).unwrap();
+        assert!(!old.active, "child fold {id} must stay inactive");
+        assert!(
+            facts.iter().any(|fact| old.summary.contains(fact)),
+            "child fold {id} keeps its summary text for recall"
+        );
+    }
+    let newest = m
+        .folding
+        .folds
+        .iter()
+        .find(|f| f.id == *ids.last().unwrap())
+        .unwrap();
+    assert!(newest.active, "the newest fold stays active");
+}
+
+#[test]
+fn pinned_fold_range_keeps_the_gate_from_consolidating() {
+    // A contiguous run of active folds would consolidate, but a pin over one
+    // of them means its summary must stay where the user put it.
+    let messages = history(60, 2_000);
+    let mut m = manager(200_000);
+    // Pin the cap so a global config reload from another test cannot shrink
+    // the window under this gate call.
+    m.set_context_cap_override(Some(200_000));
+    m.compaction_config.sweep_consolidate_summary_tokens = 1;
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    for (start, end) in [
+        ("m00001", "m00009"),
+        ("m00010", "m00018"),
+        ("m00019", "m00027"),
+        ("m00028", "m00036"),
+        ("m00037", "m00045"),
+    ] {
+        m.compress_context_with(
+            start,
+            end,
+            jcode_compaction_core::folding::FoldKind::Extractive,
+            String::new(),
+            true,
+        )
+        .expect("extractive fold");
+    }
+    let decision = m.sweep_gate(&messages, 200_000, 8_192, true);
+    assert!(
+        decision.is_consolidate_now(),
+        "expected consolidation to be offered: {decision:?}"
+    );
+
+    m.pin_range(0, 8).unwrap();
+    let decision = m.sweep_gate(&messages, 200_000, 8_192, true);
+    assert!(
+        !decision.is_consolidate_now(),
+        "a pinned fold must not be consolidated away: {decision:?}"
+    );
+
+    // Unpinning restores the offer.
+    m.unpin_range(0, 8);
+    let decision = m.sweep_gate(&messages, 200_000, 8_192, true);
+    assert!(decision.is_consolidate_now(), "{decision:?}");
+}
+
+#[test]
+fn consolidation_waits_for_a_turn_boundary() {
+    // A consolidation rewrites the prefix like any other fold, so it never runs
+    // while a tool call is still open.
+    let messages = history(60, 2_000);
+    let mut m = manager(200_000);
+    m.set_context_cap_override(Some(200_000));
+    m.compaction_config.sweep_consolidate_summary_tokens = 1;
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    for (start, end) in [
+        ("m00001", "m00009"),
+        ("m00010", "m00018"),
+        ("m00019", "m00027"),
+        ("m00028", "m00036"),
+        ("m00037", "m00045"),
+    ] {
+        m.compress_context_with(
+            start,
+            end,
+            jcode_compaction_core::folding::FoldKind::Extractive,
+            String::new(),
+            true,
+        )
+        .expect("extractive fold");
+    }
+    let mid_loop = m.sweep_gate(&messages, 200_000, 8_192, false);
+    assert!(!mid_loop.is_consolidate_now(), "{mid_loop:?}");
+    let boundary = m.sweep_gate(&messages, 200_000, 8_192, true);
+    assert!(boundary.is_consolidate_now(), "{boundary:?}");
+}
+
+#[test]
+fn hard_overflow_still_folds_when_every_candidate_is_in_the_protected_tail() {
+    // Six oversized recent messages occupy the whole candidate window, so the
+    // normal sweep has nothing to fold while the prompt is over the ceiling.
+    let messages = history(6, 40_000);
+    let mut m = manager(200_000);
+    m.set_context_cap_override(Some(200_000));
+    m.set_fold_keep_tail_tokens(64_000);
+    assert!(
+        m.current_candidates(usize::MAX).is_empty(),
+        "the setup must leave no normal candidate"
+    );
+    let decision = m.sweep_gate(&messages, 200_000, 8_192, true);
+    match &decision {
+        SweepDecision::FoldNow { ranges, overflow, .. } => {
+            assert!(overflow, "{decision:?}");
+            assert!(!ranges.is_empty(), "{decision:?}");
+        }
+        other => panic!("expected the tail backstop to fold: {other:?}"),
+    }
+    let before = m.context_usage_with(&messages);
+    m.commit_sweep(&decision).expect("commit the tail fold");
+    assert!(
+        m.context_usage_with(&messages) < before,
+        "the tail fold must shrink the prompt"
+    );
 }
 
 #[test]

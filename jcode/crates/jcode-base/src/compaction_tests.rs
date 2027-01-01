@@ -451,7 +451,11 @@ fn test_context_usage_after_compaction_resets_observed() {
 
     // Folding should reset observed_input_tokens
     manager
-        .compress_context("m00001", "m00010", "folded turns 1 through 10".to_string())
+        .compress_context(
+            "m00001",
+            "m00010",
+            "folded turns 1 through 10: src/setup.rs:12-40 holds the config path, the decision is to read it once at startup, and cache invalidation is an open TODO.".to_string(),
+        )
         .expect("should fold");
     assert!(
         manager.observed_input_tokens.is_none(),
@@ -759,4 +763,3 @@ fn default_config_uses_model_driven_so_compress_is_available() {
         crate::config::CompactionMode::ModelDriven
     );
 }
-
