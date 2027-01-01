@@ -31,6 +31,32 @@ pub struct ContextStateBuckets {
     pub summaries: u64,
 }
 
+/// One active fold published with `context_state`.
+///
+/// Clients render a collapsed transcript row per active fold from this list,
+/// so they never have to load the session to see what is folded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextStateFold {
+    /// Engine fold id, rendered as `f{id}`.
+    #[serde(default)]
+    pub id: u64,
+    /// Zero-based inclusive transcript ordinal of the first folded message.
+    #[serde(default)]
+    pub start: usize,
+    /// Zero-based inclusive transcript ordinal of the last folded message.
+    #[serde(default)]
+    pub end: usize,
+    /// `model` or `extractive`.
+    #[serde(default)]
+    pub kind: String,
+    /// Whether the engine folded this span on its own.
+    #[serde(default)]
+    pub auto: bool,
+    /// Size of the replacement summary, in chars.
+    #[serde(default)]
+    pub summary_chars: u64,
+}
+
 /// Auto-poke status for one session, shown in the client and sent on changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoPokeStatus {
@@ -355,6 +381,10 @@ pub enum ServerEvent {
         summary_chars: u64,
         #[serde(default)]
         buckets: ContextStateBuckets,
+        /// Active folds in transcript order, so a client can render one
+        /// collapsed row per fold without loading the session.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        folds: Vec<ContextStateFold>,
     },
 
     /// Token usage update

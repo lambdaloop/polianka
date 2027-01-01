@@ -202,6 +202,10 @@ impl App {
         self.sync_compacted_history_lazy_from_display_messages();
         self.bump_display_messages_version();
         self.note_runtime_memory_event_force("display_messages_replaced", "display_history_reset");
+        // The transcript was replaced, so any rendered fold rows are gone: draw
+        // one row again per fold that is still active.
+        self.fold_rows_pushed.clear();
+        self.sync_fold_rows_into_transcript();
     }
 
     pub(super) fn replace_display_message_content(&mut self, idx: usize, content: String) -> bool {
@@ -679,6 +683,7 @@ impl App {
         self.reasoning_block_start = None;
         self.turn_reasoning_traces.clear();
         self.last_response_at = None;
+        self.fold_rows_pushed.clear();
         if !self.display_messages.is_empty() {
             self.display_messages.clear();
             self.bump_display_messages_version();

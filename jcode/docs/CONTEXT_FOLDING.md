@@ -61,6 +61,33 @@ Inspect the current context and folds without changing them:
 Use this tool to check available fold IDs and context state before deciding
 what to compress or restore.
 
+## Transcript fold rows (TUI)
+
+While a fold is active, the TUI transcript carries one collapsed row per fold
+at the end of the conversation:
+
+```text
+f12 m00040-m00092 model 3.3k summary
+```
+
+The row is `f<id>`, the inclusive folded transcript range, the fold kind
+(`model` or `extractive`), and the tokens the replacement summary costs. Rows
+come from the engine's active fold list (`context_state`), so they disappear as
+soon as a span is unfolded or superseded.
+
+Fold rows have no dedicated keys yet. Act on them from the prompt with the
+existing `/compact` command, which works in remote and local sessions alike:
+
+| Command | Effect |
+| --- | --- |
+| `/compact unfold f12` | Expand the fold: the original messages return to active context. |
+| `/compact pin f12` | Pin the folded span so later folding leaves it alone. |
+| `/compact unpin f12` | Release the pin. |
+
+The transcript keeps rendering folded messages, so expanding changes what the
+model sees, not what the client shows. Use `/context` to list fold IDs, pins,
+and candidates.
+
 ## Limits and tradeoffs
 
 Folding reduces what is sent in active model context, not the model's finite

@@ -874,6 +874,14 @@ async fn context_state_line_parses_into_the_engine_snapshot_event() {
         folded_chars_saved: 40_000,
         summary_chars: 1_200,
         buckets: Default::default(),
+        folds: vec![crate::protocol::ContextStateFold {
+            id: 12,
+            start: 40,
+            end: 92,
+            kind: "model".to_string(),
+            auto: false,
+            summary_chars: 13_200,
+        }],
     };
     let line = serde_json::to_vec(&event).unwrap();
     match remote.classify_protocol_line(line, &mut stray) {
@@ -882,11 +890,20 @@ async fn context_state_line_parses_into_the_engine_snapshot_event() {
                 revision,
                 observed_tokens,
                 active_folds,
+                folds,
                 ..
             } => {
                 assert_eq!(revision, 4);
                 assert_eq!(observed_tokens, Some(120_000));
                 assert_eq!(active_folds, 1);
+                // The fold list survives the wire round-trip so clients can
+                // render a collapsed row per active fold.
+                assert_eq!(folds.len(), 1);
+                assert_eq!(folds[0].id, 12);
+                assert_eq!(folds[0].start, 40);
+                assert_eq!(folds[0].end, 92);
+                assert_eq!(folds[0].kind, "model");
+                assert_eq!(folds[0].summary_chars, 13_200);
             }
             other => panic!("unexpected event: {other:?}"),
         },

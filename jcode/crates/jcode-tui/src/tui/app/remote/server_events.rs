@@ -3242,6 +3242,7 @@ fn handle_server_event_inner(
             folded_chars_saved,
             summary_chars,
             buckets,
+            folds,
             ..
         } => {
             app.note_context_shape_revision(revision);
@@ -3271,7 +3272,13 @@ fn handle_server_event_inner(
                 revision,
                 limit,
             });
-            false
+            // One collapsed transcript row per active fold, kept in step with
+            // the engine's fold list (an unfold drops its row).
+            let fold_rows: Vec<super::super::context_folds::FoldRow> = folds
+                .into_iter()
+                .map(super::super::context_folds::FoldRow::from_wire)
+                .collect();
+            app.apply_context_folds(fold_rows)
         }
         ServerEvent::SplitResponse {
             new_session_id,

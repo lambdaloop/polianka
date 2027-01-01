@@ -994,8 +994,8 @@ pub enum Request {
 
 mod events;
 pub use events::{
-    AccountUsageSnapshot, AccountUsageWindow, AutoPokeStatus, ContextStateBuckets, ServerEvent,
-    TurnIdentity,
+    AccountUsageSnapshot, AccountUsageWindow, AutoPokeStatus, ContextStateBuckets, ContextStateFold,
+    ServerEvent, TurnIdentity,
 };
 
 impl std::fmt::Debug for Request {

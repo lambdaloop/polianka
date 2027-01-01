@@ -3013,7 +3013,7 @@ pub(super) fn handle_display_settings_command(app: &mut App, trimmed: &str) -> b
 pub(super) fn handle_compaction_command(app: &mut App, trimmed: &str) -> bool {
     use crate::agent::compaction::{
         CompactArgs, compact_mode_report, compact_set_mode, parse_compact_args,
-        run_autocompact_command,
+        run_autocompact_command, run_fold_action,
     };
 
     let (command, rest) = if trimmed == "/compact" || trimmed.starts_with("/compact ") {
@@ -3063,6 +3063,17 @@ pub(super) fn handle_compaction_command(app: &mut App, trimmed: &str) -> bool {
             if outcome.success {
                 app.set_status_notice(format!("Compaction: {}", mode.as_str()));
                 app.push_display_message(DisplayMessage::system(outcome.message));
+            } else {
+                app.push_display_message(DisplayMessage::error(outcome.message));
+            }
+        }
+        Ok(CompactArgs::FoldAction(action)) => {
+            let outcome = run_fold_action(&compaction, &action);
+            if outcome.success {
+                crate::compaction::live_session::mark_dirty(&app.session.id);
+                app.set_status_notice(outcome.message.clone());
+                app.push_display_message(DisplayMessage::system(outcome.message));
+                app.sync_local_context_folds();
             } else {
                 app.push_display_message(DisplayMessage::error(outcome.message));
             }

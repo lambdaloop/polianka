@@ -33,6 +33,22 @@ use crate::tui::core;
 #[cfg(test)]
 mod ssh_runtime_routing_tests {
     #[test]
+    fn fold_actions_route_to_the_server_compact_command() {
+        // Transcript fold rows dispatch `/compact unfold|pin|unpin <fold>`, so
+        // every action must reach the daemon that owns the compaction engine.
+        for (input, args) in [
+            ("/compact unfold f12", vec!["unfold", "f12"]),
+            ("/compact pin f12", vec!["pin", "f12"]),
+            ("/compact unpin f12", vec!["unpin", "f12"]),
+            ("/compact unfold f12 extra", vec!["unfold", "f12", "extra"]),
+        ] {
+            let (command, actual_args) = super::session_state_runtime_command(input).unwrap();
+            assert_eq!(command, "compact", "{input}");
+            assert_eq!(actual_args, args, "{input}");
+        }
+    }
+
+    #[test]
     fn ssh_runtime_aliases_preserve_arguments_and_confirmation() {
         for (input, command, args) in [
             ("/logout openai", "logout", vec!["openai"]),

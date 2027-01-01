@@ -403,8 +403,8 @@ pub type ReloadRecoverySnapshot = jcode_selfdev_types::ReloadRecoveryDirective;
 
 mod wire;
 pub use wire::{
-    AccountUsageSnapshot, AccountUsageWindow, AutoPokeStatus, ContextStateBuckets, Request,
-    ServerEvent, TurnIdentity,
+    AccountUsageSnapshot, AccountUsageWindow, AutoPokeStatus, ContextStateBuckets, ContextStateFold,
+    Request, ServerEvent, TurnIdentity,
 };
 pub use wire::{MessageDisplay, SessionToolConfig, SessionToolDefinition};
 

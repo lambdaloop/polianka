@@ -249,10 +249,40 @@ const MANUAL_FOLD_PROMPT_TOKEN_CAP: usize = 60_000;
 pub enum CompactArgs {
     /// `/compact`, `/compact <focus>`, `/compact --extractive`, `/compact consolidate`.
     Fold(ManualCompactRequest),
+    /// `/compact unfold <fold>`, `/compact pin <fold>`, `/compact unpin <fold>`.
+    FoldAction(FoldActionRequest),
     /// `/compact mode` or `/compact status`.
     ModeReport,
     /// `/compact mode <mode>`.
     SetMode(crate::config::CompactionMode),
+}
+
+/// Which mutation `/compact` applies to one existing fold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoldActionKind {
+    /// Restore the folded span's originals to the model's context.
+    Unfold,
+    /// Pin the fold's span so folding leaves it alone.
+    Pin,
+    /// Drop the pin on the fold's span.
+    Unpin,
+}
+
+impl FoldActionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FoldActionKind::Unfold => "unfold",
+            FoldActionKind::Pin => "pin",
+            FoldActionKind::Unpin => "unpin",
+        }
+    }
+}
+
+/// One `/compact unfold|pin|unpin <fold>` request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoldActionRequest {
+    pub action: FoldActionKind,
+    pub fold_id: u64,
 }
 
 /// One manual fold request (plan 7.1).
@@ -308,6 +338,16 @@ pub(crate) fn forced_fold_turn_allowed(
         && fold_tool_exposed
 }
 
+/// Parse a fold reference (`f12`, `#12`, or a bare `12`) into its fold id.
+fn parse_fold_ref(value: &str) -> Option<u64> {
+    let trimmed = value.trim().trim_start_matches('#');
+    let digits = trimmed
+        .strip_prefix('f')
+        .or_else(|| trimmed.strip_prefix('F'))
+        .unwrap_or(trimmed);
+    digits.parse::<u64>().ok().filter(|id| *id > 0)
+}
+
 /// Parse `/compact` arguments. `mode`/`status` only lead; flags and a focus
 /// phrase may combine otherwise (except `--extractive` with a focus phrase).
 pub fn parse_compact_args(args: &[String]) -> Result<CompactArgs, String> {
@@ -319,6 +359,24 @@ pub fn parse_compact_args(args: &[String]) -> Result<CompactArgs, String> {
 
     if let Some(first) = words.first() {
         let lower = first.to_ascii_lowercase();
+        let action = match lower.as_str() {
+            "unfold" => Some(FoldActionKind::Unfold),
+            "pin" => Some(FoldActionKind::Pin),
+            "unpin" => Some(FoldActionKind::Unpin),
+            _ => None,
+        };
+        if let Some(action) = action {
+            if words.len() != 2 {
+                return Err(format!("Usage: /compact {} <fold>", action.as_str()));
+            }
+            let Some(fold_id) = parse_fold_ref(words[1]) else {
+                return Err(format!(
+                    "Unknown fold '{}'. Pass a fold reference such as f12.",
+                    words[1]
+                ));
+            };
+            return Ok(CompactArgs::FoldAction(FoldActionRequest { action, fold_id }));
+        }
         if lower == "status" {
             if words.len() > 1 {
                 return Err("Usage: /compact status".to_string());
@@ -383,6 +441,7 @@ pub async fn run_compact_command(
         Err(error) => CompactOutcome::error(error),
         Ok(CompactArgs::ModeReport) => compact_mode_report(compaction),
         Ok(CompactArgs::SetMode(mode)) => compact_set_mode(compaction, mode),
+        Ok(CompactArgs::FoldAction(action)) => run_fold_action(compaction, &action),
         Ok(CompactArgs::Fold(request)) => {
             if request.consolidate {
                 run_manual_consolidate(compaction, provider, messages, &request, session_id).await
@@ -391,6 +450,83 @@ pub async fn run_compact_command(
             }
         }
     }
+}
+
+/// Apply `/compact unfold|pin|unpin <fold>` to one existing fold.
+///
+/// Synchronous engine mutation shared by the server runtime command and the
+/// local TUI handler: the transcript fold row is the client entry point for
+/// these actions.
+pub fn run_fold_action(
+    compaction: &Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+    request: &FoldActionRequest,
+) -> CompactOutcome {
+    let Ok(mut manager) = compaction.try_write() else {
+        return CompactOutcome::error("Compaction engine is busy; try again.");
+    };
+    let Some(fold) = manager
+        .folds()
+        .iter()
+        .find(|fold| fold.id == request.fold_id)
+        .cloned()
+    else {
+        return CompactOutcome::error(format!(
+            "No fold f{}. Use /context to list folds.",
+            request.fold_id
+        ));
+    };
+    let fold_ref = format!("f{}", fold.id);
+    let range = ref_range(fold.start, fold.end);
+    let result = match request.action {
+        FoldActionKind::Unfold => manager.decompress_context(fold.id),
+        FoldActionKind::Pin => manager.pin_range(fold.start, fold.end),
+        FoldActionKind::Unpin => {
+            if manager.unpin_range(fold.start, fold.end) {
+                Ok(())
+            } else {
+                Err(format!("{fold_ref} ({range}) was not pinned."))
+            }
+        }
+    };
+    if let Err(error) = result {
+        return CompactOutcome::error(error);
+    }
+    let message = match request.action {
+        FoldActionKind::Unfold => {
+            format!("Unfolded {fold_ref} ({range}): originals restored to context.")
+        }
+        FoldActionKind::Pin => {
+            format!("Pinned {fold_ref} ({range}): folds will leave this span alone.")
+        }
+        FoldActionKind::Unpin => format!("Unpinned {fold_ref} ({range})."),
+    };
+    let pins: Vec<serde_json::Value> = manager
+        .pins()
+        .iter()
+        .map(|&(start, end)| {
+            serde_json::json!({
+                "start": start,
+                "end": end,
+                "range": ref_range(start, end),
+            })
+        })
+        .collect();
+    CompactOutcome::ok(
+        serde_json::json!({
+            "ok": true,
+            "action": request.action.as_str(),
+            "fold": {
+                "id": fold.id,
+                "ref": fold_ref,
+                "range": range,
+                "start": fold.start,
+                "end": fold.end,
+            },
+            "pins": pins,
+            "active_folds": manager.folds().iter().filter(|fold| fold.active).count(),
+        }),
+        message,
+    )
 }
 
 /// `/autocompact` (plan 7.1): on/off/threshold control over the SweepGate knobs.
@@ -1889,6 +2025,7 @@ impl Agent {
             &self.session.id,
             &snapshot,
             self.provider_context_window() as u64,
+            context_state_wire_folds(manager.folds()),
         ))
     }
 
@@ -1945,6 +2082,32 @@ impl Agent {
     }
 }
 
+/// Active folds in the wire shape published with `context_state`.
+///
+/// Only folds that currently render their summary are published (leaf active),
+/// oldest range first, so a client draws one collapsed row per visible fold and
+/// never needs to load the session to see what is folded.
+pub fn context_state_wire_folds(
+    folds: &[jcode_compaction_core::folding::ContextFold],
+) -> Vec<crate::protocol::ContextStateFold> {
+    let mut active: Vec<&jcode_compaction_core::folding::ContextFold> = folds
+        .iter()
+        .filter(|fold| fold.is_leaf_active(folds) && !fold.is_compaction_summary)
+        .collect();
+    active.sort_by_key(|fold| (fold.start, fold.end, fold.id));
+    active
+        .into_iter()
+        .map(|fold| crate::protocol::ContextStateFold {
+            id: fold.id,
+            start: fold.start,
+            end: fold.end,
+            kind: fold.kind.as_str().to_string(),
+            auto: fold.auto,
+            summary_chars: fold.summary.chars().count() as u64,
+        })
+        .collect()
+}
+
 /// Build the wire event that carries the engine's context snapshot.
 ///
 /// Kept as a free function so attach-time and stream-time senders stamp the
@@ -1953,6 +2116,7 @@ pub(crate) fn context_state_server_event(
     session_id: &str,
     snapshot: &crate::compaction::ContextSnapshot,
     context_window: u64,
+    folds: Vec<crate::protocol::ContextStateFold>,
 ) -> ServerEvent {
     ServerEvent::ContextState {
         session_id: session_id.to_string(),
@@ -1977,6 +2141,7 @@ pub(crate) fn context_state_server_event(
             reasoning: snapshot.buckets.reasoning,
             summaries: snapshot.buckets.summaries,
         },
+        folds,
     }
 }
 
@@ -2127,6 +2292,103 @@ mod manual_compact_tests {
         assert!(parse_compact_args(&args(&["--extractive", "focus", "text"])).is_err());
         assert!(parse_compact_args(&args(&["--bogus"])).is_err());
         assert!(parse_compact_args(&args(&["mode", "nonsense"])).is_err());
+    }
+
+    #[test]
+    fn parse_compact_args_accepts_fold_actions() {
+        assert_eq!(
+            parse_compact_args(&args(&["unfold", "f12"])).unwrap(),
+            CompactArgs::FoldAction(FoldActionRequest {
+                action: FoldActionKind::Unfold,
+                fold_id: 12,
+            })
+        );
+        assert_eq!(
+            parse_compact_args(&args(&["pin", "#7"])).unwrap(),
+            CompactArgs::FoldAction(FoldActionRequest {
+                action: FoldActionKind::Pin,
+                fold_id: 7,
+            })
+        );
+        assert_eq!(
+            parse_compact_args(&args(&["unpin", "3"])).unwrap(),
+            CompactArgs::FoldAction(FoldActionRequest {
+                action: FoldActionKind::Unpin,
+                fold_id: 3,
+            })
+        );
+        assert!(parse_compact_args(&args(&["unfold"])).is_err());
+        assert!(parse_compact_args(&args(&["pin", "abc"])).is_err());
+        assert!(parse_compact_args(&args(&["unfold", "f1", "extra"])).is_err());
+    }
+
+    #[tokio::test]
+    async fn fold_actions_pin_then_unfold_an_existing_fold() {
+        let compaction = manager();
+        let messages = filler_messages(20);
+        let provider: Arc<dyn Provider> = Arc::new(SummaryProvider::replying(SUMMARY));
+
+        let folded = run_compact_command(&compaction, &provider, &messages, &[], "session-1").await;
+        assert!(folded.success, "manual compact failed: {}", folded.message);
+        let fold_id = folded.data["folded"][0]["id"].as_u64().expect("fold id");
+        let fold_ref = format!("f{fold_id}");
+
+        // `/compact pin f1`: the fold's span is pinned so folding leaves it alone.
+        let pinned = run_compact_command(
+            &compaction,
+            &provider,
+            &messages,
+            &args(&["pin", &fold_ref]),
+            "session-1",
+        )
+        .await;
+        assert!(pinned.success, "pin failed: {}", pinned.message);
+        assert_eq!(pinned.data["action"], "pin");
+        assert_eq!(pinned.data["fold"]["ref"], fold_ref);
+        assert_eq!(pinned.data["pins"].as_array().unwrap().len(), 1);
+        assert!(pinned.message.contains("Pinned f"), "{}", pinned.message);
+
+        // `/compact unfold f1`: the originals come back and the fold goes inactive.
+        let unfolded = run_compact_command(
+            &compaction,
+            &provider,
+            &messages,
+            &args(&["unfold", &fold_ref]),
+            "session-1",
+        )
+        .await;
+        assert!(unfolded.success, "unfold failed: {}", unfolded.message);
+        assert_eq!(unfolded.data["action"], "unfold");
+        assert!(
+            unfolded.message.contains("Unfolded f"),
+            "{}",
+            unfolded.message
+        );
+        assert!(
+            compaction
+                .read()
+                .await
+                .folds()
+                .iter()
+                .all(|fold| !fold.active),
+            "fold should be inactive after unfolding"
+        );
+
+        // Unknown fold ids report the reference the user typed.
+        let missing = run_compact_command(
+            &compaction,
+            &provider,
+            &messages,
+            &args(&["unfold", "f99"]),
+            "session-1",
+        )
+        .await;
+        assert!(!missing.success);
+        assert!(
+            missing.message.contains("No fold f99"),
+            "{}",
+            missing.message
+        );
     }
 
     #[tokio::test]
