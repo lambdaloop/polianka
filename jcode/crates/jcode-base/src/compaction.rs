@@ -12,7 +12,7 @@
 //! many messages from the front have been folded via `compacted_count`.
 
 use crate::message::{ContentBlock, Message};
-use jcode_compaction_core::folding::{ContextFold, FoldKind};
+use jcode_compaction_core::folding::ContextFold;
 #[cfg(test)]
 use crate::message::Role;
 use crate::provider::Provider;
@@ -24,11 +24,12 @@ use anyhow::Result;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 mod folding;
-pub use folding::{AutoFoldRange, run_auto_fold};
+pub use folding::{AutoFoldRange, CONSOLIDATE_INSTRUCTIONS, run_auto_fold, summarize_consolidation};
 mod sweep;
 pub use sweep::{
-    DeferReason, DeferUntil, SweepDecision, SweepGateReport, SweepInputs, SweepRange,
-    EXTRACTIVE_SUMMARY_TOKENS, MAX_SWEEP_RANGES, ends_with_tool_result, pending_pair_messages,
+    ConsolidationGroup, DeferReason, DeferUntil, SweepDecision, SweepGateReport, SweepInputs,
+    SweepRange, EXTRACTIVE_SUMMARY_TOKENS, MAX_SWEEP_RANGES, ends_with_tool_result,
+    pending_pair_messages,
 };
 pub mod live_session;
 
@@ -53,6 +54,13 @@ pub use jcode_compaction_core::context::{
     CALIBRATION_SEED, ContextBuckets, ContextInput, ContextSnapshot, ContextSource, StaticPrefix,
     next_calibration,
 };
+/// The fold kinds a caller may commit through [`CompactionManager`].
+pub use jcode_compaction_core::folding::FoldKind;
+
+/// Validate a model-written fold summary against the visible range it replaces.
+pub fn validate_fold_summary(summary: &str, visible_chars: usize) -> std::result::Result<(), String> {
+    jcode_compaction_core::fold_summary::validate_summary(summary, visible_chars)
+}
 
 /// Result from background compaction task
 struct CompactionResult {
@@ -174,6 +182,11 @@ pub struct CompactionManager {
     /// Model used to summarise folds when the caller routes summarisation
     /// through a dedicated aux model. `None` means the session model.
     aux_summarizer_model: Option<String>,
+
+    /// True when a summarizer model is reachable for model-written fold
+    /// summaries. The extractive sweep skips prose ranges while it is true, so
+    /// the model route (fold nudge, auto-fold, forced fold turn) owns them.
+    summarizer_available: bool,
 }
 
 impl CompactionManager {
@@ -214,6 +227,7 @@ impl CompactionManager {
             aux_summarizer_model: aux_model
                 .clone()
                 .filter(|model| !model.trim().is_empty()),
+            summarizer_available: true,
         };
         manager.sync_sweep_config();
         manager
@@ -233,6 +247,17 @@ impl CompactionManager {
     /// session model.
     pub fn set_aux_summarizer_model(&mut self, model: Option<String>) {
         self.aux_summarizer_model = model.filter(|model| !model.trim().is_empty());
+    }
+
+    /// Tell the sweep gate whether a summarizer model can write fold summaries.
+    /// With one, prose ranges wait for the model route instead of being folded
+    /// extractively. Without one, everything falls back to extractive.
+    pub fn set_summarizer_available(&mut self, available: bool) {
+        self.summarizer_available = available;
+    }
+
+    pub fn summarizer_available(&self) -> bool {
+        self.summarizer_available
     }
 
     pub fn with_budget(mut self, budget: usize) -> Self {

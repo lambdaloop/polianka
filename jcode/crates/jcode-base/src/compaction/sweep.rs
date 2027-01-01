@@ -6,6 +6,12 @@
 //! [`SweepDecision::FoldNow`]: at a turn boundary, after enough calls since the
 //! last fold, with a cut large enough to pay for the rewritten prefix, and
 //! never through a pinned range or an unfinished tool pair.
+//!
+//! Prose ranges (user or assistant text) are not folded here on the normal
+//! path: an extractive summary cannot keep a goal, a requirement or a decision
+//! with its reason, so those ranges wait for the model route (fold nudge,
+//! auto-fold, forced fold turn). The extractive sweep stays as the backstop for
+//! tool-only ranges, for a hard overflow and for a manager with no summarizer.
 
 use super::*;
 use crate::message::{ContentBlock, Message};
@@ -28,6 +34,22 @@ pub struct SweepRange {
     pub start: usize,
     pub end: usize,
     pub tokens: usize,
+    /// The range carries prose (user or assistant text), which an extractive
+    /// summary cannot keep. Such ranges wait for a model-written summary unless
+    /// the window is overflowing or no summarizer model is reachable.
+    pub prose: bool,
+}
+
+/// The fold group an automatic consolidation would merge, with the range it
+/// spans and how many chars that range currently shows. A model-written
+/// consolidation is prompted from these child summaries and validated against
+/// `visible_chars` before it is committed.
+#[derive(Debug, Clone)]
+pub struct ConsolidationGroup {
+    pub folds: Vec<jcode_compaction_core::folding::ContextFold>,
+    pub start: usize,
+    pub end: usize,
+    pub visible_chars: usize,
 }
 
 /// When the gate wants to look again.
@@ -59,6 +81,9 @@ pub enum DeferReason {
     },
     /// Mid-tool-loop: an automatic sweep waits for the turn boundary.
     SplitTurn { pending_pair_messages: usize },
+    /// The only foldable ranges carry prose: they wait for the model-written
+    /// fold route instead of being folded extractively.
+    ProseNeedsModel,
     /// The projected prompt is under the soft ceiling, so nothing needs folding.
     WithinBudget,
 }
@@ -71,6 +96,7 @@ impl DeferReason {
             DeferReason::Cooldown { .. } => "cooldown",
             DeferReason::CutTooSmall { .. } => "cut_too_small",
             DeferReason::SplitTurn { .. } => "split_turn",
+            DeferReason::ProseNeedsModel => "prose_needs_model",
             DeferReason::WithinBudget => "within_budget",
         }
     }
@@ -116,6 +142,10 @@ impl SweepDecision {
     pub fn is_consolidate_now(&self) -> bool {
         matches!(self, SweepDecision::ConsolidateNow { .. })
     }
+
+    pub fn is_defer(&self) -> bool {
+        matches!(self, SweepDecision::Defer { .. })
+    }
 }
 
 /// Telemetry view of the last gate decision (plan 5.1: `gate: fold_now|defer`,
@@ -159,6 +189,12 @@ pub struct SweepInputs {
     pub consolidate_at_tokens: usize,
     /// Oldest contiguous fold group span, when merging it is worth it.
     pub consolidate: Option<SweepRange>,
+    /// A summarizer model is reachable: prose ranges can wait for a
+    /// model-written summary instead of being folded extractively.
+    pub summarizer_available: bool,
+    /// Ranges inside the protected tail, offered only when the window is
+    /// overflowing and nothing outside the tail is foldable.
+    pub overflow_candidates: Vec<SweepRange>,
 }
 
 /// The gate itself. `projected` is the prompt size after the next call.
@@ -189,8 +225,10 @@ pub fn decide(inputs: &SweepInputs) -> SweepDecision {
 
     // Fold summaries are charged against the same ceiling: once they grow past
     // their share, merge the oldest folds instead of folding more messages
-    // behind them.
+    // behind them. A supersede is a prefix rewrite like any other fold, so it
+    // waits for the turn boundary and never runs mid-tool-loop.
     if !overflow
+        && inputs.at_turn_boundary
         && inputs.consolidate_at_tokens > 0
         && inputs.active_summary_tokens >= inputs.consolidate_at_tokens
     {
@@ -204,14 +242,21 @@ pub fn decide(inputs: &SweepInputs) -> SweepDecision {
         }
     }
 
-    if inputs.candidates.is_empty() {
+    // Nothing outside the protected tail is foldable. Overflow still has to be
+    // answered, so the oldest tail messages become candidates: without them a
+    // few oversized recent outputs push the prompt past the hard ceiling.
+    let candidates: &[SweepRange] = if !inputs.candidates.is_empty() {
+        &inputs.candidates
+    } else if overflow && !inputs.overflow_candidates.is_empty() {
+        &inputs.overflow_candidates
+    } else {
         return SweepDecision::Defer {
             until: defer_until(inputs),
             reason: DeferReason::NothingFoldable,
             projected,
             usable_window: usable,
         };
-    }
+    };
 
     // Under the soft ceiling there is nothing to do: no fold is due just
     // because the cooldown passed.
@@ -229,10 +274,15 @@ pub fn decide(inputs: &SweepInputs) -> SweepDecision {
     // the prompt drops back to the target usage.
     let goal = if overflow { (soft * 9) / 10 } else { target };
 
+    // A prose range waits for the model-written summary: an extractive bullet
+    // keeps tool facts, not a goal or a decision with its reason. Overflow and
+    // a manager without a summarizer model keep the extractive fallback.
+    let prose_needs_model = !overflow && inputs.summarizer_available;
+    let mut skipped_prose = 0usize;
     let mut ranges = Vec::new();
     let mut cut_tokens = 0usize;
     let mut projected_after = projected;
-    for candidate in &inputs.candidates {
+    for candidate in candidates {
         if ranges.len() >= inputs.max_ranges.max(1) {
             break;
         }
@@ -241,10 +291,22 @@ pub fn decide(inputs: &SweepInputs) -> SweepDecision {
         if !ranges.is_empty() && projected_after <= goal {
             break;
         }
+        if prose_needs_model && candidate.prose {
+            skipped_prose += 1;
+            continue;
+        }
         ranges.push(*candidate);
         cut_tokens = cut_tokens.saturating_add(candidate.tokens);
         projected_after =
             projected.saturating_sub(cut_tokens) + inputs.summary_tokens * ranges.len();
+    }
+    if ranges.is_empty() && skipped_prose > 0 {
+        return SweepDecision::Defer {
+            until: defer_until(inputs),
+            reason: DeferReason::ProseNeedsModel,
+            projected,
+            usable_window: usable,
+        };
     }
     if ranges.is_empty() || projected_after >= projected {
         return SweepDecision::Defer {
@@ -432,7 +494,7 @@ impl CompactionManager {
     /// True when a range is held out of an automatic sweep by a pin or an
     /// unfold hold (plan 3.3/5.2). In-flight auto-fold reservations are not
     /// visible from this module; a collision there is rejected at commit time.
-    fn sweep_blocked(&self, start: usize, end: usize) -> bool {
+    pub(super) fn sweep_blocked(&self, start: usize, end: usize) -> bool {
         let overlaps = |a: (usize, usize), b: (usize, usize)| a.0 <= b.1 && b.0 <= a.1;
         if self
             .pins()
@@ -464,13 +526,55 @@ impl CompactionManager {
             if self.sweep_blocked(candidate.start, candidate.end) {
                 continue;
             }
-            ranges.push(SweepRange {
-                start: candidate.start,
-                end: candidate.end,
-                tokens: candidate.tokens,
-            });
+            ranges.push(self.sweep_range(candidate.start, candidate.end, candidate.tokens));
         }
         (ranges, pending_pair)
+    }
+
+    fn sweep_range(&self, start: usize, end: usize, tokens: usize) -> SweepRange {
+        let prose = self
+            .history()
+            .get(start..=end)
+            .is_some_and(|range| {
+                !jcode_compaction_core::fold_summary::range_is_tool_only(range)
+            });
+        SweepRange {
+            start,
+            end,
+            tokens,
+            prose,
+        }
+    }
+
+    /// Ranges inside the protected tail, for the hard-overflow backstop only:
+    /// when nothing outside the tail is foldable the gate may still fold the
+    /// oldest tail messages so the prompt stays under the hard ceiling. Pins,
+    /// unfold holds and the open tool pair still hold.
+    fn overflow_sweep_candidates(&self, pending_pair: usize) -> Vec<SweepRange> {
+        let history = self.history();
+        let len = history.len();
+        let protected_start = len.saturating_sub(pending_pair);
+        // A fold always leaves the newest `keep_recent` messages verbatim.
+        let keep = self.fold_keep_recent().max(1);
+        let end = len.saturating_sub(keep).min(protected_start);
+        let floor = self.fold_boundary().1;
+        if end <= floor {
+            return Vec::new();
+        }
+        let mut ranges = Vec::new();
+        for candidate in jcode_compaction_core::folding::foldable_candidates(
+            history,
+            self.folds(),
+            floor,
+            end,
+            jcode_compaction_core::folding::MIN_CANDIDATE_TOKENS,
+        ) {
+            if self.sweep_blocked(candidate.start, candidate.end) {
+                continue;
+            }
+            ranges.push(self.sweep_range(candidate.start, candidate.end, candidate.tokens));
+        }
+        ranges
     }
 
     /// Sweep gate for one request assembly. Marks candidates, then decides
@@ -490,6 +594,11 @@ impl CompactionManager {
         let projected = self.projected_tokens_with(all_messages, max_output_tokens);
         let cfg = self.compaction_config.clone();
         let (candidates, pending_pair) = self.mark_sweep_candidates();
+        let overflow_candidates = if cfg.sweep_enabled {
+            self.overflow_sweep_candidates(pending_pair)
+        } else {
+            Vec::new()
+        };
         let inputs = SweepInputs {
             projected,
             usable_window: usable,
@@ -510,6 +619,8 @@ impl CompactionManager {
             active_summary_tokens: self.context_snapshot().summary_chars as usize / CHARS_PER_TOKEN,
             consolidate_at_tokens: cfg.sweep_consolidate_summary_tokens,
             consolidate: self.consolidation_candidate(),
+            summarizer_available: self.summarizer_available,
+            overflow_candidates,
         };
         let decision = decide(&inputs);
         if matches!(decision, SweepDecision::Defer { .. }) {
@@ -531,8 +642,16 @@ impl CompactionManager {
         for range in ranges {
             let start = message_ref(range.start);
             let end = message_ref(range.end);
-            // Extractive folds derive their own summary from the range.
-            self.compress_context_with(&start, &end, FoldKind::Extractive, String::new(), true)?;
+            // Extractive folds derive their own summary from the range. The
+            // trigger names the sweep so the fold offer and nudge state survive.
+            self.compress_context_with_trigger(
+                &start,
+                &end,
+                FoldKind::Extractive,
+                String::new(),
+                true,
+                "sweep_fold",
+            )?;
             folded += 1;
             saved = saved.saturating_add(range.tokens as u64);
         }
@@ -549,21 +668,62 @@ impl CompactionManager {
     /// group with one extractive summary. No provider call, and the child folds
     /// stay inactive in the fold tree so their summaries remain recallable.
     pub fn commit_consolidation(&mut self, decision: &SweepDecision) -> Result<usize, String> {
+        self.commit_consolidation_with(decision, FoldKind::Extractive, String::new())
+    }
+
+    /// Commit a `ConsolidateNow` decision with a caller-written summary. The
+    /// model consolidation path writes the merged summary from the child
+    /// summaries and calls this; the extractive merge stays the fallback.
+    pub fn commit_consolidation_with(
+        &mut self,
+        decision: &SweepDecision,
+        kind: FoldKind,
+        summary: String,
+    ) -> Result<usize, String> {
         let SweepDecision::ConsolidateNow { range, .. } = decision else {
             return Ok(0);
         };
         let start_ref = message_ref(range.start);
         let end_ref = message_ref(range.end);
-        self.supersede_folds(&start_ref, &end_ref, FoldKind::Extractive, String::new())?;
+        self.supersede_folds(&start_ref, &end_ref, kind, summary)?;
         self.last_gate_effective = None;
         Ok(1)
     }
 
+    /// The active folds a `ConsolidateNow` decision merges, oldest first, with
+    /// the range and its visible size. A caller writing a model consolidation
+    /// summary needs the child summaries and the visible size to validate it.
+    pub fn consolidation_group(&self, decision: &SweepDecision) -> Option<ConsolidationGroup> {
+        let SweepDecision::ConsolidateNow { range, .. } = decision else {
+            return None;
+        };
+        let mut folds: Vec<jcode_compaction_core::folding::ContextFold> = self
+            .folds()
+            .iter()
+            .filter(|fold| fold.active && range.start <= fold.start && fold.end <= range.end)
+            .cloned()
+            .collect();
+        folds.sort_by_key(|fold| (fold.start, fold.id));
+        if folds.len() < 2 {
+            return None;
+        }
+        Some(ConsolidationGroup {
+            folds,
+            start: range.start,
+            end: range.end,
+            visible_chars: self.visible_chars_in(range.start, range.end),
+        })
+    }
+
     /// Oldest contiguous run of active folds, never the newest one, when the
     /// span is wide enough that an extractive supersede clears its 30% cut.
+    /// Folds overlapping a pin or an unfold hold are never merged away.
     fn consolidation_candidate(&self) -> Option<SweepRange> {
-        let mut active: Vec<&jcode_compaction_core::folding::ContextFold> =
-            self.folds().iter().filter(|fold| fold.active).collect();
+        let mut active: Vec<&jcode_compaction_core::folding::ContextFold> = self
+            .folds()
+            .iter()
+            .filter(|fold| fold.active && !self.sweep_blocked(fold.start, fold.end))
+            .collect();
         active.sort_by_key(|fold| (fold.start, fold.id));
         // Two folds to merge plus the newest one left alone.
         if active.len() < 3 {
@@ -584,14 +744,26 @@ impl CompactionManager {
         }
         let (start, end) =
             jcode_compaction_core::folding::safe_range(self.history(), active[0].start, end).ok()?;
+        // A pinned range or an unfold hold anywhere in the merged span keeps
+        // the group from collapsing.
+        if self.sweep_blocked(start, end) {
+            return None;
+        }
         let visible = self.visible_chars_in(start, end);
         if visible < CONSOLIDATE_MIN_VISIBLE_CHARS {
             return None;
         }
+        let prose = self
+            .history()
+            .get(start..=end)
+            .is_some_and(|range| {
+                !jcode_compaction_core::fold_summary::range_is_tool_only(range)
+            });
         Some(SweepRange {
             start,
             end,
             tokens: visible / CHARS_PER_TOKEN,
+            prose,
         })
     }
 
@@ -710,6 +882,7 @@ mod tests {
             start,
             end,
             tokens,
+            prose: false,
         }
     }
 
@@ -732,6 +905,8 @@ mod tests {
             active_summary_tokens: 0,
             consolidate_at_tokens: 0,
             consolidate: None,
+            summarizer_available: true,
+            overflow_candidates: Vec::new(),
         }
     }
 
@@ -956,6 +1131,131 @@ mod tests {
         assert!(decide(&inputs).is_fold_now());
         inputs.consolidate = Some(candidate(0, 39, 40_000));
         inputs.active_summary_tokens = 5_000;
+        assert!(decide(&inputs).is_fold_now());
+    }
+
+    #[test]
+    fn prose_candidates_wait_for_the_model_written_summary() {
+        // A prose range folded extractively loses the goal and the reasons
+        // behind decisions, so with a summarizer reachable it waits for the
+        // model route instead.
+        let mut inputs = base_inputs();
+        inputs.candidates = vec![SweepRange {
+            start: 0,
+            end: 9,
+            tokens: 80_000,
+            prose: true,
+        }];
+        match decide(&inputs) {
+            SweepDecision::Defer { reason, .. } => {
+                assert_eq!(reason, DeferReason::ProseNeedsModel);
+            }
+            other => panic!("expected prose_needs_model defer, got {other:?}"),
+        }
+        // A tool-only range still folds on the cheap path, and a prose range
+        // next to it does not hold the tool range back.
+        inputs.candidates.push(candidate(10, 19, 30_000));
+        match decide(&inputs) {
+            SweepDecision::FoldNow { ranges, .. } => {
+                assert_eq!(ranges.len(), 1);
+                assert_eq!(ranges[0].start, 10);
+            }
+            other => panic!("expected the tool range to fold, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn without_a_summarizer_prose_folds_extractively() {
+        let mut inputs = base_inputs();
+        inputs.summarizer_available = false;
+        inputs.candidates = vec![SweepRange {
+            start: 0,
+            end: 9,
+            tokens: 80_000,
+            prose: true,
+        }];
+        assert!(decide(&inputs).is_fold_now());
+    }
+
+    #[test]
+    fn hard_overflow_folds_prose_extractively() {
+        let mut inputs = base_inputs();
+        inputs.projected = 210_000;
+        inputs.candidates = vec![SweepRange {
+            start: 0,
+            end: 9,
+            tokens: 80_000,
+            prose: true,
+        }];
+        match decide(&inputs) {
+            SweepDecision::FoldNow { overflow, .. } => assert!(overflow),
+            other => panic!("expected overflow fold_now, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn consolidation_never_runs_mid_tool_loop() {
+        let mut inputs = base_inputs();
+        inputs.active_summary_tokens = 25_000;
+        inputs.consolidate_at_tokens = 20_000;
+        inputs.consolidate = Some(candidate(0, 39, 40_000));
+        inputs.at_turn_boundary = false;
+        inputs.pending_pair_messages = 2;
+        let decision = decide(&inputs);
+        assert!(!decision.is_consolidate_now(), "{decision:?}");
+    }
+
+    #[test]
+    fn overflow_reaches_into_the_protected_tail_when_nothing_else_is_foldable() {
+        // A few oversized recent tool results can occupy the whole protected
+        // tail: the hard ceiling still has to hold.
+        let mut inputs = base_inputs();
+        inputs.projected = 250_000;
+        inputs.candidates.clear();
+        inputs.overflow_candidates = vec![SweepRange {
+            start: 0,
+            end: 3,
+            tokens: 45_000,
+            prose: true,
+        }];
+        match decide(&inputs) {
+            SweepDecision::FoldNow {
+                ranges, overflow, ..
+            } => {
+                assert!(overflow);
+                assert_eq!(ranges.len(), 1);
+            }
+            other => panic!("expected overflow fold_now, got {other:?}"),
+        }
+        // Without the tail backstop the same inputs still defer, and under the
+        // ceiling the protected tail is never offered.
+        inputs.overflow_candidates.clear();
+        assert!(decide(&inputs).is_defer());
+        inputs.projected = 90_000;
+        inputs.candidates = vec![candidate(0, 9, 80_000)];
+        match decide(&inputs) {
+            SweepDecision::Defer { reason, .. } => {
+                assert_eq!(reason, DeferReason::WithinBudget)
+            }
+            other => panic!("expected within_budget defer, got {other:?}"),
+        }
+        // Above the soft ceiling the normal candidate folds, never the tail.
+        inputs.projected = 120_000;
+        match decide(&inputs) {
+            SweepDecision::FoldNow { ranges, overflow, .. } => {
+                assert!(!overflow);
+                assert_eq!(ranges, vec![candidate(0, 9, 80_000)]);
+            }
+            other => panic!("expected the normal candidate to fold, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn text_a_tool_range_is_never_offered_for_prose() {
+        // `mark_sweep_candidates` marks prose per range; the flag decides which
+        // path may fold it.
+        let mut inputs = base_inputs();
+        inputs.candidates = vec![candidate(0, 9, 80_000)];
         assert!(decide(&inputs).is_fold_now());
     }
 

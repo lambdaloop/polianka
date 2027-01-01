@@ -12,8 +12,10 @@ enum TranscriptEdit {
     Replace,
 }
 
-/// Characters a rendered fold summary adds around the summary text itself.
-const FOLD_WRAPPER_CHARS: usize = 128;
+/// Characters a rendered fold summary adds around the summary text itself
+/// (opening tag with id, range and the recall/unfold note, closing tag).
+const FOLD_WRAPPER_CHARS: usize = jcode_compaction_core::context::FOLD_WRAPPER_CHARS;
+
 /// A consolidated summary has to hide at least this much of what the range
 /// currently shows, so a supersede always shrinks the context.
 const MIN_SUPERSEDE_CUT_PERCENT: usize = 30;
@@ -395,6 +397,23 @@ impl CompactionManager {
         summary: String,
         auto: bool,
     ) -> Result<u64, String> {
+        let trigger = if auto { "auto_fold" } else { "model_driven" };
+        self.compress_context_with_trigger(start, end, kind, summary, auto, trigger)
+    }
+
+    /// Like [`CompactionManager::compress_context_with`] with an explicit
+    /// `fold_changed` trigger. The automatic sweep names itself (`sweep_fold`)
+    /// so an extractive sweep does not look like a model fold that answered the
+    /// fold offer.
+    pub fn compress_context_with_trigger(
+        &mut self,
+        start: &str,
+        end: &str,
+        kind: FoldKind,
+        summary: String,
+        auto: bool,
+        trigger: &str,
+    ) -> Result<u64, String> {
         if self.mode != crate::config::CompactionMode::ModelDriven {
             return Err("Enable model_driven compaction first".into());
         }
@@ -428,11 +447,7 @@ impl CompactionManager {
             _ => return Err("Fold produced no result".into()),
         };
         let messages_compacted = self.fold_messages_replaced(&results);
-        self.fold_changed(
-            if auto { "auto_fold" } else { "model_driven" },
-            pre_tokens,
-            messages_compacted,
-        );
+        self.fold_changed(trigger, pre_tokens, messages_compacted);
         Ok(id)
     }
 
@@ -500,6 +515,11 @@ impl CompactionManager {
         self.ensure_not_reserved(start, end)?;
         let (expanded_start, expanded_end) =
             folding::safe_range(&self.folding.history, start, end)?;
+        if self.sweep_blocked(expanded_start, expanded_end) {
+            return Err(format!(
+                "Range {start_ref}–{end_ref} overlaps a pinned range or an unfolded range; release the pin or drop the hold before consolidating."
+            ));
+        }
         if !self.folding.folds.iter().any(|f| {
             f.active && expanded_start <= f.start && f.end <= expanded_end
         }) {
@@ -860,7 +880,10 @@ impl CompactionManager {
     fn fold_changed(&mut self, trigger: &str, pre_tokens: usize, messages_compacted: Option<usize>) {
         self.observed_input_tokens = None;
         self.bump_context_revision();
-        if trigger != "decompress" {
+        // An extractive sweep fold is not the model answering the fold offer:
+        // it folds ranges that are safe to distill mechanically and leaves the
+        // offered prose ranges standing, so the offer state survives it.
+        if trigger != "decompress" && trigger != "sweep_fold" {
             self.folding.fold_baseline = self.folding.history.len();
             self.folding.nudge_baseline = self.folding.history.len();
             self.folding.nudge_pending = false;
@@ -1149,8 +1172,10 @@ impl CompactionManager {
             if plan.len() >= AUTO_FOLD_MAX_RANGES || freed >= excess && !plan.is_empty() {
                 break;
             }
-            let prompt = folding::build_fold_summary_prompt(
+            let prompt = jcode_compaction_core::fold_summary::build_fold_summary_prompt_at(
                 &self.folding.history[c.start..=c.end],
+                None,
+                c.start,
                 max_chars,
             );
             freed += c.tokens * 9 / 10;
@@ -1177,8 +1202,10 @@ impl CompactionManager {
             return None;
         }
         let end = range.start + (len / 2);
-        let prompt = folding::build_fold_summary_prompt(
+        let prompt = jcode_compaction_core::fold_summary::build_fold_summary_prompt_at(
             &self.folding.history[range.start..=end],
+            None,
+            range.start,
             self.provider_prompt_limit_chars(),
         );
         Some(AutoFoldRange {
@@ -1491,11 +1518,8 @@ pub async fn run_auto_fold(
             }
             match outcome {
                 Ok((text, usage)) => {
-                    match super::summary_generation::validate_compaction_summary(text) {
-                        Ok(text) => (
-                            text,
-                            fold_summary_usage(&*provider, &usage, summarizer_model.as_deref()),
-                        ),
+                    let text = match super::summary_generation::validate_compaction_summary(text) {
+                        Ok(text) => text,
                         Err(error) => {
                             crate::logging::warn(&format!(
                                 "[auto-fold] summary rejected by {model_name}: {error}"
@@ -1503,7 +1527,26 @@ pub async fn run_auto_fold(
                             release_reservation(manager, &range).await;
                             continue;
                         }
+                    };
+                    // Same floor the fold tool and `/compact` apply: a summary
+                    // that names nothing concrete ("Fixed the test.") hides the
+                    // range and keeps none of it.
+                    let problem = {
+                        let guard = manager.write().await;
+                        let visible = guard.visible_chars_in(range.start, range.end);
+                        jcode_compaction_core::fold_summary::validate_summary(&text, visible).err()
+                    };
+                    if let Some(error) = problem {
+                        crate::logging::warn(&format!(
+                            "[auto-fold] summary rejected by {model_name}: {error}"
+                        ));
+                        release_reservation(manager, &range).await;
+                        continue;
                     }
+                    (
+                        text,
+                        fold_summary_usage(&*provider, &usage, summarizer_model.as_deref()),
+                    )
                 }
                 Err(error) => {
                     crate::logging::warn(&format!(
@@ -1708,6 +1751,55 @@ fn fold_summary_usage(
         }
     }
     Some(billed)
+}
+
+/// Instructions for merging several fold summaries into one replacement summary.
+pub const CONSOLIDATE_INSTRUCTIONS: &str = "You are consolidating fold summaries from one coding-agent session into a single replacement summary of the whole range.\n\
+- Merge the summaries below and de-duplicate.\n\
+- Keep every decision, file path, identifier, command, error and unresolved TODO verbatim.\n\
+- Keep message references like m00042 that the summaries cite.\n\
+- The result must be at most 60% of the combined length of the summaries: a consolidation is only accepted when it cuts at least 30% of the visible range.\n\
+- Output only the summary.";
+
+/// Merge a group of fold summaries into one model-written summary. The child
+/// summaries are fed to the model as-is so a consolidation keeps their facts
+/// instead of re-deriving a bullet outline from the raw range. `None` when the
+/// model call fails, so the caller keeps its extractive fallback.
+pub async fn summarize_consolidation(
+    provider: &Arc<dyn Provider>,
+    group: &[jcode_compaction_core::folding::ContextFold],
+    prompt_chars: usize,
+    focus: Option<&str>,
+) -> Result<String, String> {
+    let focus = focus.map(str::trim).filter(|focus| !focus.is_empty());
+    let mut text = String::new();
+    for fold in group {
+        text.push_str(&format!(
+            "[f{} {}..{} · {} · {} chars]\n{}\n\n",
+            fold.id,
+            folding::message_ref(fold.start),
+            folding::message_ref(fold.end),
+            fold.kind.as_str(),
+            fold.summary.chars().count(),
+            fold.summary
+        ));
+    }
+    let budget = prompt_chars.saturating_sub(CONSOLIDATE_INSTRUCTIONS.len() + 64);
+    if text.len() > budget && budget > 0 {
+        text.truncate(budget);
+    }
+    let mut prompt = format!("{CONSOLIDATE_INSTRUCTIONS}\n\n---\n\n{text}");
+    if let Some(focus) = focus {
+        prompt.push_str(&format!("\n\nFocus this consolidation on: {focus}"));
+    }
+    let (text, _usage) = provider
+        .complete_simple_with_usage(
+            &prompt,
+            jcode_compaction_core::fold_summary::FOLD_SUMMARY_SYSTEM,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(text)
 }
 
 /// Release a range reserved for a summarizer call that will never commit.
