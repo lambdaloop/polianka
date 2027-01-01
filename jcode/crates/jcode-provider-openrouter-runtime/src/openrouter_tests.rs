@@ -4030,6 +4030,84 @@ fn compat_profile_serving_deepseek_model_supports_reasoning_effort() {
     assert_eq!(provider.reasoning_effort(), Some("high".to_string()));
 }
 
+#[test]
+fn architect_auto_aliases_support_reasoning_effort_but_non_reasoning_models_do_not() {
+    let provider = OpenRouterProvider {
+        profile_id: Some("architect".to_string()),
+        api_base: "https://router.inference.ai.exchange/v1".to_string(),
+        supports_provider_features: false,
+        ..make_custom_compatible_provider()
+    };
+
+    for alias in ["architect.auto", "architect.auto:cheapest"] {
+        provider.set_model(alias).unwrap();
+        assert_eq!(
+            provider.available_efforts(),
+            vec!["none", "low", "medium", "high", "max", "swarm"],
+            "{alias} should honor DeepSeek-style reasoning effort"
+        );
+        provider
+            .set_reasoning_effort("high")
+            .expect("architect auto alias accepts reasoning effort");
+        assert_eq!(provider.reasoning_effort(), Some("high".to_string()));
+    }
+
+    for model in ["architect.free", "architect.auto:economy", "aplomb-1"] {
+        provider.set_model(model).unwrap();
+        assert!(
+            provider.available_efforts().is_empty(),
+            "{model} must not expose reasoning effort"
+        );
+        assert!(provider.set_reasoning_effort("high").is_err());
+    }
+
+    provider.set_model("deepseek-v4.1-flash-1214").unwrap();
+    assert!(provider.available_efforts().contains(&"high"));
+}
+
+#[test]
+fn architect_auto_alias_sends_reasoning_effort_on_wire() {
+    let _lock = ENV_LOCK.lock();
+    let _thinking = EnvVarGuard::remove("JCODE_OPENROUTER_THINKING");
+    let (api_base, request_rx) = spawn_single_response_chat_server();
+    let provider = OpenRouterProvider {
+        api_base,
+        profile_id: Some("architect".to_string()),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        model: Arc::new(RwLock::new("architect.auto:cheapest".to_string())),
+        extra_body: OpenRouterProvider::with_profile_default_extra_body(Some("architect"), None),
+        ..make_custom_compatible_provider()
+    };
+    provider
+        .set_reasoning_effort("high")
+        .expect("architect auto alias accepts reasoning effort");
+
+    let messages = assistant_tool_turn(serde_json::json!([]), None);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let mut stream = provider
+            .complete(&messages, &[], "", None)
+            .await
+            .expect("fake chat request should start");
+        while let Some(event) = stream.next().await {
+            if event.is_err() {
+                break;
+            }
+        }
+    });
+
+    let request = request_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("capture fake provider request");
+    let body = parse_captured_request_body(&request);
+    assert_eq!(body["model"], "architect.auto:cheapest");
+    assert_eq!(body["reasoning_effort"], "high");
+}
+
 /// GPT-family reasoning models served by a direct OpenAI-compatible gateway
 /// (e.g. OpenCode Zen's `gpt-5.3-codex-spark`) accept the standard OpenAI
 /// `reasoning_effort` field, so the effort command must work for them.
@@ -4798,6 +4876,29 @@ fn architect_price_ceiling_is_scoped_to_the_default_model_and_respects_user_over
         assert!(
             body["exchange"]["limits"].get("price").is_none(),
             "{model} must not inherit the DeepSeek rate ceiling: {body:?}"
+        );
+        assert_eq!(
+            body["exchange"]["limits"]["ttft_ms"],
+            serde_json::json!(15000)
+        );
+        assert_eq!(
+            body["exchange"]["candidates"]["service_tier"],
+            serde_json::json!("standard")
+        );
+        assert_eq!(
+            body["exchange"]["rank"]["strategy"]["kind"],
+            serde_json::json!("price"),
+            "{model} keeps the default price ranking"
+        );
+    }
+
+    // Ranking axes encoded in the model name conflict with the default price
+    // strategy (`axis_conflict`), so let the model name choose the ranking.
+    for model in ["architect.auto:fastest", "architect.auto:economy"] {
+        let body = provider.request_extra_body(model).unwrap();
+        assert!(
+            body["exchange"].get("rank").is_none(),
+            "{model} must not send the default price rank: {body:?}"
         );
         assert_eq!(
             body["exchange"]["limits"]["ttft_ms"],

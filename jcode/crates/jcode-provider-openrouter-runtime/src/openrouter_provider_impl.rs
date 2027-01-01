@@ -948,11 +948,43 @@ impl OpenRouterProvider {
     /// extra body. The built-in Architect profile defaults to DeepSeek Flash
     /// 1214, and Architect's exchange price ranking still sometimes picks a
     /// faster, pricier supplier for this buyer, so cap the published rates
-    /// that may win for that model only. Other models keep the plain exchange
+    /// that may win for that model only. Model-name ranking axes such as
+    /// `architect.auto:fastest` and `architect.auto:economy` conflict with the
+    /// default price ranking (`axis_conflict`), so drop that default ranking
+    /// and let the model name choose. Other models keep the plain exchange
     /// defaults, and a user-supplied `exchange.limits.price` wins.
     pub(crate) fn request_extra_body(&self, model: &str) -> Option<serde_json::Map<String, Value>> {
         let mut extra = self.extra_body.clone();
-        if self.profile_id.as_deref() != Some("architect") || model != "deepseek-v4.1-flash-1214" {
+        if self.profile_id.as_deref() != Some("architect") {
+            return extra;
+        }
+        if let Some(axis) = model.trim().strip_prefix("architect.auto:")
+            && !axis.is_empty()
+            && !axis.eq_ignore_ascii_case("cheapest")
+            && let Some(exchange) = extra
+                .as_mut()
+                .and_then(|body| body.get_mut("exchange"))
+                .and_then(Value::as_object_mut)
+            && let Some(rank) = exchange.get_mut("rank").and_then(Value::as_object_mut)
+        {
+            let is_default_price_strategy = rank
+                .get("strategy")
+                .and_then(Value::as_object)
+                .is_some_and(|strategy| {
+                    strategy.len() == 1
+                        && strategy.get("kind").and_then(Value::as_str) == Some("price")
+                });
+            if is_default_price_strategy {
+                rank.remove("strategy");
+            }
+            if rank.get("latency_nanos_per_ms").and_then(Value::as_i64) == Some(0) {
+                rank.remove("latency_nanos_per_ms");
+            }
+            if rank.is_empty() {
+                exchange.remove("rank");
+            }
+        }
+        if model != "deepseek-v4.1-flash-1214" {
             return extra;
         }
         if let Some(exchange) = extra

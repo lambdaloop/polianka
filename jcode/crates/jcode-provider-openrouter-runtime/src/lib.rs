@@ -887,6 +887,18 @@ impl OpenRouterProvider {
         matches!(profile_id, Some(id) if id.eq_ignore_ascii_case("deepseek"))
     }
 
+    fn is_architect_profile(profile_id: Option<&str>) -> bool {
+        matches!(profile_id, Some(id) if id.eq_ignore_ascii_case("architect"))
+    }
+
+    /// Cost-minimizing Architect aliases can resolve to any exchange offer.
+    /// Sending `reasoning_effort` makes the exchange select a reasoning-capable
+    /// DeepSeek offer instead of the cheapest non-reasoning model.
+    fn is_architect_reasoning_alias(model: &str) -> bool {
+        let model = model.trim().to_ascii_lowercase();
+        model == "architect.auto" || model == "architect.auto:cheapest"
+    }
+
     fn profile_supports_openai_reasoning_effort(profile_id: Option<&str>) -> bool {
         matches!(profile_id, Some(id) if id.eq_ignore_ascii_case("zai"))
     }
@@ -910,7 +922,11 @@ impl OpenRouterProvider {
         if let Some(explicit) = self.reasoning_effort_support {
             return explicit;
         }
-        if Self::profile_supports_reasoning_effort(self.profile_id.as_deref()) {
+        if Self::profile_supports_reasoning_effort(self.profile_id.as_deref())
+            || ((Self::is_architect_profile(self.profile_id.as_deref())
+                || self.api_base.contains("inference.ai.exchange"))
+                && Self::is_architect_reasoning_alias(&self.model_snapshot()))
+        {
             return true;
         }
         !self.disable_reasoning_heuristics
