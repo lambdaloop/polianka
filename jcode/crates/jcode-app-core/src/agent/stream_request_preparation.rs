@@ -67,7 +67,7 @@ impl Agent {
     /// is due before this request and commit it. Running at the request
     /// boundary keeps folds off mid tool loops unless overflow forces a stricter
     /// split-turn fold. Manual `/compact` and model-issued folds bypass the gate.
-    fn apply_sweep_gate(&mut self, tools: &[ToolDefinition]) {
+    pub(crate) fn apply_sweep_gate(&mut self, tools: &[ToolDefinition]) {
         let compaction = self.registry.compaction();
         let routed_window = self.provider.context_window();
         let max_output_tokens = self.provider.max_output_tokens();

@@ -187,6 +187,13 @@ impl Agent {
             self.provider
                 .prewarm(&tools, &split_prompt.static_part)
                 .await;
+            // Every request starts from plain transport defaults; the sweep
+            // gate below may ask for a forced fold turn (plan 7.2). The
+            // non-streaming loop shares the same ceilings as the streaming
+            // path, so `jcode run`, swarm workers and ambient runs are
+            // covered too.
+            self.request_options = jcode_provider_core::RequestOptions::none();
+            self.apply_sweep_gate(&tools);
             let (mut messages, compaction_event) = self.messages_for_provider();
             self.drop_foreign_replay_blocks(&mut messages);
             if let Some(event) = compaction_event {
