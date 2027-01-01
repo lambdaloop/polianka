@@ -12,6 +12,7 @@
 //! many messages from the front have been folded via `compacted_count`.
 
 use crate::message::{ContentBlock, Message};
+use jcode_compaction_core::folding::{ContextFold, FoldKind};
 #[cfg(test)]
 use crate::message::Role;
 use crate::provider::Provider;
@@ -354,6 +355,7 @@ impl CompactionManager {
         self.total_turns = total_messages;
         self.compacted_count = state.compacted_count.min(total_messages);
         self.restore_context_folds(state);
+        self.record_native_compaction_checkpoint_fold(state);
         // Folds alone are not a summary: an empty summary message in front of the
         // transcript would be sent to the provider on every request.
         let has_summary =
@@ -367,6 +369,56 @@ impl CompactionManager {
         self.normalize_summary_coverage(total_messages);
         self.suppress_compaction_until_new_message = total_messages > 0;
         self.bump_context_revision();
+    }
+
+    /// Sessions written before the fold engine carried an OpenAI native
+    /// compaction checkpoint: a compacted prefix plus an `encrypted_content`
+    /// payload. Record that checkpoint as an inactive fold covering the prefix
+    /// so the engine accounts for the folded messages, while `FoldRenderer`
+    /// keeps emitting the native block from the summary (plan 7.3).
+    fn record_native_compaction_checkpoint_fold(
+        &mut self,
+        state: &crate::session::StoredCompactionState,
+    ) {
+        let Some(payload) = state.openai_encrypted_content.as_ref() else {
+            return;
+        };
+        let covered = self.compacted_count;
+        if covered == 0 {
+            return;
+        }
+        let end = covered - 1;
+        let already_recorded = self
+            .folding
+            .folds
+            .iter()
+            .any(|fold| fold.start == 0 && fold.end == end && fold.is_compaction_summary);
+        if already_recorded {
+            return;
+        }
+        let id = self
+            .folding
+            .folds
+            .iter()
+            .map(|fold| fold.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.folding.folds.push(ContextFold {
+            id,
+            start: 0,
+            end,
+            summary: payload.to_string(),
+            active: false,
+            auto: false,
+            kind: FoldKind::Model,
+            superseded_by: None,
+            parent: None,
+            children: Vec::new(),
+            is_compaction_summary: true,
+            decompressed_at: None,
+        });
+        self.folding.folds.sort_unstable_by_key(|fold| fold.start);
     }
 
     /// A summary that claims to cover every turn of a transcript that is still

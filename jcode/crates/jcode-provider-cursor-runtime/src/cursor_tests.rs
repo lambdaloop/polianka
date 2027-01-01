@@ -52,7 +52,6 @@ fn routed_prompt_includes_system_and_namespaced_tool_directive() {
 fn summary_compaction_stays_disabled_until_prompt_truncation_is_safe() {
     let provider = CursorCliProvider::new();
     assert!(!provider.supports_compaction());
-    assert!(!provider.uses_jcode_compaction());
 }
 
 #[test]

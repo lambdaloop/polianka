@@ -878,7 +878,7 @@ impl crate::tui::TuiState for App {
     }
 
     fn session_compaction_count(&self) -> usize {
-        if self.is_remote || !self.provider.uses_jcode_compaction() {
+        if self.is_remote {
             return 0;
         }
         self.registry
@@ -990,7 +990,6 @@ impl crate::tui::TuiState for App {
             return Some(self.idle_hibernation.notice.clone());
         }
         if !self.is_remote
-            && self.provider.uses_jcode_compaction()
             && let Ok(manager) = self.registry.compaction().try_read()
             && manager.is_compacting()
         {
@@ -1423,21 +1422,27 @@ impl crate::tui::TuiState for App {
 
         let workspace_animation_tick = self.app_started.elapsed().as_millis() as u64 / 180;
 
-        let compaction_info = if !self.is_remote && self.provider.uses_jcode_compaction() {
+        let compaction_info = if !self.is_remote {
             let compaction = self.registry.compaction();
             compaction.try_read().ok().and_then(|manager| {
                 let compacted_messages = manager.compacted_count();
                 let summary_chars = manager.summary_chars();
                 let is_compacting = manager.is_compacting();
-                (is_compacting || compacted_messages > 0 || summary_chars > 0).then(|| {
-                    crate::tui::info_widget::CompactionInfo {
+                let engine = context_snapshot.engine.as_ref();
+                let fold_count = engine.map(|e| e.active_folds as usize).unwrap_or(0);
+                let tokens_saved = engine
+                    .map(|e| e.folded_chars_saved / crate::compaction::CHARS_PER_TOKEN as u64)
+                    .unwrap_or(0);
+                (is_compacting || compacted_messages > 0 || summary_chars > 0 || fold_count > 0)
+                    .then(|| crate::tui::info_widget::CompactionInfo {
                         is_compacting,
                         compacted_messages,
                         active_messages: manager.active_messages_count(),
                         summary_chars,
                         mode: manager.mode().as_str().to_string(),
-                    }
-                })
+                        fold_count,
+                        tokens_saved,
+                    })
             })
         } else {
             None
@@ -1524,7 +1529,7 @@ impl crate::tui::TuiState for App {
             estimated_context_tokens: context_snapshot.estimated_tokens(),
             cache_hit_info,
             compaction_info,
-            is_compacting: if !self.is_remote && self.provider.uses_jcode_compaction() {
+            is_compacting: if !self.is_remote {
                 let compaction = self.registry.compaction();
                 compaction
                     .try_read()

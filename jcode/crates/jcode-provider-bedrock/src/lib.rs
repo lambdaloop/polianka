@@ -1553,10 +1553,6 @@ impl Provider for BedrockProvider {
         true
     }
 
-    fn uses_jcode_compaction(&self) -> bool {
-        true
-    }
-
     fn fork(&self) -> Arc<dyn Provider> {
         Arc::new(Self {
             model: Arc::new(RwLock::new(self.model())),

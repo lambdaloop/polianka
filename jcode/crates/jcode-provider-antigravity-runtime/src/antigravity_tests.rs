@@ -61,7 +61,6 @@ fn context_window_uses_route_catalog_instead_of_family_maximum() {
     let provider = context_test_provider("gemini-3-flash", Some(128_000));
     assert_eq!(provider.context_window(), 128_000);
     assert!(provider.supports_compaction());
-    assert!(provider.uses_jcode_compaction());
 }
 
 #[test]
