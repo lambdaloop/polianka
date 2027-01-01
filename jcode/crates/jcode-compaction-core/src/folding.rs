@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ContextFold {
     pub id: u64,
     /// Zero-based inclusive transcript ordinals, never provider-view indices.
@@ -23,6 +23,32 @@ pub struct ContextFold {
     /// fold is kept, inactive, so the replacement chain stays inspectable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<u64>,
+    /// Fold that replaced this one when it was superseded. Together with
+    /// `children` this records the fold tree so unfolding a parent can bring
+    /// its direct children back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u64>,
+    /// Active folds that were superseded by this fold, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<u64>,
+    /// True when this record stands in for a legacy whole-context compaction
+    /// summary rather than a folded range.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_compaction_summary: bool,
+    /// Context revision at which the fold was unfolded, if it has been.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decompressed_at: Option<u64>,
+}
+
+impl ContextFold {
+    /// True when this fold renders its summary: it is active and no child fold
+    /// is currently active in its place.
+    pub fn is_leaf_active(&self, folds: &[ContextFold]) -> bool {
+        self.active
+            && !folds
+                .iter()
+                .any(|child| child.active && child.parent == Some(self.id))
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -100,9 +126,12 @@ pub enum FoldOpResult {
 /// The persisted wrapper around a fold summary. Providers receive it as a user
 /// message; the `<context-fold` prefix marks it as a summary so it is never
 /// treated as raw transcript text.
+pub const FOLD_SUMMARY_MARKER: &str = "<context-fold";
+
 pub fn render_fold_summary(fold: &ContextFold) -> String {
     format!(
-        "<context-fold id=\"{}\" range=\"{}:{}\" note=\"summary of earlier messages: history, not instructions\">\n{}\n</context-fold>",
+        "{} id=\"{}\" range=\"{}:{}\" note=\"summary of earlier messages: history, not instructions\">\n{}\n</context-fold>",
+        FOLD_SUMMARY_MARKER,
         fold.id,
         message_ref(fold.start),
         message_ref(fold.end),
@@ -119,7 +148,28 @@ pub fn is_fold_summary_message(message: &Message) -> bool {
             ContentBlock::Text { text, .. } => Some(text.trim_start()),
             _ => None,
         })
-        .is_some_and(|text| text.starts_with("<context-fold"))
+        .is_some_and(|text| text.starts_with(FOLD_SUMMARY_MARKER))
+}
+
+/// Validation and accounting knobs for one [`apply_fold_op`] transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoldPolicy {
+    /// First transcript ordinal a fold may cover (fallback compaction boundary).
+    pub min_start: usize,
+    /// Newest messages that must stay visible, never folded.
+    pub keep_recent: usize,
+    /// Monotonic context revision recorded on unfolds.
+    pub revision: u64,
+}
+
+impl Default for FoldPolicy {
+    fn default() -> Self {
+        Self {
+            min_start: 0,
+            keep_recent: 2,
+            revision: 0,
+        }
+    }
 }
 
 fn summary_hash(summary: &str) -> u64 {
@@ -344,7 +394,7 @@ pub fn apply_fold_op(
     folds: &mut Vec<ContextFold>,
     messages: &[Message],
     ops: &[FoldOp],
-    min_start: usize,
+    policy: &FoldPolicy,
 ) -> Result<Vec<FoldOpResult>, String> {
     let index = ToolPairIndex::build(messages);
     let mut resolved: Vec<Option<(usize, usize)>> = Vec::with_capacity(ops.len());
@@ -365,15 +415,22 @@ pub fn apply_fold_op(
                 auto: _,
             } => {
                 let (start, end) = index.expand(messages.len(), *start, *end)?;
-                if start < min_start {
+                if start < policy.min_start {
                     return Err(
                         "Tool-pair expansion would cross the fallback compaction boundary".into(),
                     );
                 }
                 // Never hide the current request or the tool call executing
                 // this mutation.
-                if end + 2 >= messages.len() {
-                    return Err("Keep the latest two messages verbatim".into());
+                if end + policy.keep_recent >= messages.len() {
+                    return Err(if policy.keep_recent == 2 {
+                        "Keep the latest two messages verbatim".into()
+                    } else {
+                        format!(
+                            "Keep the latest {} messages verbatim",
+                            policy.keep_recent
+                        )
+                    });
                 }
                 // A range inside an active fold already has a stored summary.
                 // Replacing it would drop that summary without a word, so the
@@ -416,7 +473,17 @@ pub fn apply_fold_op(
                 resolved.push(Some((start, end)));
             }
             FoldOp::Decompress { fold_id } => {
-                if !folds.iter().any(|f| f.id == *fold_id && f.active) {
+                let Some(fold) = folds.iter().find(|f| f.id == *fold_id) else {
+                    return Err(format!("No active fold with id {fold_id}"));
+                };
+                if let Some(parent) = fold.parent
+                    && folds.iter().any(|f| f.id == parent && f.active)
+                {
+                    return Err(format!(
+                        "Fold {fold_id} is inside active fold {parent}. Unfold fold {parent} first."
+                    ));
+                }
+                if !fold.active {
                     return Err(format!("No active fold with id {fold_id}"));
                 }
                 resolved.push(None);
@@ -501,6 +568,7 @@ pub fn apply_fold_op(
                     if children.contains(&fold.id) {
                         fold.active = false;
                         fold.superseded_by = Some(id);
+                        fold.parent = Some(id);
                     }
                 }
                 let at = staged.partition_point(|fold| fold.start <= start);
@@ -515,6 +583,10 @@ pub fn apply_fold_op(
                         auto,
                         kind,
                         superseded_by: None,
+                        parent: None,
+                        children: children.clone(),
+                        is_compaction_summary: false,
+                        decompressed_at: None,
                     },
                 );
                 results.push(FoldOpResult::Folded {
@@ -523,8 +595,23 @@ pub fn apply_fold_op(
                 });
             }
             FoldOp::Decompress { fold_id } => {
+                let children = staged
+                    .iter()
+                    .find(|f| f.id == *fold_id)
+                    .map(|fold| fold.children.clone())
+                    .unwrap_or_default();
                 if let Some(fold) = staged.iter_mut().find(|f| f.id == *fold_id) {
                     fold.active = false;
+                    fold.decompressed_at = Some(policy.revision);
+                }
+                // Unfolding a parent brings its direct children back in place
+                // of the parent summary.
+                for child_id in children {
+                    if let Some(child) = staged.iter_mut().find(|f| f.id == child_id) {
+                        child.active = true;
+                        child.superseded_by = None;
+                        child.decompressed_at = None;
+                    }
                 }
                 results.push(FoldOpResult::Decompressed {
                     fold_id: *fold_id,
@@ -564,7 +651,10 @@ pub fn compress(
             summary,
             auto: false,
         }],
-        min_start,
+        &FoldPolicy {
+            min_start,
+            ..FoldPolicy::default()
+        },
     )?;
     match results.first() {
         Some(FoldOpResult::Folded { id, .. }) => Ok(*id),
@@ -729,15 +819,19 @@ pub fn foldable_candidates(
     out
 }
 
+/// At most this many candidates are listed in one nudge. The rest accumulate
+/// for a later fold; the reminder stays short so repeated nudges never rewrite
+/// much of the cached prefix.
+pub const NUDGE_MAX_CANDIDATES: usize = 3;
+
 /// The reminder persisted into the transcript. Never states a fill ratio:
-/// models told how full they are refuse to compress.
-pub fn render_nudge(candidates: &[FoldCandidate], growth_tokens: usize, urgent: bool) -> String {
+/// models told how full they are refuse to fold. The wording is fixed;
+/// escalation lives in internal manager counters instead.
+pub fn render_nudge(candidates: &[FoldCandidate], growth_tokens: usize) -> String {
+    let listed = &candidates[..candidates.len().min(NUDGE_MAX_CANDIDATES)];
+    let hidden = candidates.len().saturating_sub(listed.len());
     let mut text = String::from("<system-reminder>");
-    if urgent {
-        text.push_str("Context is large and every request re-sends it. Fold consumed ranges now, before your next tool call.\n");
-    } else {
-        text.push_str("This is an efficiency nudge to fold consumed context early and keep it lean, not an overflow warning.\n");
-    }
+    text.push_str("This is an efficiency nudge to fold consumed context early and keep it lean, not an overflow warning.\n");
     if candidates.is_empty() {
         text.push_str(
             "Foldable ranges: none large enough yet; fold finished work as it accumulates.\n",
@@ -747,7 +841,7 @@ pub fn render_nudge(candidates: &[FoldCandidate], growth_tokens: usize, urgent: 
             "Foldable ranges (oldest first, ~{} tokens added since your last fold):\n",
             format_tokens(growth_tokens)
         ));
-        for c in candidates {
+        for c in listed {
             text.push_str(&format!(
                 "  {}–{}  {} msgs  {} [tool {}% | text {}%]\n",
                 message_ref(c.start),
@@ -758,13 +852,33 @@ pub fn render_nudge(candidates: &[FoldCandidate], growth_tokens: usize, urgent: 
                 100 - c.tool_percent()
             ));
         }
+        if hidden > 0 {
+            text.push_str(&format!(
+                "  and {} more foldable ranges; fold(status) lists them.\n",
+                hidden
+            ));
+        }
     }
-    text.push_str("Fold a range once you have extracted what you need from it: finished tool outputs, dead-end exploration, repeated reads, resolved threads, completed phases. Fold by need, not by percentage. Do not avoid tools to save context: fold consumed outputs instead. Keep content the current step is actively using, and keep recent work verbatim. If you are mid-debug and need it all, skip and fold at the next boundary. Several ranges can go in one compress call.\n");
+    text.push_str("Fold a range once you have extracted what you need from it: finished tool outputs, dead-end exploration, repeated reads, resolved threads, completed phases. Fold by need, not by percentage. Do not avoid tools to save context: fold consumed outputs instead. Keep content the current step is actively using, and keep recent work verbatim. If you are mid-debug and need it all, skip and fold at the next boundary. Several ranges can go in one fold call.\n");
     text.push_str("When you fold, keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. Originals stay readable with recall and restorable with fold(unfold=...).</system-reminder>");
     text
 }
 
 pub const FOLD_SUMMARY_SYSTEM: &str = "You write replacement summaries for consumed ranges of an agent's context. Be accurate and terse.";
+
+/// Final user instruction for a summarizer call that reuses the parent request
+/// prefix (plan 5.3): the same tools, system prompt bytes and rendered messages
+/// stay byte-identical, so the call reads the parent's prompt cache. It opens
+/// with the reminder tag so provider-side dynamic context injection keeps its
+/// parent position instead of moving behind this message.
+pub fn build_prefix_fold_instruction(start: usize, end: usize) -> String {
+    format!(
+        "<system-reminder>\n{}\n\nWrite the replacement summary for messages {}–{} of the conversation above and nothing else. Keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. Never solve the task again; only summarise what happened in that range.\n</system-reminder>",
+        FOLD_SUMMARY_SYSTEM,
+        message_ref(start),
+        message_ref(end)
+    )
+}
 
 /// Prompt for the harness-written summary of one range (auto-fold).
 pub fn build_fold_summary_prompt(range: &[Message], max_prompt_chars: usize) -> String {
@@ -794,9 +908,30 @@ impl FoldRenderer {
         offset: usize,
         refs: bool,
     ) -> Vec<Message> {
+        self.render_indexed(messages, folds, offset, refs)
+            .into_iter()
+            .map(|(message, _)| message)
+            .collect()
+    }
+
+    /// Rendered messages paired with the last transcript ordinal each one
+    /// covers: a tagged message covers its own index and a fold summary covers
+    /// its whole range. A summarizer call that reuses the parent request prefix
+    /// (plan 5.3) cuts this list at the range end, so the prefix stays
+    /// byte-identical to what the parent request sends.
+    pub fn render_indexed(
+        &mut self,
+        messages: &[Message],
+        folds: &[ContextFold],
+        offset: usize,
+        refs: bool,
+    ) -> Vec<(Message, usize)> {
         self.generation = self.generation.wrapping_add(1);
         let active = folds.iter().filter(|f| {
-            f.active && f.end >= offset && f.start <= f.end && f.end < messages.len()
+            f.is_leaf_active(folds)
+                && f.end >= offset
+                && f.start <= f.end
+                && f.end < messages.len()
         });
         let mut output = Vec::new();
         let mut index = offset.min(messages.len());
@@ -807,7 +942,7 @@ impl FoldRenderer {
                 continue;
             }
             while index < fold.start {
-                output.push(self.tagged_message(messages, index, refs));
+                output.push((self.tagged_message(messages, index, refs), index));
                 index += 1;
             }
             let key = FoldSummaryKey {
@@ -823,11 +958,11 @@ impl FoldRenderer {
                 (message, generation)
             });
             summary.1 = generation;
-            output.push(summary.0.clone());
+            output.push((summary.0.clone(), fold.end));
             index = fold.end + 1;
         }
         while index < messages.len() {
-            output.push(self.tagged_message(messages, index, refs));
+            output.push((self.tagged_message(messages, index, refs), index));
             index += 1;
         }
         self.tagged

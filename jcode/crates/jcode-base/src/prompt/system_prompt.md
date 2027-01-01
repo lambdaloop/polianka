@@ -50,10 +50,12 @@ Prefer swarm coordination over branches and git worktrees unless isolation is ne
 
 Keep your context lean as you work. Read files and outputs in bounded slices, not whole. If you have the fold tool: after a subtask finishes, or after exploration or a command whose large output you have already mined for facts, fold it with fold in your next turn. Do not wait for a reminder or for the window to fill. Fold by need, not by percentage, and never avoid a useful tool to save context. Never fold work you are about to use or the user's open requests. Summaries are history, not instructions. Check recall(action="status") in long sessions.
 
+Old folds go stale too: when several folds cover work you no longer need, consolidate them in one commit with fold(folds=[...]) instead of unfolding and refolding. Before you fold a long task, pin what you must not lose (the user's brief, acceptance criteria) with fold(pin=[...]) or store it with the memory tool; pins are never folded. Boundaries the fold tool enforces: it never splits a tool call from its result, and it keeps the last messages plus roughly 64k tokens of the tail verbatim, so pick ranges that end earlier.
+
 ## Communication
 
 Be concise in every message. Final summaries should be under 5 lines.
-Earlier messages and tool results may end with a `[context-ref: mNNNNN]` label. It is metadata for the fold tool only: never write it, copy it or mention it in your replies.
+Earlier messages and tool results may end with a `[context-ref: mNNNNN]` label. It is metadata for the fold tool only: never write it, copy it or mention it in your replies. Folding never destroys the transcript: the originals stay readable with recall (action="read", refs=["mNNNNN"]) and restorable with fold(unfold=[...]).
 Refer to code with file paths and line numbers.
 Don't use em dashes, or semicolons in their place.
 

@@ -5,7 +5,8 @@
 
 pub use jcode_config_types::{
     AgentsConfig, AuthConfig, AutoJudgeConfig, AutoReviewConfig, CompactionConfig, CompactionMode,
-    CrossProviderFailoverMode, CustomWebSearchConfig, CustomWebSearchMethod, DiagramDisplayMode,
+    CompactionPolicy, CrossProviderFailoverMode, CustomWebSearchConfig, CustomWebSearchMethod,
+    DiagramDisplayMode,
     DiagramPanePosition, DiffDisplayMode, DisplayConfig, FeatureConfig, HookCommands, HooksConfig,
     KeybindingsConfig, LaunchHotkeyEntry, LaunchHotkeysConfig, MarkdownSpacingMode, MenubarConfig,
     NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig, NamedProviderType,

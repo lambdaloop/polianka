@@ -1129,6 +1129,11 @@ impl Provider for OpenAIProvider {
             .unwrap_or(jcode_provider_core::DEFAULT_CONTEXT_LIMIT)
     }
 
+    fn max_output_tokens(&self) -> u32 {
+        self.max_output_tokens
+            .unwrap_or(crate::DEFAULT_MAX_OUTPUT_TOKENS)
+    }
+
     fn fork(&self) -> Arc<dyn Provider> {
         let model = self.model();
         let mode = self.credential_mode_snapshot();

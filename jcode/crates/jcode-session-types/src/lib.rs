@@ -317,8 +317,16 @@ pub struct StoredCompactionUsage {
     /// Model that served the call.
     #[serde(default)]
     pub model: String,
+    #[serde(default)]
     pub input_tokens: u64,
+    #[serde(default)]
     pub output_tokens: u64,
+    /// Cache reads billed to a summarizer call that reused the parent prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summarizer_cache_read_tokens: Option<u64>,
+    /// Cache writes billed to a summarizer call that reused the parent prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summarizer_cache_write_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -329,8 +337,11 @@ pub struct StoredCompactionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     // Shared with manager summaries and copy-on-write session snapshots.
     pub openai_encrypted_content: Option<std::sync::Arc<str>>,
+    #[serde(default)]
     pub covers_up_to_turn: usize,
+    #[serde(default)]
     pub original_turn_count: usize,
+    #[serde(default)]
     pub compacted_count: usize,
     /// Ranges the model pinned so auto-fold leaves them alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

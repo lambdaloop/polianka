@@ -1765,6 +1765,10 @@ impl Provider for AnthropicProvider {
         context_window::resolve(&self.model())
     }
 
+    fn max_output_tokens(&self) -> u32 {
+        self.max_tokens_for(&self.model())
+    }
+
     fn supports_image_input(&self) -> bool {
         true
     }

@@ -18,6 +18,7 @@ fn state() -> StoredCompactionState {
             auto: false,
             kind: jcode_compaction_core::folding::FoldKind::Model,
             superseded_by: None,
+            ..Default::default()
         }],
         pins: Vec::new(),
     }

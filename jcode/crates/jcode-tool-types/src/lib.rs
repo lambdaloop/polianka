@@ -107,6 +107,7 @@ pub fn resolve_tool_name(name: &str) -> &str {
         // `conversation_search` merged into `recall`, which answers status,
         // search and read requests over the same transcript.
         "conversation_search" => "recall",
+        "session_search" => "recall",
         "todoread" | "todowrite" | "todo_read" | "todo_write" | "todos" => "todo",
         // The Anthropic OAuth surface advertises PascalCase tool names and
         // reverse-maps them provider-side for top-level calls, but nested

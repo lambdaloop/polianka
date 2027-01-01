@@ -19,6 +19,7 @@ impl Agent {
         self.provider
             .prewarm(&tools, &split_prompt.static_part)
             .await;
+        self.apply_sweep_gate();
         let (mut messages, compaction_event) = self.messages_for_provider();
         self.drop_foreign_replay_blocks(&mut messages);
         if let Some(event) = compaction_event {
@@ -57,5 +58,37 @@ impl Agent {
         self.append_context_fold_nudge(&tools, &mut messages);
         self.send_context_state(event_tx);
         (tools, split_prompt, messages)
+    }
+
+    /// Sweep gate (plan 5.1/5.2): decide whether a deterministic extractive fold
+    /// is due before this request and commit it. Running at the request
+    /// boundary keeps folds off mid tool loops unless overflow forces a stricter
+    /// split-turn fold. Manual `/compact` and model-issued folds bypass the gate.
+    fn apply_sweep_gate(&mut self) {
+        let compaction = self.registry.compaction();
+        let routed_window = self.provider.context_window();
+        let max_output_tokens = self.provider.max_output_tokens();
+        let at_turn_boundary =
+            !crate::compaction::ends_with_tool_result(self.session.provider_messages());
+        let mut manager = match compaction.try_write() {
+            Ok(manager) => manager,
+            Err(_) => return,
+        };
+        let decision = manager.sweep_gate(
+            self.session.provider_messages(),
+            routed_window,
+            max_output_tokens,
+            at_turn_boundary,
+        );
+        if !decision.is_fold_now() {
+            return;
+        }
+        match manager.commit_sweep(&decision) {
+            Ok(folded) => logging::info(&format!(
+                "Sweep fold committed: {} message(s) folded",
+                folded
+            )),
+            Err(err) => logging::warn(&format!("Sweep fold failed: {}", err)),
+        }
     }
 }

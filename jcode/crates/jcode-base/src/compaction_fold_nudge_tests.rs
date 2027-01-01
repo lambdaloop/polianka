@@ -89,6 +89,9 @@ fn manager(budget: usize) -> CompactionManager {
     manager.compaction_config.nudge_pressure = 0.60;
     manager.compaction_config.auto_fold = true;
     manager.compaction_config.auto_fold_pressure = 0.85;
+    // These tests predate the 64K tail reservation and count the whole
+    // history as foldable; the tail budget has its own test below.
+    manager.set_fold_keep_tail_tokens(0);
     manager.token_budget = budget;
     manager
 }
@@ -96,7 +99,11 @@ fn manager(budget: usize) -> CompactionManager {
 fn nudge(manager: &mut CompactionManager, messages: &[Message]) -> Option<String> {
     manager.prepare_context_folds(messages);
     manager.seed_restored_messages_with(messages);
-    manager.context_fold_nudge()
+    let text = manager.context_fold_nudge()?;
+    // The harness commits a rendered nudge to the prompt: delivery, not
+    // rendering, makes the offer outstanding (plan 5.4).
+    manager.fold_nudge_delivered();
+    Some(text)
 }
 
 #[test]
@@ -118,11 +125,37 @@ fn growth_gate_is_flat_on_a_1m_window_but_skips_tiny_sessions() {
 }
 
 #[test]
+fn tail_keep_tokens_protect_the_newest_messages_from_candidates() {
+    let mut narrow = manager(200_000);
+    narrow.set_fold_keep_tail_tokens(64_000);
+    // 40 x 2K = 80K tokens: the newest 64K stay verbatim, leaving 16K
+    // foldable, under the 30K growth gate.
+    assert!(nudge(&mut narrow, &history(40, 2_000)).is_none());
+    // 80 x 2K = 160K tokens: 96K foldable, well over the gate.
+    let mut wide = manager(200_000);
+    wide.set_fold_keep_tail_tokens(64_000);
+    let text = nudge(&mut wide, &history(80, 2_000)).unwrap();
+    // The protected tail starts at m00049 (48 x 2K = 96K counted forward),
+    // so no candidate may name a ref past m00048.
+    for token in text.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if let Some(rest) = token.strip_prefix('m') {
+            if let Ok(n) = rest.parse::<u32>() {
+                assert!(n <= 48, "candidate names protected tail ref {token}: {text}");
+            }
+        }
+    }
+}
+
+#[test]
 fn nudge_waits_three_turns_since_the_last_one() {
     let mut manager = manager(200_000);
     let messages = history(30, 2_000);
     assert!(nudge(&mut manager, &messages).is_some());
-    manager.folding.nudge_baseline = 0;
+    // Later turns bring new foldable work (a different offer), so only the
+    // three-turn wait can hold the nudge back.
+    let more = history(50, 2_000);
+    manager.prepare_context_folds(&more);
+    manager.seed_restored_messages_with(&more);
     manager.total_turns = messages.len() + 2;
     assert!(manager.context_fold_nudge().is_none());
     manager.total_turns = messages.len() + 3;
@@ -326,11 +359,14 @@ fn ignore_nudges(
 }
 
 #[test]
-fn ignored_nudges_escalate_wording() {
+fn ignored_nudges_escalate_without_changing_wording() {
     let mut manager = manager(1_000_000);
     let messages = ignore_nudges(&mut manager, 40, 22, 2);
     let text = nudge(&mut manager, &messages).expect("third nudge");
-    assert!(text.contains("Fold consumed ranges now"), "{text}");
+    // Escalation is an internal counter (plan 5.4), so the prose stays calm.
+    assert!(text.contains("efficiency nudge"), "{text}");
+    assert!(!text.contains("Fold consumed ranges now"), "{text}");
+    assert_eq!(manager.folding.offered_ends.len(), 3);
 }
 
 #[test]

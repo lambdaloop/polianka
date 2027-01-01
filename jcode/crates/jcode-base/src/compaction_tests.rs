@@ -56,174 +56,7 @@ fn make_text_message(role: Role, text: &str) -> Message {
 
 // ── ensure_context_fits tests ──────────────────────────────
 
-#[path = "compaction_tests_initial_tests.rs"]
-mod initial_tests;
-
-/// Defense-in-depth: if `compacted_count` advances while a background
-/// compaction is in flight (so its `pending_cutoff` becomes stale), applying
-/// the completed result must NOT over-advance `compacted_count` and wipe the
-/// live tail. The stale result should be discarded instead.
-#[tokio::test]
-async fn test_stale_background_result_discarded_when_context_shrinks() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = Vec::new();
-    for i in 0..30 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("turn {} content {}", i, "q".repeat(60)),
-        ));
-        manager.notify_message_added();
-    }
-
-    manager.update_observed_input_tokens(850);
-    let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
-    manager.maybe_start_compaction_with(&messages, provider);
-    assert!(manager.is_compacting());
-    let pending = manager.pending_cutoff;
-    assert!(pending > 0);
-
-    // Simulate an interleaving mutation that advances compacted_count out from
-    // under the in-flight task (e.g. a hard compact via a different path),
-    // leaving only a small active tail.
-    manager.compacted_count = messages.len() - 3;
-
-    // Drain the background task to completion, then apply.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        manager.check_and_apply_compaction_with(&messages);
-        if !manager.is_compacting() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(!manager.is_compacting(), "task should have been drained");
-
-    // The stale result must have been discarded: compacted_count stays where
-    // the interleaving mutation left it, and the live tail survives.
-    assert_eq!(
-        manager.compacted_count,
-        messages.len() - 3,
-        "stale pending_cutoff must not advance compacted_count further"
-    );
-    assert!(
-        manager.active_messages(&messages).len() >= 3,
-        "live tail must survive a discarded stale compaction"
-    );
-    assert_eq!(manager.pending_cutoff, 0, "pending_cutoff must be reset");
-}
-
-#[tokio::test]
-async fn test_guard_at_95_triggers_hard_compact() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = Vec::new();
-    for i in 0..20 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("message {} with padding {}", i, "x".repeat(50)),
-        ));
-        manager.notify_message_added();
-    }
-    // 96% usage — above critical threshold
-    manager.update_observed_input_tokens(960);
-
-    let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
-    let action = manager.ensure_context_fits(&messages, provider);
-    assert!(
-        matches!(action, CompactionAction::HardCompacted(_)),
-        "SHOULD hard-compact at 96%"
-    );
-    assert!(
-        manager.compacted_count > 0,
-        "compacted_count should increase after hard compact"
-    );
-    assert!(
-        manager.active_summary.is_some(),
-        "should have an emergency summary"
-    );
-}
-
-#[tokio::test]
-async fn test_guard_at_100_percent_drops_messages() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = Vec::new();
-    for i in 0..30 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("turn {} content {}", i, "y".repeat(80)),
-        ));
-        manager.notify_message_added();
-    }
-    // Over 100% — simulates the exact bug scenario
-    manager.update_observed_input_tokens(1_050);
-
-    let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
-    let action = manager.ensure_context_fits(&messages, provider);
-    assert!(
-        matches!(action, CompactionAction::HardCompacted(_)),
-        "MUST hard-compact when over 100%"
-    );
-
-    let api_messages = manager.messages_for_api_with(&messages);
-    assert!(
-        api_messages.len() < messages.len(),
-        "API messages should be fewer after hard compact"
-    );
-    // First message should be the emergency summary
-    match &api_messages[0].content[0] {
-        ContentBlock::Text { text, .. } => {
-            assert!(text.contains("Previous Conversation Summary"));
-            assert!(text.contains("Emergency compaction"));
-        }
-        _ => panic!("expected text summary block"),
-    }
-}
-
 // ── hard_compact_with edge cases ────────────────────────────────
-
-#[test]
-fn test_hard_compact_too_few_messages() {
-    let mut manager = CompactionManager::new().with_budget(100);
-    let messages = vec![
-        make_text_message(Role::User, "hello"),
-        make_text_message(Role::Assistant, "hi"),
-    ];
-    manager.notify_message_added();
-    manager.notify_message_added();
-
-    let result = manager.hard_compact_with(&messages);
-    assert!(
-        result.is_err(),
-        "should fail with only 2 messages (MIN_TURNS_TO_KEEP)"
-    );
-}
-
-#[test]
-fn test_hard_compact_preserves_recent_turns() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = Vec::new();
-    for i in 0..25 {
-        messages.push(make_text_message(Role::User, &format!("turn {}", i)));
-        manager.notify_message_added();
-    }
-    manager.update_observed_input_tokens(950);
-
-    let dropped = manager
-        .hard_compact_with(&messages)
-        .expect("should compact");
-    assert!(dropped > 0, "should drop some messages");
-    assert!(dropped < 25, "should not drop ALL messages");
-
-    let api_messages = manager.messages_for_api_with(&messages);
-    // Should have summary + recent turns
-    assert!(
-        api_messages.len() >= 2,
-        "should keep at least MIN_TURNS_TO_KEEP + summary"
-    );
-    assert!(
-        api_messages.len() <= 15,
-        "should have dropped a significant number"
-    );
-}
 
 // ── safe_compaction_cutoff: tool call/result pair integrity ─────────
 
@@ -342,59 +175,6 @@ fn test_safe_cutoff_handles_chained_tool_dependencies_without_rescan() {
 // ── emergency_truncate_with ─────────────────────────────────────
 
 #[test]
-fn test_emergency_truncate_large_tool_results() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let big_result = "x".repeat(10_000); // Way over EMERGENCY_TOOL_RESULT_MAX_CHARS (4000)
-    let mut messages = vec![
-        make_text_message(Role::User, "run something"),
-        Message {
-            role: Role::Assistant,
-            content: vec![ContentBlock::ToolUse {
-                id: "tool_1".to_string(),
-                name: "bash".to_string(),
-                input: serde_json::json!({"command": "cat bigfile"}),
-                thought_signature: None,
-            }]
-            .into(),
-            timestamp: None,
-            tool_duration_ms: None,
-        },
-        Message {
-            role: Role::User,
-            content: vec![ContentBlock::ToolResult {
-                tool_use_id: "tool_1".to_string(),
-                content: big_result.clone(),
-                is_error: Some(false),
-            }]
-            .into(),
-            timestamp: None,
-            tool_duration_ms: None,
-        },
-        make_text_message(Role::Assistant, "that's a big file"),
-    ];
-    for _ in &messages {
-        manager.notify_message_added();
-    }
-
-    let truncated = manager.emergency_truncate_with(&mut messages);
-    assert_eq!(truncated, 1, "should truncate exactly 1 tool result");
-
-    // Check the truncated content
-    if let ContentBlock::ToolResult { content, .. } = &messages[2].content[0] {
-        assert!(
-            content.len() < big_result.len(),
-            "content should be shorter"
-        );
-        assert!(
-            content.contains("truncated for context recovery"),
-            "should have truncation marker"
-        );
-    } else {
-        panic!("expected tool result");
-    }
-}
-
-#[test]
 fn test_emergency_truncate_skips_small_results() {
     let mut manager = CompactionManager::new().with_budget(1_000);
     let mut messages = vec![Message {
@@ -417,155 +197,6 @@ fn test_emergency_truncate_skips_small_results() {
 // ── Double compaction ───────────────────────────────────────────
 
 #[test]
-fn test_hard_compact_twice() {
-    let mut manager = CompactionManager::new().with_budget(500);
-    let mut messages = Vec::new();
-    for i in 0..30 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("turn {} {}", i, "z".repeat(40)),
-        ));
-        manager.notify_message_added();
-    }
-    manager.update_observed_input_tokens(480);
-
-    // First hard compact
-    let dropped1 = manager
-        .hard_compact_with(&messages)
-        .expect("first compact should work");
-    assert!(dropped1 > 0);
-    let count_after_first = manager.compacted_count;
-
-    // Simulate more messages arriving after first compact
-    for i in 30..45 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("turn {} {}", i, "z".repeat(40)),
-        ));
-        manager.notify_message_added();
-    }
-    manager.update_observed_input_tokens(490);
-
-    // Second hard compact
-    let dropped2 = manager
-        .hard_compact_with(&messages)
-        .expect("second compact should work");
-    assert!(dropped2 > 0);
-    assert!(
-        manager.compacted_count > count_after_first,
-        "compacted_count should increase"
-    );
-
-    // Summary should mention both compactions
-    let api_messages = manager.messages_for_api_with(&messages);
-    assert!(api_messages.len() < messages.len());
-    match &api_messages[0].content[0] {
-        ContentBlock::Text { text, .. } => {
-            assert!(text.contains("Emergency compaction"));
-        }
-        _ => panic!("expected summary"),
-    }
-}
-
-#[test]
-fn test_hard_compact_clamps_pathological_compacted_count() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = Vec::new();
-    for i in 0..30 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("turn {} content {}", i, "x".repeat(200)),
-        ));
-        manager.notify_message_added();
-    }
-
-    // Reproduce the #175 bad state: bookkeeping says more messages were
-    // compacted than exist in the current message vector. Before the fix,
-    // active_messages() returned the full transcript in this state, so each
-    // hard compaction appended another emergency marker and increased
-    // compacted_count even further past messages.len().
-    manager.compacted_count = 100;
-    manager.active_summary = Some(Summary {
-        text: "# Existing summary".to_string(),
-        openai_encrypted_content: None,
-        covers_up_to_turn: 100,
-        original_turn_count: 100,
-    });
-    manager.active_chars.invalidate();
-
-    for _ in 0..3 {
-        let _ = manager.hard_compact_with(&messages);
-    }
-
-    assert_eq!(
-        manager.compacted_count,
-        messages.len(),
-        "hard compaction must clamp compacted_count to the available messages"
-    );
-    let summary_markers = manager
-        .active_summary
-        .as_ref()
-        .map(|summary| summary.text.matches("[Emergency compaction]").count())
-        .unwrap_or(0);
-    assert_eq!(
-        summary_markers, 0,
-        "pathological state should not append repeated emergency markers"
-    );
-
-    let api_messages = manager.messages_for_api_with(&messages);
-    assert_eq!(
-        api_messages.len(),
-        1,
-        "all current messages should remain covered by the existing summary until new turns arrive"
-    );
-}
-
-#[test]
-fn test_hard_compact_reduces_api_payload_and_reports_saved_tokens() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = Vec::new();
-    for i in 0..40 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("turn {} {}", i, "payload ".repeat(80)),
-        ));
-        manager.notify_message_added();
-    }
-
-    let pre_api_messages = manager.messages_for_api_with(&messages);
-    let pre_chars: usize = pre_api_messages.iter().map(message_char_count).sum();
-    let pre_tokens = manager.effective_token_count_with(&messages);
-
-    manager
-        .hard_compact_with(&messages)
-        .expect("hard compaction should recover oversized context");
-
-    let post_api_messages = manager.messages_for_api_with(&messages);
-    let post_chars: usize = post_api_messages.iter().map(message_char_count).sum();
-    let post_tokens = manager.effective_token_count_with(&messages);
-    let event = manager
-        .take_compaction_event()
-        .expect("hard compaction should publish an event");
-
-    assert!(
-        post_api_messages.len() < pre_api_messages.len(),
-        "hard compaction should send fewer messages"
-    );
-    assert!(
-        post_chars < pre_chars,
-        "hard compaction should reduce outgoing payload chars: pre={pre_chars}, post={post_chars}"
-    );
-    assert!(
-        post_tokens <= pre_tokens,
-        "hard compaction must not increase effective tokens: pre={pre_tokens}, post={post_tokens}"
-    );
-    assert!(
-        event.tokens_saved.unwrap_or(0) > 0,
-        "event should attribute positive token savings: {event:?}"
-    );
-}
-
-#[test]
 fn test_invalid_compacted_count_does_not_resurrect_full_transcript_after_new_turn() {
     let mut manager = CompactionManager::new().with_budget(1_000);
     let mut messages = Vec::new();
@@ -584,7 +215,6 @@ fn test_invalid_compacted_count_does_not_resurrect_full_transcript_after_new_tur
         covers_up_to_turn: 500,
         original_turn_count: 500,
     });
-    manager.active_chars.invalidate();
 
     let before_new_turn = manager.messages_for_api_with(&messages);
     assert_eq!(before_new_turn.len(), 1);
@@ -615,11 +245,15 @@ fn test_messages_for_api_with_summary_prepended() {
         messages.push(make_text_message(Role::User, &format!("turn {}", i)));
         manager.notify_message_added();
     }
-    manager.update_observed_input_tokens(490);
-
-    manager
-        .hard_compact_with(&messages)
-        .expect("should compact");
+    // Legacy sessions carry a stored summary block; the provider view must keep
+    // prepending it ahead of the active messages.
+    manager.compacted_count = 10;
+    manager.active_summary = Some(Summary {
+        text: "# Existing summary".to_string(),
+        openai_encrypted_content: None,
+        covers_up_to_turn: 10,
+        original_turn_count: 10,
+    });
 
     let api_msgs = manager.messages_for_api_with(&messages);
     // First message should be the summary
@@ -630,44 +264,8 @@ fn test_messages_for_api_with_summary_prepended() {
         }
         _ => panic!("expected text"),
     }
-    // Remaining should be recent turns from original messages
+    // Only the messages past the summary boundary are sent.
     assert!(api_msgs.len() < messages.len());
-}
-
-#[test]
-fn test_persisted_state_round_trip_preserves_compacted_view() {
-    let mut manager = CompactionManager::new().with_budget(500);
-    let mut messages = Vec::new();
-    for i in 0..20 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("turn {} {}", i, "x".repeat(40)),
-        ));
-        manager.notify_message_added();
-    }
-    manager.update_observed_input_tokens(490);
-    manager
-        .hard_compact_with(&messages)
-        .expect("should compact before persisting");
-
-    let persisted = manager
-        .persisted_state()
-        .expect("compaction state should be exportable");
-    let expected = manager.messages_for_api_with(&messages);
-
-    let mut restored = CompactionManager::new().with_budget(500);
-    restored.restore_persisted_state(&persisted, messages.len());
-    let restored_msgs = restored.messages_for_api_with(&messages);
-
-    assert_eq!(restored.compacted_count, persisted.compacted_count);
-    assert_eq!(restored_msgs.len(), expected.len());
-    match &restored_msgs[0].content[0] {
-        ContentBlock::Text { text, .. } => {
-            assert!(text.contains("Previous Conversation Summary"));
-            assert!(text.contains("Emergency compaction"));
-        }
-        _ => panic!("expected restored summary block"),
-    }
 }
 
 #[test]
@@ -848,102 +446,24 @@ fn test_context_usage_after_compaction_resets_observed() {
         ));
         manager.notify_message_added();
     }
+    manager.prepare_context_folds(&messages);
     manager.update_observed_input_tokens(960);
 
-    // Hard compact should reset observed_input_tokens
+    // Folding should reset observed_input_tokens
     manager
-        .hard_compact_with(&messages)
-        .expect("should compact");
+        .compress_context("m00001", "m00010", "folded turns 1 through 10".to_string())
+        .expect("should fold");
     assert!(
         manager.observed_input_tokens.is_none(),
-        "observed_input_tokens should be cleared after hard compact"
+        "observed_input_tokens should be cleared after a fold"
     );
 
-    // After compaction, usage should be based on char estimate of remaining messages only
+    // After folding, usage should be based on the remaining estimate
     let post_usage = manager.context_usage_with(&messages);
-    // The remaining messages are small, so usage should be well below the critical threshold
     assert!(
         post_usage < CRITICAL_THRESHOLD,
-        "post-compaction usage should be below critical: {}",
+        "post-fold usage should be below critical: {}",
         post_usage
-    );
-}
-
-#[test]
-fn test_recover_within_budget_drops_messages_without_truncation() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = Vec::new();
-    for i in 0..30 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("msg {} pad {}", i, "x".repeat(40)),
-        ));
-        manager.notify_message_added();
-    }
-    // Push well over budget so recovery triggers.
-    manager.update_observed_input_tokens(2_000);
-
-    let recovery = manager.recover_within_budget(&mut messages);
-    assert!(
-        recovery.dropped.unwrap_or(0) > 0,
-        "should drop old messages"
-    );
-    // Dropping turns alone should fit the small remaining tail, so no
-    // truncation escalation is needed.
-    assert_eq!(
-        recovery.truncated, 0,
-        "should not truncate when dropping turns fits the budget"
-    );
-    assert!(recovery.did_anything());
-    assert!(
-        manager.context_usage_with(&messages) <= 1.0,
-        "context should be back under budget after recovery"
-    );
-}
-
-#[test]
-fn test_recover_within_budget_truncates_when_tail_still_too_large() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    let mut messages = Vec::new();
-    // Build tool-use/tool-result pairs whose results are each individually
-    // larger than the whole budget. After hard compaction drops down to the
-    // minimum kept tail, the surviving tool result is still far over budget, so
-    // recovery must escalate to truncation (which only acts on tool results).
-    for i in 0..10 {
-        let id = format!("tool_{i}");
-        messages.push(Message {
-            role: Role::Assistant,
-            content: vec![ContentBlock::ToolUse {
-                id: id.clone(),
-                name: "bash".to_string(),
-                input: serde_json::json!({ "command": "cat big.log" }),
-                thought_signature: None,
-            }]
-            .into(),
-            timestamp: None,
-            tool_duration_ms: None,
-        });
-        manager.notify_message_added();
-        messages.push(Message {
-            role: Role::User,
-            content: vec![ContentBlock::ToolResult {
-                tool_use_id: id,
-                content: format!("huge {} {}", i, "y".repeat(20_000)),
-                is_error: Some(false),
-            }]
-            .into(),
-            timestamp: None,
-            tool_duration_ms: None,
-        });
-        manager.notify_message_added();
-    }
-    manager.update_observed_input_tokens(50_000);
-
-    let recovery = manager.recover_within_budget(&mut messages);
-    assert!(recovery.did_anything());
-    assert!(
-        recovery.truncated > 0,
-        "should escalate to truncation when the remaining tail is still too large"
     );
 }
 
@@ -999,31 +519,6 @@ fn max_context_tokens_zero_means_no_cap() {
 }
 
 #[test]
-fn proactive_floor_accepts_tokens_or_percentage() {
-    let _lock = crate::storage::lock_test_env();
-    let mut manager = CompactionManager::new().with_budget(1_000_000);
-    manager.compaction_config = crate::config::CompactionConfig::default();
-    manager.turns_since_last_compact = 10;
-    manager.token_history = [100_000, 120_000, 149_999].into_iter().collect();
-    manager.update_observed_input_tokens(149_999);
-    assert!(manager.anti_signals_block(&[]));
-    manager.update_observed_input_tokens(150_000);
-    assert!(!manager.anti_signals_block(&[]));
-
-    manager.compaction_config.proactive_floor_tokens = 0;
-    assert!(manager.anti_signals_block(&[]));
-    manager.update_observed_input_tokens(400_000);
-    assert!(!manager.anti_signals_block(&[]));
-
-    manager.compaction_config.proactive_floor_tokens = 150_000;
-    manager.set_budget(200_000);
-    manager.update_observed_input_tokens(79_999);
-    assert!(manager.anti_signals_block(&[]));
-    manager.update_observed_input_tokens(80_000);
-    assert!(!manager.anti_signals_block(&[]));
-}
-
-#[test]
 fn max_context_tokens_applies_at_construction_and_reloads_before_requests() {
     let _lock = crate::storage::lock_test_env();
     struct RestoreHome(Option<std::ffi::OsString>);
@@ -1050,7 +545,7 @@ fn max_context_tokens_applies_at_construction_and_reloads_before_requests() {
 
     cfg.compaction.max_context_tokens = 10_000;
     cfg.save().unwrap();
-    manager.ensure_context_fits(&[], Arc::new(MockSummaryProvider));
+    manager.refresh_context_cap();
     assert_eq!(manager.token_budget(), 10_000);
 
     cfg.compaction.max_context_tokens = 80_000;
@@ -1060,7 +555,7 @@ fn max_context_tokens_applies_at_construction_and_reloads_before_requests() {
 
     cfg.compaction.max_context_tokens = 0;
     cfg.save().unwrap();
-    manager.ensure_context_fits(&[], Arc::new(MockSummaryProvider));
+    manager.refresh_context_cap();
     assert_eq!(manager.token_budget(), 128_000);
 
     // An override replaces the global ceiling, but never exceeds the model.
@@ -1073,7 +568,7 @@ fn max_context_tokens_applies_at_construction_and_reloads_before_requests() {
     assert_eq!(manager.token_budget(), 200_000);
     cfg.compaction.max_context_tokens = 5_000;
     cfg.save().unwrap();
-    manager.ensure_context_fits(&[], Arc::new(MockSummaryProvider));
+    manager.refresh_context_cap();
     assert_eq!(manager.token_budget(), 200_000);
     manager.set_context_cap_override(Some(2_000));
     assert_eq!(manager.token_budget(), 2_000);
@@ -1265,31 +760,3 @@ fn default_config_uses_model_driven_so_compress_is_available() {
     );
 }
 
-#[tokio::test]
-async fn disabled_standard_compaction_never_triggers() {
-    let mut manager = CompactionManager::new().with_budget(1_000);
-    manager.set_standard_compaction_enabled(false);
-    let mut messages = Vec::new();
-    for i in 0..30 {
-        messages.push(make_text_message(
-            Role::User,
-            &format!("turn {} content {}", i, "y".repeat(80)),
-        ));
-        manager.notify_message_added();
-    }
-    manager.update_observed_input_tokens(1_050);
-    let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
-
-    assert!(!manager.should_compact_with(&messages));
-    let action = manager.ensure_context_fits(&messages, provider.clone());
-    assert!(matches!(action, CompactionAction::None));
-    assert!(!manager.is_compacting());
-    assert_eq!(
-        manager.force_compact_with(&messages, provider),
-        Err(STANDARD_COMPACTION_DISABLED_MESSAGE.to_string())
-    );
-    assert!(manager.hard_compact_with(&messages).is_err());
-    let recovery = manager.recover_within_budget(&mut messages);
-    assert!(!recovery.did_anything());
-    assert_eq!(manager.compacted_count, 0);
-}

@@ -46,12 +46,14 @@ pub use fallback_pick::{
 pub use fingerprint::{log_provider_canonical_input, stable_hash_json, stable_hash_str};
 pub use models::{
     ALL_CLAUDE_MODELS, ALL_OPENAI_MODELS, DEFAULT_CLAUDE_MODEL,
-    DEFAULT_CONTEXT_LIMIT, DEFAULT_OPENAI_MODEL, ModelCapabilities, OPENAI_API_ONLY_PRO_MODELS,
+    DEFAULT_CONTEXT_LIMIT, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_OPENAI_MODEL, ModelCapabilities,
+    OPENAI_API_ONLY_PRO_MODELS,
     context_limit_for_model, context_limit_for_model_with_provider,
     context_limit_for_model_with_provider_and_cache, is_listable_model_name,
     is_openai_api_only_pro_model, normalize_copilot_model_name,
     provider_for_model as core_provider_for_model,
     provider_for_model_with_hint as core_provider_for_model_with_hint, provider_key_from_hint,
+    usable_window,
 };
 pub use reasoning::{
     DEEPSEEK_SELECTABLE_EFFORTS, OPENAI_SELECTABLE_EFFORTS, OPENROUTER_SELECTABLE_EFFORTS,
@@ -528,6 +530,14 @@ pub trait Provider: Send + Sync {
     fn context_window(&self) -> usize {
         context_limit_for_model_with_provider(&self.model(), Some(self.name()))
             .unwrap_or(DEFAULT_CONTEXT_LIMIT)
+    }
+
+    /// Largest response the provider may emit in one call, in tokens.
+    ///
+    /// Used to reserve room inside the routed context window. Providers that
+    /// enforce a per-response cap should override this.
+    fn max_output_tokens(&self) -> u32 {
+        DEFAULT_MAX_OUTPUT_TOKENS
     }
 
     /// Create a new provider instance with independent mutable state.

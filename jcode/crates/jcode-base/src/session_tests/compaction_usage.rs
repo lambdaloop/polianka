@@ -6,6 +6,7 @@ fn billed(input: u64, output: u64) -> StoredCompactionUsage {
         model: "claude-opus-5-5".into(),
         input_tokens: input,
         output_tokens: output,
+        ..Default::default()
     }
 }
 

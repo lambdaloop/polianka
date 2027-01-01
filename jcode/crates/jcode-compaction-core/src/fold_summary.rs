@@ -596,7 +596,7 @@ fn is_read_tool(lower_name: &str) -> bool {
 fn is_search_tool(lower_name: &str) -> bool {
     matches!(
         lower_name,
-        "grep" | "agentgrep" | "glob" | "search" | "conversation_search" | "recall" | "websearch"
+        "grep" | "agentgrep" | "glob" | "search" | "recall" | "websearch"
             | "webfetch" | "find"
     )
 }

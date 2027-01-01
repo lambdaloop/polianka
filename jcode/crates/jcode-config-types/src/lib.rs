@@ -301,6 +301,47 @@ pub struct CompactionConfig {
 
     /// [model_driven] Context fraction at which auto-fold runs.
     pub auto_fold_pressure: f32,
+
+    // ---- Sweep policy (Phase 5) ----
+    /// Hard floor on messages left verbatim at the tail of the transcript
+    /// after a fold.
+    pub fold_keep_recent: usize,
+
+    /// Window (in messages) that fold candidates are chosen from; the newest
+    /// `fold_keep_candidate_recent` messages are never candidates.
+    pub fold_keep_candidate_recent: usize,
+
+    /// Never fold anything inside the newest N tokens of the transcript.
+    pub fold_keep_tail_tokens: usize,
+
+    /// Allow automatic sweeps at a turn boundary.
+    pub sweep_enabled: bool,
+
+    /// After a sweep the projected prompt must fall to at most this fraction
+    /// of the usable window.
+    pub sweep_target_usage: f32,
+
+    /// A sweep must remove at least this fraction of the projected prompt.
+    pub sweep_min_cut_fraction: f32,
+
+    /// Minimum provider calls between two automatic folds.
+    pub sweep_max_calls_between: usize,
+
+    /// Forced `tool_choice: fold` turn (last resort, tier-gated).
+    pub force_fold_turn: bool,
+
+    /// Absolute token cap for one fold summary.
+    pub fold_summary_token_budget: usize,
+
+    /// Fraction of the usable window a fold summary may occupy. The effective
+    /// budget is `min(fraction * usable_window, fold_summary_token_budget)`.
+    pub fold_summary_token_fraction: f32,
+
+    /// Model used for fold summaries. `None` uses the session model.
+    pub aux_summarizer_model: Option<String>,
+
+    /// Token budget for a single `recall(read)` response.
+    pub recall_read_budget_tokens: usize,
 }
 
 impl Default for CompactionConfig {
@@ -325,6 +366,116 @@ impl Default for CompactionConfig {
             nudge_pressure: 0.60,
             auto_fold: true,
             auto_fold_pressure: 0.85,
+            fold_keep_recent: 2,
+            fold_keep_candidate_recent: 6,
+            fold_keep_tail_tokens: 64_000,
+            sweep_enabled: true,
+            sweep_target_usage: 0.60,
+            sweep_min_cut_fraction: 0.25,
+            sweep_max_calls_between: 1,
+            force_fold_turn: false,
+            fold_summary_token_budget: 100_000,
+            fold_summary_token_fraction: 0.15,
+            aux_summarizer_model: None,
+            recall_read_budget_tokens: 4_000,
+        }
+    }
+}
+
+impl CompactionConfig {
+    /// Effective token budget for one fold summary on a route whose prompt
+    /// window is `usable_window` tokens.
+    pub fn fold_summary_token_limit(&self, usable_window: usize) -> usize {
+        let fraction = (usable_window as f32 * self.fold_summary_token_fraction.clamp(0.0, 1.0)) as usize;
+        fraction.min(self.fold_summary_token_budget).max(256)
+    }
+}
+
+/// Over-the-wire compaction policy overrides.
+///
+/// Every field is optional; `None` keeps whatever the daemon is configured
+/// with, so a client only sends the knobs it wants to change. The daemon's
+/// gate always reads its own config, never a client copy.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CompactionPolicy {
+    pub sweep_enabled: Option<bool>,
+    pub sweep_target_usage: Option<f32>,
+    pub sweep_min_cut_fraction: Option<f32>,
+    pub sweep_max_calls_between: Option<usize>,
+    pub fold_keep_recent: Option<usize>,
+    pub fold_keep_candidate_recent: Option<usize>,
+    pub fold_keep_tail_tokens: Option<usize>,
+    pub nudge_growth_tokens: Option<usize>,
+    pub nudge_pressure: Option<f32>,
+    pub auto_fold: Option<bool>,
+    pub auto_fold_pressure: Option<f32>,
+    pub force_fold_turn: Option<bool>,
+    pub fold_summary_token_budget: Option<usize>,
+    pub fold_summary_token_fraction: Option<f32>,
+    pub aux_summarizer_model: Option<String>,
+    pub recall_read_budget_tokens: Option<usize>,
+    pub max_context_tokens: Option<usize>,
+}
+
+impl CompactionPolicy {
+    /// True when the policy carries no overrides.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Apply every set field onto `cfg`, leaving unset fields untouched.
+    pub fn apply_to(&self, cfg: &mut CompactionConfig) {
+        if let Some(value) = self.sweep_enabled {
+            cfg.sweep_enabled = value;
+        }
+        if let Some(value) = self.sweep_target_usage {
+            cfg.sweep_target_usage = value;
+        }
+        if let Some(value) = self.sweep_min_cut_fraction {
+            cfg.sweep_min_cut_fraction = value;
+        }
+        if let Some(value) = self.sweep_max_calls_between {
+            cfg.sweep_max_calls_between = value;
+        }
+        if let Some(value) = self.fold_keep_recent {
+            cfg.fold_keep_recent = value;
+        }
+        if let Some(value) = self.fold_keep_candidate_recent {
+            cfg.fold_keep_candidate_recent = value;
+        }
+        if let Some(value) = self.fold_keep_tail_tokens {
+            cfg.fold_keep_tail_tokens = value;
+        }
+        if let Some(value) = self.nudge_growth_tokens {
+            cfg.nudge_growth_tokens = value;
+        }
+        if let Some(value) = self.nudge_pressure {
+            cfg.nudge_pressure = value;
+        }
+        if let Some(value) = self.auto_fold {
+            cfg.auto_fold = value;
+        }
+        if let Some(value) = self.auto_fold_pressure {
+            cfg.auto_fold_pressure = value;
+        }
+        if let Some(value) = self.force_fold_turn {
+            cfg.force_fold_turn = value;
+        }
+        if let Some(value) = self.fold_summary_token_budget {
+            cfg.fold_summary_token_budget = value;
+        }
+        if let Some(value) = self.fold_summary_token_fraction {
+            cfg.fold_summary_token_fraction = value;
+        }
+        if let Some(value) = &self.aux_summarizer_model {
+            cfg.aux_summarizer_model = Some(value.clone());
+        }
+        if let Some(value) = self.recall_read_budget_tokens {
+            cfg.recall_read_budget_tokens = value;
+        }
+        if let Some(value) = self.max_context_tokens {
+            cfg.max_context_tokens = value;
         }
     }
 }

@@ -123,6 +123,28 @@ mod gpt_5_6_catalog_tests {
 /// Default context window size when model-specific data isn't known.
 pub const DEFAULT_CONTEXT_LIMIT: usize = 200_000;
 
+/// Output-token reservation assumed when a provider does not declare its own
+/// per-response cap.
+pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 16_384;
+
+/// Prompt tokens actually usable on a route (the SweepGate window).
+///
+/// `min(model_budget, floor(0.95 * routed_window) - min(max_output_tokens, routed_window / 4))`
+///
+/// The routed window is the model's context limit; the reserve keeps room for
+/// the largest response the provider may emit, capped at a quarter of the
+/// routed window so small windows are not starved.
+pub fn usable_window(
+    model_budget: usize,
+    routed_window: usize,
+    max_output_tokens: u32,
+) -> usize {
+    let routed = routed_window.max(1);
+    let prompt_window = routed.saturating_mul(95) / 100;
+    let reserve = (max_output_tokens as usize).min(routed / 4);
+    prompt_window.saturating_sub(reserve).min(model_budget)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelCapabilities {
     pub provider: Option<String>,

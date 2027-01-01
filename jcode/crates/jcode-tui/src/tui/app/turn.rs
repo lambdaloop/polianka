@@ -42,6 +42,39 @@ impl PendingStreamingTools {
 }
 
 impl App {
+    /// Sweep gate (plan 5.1/5.2): commit a deterministic extractive fold when the
+    /// gate says a fold is due. Remote sessions run the gate on the server.
+    fn apply_sweep_gate(&mut self) {
+        if self.is_remote {
+            return;
+        }
+        let compaction = self.registry.compaction();
+        let routed_window = self.provider.context_window();
+        let max_output_tokens = self.provider.max_output_tokens();
+        let base_messages = self.materialized_provider_messages();
+        let at_turn_boundary = !crate::compaction::ends_with_tool_result(&base_messages);
+        let mut manager = match compaction.try_write() {
+            Ok(manager) => manager,
+            Err(_) => return,
+        };
+        let decision = manager.sweep_gate(
+            &base_messages,
+            routed_window,
+            max_output_tokens,
+            at_turn_boundary,
+        );
+        if !decision.is_fold_now() {
+            return;
+        }
+        match manager.commit_sweep(&decision) {
+            Ok(folded) => crate::logging::info(&format!(
+                "TUI sweep fold committed: {} message(s) folded",
+                folded
+            )),
+            Err(err) => crate::logging::warn(&format!("TUI sweep fold failed: {}", err)),
+        }
+    }
+
     /// Run turn with interactive input handling (redraws UI, accepts input during streaming)
     pub(super) async fn run_turn_interactive(
         &mut self,
@@ -91,6 +124,7 @@ impl App {
                 return Ok(());
             }
 
+            self.apply_sweep_gate();
             let (mut provider_messages, compaction_event) = self.messages_for_provider();
             if let Some(event) = compaction_event {
                 self.handle_compaction_event(event);

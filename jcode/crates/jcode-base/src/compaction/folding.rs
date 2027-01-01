@@ -2,6 +2,7 @@ use super::*;
 use jcode_compaction_core::folding::{
     self, ContextFold, FoldKind, FoldOp, FoldOpResult, FoldRenderer,
 };
+use jcode_message_types::Role;
 use std::hash::{Hash, Hasher};
 
 /// One transcript edit the live manager has to mirror.
@@ -28,6 +29,37 @@ pub(super) struct DecompressedRange {
     pub revision: u64,
     /// Transcript length when the range was unfolded. Growth ends the hold.
     pub recorded_len: usize,
+}
+
+/// Keep budgets for folding (plan 5.5). The fold engine owns the foldable
+/// window, so the budgets live here and the manager exposes plain setters.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FoldKeepBudget {
+    /// Live messages a single fold must leave verbatim.
+    pub keep_recent: usize,
+    /// Recent messages the harness never offers as foldable candidates.
+    pub candidate_recent: usize,
+    /// Tail tokens that always stay verbatim, on top of `keep_recent`.
+    pub tail_tokens: usize,
+}
+
+impl Default for FoldKeepBudget {
+    fn default() -> Self {
+        Self {
+            keep_recent: 2,
+            candidate_recent: folding::KEEP_RECENT_MESSAGES,
+            tail_tokens: 64_000,
+        }
+    }
+}
+
+/// The parent request's tools and system prompt bytes, so an auto-fold summary
+/// call can reuse the parent prompt prefix and its provider cache (plan 5.3).
+#[derive(Debug, Clone, Default)]
+pub(super) struct FoldRequestContext {
+    pub tools: Vec<crate::message::ToolDefinition>,
+    pub system_static: String,
+    pub system_dynamic: String,
 }
 
 /// Candidates plus the foldable token count for the foldable window, computed
@@ -76,7 +108,7 @@ pub(super) struct FoldingState {
     /// `foldable_end` at each nudge since the last fold. Its length counts
     /// nudges the model ignored, and it bounds what an escalated auto-fold may
     /// touch: only ranges the model was offered repeatedly.
-    offered_ends: Vec<usize>,
+    pub(in crate::compaction) offered_ends: Vec<usize>,
     /// Ranges the model unfolded, held out of auto-fold until new material
     /// arrives after them.
     decompressed: Vec<DecompressedRange>,
@@ -84,6 +116,13 @@ pub(super) struct FoldingState {
     pins: Vec<(usize, usize)>,
     /// Ranges a caller is summarizing right now: no second fold may claim them.
     reserved: Vec<(usize, usize)>,
+    /// Keep budgets (plan 5.5).
+    budget: FoldKeepBudget,
+    /// Fingerprint of the foldable offer behind the last delivered nudge, so the
+    /// same offer is never repeated while its ranges and sizes are unchanged.
+    nudge_offer: Option<u64>,
+    /// Parent request context, used only to reuse its prefix for summaries.
+    request_context: Option<FoldRequestContext>,
     candidates: std::sync::Mutex<CandidateCache>,
 }
 
@@ -103,8 +142,6 @@ const NUDGE_MIN_USAGE: f32 = 0.10;
 /// On large windows `NUDGE_MIN_USAGE` alone waits too long (100K on 1M), so a
 /// context this large always qualifies.
 const NUDGE_MIN_CONTEXT_TOKENS: usize = 80_000;
-/// Unheeded nudges before the wording turns urgent.
-const ESCALATE_WORDING_AFTER: usize = 2;
 /// Unheeded nudges before the harness folds old offered ranges itself,
 /// regardless of window pressure.
 const ESCALATE_AUTO_FOLD_AFTER: usize = 3;
@@ -266,6 +303,17 @@ impl CompactionManager {
                         index > hold.end
                     }
                 });
+                // Index-keyed baselines move with the transcript, or the next
+                // growth and escalation comparison counts the wrong messages.
+                let shift = |n: usize| if index < n { n.saturating_add(1) } else { n };
+                state.nudge_baseline = shift(state.nudge_baseline);
+                state.fold_baseline = shift(state.fold_baseline);
+                for end in state.offered_ends.iter_mut() {
+                    *end = shift(*end);
+                }
+                if index <= state.last_nudge {
+                    state.last_nudge = state.last_nudge.saturating_add(1);
+                }
             }
             TranscriptEdit::Truncate(len) => {
                 state.folds.retain(|fold| fold.start < len && fold.end < len);
@@ -286,6 +334,8 @@ impl CompactionManager {
         state.prefix_chars.clear();
         state.renderer.clear();
         state.history_epoch = state.history_epoch.wrapping_add(1);
+        // The offered ranges moved, so the next nudge may offer them again.
+        state.nudge_offer = None;
         self.bump_context_revision();
     }
 
@@ -365,11 +415,12 @@ impl CompactionManager {
             summary,
             auto,
         }];
+        let policy = self.fold_policy();
         let results = folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
             &ops,
-            self.compacted_count,
+            &policy,
         )?;
         let id = match results.first() {
             Some(FoldOpResult::Folded { id, .. }) => *id,
@@ -404,11 +455,12 @@ impl CompactionManager {
                 self.ensure_not_reserved(*start, *end)?;
             }
         }
+        let policy = self.fold_policy();
         let results = folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
             ops,
-            self.compacted_count,
+            &policy,
         )?;
         self.fold_changed(trigger);
         Ok(results)
@@ -466,11 +518,12 @@ impl CompactionManager {
             summary,
             auto: false,
         }];
+        let policy = self.fold_policy();
         let results = folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
             &ops,
-            self.compacted_count,
+            &policy,
         )?;
         let id = match results.first() {
             Some(FoldOpResult::Folded { id, .. }) => *id,
@@ -576,10 +629,86 @@ impl CompactionManager {
     /// Foldable window bounds: `(keep_recent_messages, first_foldable_index, message_count)`.
     pub fn fold_boundary(&self) -> (usize, usize, usize) {
         (
-            folding::KEEP_RECENT_MESSAGES,
+            self.folding.budget.candidate_recent,
             self.foldable_floor(),
             self.folding.history.len(),
         )
+    }
+
+    /// Messages a single fold has to leave verbatim (plan 5.5, `fold_keep_recent`).
+    pub fn fold_keep_recent(&self) -> usize {
+        self.folding.budget.keep_recent
+    }
+
+    /// Replace `fold_keep_recent`. Config wiring happens outside this module.
+    pub fn set_fold_keep_recent(&mut self, keep_recent: usize) {
+        self.folding.budget.keep_recent = keep_recent;
+        self.invalidate_fold_view();
+    }
+
+    /// Recent messages the harness never offers as foldable candidates
+    /// (plan 5.5, `fold_keep_candidate_recent`).
+    pub fn fold_keep_candidate_recent(&self) -> usize {
+        self.folding.budget.candidate_recent
+    }
+
+    pub fn set_fold_keep_candidate_recent(&mut self, candidate_recent: usize) {
+        self.folding.budget.candidate_recent = candidate_recent;
+        self.invalidate_fold_view();
+    }
+
+    /// Tail tokens that stay verbatim even when they span few messages
+    /// (plan 5.5, `fold_keep_tail_tokens`).
+    pub fn fold_keep_tail_tokens(&self) -> usize {
+        self.folding.budget.tail_tokens
+    }
+
+    pub fn set_fold_keep_tail_tokens(&mut self, tail_tokens: usize) {
+        self.folding.budget.tail_tokens = tail_tokens;
+        self.invalidate_fold_view();
+    }
+
+    /// Remember the parent request's tools and system prompt bytes so an
+    /// auto-fold summary call can reuse its prefix and provider cache (5.3).
+    pub fn set_fold_request_context(
+        &mut self,
+        tools: Vec<crate::message::ToolDefinition>,
+        system_static: String,
+        system_dynamic: String,
+    ) {
+        self.folding.request_context = Some(FoldRequestContext {
+            tools,
+            system_static,
+            system_dynamic,
+        });
+    }
+
+    pub fn clear_fold_request_context(&mut self) {
+        self.folding.request_context = None;
+    }
+
+    /// A caller committed the rendered nudge to the transcript. `nudge_pending`
+    /// counts deliveries, not renders (plan 5.4).
+    pub fn fold_nudge_delivered(&mut self) {
+        self.folding.nudge_pending = true;
+    }
+
+    fn fold_policy(&self) -> folding::FoldPolicy {
+        folding::FoldPolicy {
+            min_start: self.compacted_count,
+            keep_recent: self.folding.budget.keep_recent,
+            revision: self.context_revision,
+        }
+    }
+
+    /// Budget changes move the foldable window, so cached candidates and the
+    /// pending offer no longer describe it.
+    fn invalidate_fold_view(&mut self) {
+        if let Ok(mut cache) = self.folding.candidates.lock() {
+            cache.key = None;
+            cache.view = None;
+        }
+        self.folding.nudge_offer = None;
     }
 
     /// Context snapshot computed over the manager's current history snapshot.
@@ -623,11 +752,12 @@ impl CompactionManager {
             return Err("Active fold not found".into());
         }
         let ops = [FoldOp::Decompress { fold_id }];
+        let policy = self.fold_policy();
         folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
             &ops,
-            self.compacted_count,
+            &policy,
         )?;
         if self.token_estimate_with(&self.folding.history) as f32
             >= self.token_budget as f32 * CRITICAL_THRESHOLD
@@ -708,6 +838,7 @@ impl CompactionManager {
             self.folding.nudge_baseline = self.folding.history.len();
             self.folding.nudge_pending = false;
             self.folding.offered_ends.clear();
+            self.folding.nudge_offer = None;
         }
         self.last_compaction = Some(CompactionEvent {
             trigger: trigger.into(),
@@ -730,10 +861,35 @@ impl CompactionManager {
     }
 
     fn foldable_end(&self) -> usize {
-        self.folding
-            .history
-            .len()
-            .saturating_sub(folding::KEEP_RECENT_MESSAGES)
+        let len = self.folding.history.len();
+        let keep = self
+            .folding
+            .budget
+            .candidate_recent
+            .max(self.folding.budget.keep_recent);
+        len.saturating_sub(keep)
+            .min(self.tail_keep_start(len))
+    }
+
+    /// First index of the tail that always stays verbatim: the newest messages
+    /// down to `fold_keep_tail_tokens` (plan 5.5). A short tail of huge tool
+    /// outputs is protected even when it fits `fold_keep_candidate_recent`.
+    fn tail_keep_start(&self, len: usize) -> usize {
+        let tail_tokens = self.folding.budget.tail_tokens;
+        if tail_tokens == 0 {
+            return len;
+        }
+        let prefix = &self.folding.prefix_chars;
+        if prefix.len() != len + 1 {
+            return len;
+        }
+        let total = prefix[len];
+        let keep_chars = tail_tokens.saturating_mul(CHARS_PER_TOKEN);
+        if total <= keep_chars {
+            return 0;
+        }
+        let cut = total - keep_chars;
+        prefix[..len].partition_point(|&chars| chars < cut)
     }
 
     fn foldable_floor(&self) -> usize {
@@ -847,7 +1003,7 @@ impl CompactionManager {
             "foldable_tokens":foldable, "tokens_since_last_fold":since_fold,
             "candidates":view.candidates.iter().map(|c| serde_json::json!({"start":folding::message_ref(c.start),"end":folding::message_ref(c.end),
                 "messages":c.msgs(),"tokens":c.tokens,"tool_percent":c.tool_percent()})).collect::<Vec<_>>(),
-            "folds":self.folding.folds.iter().map(|f| serde_json::json!({"id":f.id,"start":folding::message_ref(f.start),"end":folding::message_ref(f.end),"active":f.active,"auto":f.auto,"kind":f.kind.as_str(),"superseded_by":f.superseded_by})).collect::<Vec<_>>(),
+            "folds":self.folding.folds.iter().map(|f| serde_json::json!({"id":f.id,"start":folding::message_ref(f.start),"end":folding::message_ref(f.end),"active":f.active,"auto":f.auto,"kind":f.kind.as_str(),"superseded_by":f.superseded_by,"parent":f.parent,"children":f.children,"rendered":f.is_leaf_active(&self.folding.folds)})).collect::<Vec<_>>(),
             "pinned":self.folding.pins.iter().map(|(s,e)| serde_json::json!({"start":folding::message_ref(*s),"end":folding::message_ref(*e)})).collect::<Vec<_>>()})
     }
 
@@ -883,12 +1039,18 @@ impl CompactionManager {
         if candidates.is_empty() && !pressure_fire {
             return None;
         }
-        let urgent = usage >= cfg.auto_fold_pressure
-            || self.folding.offered_ends.len() >= ESCALATE_WORDING_AFTER;
-        let text = folding::render_nudge(&candidates, growth, urgent);
+        // One offer at a time (plan 5.4): the model already has exactly these
+        // ranges and sizes pending, so another nudge would just repeat it.
+        let offer = candidates_fingerprint(&candidates);
+        if self.folding.nudge_offer == Some(offer) {
+            return None;
+        }
+        let text = folding::render_nudge(&candidates, growth);
         self.folding.last_nudge = count;
         self.folding.nudge_baseline = self.foldable_end();
-        self.folding.nudge_pending = true;
+        self.folding.nudge_offer = Some(offer);
+        // Escalation is an internal counter, never prose: its length is how many
+        // offers the model ignored, which bounds auto-fold.
         self.folding.offered_ends.push(self.foldable_end());
         Some(text)
     }
@@ -905,7 +1067,9 @@ impl CompactionManager {
         {
             return None;
         }
-        if !self.folding.nudge_pending {
+        // An offer is outstanding once it was rendered (or delivered): the model
+        // has the ranges and has not folded since.
+        if !self.folding.nudge_pending && self.folding.nudge_offer.is_none() {
             return None;
         }
         let usage = self.context_usage_with(&self.folding.history);
@@ -999,11 +1163,94 @@ impl CompactionManager {
         self.token_budget.saturating_sub(4000).max(8000) * CHARS_PER_TOKEN
     }
 
+    /// Extractive summary for a planned auto-fold range, used when no
+    /// summarizer model exists (plan 4.3). Needs no provider call.
+    fn extractive_fold_for_range(&self, start: usize, end: usize) -> Result<String, String> {
+        let (start, end) = folding::safe_range(&self.folding.history, start, end)?;
+        let range = self
+            .folding
+            .history
+            .get(start..=end)
+            .ok_or("Invalid message range")?;
+        Ok(jcode_compaction_core::fold_summary::extractive_fold_at(
+            range, start,
+        ))
+    }
+
+    /// Parent request prefix through `range_end` plus the parent tools and
+    /// system prompt bytes, for a summarizer call that reuses the parent prefix
+    /// and its provider cache (plan 5.3). `None` when no parent context is set
+    /// or the provider has no prefix cache, and the caller then falls back to
+    /// the standalone range prompt.
+    fn summarizer_prefix(
+        &mut self,
+        range_end: usize,
+        provider: &dyn Provider,
+    ) -> Option<PrefixFoldRequest> {
+        let context = self.folding.request_context.clone()?;
+        if !provider_reuses_prefix_cache(provider.name()) {
+            return None;
+        }
+        let model_driven = self.mode == crate::config::CompactionMode::ModelDriven;
+        let mut messages = Vec::new();
+        if let Some(summary) = &self.active_summary {
+            let block = summary
+                .openai_encrypted_content
+                .as_ref()
+                .map(|text| ContentBlock::OpenAICompaction {
+                    encrypted_content: text.to_string(),
+                })
+                .unwrap_or_else(|| ContentBlock::Text {
+                    text: compacted_summary_text_block(&summary.text),
+                    cache_control: None,
+                });
+            messages.push(Message {
+                role: Role::User,
+                content: vec![block].into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            });
+        }
+        if model_driven || !self.folding.folds.is_empty() {
+            let rendered = self.folding.renderer.render_indexed(
+                &self.folding.history,
+                &self.folding.folds,
+                self.compacted_count,
+                model_driven,
+            );
+            for (message, covered) in rendered {
+                messages.push(message);
+                if covered >= range_end {
+                    break;
+                }
+            }
+        }
+        Some(PrefixFoldRequest {
+            tools: context.tools,
+            system_static: context.system_static,
+            system_dynamic: context.system_dynamic,
+            messages,
+        })
+    }
+
     /// Apply a summary written by the harness. Same invariants as `compress_context`.
     pub fn apply_auto_fold(
         &mut self,
         start: usize,
         end: usize,
+        summary: String,
+        usage: Option<StoredCompactionUsage>,
+    ) -> Result<u64, String> {
+        self.apply_auto_fold_kind(start, end, FoldKind::Model, summary, usage)
+    }
+
+    /// Auto-fold with an explicit kind: a model summary, or the extractive
+    /// fallback used when no summarizer model is available (plan 4.3).
+    pub fn apply_auto_fold_kind(
+        &mut self,
+        start: usize,
+        end: usize,
+        kind: FoldKind,
         summary: String,
         usage: Option<StoredCompactionUsage>,
     ) -> Result<u64, String> {
@@ -1017,15 +1264,16 @@ impl CompactionManager {
         let ops = [FoldOp::Fold {
             start,
             end,
-            kind: FoldKind::Model,
+            kind,
             summary,
             auto: true,
         }];
+        let policy = self.fold_policy();
         let results = folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
             &ops,
-            self.compacted_count,
+            &policy,
         )?;
         let id = match results.first() {
             Some(FoldOpResult::Folded { id, .. }) => *id,
@@ -1146,52 +1394,74 @@ pub async fn run_auto_fold(
     let model_name = summarizer_model
         .clone()
         .unwrap_or_else(|| provider.model());
+    // No aux model and no provider-named model at all: nothing can summarise,
+    // so fold extractively and still shrink the window (plan 4.3).
+    let extractive = model_name.trim().is_empty();
     let mut folded = 0;
     for mut range in plan {
-        let mut outcome = complete_fold_summary(&provider, &range.prompt).await;
-        // A window too large for the summarizer model shrinks once instead of
-        // failing the whole batch: the older half of the range is folded and
-        // the rest is retried on the next turn.
-        if let Err(error) = &outcome {
-            if is_over_long_input(error) {
-                crate::logging::warn(&format!(
-                    "[auto-fold] summary too long for {model_name}: {error}. Retrying with a smaller window."
-                ));
-                if let Some(smaller) = manager
-                    .try_write()
-                    .ok()
-                    .and_then(|manager| manager.shrink_auto_fold_range(&range))
-                {
-                    range = smaller;
-                    outcome = complete_fold_summary(&provider, &range.prompt).await;
+        let mut kind = FoldKind::Model;
+        let (summary, usage) = if extractive {
+            kind = FoldKind::Extractive;
+            let summary = manager
+                .try_write()
+                .ok()
+                .and_then(|manager| manager.extractive_fold_for_range(range.start, range.end).ok());
+            match summary {
+                Some(summary) => (summary, None),
+                None => {
+                    release_reservation(manager, &range).await;
+                    continue;
                 }
             }
-        }
-        let (summary, usage) = match outcome {
-            Ok((text, usage)) => match super::summary_generation::validate_compaction_summary(text)
-            {
-                Ok(text) => (
-                    text,
-                    fold_summary_usage(&*provider, &usage, summarizer_model.as_deref()),
-                ),
+        } else {
+            let mut prefix = prefix_for_range(manager, &range, &*provider).await;
+            let mut outcome = complete_fold_summary(&provider, prefix.as_ref(), &range).await;
+            // A window too large for the summarizer model shrinks once instead
+            // of failing the whole batch: the older half of the range is folded
+            // and the rest is retried on the next turn.
+            if let Err(error) = &outcome {
+                if is_over_long_input(error) {
+                    crate::logging::warn(&format!(
+                        "[auto-fold] summary too long for {model_name}: {error}. Retrying with a smaller window."
+                    ));
+                    if let Some(smaller) = manager
+                        .try_write()
+                        .ok()
+                        .and_then(|manager| manager.shrink_auto_fold_range(&range))
+                    {
+                        range = smaller;
+                        prefix = prefix_for_range(manager, &range, &*provider).await;
+                        outcome = complete_fold_summary(&provider, prefix.as_ref(), &range).await;
+                    }
+                }
+            }
+            match outcome {
+                Ok((text, usage)) => {
+                    match super::summary_generation::validate_compaction_summary(text) {
+                        Ok(text) => (
+                            text,
+                            fold_summary_usage(&*provider, &usage, summarizer_model.as_deref()),
+                        ),
+                        Err(error) => {
+                            crate::logging::warn(&format!(
+                                "[auto-fold] summary rejected by {model_name}: {error}"
+                            ));
+                            release_reservation(manager, &range).await;
+                            continue;
+                        }
+                    }
+                }
                 Err(error) => {
                     crate::logging::warn(&format!(
-                        "[auto-fold] summary rejected by {model_name}: {error}"
+                        "[auto-fold] summary failed on {model_name}: {error}"
                     ));
                     release_reservation(manager, &range).await;
                     continue;
                 }
-            },
-            Err(error) => {
-                crate::logging::warn(&format!(
-                    "[auto-fold] summary failed on {model_name}: {error}"
-                ));
-                release_reservation(manager, &range).await;
-                continue;
             }
         };
         let mut manager = manager.write().await;
-        match manager.apply_auto_fold(range.start, range.end, summary, usage) {
+        match manager.apply_auto_fold_kind(range.start, range.end, kind, summary, usage) {
             Ok(_) => folded += 1,
             Err(error) => crate::logging::warn(&format!("[auto-fold] fold rejected: {error}")),
         }
@@ -1199,16 +1469,158 @@ pub async fn run_auto_fold(
     folded
 }
 
+/// A summarizer call that reuses the parent request's tools, system prompt
+/// bytes and rendered prefix (plan 5.3).
+struct PrefixFoldRequest {
+    tools: Vec<crate::message::ToolDefinition>,
+    system_static: String,
+    system_dynamic: String,
+    /// Parent messages through the end of the range, without the instruction.
+    messages: Vec<Message>,
+}
+
+/// Parent prefix for one planned range, when the manager has a parent request
+/// context and the provider caches prefixes.
+async fn prefix_for_range(
+    manager: &std::sync::Arc<tokio::sync::RwLock<CompactionManager>>,
+    range: &AutoFoldRange,
+    provider: &dyn Provider,
+) -> Option<PrefixFoldRequest> {
+    manager
+        .try_write()
+        .ok()
+        .and_then(|mut manager| manager.summarizer_prefix(range.end, provider))
+}
+
+/// Providers whose transport caches a shared prompt prefix. Unknown providers
+/// and test doubles get the standalone range prompt instead.
+fn provider_reuses_prefix_cache(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "anthropic",
+        "claude",
+        "openai",
+        "bedrock",
+        "openrouter",
+        "vertex",
+        "google",
+        "gemini",
+        "copilot",
+    ]
+    .iter()
+    .any(|needle| name.contains(needle))
+}
+
+/// Fingerprint of the foldable offer: its ranges and their sizes (plan 5.4).
+fn candidates_fingerprint(candidates: &[folding::FoldCandidate]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for candidate in candidates {
+        candidate.start.hash(&mut hasher);
+        candidate.end.hash(&mut hasher);
+        candidate.tokens.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// One summarizer call, with its failure flattened to the message the logs and
-/// the over-long retry inspect.
+/// the over-long retry inspect. With a parent prefix it reuses the parent
+/// request byte for byte and puts the instruction last; otherwise it falls back
+/// to the standalone range prompt (plan 5.3).
 async fn complete_fold_summary(
     provider: &Arc<dyn Provider>,
-    prompt: &str,
+    prefix: Option<&PrefixFoldRequest>,
+    range: &AutoFoldRange,
 ) -> Result<(String, jcode_provider_core::SimpleCompletionUsage), String> {
-    provider
-        .complete_simple_with_usage(prompt, folding::FOLD_SUMMARY_SYSTEM)
+    match prefix {
+        Some(prefix) => complete_prefixed_fold_summary(provider, prefix, range).await,
+        None => provider
+            .complete_simple_with_usage(&range.prompt, folding::FOLD_SUMMARY_SYSTEM)
+            .await
+            .map_err(|error| error.to_string()),
+    }
+}
+
+async fn complete_prefixed_fold_summary(
+    provider: &Arc<dyn Provider>,
+    prefix: &PrefixFoldRequest,
+    range: &AutoFoldRange,
+) -> Result<(String, jcode_provider_core::SimpleCompletionUsage), String> {
+    let mut messages = prefix.messages.clone();
+    messages.push(Message::user(&folding::build_prefix_fold_instruction(
+        range.start, range.end,
+    )));
+    let stream = provider
+        .complete_split(
+            &messages,
+            &prefix.tools,
+            &prefix.system_static,
+            &prefix.system_dynamic,
+            None,
+        )
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    collect_summary_stream(stream, provider).await
+}
+
+/// Collect a summarizer stream exactly like `collect_simple_completion`, so
+/// cache reads and writes from a reused prefix land on the fold's usage row.
+async fn collect_summary_stream(
+    response: jcode_provider_core::EventStream,
+    provider: &Arc<dyn Provider>,
+) -> Result<(String, jcode_provider_core::SimpleCompletionUsage), String> {
+    use futures::StreamExt;
+    use jcode_provider_core::SimpleCompletionUsage;
+
+    let model = provider.model();
+    let mut result = String::new();
+    let mut usage = SimpleCompletionUsage {
+        requested_model: Some(model.clone()),
+        ..Default::default()
+    };
+    tokio::pin!(response);
+    while let Some(event) = response.next().await {
+        match event {
+            Ok(crate::message::StreamEvent::TextDelta(text)) => result.push_str(&text),
+            Ok(crate::message::StreamEvent::TextSuffixReplace { old_text, new_text }) => {
+                jcode_message_types::replace_text_suffix(&mut result, &old_text, &new_text);
+            }
+            Ok(crate::message::StreamEvent::TokenUsage {
+                input_tokens,
+                output_tokens,
+                cache_read_input_tokens,
+                cache_creation_input_tokens,
+            }) => usage.observe(
+                input_tokens,
+                output_tokens,
+                cache_read_input_tokens,
+                cache_creation_input_tokens,
+            ),
+            Ok(crate::message::StreamEvent::ResolvedModel { model }) => {
+                if let Some(model) = jcode_provider_core::nonempty_response_model(Some(&model)) {
+                    usage.resolved_model = Some(model.to_owned());
+                }
+            }
+            Ok(crate::message::StreamEvent::RetryRollback { .. }) => {
+                result.clear();
+                usage = SimpleCompletionUsage {
+                    requested_model: Some(model.clone()),
+                    ..Default::default()
+                };
+            }
+            Ok(crate::message::StreamEvent::MessageEnd { stop_reason })
+                if jcode_provider_core::is_guardrail_stop_reason(stop_reason.as_deref()) =>
+            {
+                return Err(format!(
+                    "summarizer stopped by provider guardrail (stop_reason={})",
+                    stop_reason.as_deref().unwrap_or("")
+                ));
+            }
+            Ok(crate::message::StreamEvent::Error { message, .. }) => return Err(message),
+            Ok(_) => {}
+            Err(source) => return Err(source.to_string()),
+        }
+    }
+    Ok((result, usage))
 }
 
 /// Provider errors that a smaller prompt can fix.
