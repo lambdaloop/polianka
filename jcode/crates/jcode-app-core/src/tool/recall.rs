@@ -3327,4 +3327,48 @@ mod tests {
         });
     }
 
+    /// Performance guards (plan 9.7). Bounds are generous enough for unoptimized
+    /// test builds; the point is to catch accidental O(n^2) walks or a disk read
+    /// on the runtime path, not to benchmark.
+    #[test]
+    fn status_and_search_stay_fast_on_a_large_transcript() {
+        let msgs = transcript(13_000, 80);
+        let folds: Vec<ContextFold> = (0..100)
+            .map(|k| fold(k as u64 + 1, k * 100, k * 100 + 60))
+            .collect();
+        let view = RecallView::new(&msgs, &folds);
+        let start = std::time::Instant::now();
+        let status = execute(&json!({"action": "status"}), &view).unwrap();
+        let status_ms = start.elapsed().as_millis();
+        assert!(status.contains("\"boundary\""), "{status}");
+        assert!(
+            status_ms < 1_500,
+            "recall(status) took {status_ms} ms on {} messages",
+            msgs.len()
+        );
+        let start = std::time::Instant::now();
+        let search = execute(&json!({"query": "message 12345"}), &view).unwrap();
+        let search_ms = start.elapsed().as_millis();
+        assert!(search.contains("hits"), "{search}");
+        assert!(
+            search_ms < 1_500,
+            "recall(search) took {search_ms} ms on {} messages",
+            msgs.len()
+        );
+    }
+
+    #[test]
+    fn read_output_respects_the_byte_ceiling() {
+        let msgs = transcript(40, 4_000);
+        let view = RecallView::new(&msgs, &[]);
+        let out = execute(&json!({"refs": ["m00001..m00040"], "budget_tokens": 12_000}), &view)
+            .unwrap();
+        assert!(
+            out.len() <= RECALL_OUTPUT_BYTES,
+            "read returned {} bytes, over the {} byte ceiling",
+            out.len(),
+            RECALL_OUTPUT_BYTES
+        );
+    }
+
 }
