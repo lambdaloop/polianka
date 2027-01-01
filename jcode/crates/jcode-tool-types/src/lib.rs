@@ -99,6 +99,14 @@ pub fn resolve_tool_name(name: &str) -> &str {
         // The integration catalog tool was renamed from `discover_tools`;
         // models trained on or resuming from the old vocabulary still emit it.
         "discover_tools" => "integration_tools",
+        // The context folding tool family (`compress`, `decompress`,
+        // `context_status`) merged into one `fold` tool whose action is
+        // inferred from the arguments. Transcripts, saved sessions and saved
+        // tool definitions still reference the old names.
+        "compress" | "decompress" | "context_status" => "fold",
+        // `conversation_search` merged into `recall`, which answers status,
+        // search and read requests over the same transcript.
+        "conversation_search" => "recall",
         "todoread" | "todowrite" | "todo_read" | "todo_write" | "todos" => "todo",
         // The Anthropic OAuth surface advertises PascalCase tool names and
         // reverse-maps them provider-side for top-level calls, but nested
@@ -124,6 +132,19 @@ mod tests {
         assert_eq!(resolve_tool_name("functions.bash"), "bash");
         assert_eq!(resolve_tool_name("functions.shell_exec"), "bash");
         assert_eq!(resolve_tool_name("functions.file_grep"), "agentgrep");
+    }
+
+    #[test]
+    fn resolve_tool_name_maps_legacy_context_tools_to_fold_and_recall() {
+        assert_eq!(resolve_tool_name("compress"), "fold");
+        assert_eq!(resolve_tool_name("functions.compress"), "fold");
+        assert_eq!(resolve_tool_name("decompress"), "fold");
+        assert_eq!(resolve_tool_name("context_status"), "fold");
+        assert_eq!(resolve_tool_name("conversation_search"), "recall");
+        assert_eq!(
+            resolve_tool_name("functions.conversation_search"),
+            "recall"
+        );
     }
 
     #[test]
