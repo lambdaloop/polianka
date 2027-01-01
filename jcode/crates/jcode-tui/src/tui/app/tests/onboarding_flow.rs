@@ -1607,18 +1607,25 @@ fn starting_recent_project_review_queues_remote_turn_without_stuck_sending() {
 
 #[test]
 fn recent_project_review_falls_back_cleanly_when_no_repo_is_known() {
-    let mut app = onboarding_test_app();
-    app.is_remote = true;
-    app.session.working_dir = dirs::home_dir().map(|path| path.to_string_lossy().into_owned());
+    // Isolate from ambient credentials: the fallback path calls
+    // `onboarding_show_suggestions` -> `onboarding_validate_default_model`, which
+    // spawns a live validation ping when any provider looks authenticated. Without
+    // its own hermetic home this test observed another parallel test's temporary
+    // `JCODE_HOME` mid-swap and panicked on `tokio::spawn` outside a runtime.
+    with_temp_jcode_home(|| {
+        let mut app = onboarding_test_app();
+        app.is_remote = true;
+        app.session.working_dir = dirs::home_dir().map(|path| path.to_string_lossy().into_owned());
 
-    app.onboarding_start_recent_project_review();
+        app.onboarding_start_recent_project_review();
 
-    assert!(!app.pending_turn);
-    assert!(app.queued_messages.is_empty());
-    assert!(!app.onboarding_flow_active());
-    assert!(app.status_notice.as_ref().is_some_and(|(notice, _)| {
-        notice.contains("No active Git repository found")
-    }));
+        assert!(!app.pending_turn);
+        assert!(app.queued_messages.is_empty());
+        assert!(!app.onboarding_flow_active());
+        assert!(app.status_notice.as_ref().is_some_and(|(notice, _)| {
+            notice.contains("No active Git repository found")
+        }));
+    });
 }
 
 include!("onboarding_flow_prefetch.rs");

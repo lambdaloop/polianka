@@ -430,6 +430,7 @@ const FLICKER_UI_NOTICE_MAX_AGE_MS: u64 = 30_000;
 
 static FRAME_PERF_STATS: OnceLock<Mutex<FramePerfStats>> = OnceLock::new();
 static SLOW_FRAME_HISTORY: OnceLock<Mutex<SlowFrameHistory>> = OnceLock::new();
+#[cfg(not(test))]
 static FLICKER_FRAME_HISTORY: OnceLock<Mutex<FlickerFrameHistory>> = OnceLock::new();
 static FRAME_RESOURCE_START: OnceLock<Mutex<Option<FrameResourceStart>>> = OnceLock::new();
 
@@ -441,8 +442,32 @@ fn slow_frame_history() -> &'static Mutex<SlowFrameHistory> {
     SLOW_FRAME_HISTORY.get_or_init(|| Mutex::new(SlowFrameHistory::default()))
 }
 
-fn flicker_frame_history() -> &'static Mutex<FlickerFrameHistory> {
-    FLICKER_FRAME_HISTORY.get_or_init(|| Mutex::new(FlickerFrameHistory::default()))
+/// Access the flicker frame history.
+///
+/// In production this is the process-wide history behind the flicker UI
+/// notice. Under `cfg(test)` it is thread-local: every test renders on its own
+/// libtest thread, and a shared history meant one test's recorded flicker
+/// event injected a permanent "⚠ flicker detected" notification (the notice
+/// has no age filter in tests because tests record synthetic timestamps) into
+/// every parallel test's `has_notification()`, which made unrelated redraw
+/// assertions fail.
+fn with_flicker_frame_history<R>(f: impl FnOnce(&mut FlickerFrameHistory) -> R) -> R {
+    #[cfg(test)]
+    {
+        thread_local! {
+            static TEST_FLICKER_FRAME_HISTORY: std::cell::RefCell<FlickerFrameHistory> =
+                std::cell::RefCell::new(FlickerFrameHistory::default());
+        }
+        TEST_FLICKER_FRAME_HISTORY.with(|history| f(&mut history.borrow_mut()))
+    }
+    #[cfg(not(test))]
+    {
+        let mut history = FLICKER_FRAME_HISTORY
+            .get_or_init(|| Mutex::new(FlickerFrameHistory::default()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut history)
+    }
 }
 
 fn frame_resource_start() -> &'static Mutex<Option<FrameResourceStart>> {
@@ -1011,14 +1036,13 @@ pub(crate) fn record_flicker_frame_sample(sample: FlickerFrameSample) {
         return;
     }
 
-    let mut history = flicker_frame_history()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    maybe_record_flicker_event(&mut history, &sample);
-    history.samples.push_back(sample);
-    while history.samples.len() > FLICKER_HISTORY_MAX_SAMPLES {
-        history.samples.pop_front();
-    }
+    with_flicker_frame_history(|history| {
+        maybe_record_flicker_event(history, &sample);
+        history.samples.push_back(sample);
+        while history.samples.len() > FLICKER_HISTORY_MAX_SAMPLES {
+            history.samples.pop_front();
+        }
+    });
 }
 
 pub(super) fn finalize_frame_metrics(
@@ -1096,45 +1120,44 @@ pub(super) fn finalize_frame_metrics(
 }
 
 pub(crate) fn debug_flicker_frame_history(limit: usize) -> serde_json::Value {
-    let history = flicker_frame_history()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let take_samples = limit.clamp(1, FLICKER_HISTORY_MAX_SAMPLES);
-    let samples: Vec<FlickerFrameSample> = history
-        .samples
-        .iter()
-        .rev()
-        .take(take_samples)
-        .cloned()
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    let events: Vec<FlickerEvent> = history
-        .events
-        .iter()
-        .rev()
-        .take(limit.clamp(1, FLICKER_HISTORY_MAX_EVENTS))
-        .cloned()
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+    with_flicker_frame_history(|history| {
+        let take_samples = limit.clamp(1, FLICKER_HISTORY_MAX_SAMPLES);
+        let samples: Vec<FlickerFrameSample> = history
+            .samples
+            .iter()
+            .rev()
+            .take(take_samples)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let events: Vec<FlickerEvent> = history
+            .events
+            .iter()
+            .rev()
+            .take(limit.clamp(1, FLICKER_HISTORY_MAX_EVENTS))
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
 
-    serde_json::json!({
-        "enabled": flicker_detection_enabled(),
-        "buffered_samples": history.samples.len(),
-        "returned_samples": samples.len(),
-        "buffered_events": history.events.len(),
-        "returned_events": events.len(),
-        "summary": {
-            "layout_toggle_events": events.iter().filter(|event| event.kind == "layout_toggle_same_state").count(),
-            "layout_oscillation_events": events.iter().filter(|event| event.kind == "layout_oscillation").count(),
-            "layout_feedback_oscillation_events": events.iter().filter(|event| event.kind == "layout_feedback_oscillation").count(),
-            "visible_hash_change_events": events.iter().filter(|event| event.kind == "visible_hash_changed_same_state").count(),
-        },
-        "events": events,
-        "samples": samples,
+        serde_json::json!({
+            "enabled": flicker_detection_enabled(),
+            "buffered_samples": history.samples.len(),
+            "returned_samples": samples.len(),
+            "buffered_events": history.events.len(),
+            "returned_events": events.len(),
+            "summary": {
+                "layout_toggle_events": events.iter().filter(|event| event.kind == "layout_toggle_same_state").count(),
+                "layout_oscillation_events": events.iter().filter(|event| event.kind == "layout_oscillation").count(),
+                "layout_feedback_oscillation_events": events.iter().filter(|event| event.kind == "layout_feedback_oscillation").count(),
+                "visible_hash_change_events": events.iter().filter(|event| event.kind == "visible_hash_changed_same_state").count(),
+            },
+            "events": events,
+            "samples": samples,
+        })
     })
 }
 
@@ -1167,11 +1190,7 @@ pub(crate) fn recent_flicker_ui_notice() -> Option<FlickerUiNotice> {
         return None;
     }
 
-    let history = flicker_frame_history()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let event = history.events.back()?.clone();
-    drop(history);
+    let event = with_flicker_frame_history(|history| history.events.back().cloned())?;
 
     #[cfg(not(test))]
     {
@@ -1287,12 +1306,11 @@ pub(crate) fn clear_slow_frame_history_for_tests() {
 
 #[cfg(test)]
 pub(crate) fn clear_flicker_frame_history_for_tests() {
-    let mut history = flicker_frame_history()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    history.samples.clear();
-    history.events.clear();
-    history.last_log_at_ms = None;
+    with_flicker_frame_history(|history| {
+        history.samples.clear();
+        history.events.clear();
+        history.last_log_at_ms = None;
+    });
     set_last_chat_scrollbar_visible(false);
 }
 
