@@ -524,6 +524,10 @@ pub enum Request {
     SetCompactionMode {
         id: u64,
         mode: jcode_config_types::CompactionMode,
+        /// Optional sweep-policy overrides applied to the daemon's compaction
+        /// config for this session. Unset fields keep the daemon defaults.
+        #[serde(default)]
+        policy: jcode_config_types::CompactionPolicy,
     },
 
     /// Set or clear the active session's custom display title.

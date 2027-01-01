@@ -1123,7 +1123,8 @@ pub(super) fn handle_compact(
     crate::runtime_activity::spawn(async move {
         let mut agent_guard = agent.lock().await;
         let session_id = agent_guard.session_id().to_string();
-        let (message, success) = agent_guard.request_manual_compaction();
+        let outcome = agent_guard.compact_command(&[]).await;
+        let (message, success) = (outcome.message, outcome.success);
         drop(agent_guard);
 
         if success {

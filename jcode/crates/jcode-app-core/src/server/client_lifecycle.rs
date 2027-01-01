@@ -2175,8 +2175,8 @@ pub(super) async fn handle_client(
                 handle_set_transport(id, transport, &agent, &client_event_tx).await;
             }
 
-            Request::SetCompactionMode { id, mode } => {
-                handle_set_compaction_mode(id, mode, &agent, &client_event_tx).await;
+            Request::SetCompactionMode { id, mode, policy } => {
+                handle_set_compaction_mode(id, mode, policy, &agent, &client_event_tx).await;
             }
 
             Request::SetSessionEnv { id, env } => {

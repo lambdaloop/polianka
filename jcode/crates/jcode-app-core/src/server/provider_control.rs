@@ -833,21 +833,29 @@ pub(super) async fn handle_set_transport(
 pub(super) async fn handle_set_compaction_mode(
     id: u64,
     mode: crate::config::CompactionMode,
+    policy: crate::config::CompactionPolicy,
     agent: &Arc<Mutex<Agent>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
 ) {
     if let Ok(agent_guard) = agent.try_lock() {
         let registry = agent_guard.registry();
         drop(agent_guard);
-        apply_set_compaction_mode(id, mode, registry, client_event_tx).await;
+        apply_set_compaction_mode(id, mode, policy, registry, client_event_tx).await;
     } else {
-        spawn_deferred_set_compaction_mode(id, mode, Arc::clone(agent), client_event_tx.clone());
+        spawn_deferred_set_compaction_mode(
+            id,
+            mode,
+            policy,
+            Arc::clone(agent),
+            client_event_tx.clone(),
+        );
     }
 }
 
 async fn apply_set_compaction_mode(
     id: u64,
     mode: crate::config::CompactionMode,
+    policy: crate::config::CompactionPolicy,
     registry: crate::tool::Registry,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
 ) {
@@ -855,6 +863,7 @@ async fn apply_set_compaction_mode(
         let compaction = registry.compaction();
         let mut manager = compaction.write().await;
         manager.set_mode(mode);
+        manager.apply_policy(&policy);
         Ok::<(), anyhow::Error>(())
     };
 
@@ -881,6 +890,7 @@ async fn apply_set_compaction_mode(
 fn spawn_deferred_set_compaction_mode(
     id: u64,
     mode: crate::config::CompactionMode,
+    policy: crate::config::CompactionPolicy,
     agent: Arc<Mutex<Agent>>,
     client_event_tx: mpsc::UnboundedSender<ServerEvent>,
 ) {
@@ -891,7 +901,7 @@ fn spawn_deferred_set_compaction_mode(
             log_provider_control_lock_acquired("set_compaction_mode", id, queued_at);
             agent_guard.registry()
         };
-        apply_set_compaction_mode(id, mode, registry, &client_event_tx).await;
+        apply_set_compaction_mode(id, mode, policy, registry, &client_event_tx).await;
         log_provider_control_completed("set_compaction_mode", id, queued_at);
     });
 }

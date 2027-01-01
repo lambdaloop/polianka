@@ -1880,6 +1880,13 @@ pub(super) fn handle_info_command(app: &mut App, trimmed: &str) -> bool {
     }
 
     if trimmed == "/context" {
+        if app.is_remote {
+            app.push_display_message(DisplayMessage::error(
+                "/context runs on the remote jcode server. Submit it from the prompt so the request reaches the server."
+                    .to_string(),
+            ));
+            return true;
+        }
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "unknown".to_string());
@@ -1921,54 +1928,26 @@ pub(super) fn handle_info_command(app: &mut App, trimmed: &str) -> bool {
                 )
             };
 
-        let compaction_summary = if app.provider.supports_compaction() {
+        let context_snapshot_section = if app.provider.supports_compaction() {
             let manager = app.registry.compaction();
-            if let Ok(manager) = manager.try_read() {
-                let provider_messages = app.materialized_provider_messages();
-                let stats = manager.stats_with(&provider_messages);
-                let mode = if app.is_remote {
-                    app.remote_compaction_mode
-                        .as_ref()
-                        .map(|mode| mode.as_str().to_string())
-                        .unwrap_or_else(|| "unknown".to_string())
-                } else {
-                    manager.mode().as_str().to_string()
-                };
-                let summary_kind = match app.session.compaction.as_ref() {
-                    Some(state) if state.openai_encrypted_content.is_some() => {
-                        "native/openai-encrypted"
-                    }
-                    Some(_) => "summary-text",
-                    None => "none",
-                };
-                format!(
-                    "- supported: yes\n- mode: {}\n- jcode-managed: {}\n- active summary: {} ({})\n- compacted messages: {}\n- active messages: {}\n- summary chars: {}\n- estimated tokens: {}\n- effective tokens: {}\n- observed tokens: {}\n- usage: {:.1}%\n- compacting now: {}\n- budget: {}",
-                    mode,
-                    if app.provider.uses_jcode_compaction() {
-                        "yes"
-                    } else {
-                        "no"
-                    },
-                    if stats.has_summary { "yes" } else { "no" },
-                    summary_kind,
-                    manager.compacted_count(),
-                    stats.active_messages,
-                    manager.summary_chars(),
-                    stats.token_estimate,
-                    stats.effective_tokens,
-                    stats
-                        .observed_input_tokens
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| "n/a".to_string()),
-                    stats.context_usage * 100.0,
-                    if stats.is_compacting { "yes" } else { "no" },
-                    manager.token_budget(),
-                )
-            } else {
-                "- supported: yes\n- state: unavailable (compaction manager busy)".to_string()
+            match manager.try_read() {
+                Ok(manager) => {
+                    let provider_messages = app.materialized_provider_messages();
+                    let report = crate::agent::compaction::context_snapshot_report(
+                        &manager,
+                        &provider_messages,
+                        app.provider.context_window(),
+                        app.provider.max_output_tokens(),
+                    );
+                    crate::agent::compaction::render_context_report(&report)
+                }
+                Err(_) => {
+                    "Context Accounting\n  state: unavailable (compaction manager busy)\n"
+                        .to_string()
+                }
             }
         } else {
-            "- supported: no".to_string()
+            "Context Accounting\n  compaction: not supported by this provider\n".to_string()
         };
 
         let pending_images = app.pending_images.len();
@@ -2052,33 +2031,8 @@ pub(super) fn handle_info_command(app: &mut App, trimmed: &str) -> bool {
         if let Some((input, output)) = total_tokens {
             context_report.push_str(&format!("- session tokens: ↑{} ↓{}\n", input, output));
         }
-        if let Some(engine) = app.context_snapshot().engine {
-            let observed = engine
-                .observed_tokens
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "none".to_string());
-            context_report.push_str("\nContext Accounting\n");
-            context_report.push_str(&format!(
-                "- effective: {} tokens (source: {}, calibration {:.2})\n- observed tokens: {}\n- estimated tokens: {}\n- limit: {} tokens\n- folds: {} active, {} chars saved, {} chars in summaries\n- buckets (tokens): system {} / tools {} / user {} / assistant {} / tool result {} / image {} / reasoning {} / summaries {}\n",
-                engine.effective_tokens(),
-                engine.source.as_str(),
-                engine.calibration,
-                observed,
-                engine.estimated_tokens,
-                engine.limit,
-                engine.active_folds,
-                engine.folded_chars_saved,
-                engine.summary_chars,
-                engine.buckets.system,
-                engine.buckets.tools,
-                engine.buckets.user,
-                engine.buckets.assistant,
-                engine.buckets.tool_result,
-                engine.buckets.image,
-                engine.buckets.reasoning,
-                engine.buckets.summaries,
-            ));
-        }
+        context_report.push('\n');
+        context_report.push_str(&context_snapshot_section);
         context_report.push_str("\nPrompt / Context Composition\n");
         context_report.push_str(&format!(
             "- total chars: {} (~{} tokens)\n",
@@ -2116,8 +2070,6 @@ pub(super) fn handle_info_command(app: &mut App, trimmed: &str) -> bool {
             context.tool_results_chars,
             context.tool_results_count,
         ));
-        context_report.push_str("\nCompaction\n");
-        context_report.push_str(&compaction_summary);
         context_report.push_str("\n\nSession State\n");
         context_report.push_str(&format!(
             "- queue mode: {}\n- queued messages: {}\n- interleave pending: {}\n- soft interrupts pending: {}\n- pasted snippets buffered: {}\n- pending images: {}\n- active skill: {}\n- autonomy mode: {}\n- subagent status: {}\n- provider session id: {}\n- status notice: {}\n- last stream error: {}\n- stashed input: {}\n",

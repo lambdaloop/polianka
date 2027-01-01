@@ -14,7 +14,21 @@ impl Agent {
         self.cache_tracker.reset();
         self.kv_cache_monitor.reset();
         self.locked_tools = None;
-        let (compaction_message, compaction_started) = self.request_manual_compaction();
+        let messages = self.session.provider_messages().to_vec();
+        let compaction = self.registry.compaction();
+        let (compaction_message, compaction_started) = match compaction.try_write() {
+            Ok(mut manager) => match manager.manual_fold(&messages) {
+                Ok(folded) => (
+                    format!("Folded {folded} context range(s) extractively."),
+                    folded > 0,
+                ),
+                Err(reason) => (format!("Nothing folded: {reason}"), false),
+            },
+            Err(_) => (
+                "Cannot access compaction manager (lock held)".to_string(),
+                false,
+            ),
+        };
         self.persist_session_now()?;
         Ok(serde_json::json!({
             "session_id": self.session.id,

@@ -134,7 +134,14 @@ const REGISTERED_COMMANDS: &[RegisteredCommand] = &[
     RegisteredCommand::public("/plan", "Create a plan-only response as a plan card"),
     RegisteredCommand::public("/improve", "Autonomously improve the repository"),
     RegisteredCommand::public("/refactor", "Run a safe refactor loop"),
-    RegisteredCommand::public("/compact", "Compact context"),
+    RegisteredCommand::public(
+        "/compact",
+        "Fold the oldest foldable range now (--extractive, <focus>, consolidate)",
+    ),
+    RegisteredCommand::public(
+        "/autocompact",
+        "Show or change automatic folding (on|off|threshold <0-1>|cut <0-1>|calls <n>)",
+    ),
     RegisteredCommand::public("/fix", "Recover when the model cannot continue"),
     RegisteredCommand::public("/memory", "Toggle memory feature"),
     RegisteredCommand::public("/test", "Verify a claim/current changes with layered tests"),
@@ -874,12 +881,41 @@ impl App {
             );
         }
 
+        if prefix.starts_with("/autocompact ") {
+            let suggestions = vec![
+                ("/autocompact status".into(), "Show autocompact settings"),
+                ("/autocompact on".into(), "Enable automatic folding"),
+                ("/autocompact off".into(), "Disable automatic folding"),
+                (
+                    "/autocompact threshold 0.6".into(),
+                    "Fold once context passes this share of the usable window",
+                ),
+                (
+                    "/autocompact cut 0.25".into(),
+                    "Minimum share of the window a sweep must free",
+                ),
+                (
+                    "/autocompact calls 1".into(),
+                    "Calls to wait between automatic sweeps",
+                ),
+            ];
+            return self.rank_suggestions(input, suggestions);
+        }
+
         if prefix.starts_with("/compact ") {
             let suggestions = vec![
                 ("/compact mode".into(), "Show/change compaction mode"),
                 (
                     "/compact mode status".into(),
                     "Show the current compaction mode",
+                ),
+                (
+                    "/compact --extractive".into(),
+                    "Fold the oldest range extractively",
+                ),
+                (
+                    "/compact --consolidate".into(),
+                    "Merge the oldest active fold group",
                 ),
                 ("/compact mode reactive".into(), "Use reactive compaction"),
                 ("/compact mode proactive".into(), "Use proactive compaction"),
@@ -1704,6 +1740,7 @@ impl App {
                 | "/rewind"
                 | "/compact"
                 | "/compact mode"
+                | "/autocompact"
                 | "/alignment"
                 | "/compact-notifications"
                 | "/show-agentgrep-output"

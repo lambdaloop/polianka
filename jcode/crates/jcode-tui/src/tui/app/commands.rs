@@ -3010,6 +3010,137 @@ pub(super) fn handle_display_settings_command(app: &mut App, trimmed: &str) -> b
         || handle_tool_call_details_command(app, trimmed)
 }
 
+pub(super) fn handle_compaction_command(app: &mut App, trimmed: &str) -> bool {
+    use crate::agent::compaction::{
+        CompactArgs, compact_mode_report, compact_set_mode, parse_compact_args,
+        run_autocompact_command,
+    };
+
+    let (command, rest) = if trimmed == "/compact" || trimmed.starts_with("/compact ") {
+        ("compact", trimmed["/compact".len()..].trim())
+    } else if trimmed == "/autocompact" || trimmed.starts_with("/autocompact ") {
+        ("autocompact", trimmed["/autocompact".len()..].trim())
+    } else {
+        return false;
+    };
+    let args: Vec<String> = rest.split_whitespace().map(str::to_string).collect();
+
+    if app.is_remote {
+        app.push_display_message(DisplayMessage::error(format!(
+            "/{command} runs on the remote jcode server. Submit it from the prompt so the request reaches the server."
+        )));
+        return true;
+    }
+
+    let compaction = app.registry.compaction();
+
+    if command == "autocompact" {
+        let outcome = run_autocompact_command(&compaction, &args);
+        if outcome.success {
+            app.set_status_notice("Autocompact settings updated");
+            app.push_display_message(DisplayMessage::system(outcome.message));
+        } else {
+            app.push_display_message(DisplayMessage::error(outcome.message));
+        }
+        return true;
+    }
+
+    match parse_compact_args(&args) {
+        Err(error) => {
+            app.push_display_message(DisplayMessage::error(error));
+        }
+        Ok(CompactArgs::ModeReport) => {
+            let outcome = compact_mode_report(&compaction);
+            if outcome.success {
+                app.set_status_notice("Compaction mode");
+                app.push_display_message(DisplayMessage::system(outcome.message));
+            } else {
+                app.push_display_message(DisplayMessage::error(outcome.message));
+            }
+        }
+        Ok(CompactArgs::SetMode(mode)) => {
+            let outcome = compact_set_mode(&compaction, mode.clone());
+            if outcome.success {
+                app.set_status_notice(format!("Compaction: {}", mode.as_str()));
+                app.push_display_message(DisplayMessage::system(outcome.message));
+            } else {
+                app.push_display_message(DisplayMessage::error(outcome.message));
+            }
+        }
+        Ok(CompactArgs::Fold(_)) => {
+            let provider = app.provider.clone();
+            let messages = app.materialized_provider_messages();
+            let session_id = app.session.id.clone();
+            app.set_status_notice("Compacting context...");
+            spawn_local_compaction(compaction, provider, messages, args, session_id);
+        }
+    }
+    true
+}
+
+fn spawn_local_compaction(
+    compaction: std::sync::Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+    provider: std::sync::Arc<dyn crate::provider::Provider>,
+    messages: Vec<Message>,
+    args: Vec<String>,
+    session_id: String,
+) {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(run_local_compaction(
+            compaction,
+            provider,
+            messages,
+            args,
+            session_id,
+        ));
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            runtime.block_on(run_local_compaction(
+                compaction,
+                provider,
+                messages,
+                args,
+                session_id,
+            ));
+        }
+    });
+}
+
+async fn run_local_compaction(
+    compaction: std::sync::Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+    provider: std::sync::Arc<dyn crate::provider::Provider>,
+    messages: Vec<Message>,
+    args: Vec<String>,
+    session_id: String,
+) {
+    let outcome = crate::agent::compaction::run_compact_command(
+        &compaction,
+        &provider,
+        &messages,
+        &args,
+        &session_id,
+    )
+    .await;
+    if outcome.success && outcome.data.get("folded").is_some() {
+        crate::compaction::live_session::mark_dirty(&session_id);
+    }
+    let notice = if outcome.success {
+        "Context compacted"
+    } else {
+        "Compaction did not run"
+    };
+    Bus::global().publish(BusEvent::UiActivity(crate::bus::UiActivity::catalog(
+        Some(session_id),
+        outcome.message,
+        Some(notice),
+    )));
+}
+
 pub(super) fn handle_config_command(app: &mut App, trimmed: &str) -> bool {
     if handle_display_settings_command(app, trimmed) {
         return true;
@@ -3023,127 +3154,7 @@ pub(super) fn handle_config_command(app: &mut App, trimmed: &str) -> bool {
         return true;
     }
 
-    if trimmed == "/compact mode" || trimmed == "/compact mode status" {
-        let mode = app
-            .registry
-            .compaction()
-            .try_read()
-            .map(|manager| manager.mode())
-            .unwrap_or_default();
-        app.push_display_message(DisplayMessage::system(format!(
-            "Compaction mode: {}\nAvailable: reactive, proactive, semantic, model_driven (alias: fold)\nUse /compact mode <mode> to change it for this session.",
-            mode.as_str()
-        )));
-        return true;
-    }
-
-    if let Some(mode_str) = trimmed.strip_prefix("/compact mode ") {
-        let mode_str = mode_str.trim();
-        let Some(mode) = crate::config::CompactionMode::parse(mode_str) else {
-            app.push_display_message(DisplayMessage::error(
-                "Usage: /compact mode <reactive|proactive|semantic|model_driven|fold>".to_string(),
-            ));
-            return true;
-        };
-
-        match app.registry.compaction().try_write() {
-            Ok(mut manager) => {
-                manager.set_mode(mode.clone());
-                let label = mode.as_str();
-                app.push_display_message(DisplayMessage::system(format!(
-                    "✓ Compaction mode → {}",
-                    label
-                )));
-                app.set_status_notice(format!("Compaction: {}", label));
-            }
-            Err(_) => {
-                app.push_display_message(DisplayMessage::error(
-                    "Cannot access compaction manager (lock held)".to_string(),
-                ));
-            }
-        }
-        return true;
-    }
-
-    if trimmed == "/compact" {
-        if !app.provider.supports_compaction() {
-            app.push_display_message(DisplayMessage::system(
-                "Manual compaction is not available for this provider.".to_string(),
-            ));
-            return true;
-        }
-        let compaction = app.registry.compaction();
-        match compaction.try_write() {
-            Ok(mut manager) => {
-                let provider_messages = app.materialized_provider_messages();
-                let stats = manager.stats_with(&provider_messages);
-                let status_msg = format!(
-                    "Context Status:\n\
-                    • Messages: {} (active), {} (total history)\n\
-                    • Token usage: ~{}k (estimate ~{}k) / {}k ({:.1}%)\n\
-                    • Has summary: {}\n\
-                    • Compacting: {}",
-                    stats.active_messages,
-                    stats.total_turns,
-                    stats.effective_tokens / 1000,
-                    stats.token_estimate / 1000,
-                    manager.token_budget() / 1000,
-                    stats.context_usage * 100.0,
-                    if stats.has_summary { "yes" } else { "no" },
-                    if stats.is_compacting {
-                        "in progress..."
-                    } else {
-                        "no"
-                    }
-                );
-
-                match manager.force_compact_with(&provider_messages, app.provider.clone()) {
-                    Ok(()) => {
-                        app.set_status_notice(App::format_compaction_progress_notice(
-                            std::time::Duration::ZERO,
-                        ));
-                        app.push_display_message(DisplayMessage {
-                            role: "system".to_string(),
-                            content: format!(
-                                "{}\n\n{}\n\
-                                The summary will be applied automatically when ready.\n\
-                                Use /help compact for details.",
-                                status_msg,
-                                App::format_compaction_started_message("manual")
-                            ),
-                            tool_calls: vec![],
-                            duration_secs: None,
-                            title: None,
-                            tool_data: None,
-                        });
-                    }
-                    Err(reason) => {
-                        app.push_display_message(DisplayMessage {
-                            role: "system".to_string(),
-                            content: format!(
-                                "{}\n\n⚠ Cannot compact: {}\n\
-                                Try /fix for emergency recovery.",
-                                status_msg, reason
-                            ),
-                            tool_calls: vec![],
-                            duration_secs: None,
-                            title: None,
-                            tool_data: None,
-                        });
-                    }
-                }
-            }
-            Err(_) => {
-                app.push_display_message(DisplayMessage {
-                    role: "system".to_string(),
-                    content: "⚠ Cannot access compaction manager (lock held)".to_string(),
-                    tool_calls: vec![],
-                    duration_secs: None,
-                    title: None,
-                    tool_data: None,
-                });
-            }
-        }
+    if handle_compaction_command(app, trimmed) {
         return true;
     }
 

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub enum RuntimeCommand {
     Skills,
     Context,
+    Compact,
+    Autocompact,
     Info,
     Cache,
     Memory,

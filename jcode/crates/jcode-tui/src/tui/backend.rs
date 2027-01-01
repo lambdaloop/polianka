@@ -1162,6 +1162,7 @@ impl RemoteConnection {
         let request = Request::SetCompactionMode {
             id: self.next_request_id,
             mode,
+            policy: Default::default(),
         };
         self.next_request_id += 1;
         self.send_request(request).await

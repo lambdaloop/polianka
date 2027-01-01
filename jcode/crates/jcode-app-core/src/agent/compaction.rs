@@ -1,4 +1,5 @@
 use super::*;
+use jcode_compaction_core::folding::{FoldKind, message_ref};
 
 impl Agent {
     pub(super) fn reseed_compaction_after_repair(&mut self) {
@@ -173,71 +174,1389 @@ impl Agent {
         event
     }
 
-    pub fn request_manual_compaction(&mut self) -> (String, bool) {
-        if let Ok(manager) = self.registry.compaction().try_read()
-            && !manager.standard_compaction_enabled()
-        {
-            return (
-                crate::compaction::STANDARD_COMPACTION_DISABLED_MESSAGE.to_string(),
-                false,
-            );
-        }
-        if !self.provider.supports_compaction() {
-            return (
-                "Manual compaction is not available for this provider.".to_string(),
-                false,
-            );
-        }
-
-        let provider = self.provider.fork();
-        let messages = self.session.messages_for_provider();
+    /// `/compact` on the server side (plan 7.1): every variant folds through
+    /// the fold engine, ignores the automatic SweepGate, and answers why when
+    /// nothing is legal.
+    pub async fn compact_command(&mut self, args: &[String]) -> CompactOutcome {
         let compaction = self.registry.compaction();
-
-        match compaction.try_write() {
-            Ok(mut manager) => {
-                let stats = manager.stats_with(&messages);
-                let status_msg = format!(
-                    "**Context Status:**\n\
-                    • Messages: {} (active), {} (total history)\n\
-                    • Token usage: ~{}k (estimate ~{}k) / {}k ({:.1}%)\n\
-                    • Has summary: {}\n\
-                    • Compacting: {}",
-                    stats.active_messages,
-                    stats.total_turns,
-                    stats.effective_tokens / 1000,
-                    stats.token_estimate / 1000,
-                    manager.token_budget() / 1000,
-                    stats.context_usage * 100.0,
-                    if stats.has_summary { "yes" } else { "no" },
-                    if stats.is_compacting {
-                        "in progress..."
-                    } else {
-                        "no"
-                    }
-                );
-
-                match manager.force_compact_with(&messages, provider) {
-                    Ok(()) => (
-                        format!(
-                            "{}\n\n📦 **Compacting context** (manual) — summarizing older messages in the background to stay within the context window.\n\
-                            The summary will be applied automatically when ready.",
-                            status_msg
-                        ),
-                        true,
-                    ),
-                    Err(reason) => (
-                        format!("{status_msg}\n\n⚠ **Cannot compact:** {reason}"),
-                        false,
-                    ),
-                }
+        let messages = self.session.provider_messages().to_vec();
+        let outcome = run_compact_command(
+            &compaction,
+            &self.provider,
+            &messages,
+            args,
+            &self.session.id,
+        )
+        .await;
+        if outcome.success {
+            // The next request's prompt differs: drop cached provider state and
+            // let the session sync folds on the next turn, exactly like `fold`.
+            crate::compaction::live_session::mark_dirty(&self.session.id);
+            self.note_compaction_applied();
+            if let Ok(manager) = compaction.try_write() {
+                self.sync_session_compaction_state_from_manager(&manager);
             }
-            Err(_) => (
-                "⚠ Cannot access compaction manager (lock held)".to_string(),
-                false,
+        }
+        outcome
+    }
+
+    /// `/autocompact` (plan 7.1): on/off/threshold over the SweepGate knobs.
+    pub fn autocompact_command(&mut self, args: &[String]) -> CompactOutcome {
+        let compaction = self.registry.compaction();
+        run_autocompact_command(&compaction, args)
+    }
+
+    /// `/context` payload: the `recall(status)` shape plus the live snapshot
+    /// fields (plan 7.1).
+    pub fn context_command_report(&self, messages: &[Message]) -> serde_json::Value {
+        let context_window = self.provider.context_window();
+        let max_output_tokens = self.provider.max_output_tokens();
+        let compaction = self.registry.compaction();
+        let report = match compaction.try_read() {
+            Ok(manager) => context_snapshot_report(
+                &manager,
+                messages,
+                context_window,
+                max_output_tokens,
             ),
+            Err(_) => serde_json::json!({}),
+        };
+        report
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Manual `/compact`, `/context`, `/autocompact` (plan 7.1)
+// ---------------------------------------------------------------------------
+
+/// Preview cap for candidate ranges in `/context` (same as `recall(status)`).
+pub const CONTEXT_CANDIDATE_PREVIEW: usize = 20;
+/// Model summaries one manual `/compact` may request before it stops.
+const MAX_MANUAL_MODEL_FOLDS: usize = 4;
+/// Ceiling on one fold prompt, in tokens, so a manual fold stays a bounded call.
+const MANUAL_FOLD_PROMPT_TOKEN_CAP: usize = 60_000;
+
+/// Parsed `/compact` arguments, shared by every transport.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CompactArgs {
+    /// `/compact`, `/compact <focus>`, `/compact --extractive`, `/compact consolidate`.
+    Fold(ManualCompactRequest),
+    /// `/compact mode` or `/compact status`.
+    ModeReport,
+    /// `/compact mode <mode>`.
+    SetMode(crate::config::CompactionMode),
+}
+
+/// One manual fold request (plan 7.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ManualCompactRequest {
+    pub extractive: bool,
+    pub consolidate: bool,
+    pub focus: Option<String>,
+}
+
+/// Result of one `/compact` or `/autocompact` invocation.
+#[derive(Debug, Clone)]
+pub struct CompactOutcome {
+    pub success: bool,
+    pub data: serde_json::Value,
+    pub message: String,
+}
+
+impl CompactOutcome {
+    pub fn ok(data: serde_json::Value, message: impl Into<String>) -> Self {
+        Self {
+            success: true,
+            data,
+            message: message.into(),
         }
     }
 
+    pub fn error(message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            success: false,
+            data: serde_json::json!({ "ok": false, "error": message }),
+            message,
+        }
+    }
+}
+
+/// Parse `/compact` arguments. `mode`/`status` only lead; flags and a focus
+/// phrase may combine otherwise (except `--extractive` with a focus phrase).
+pub fn parse_compact_args(args: &[String]) -> Result<CompactArgs, String> {
+    let words: Vec<&str> = args
+        .iter()
+        .map(|arg| arg.trim())
+        .filter(|arg| !arg.is_empty())
+        .collect();
+
+    if let Some(first) = words.first() {
+        let lower = first.to_ascii_lowercase();
+        if lower == "status" {
+            if words.len() > 1 {
+                return Err("Usage: /compact status".to_string());
+            }
+            return Ok(CompactArgs::ModeReport);
+        }
+        if lower == "mode" {
+            if words.len() == 1 {
+                return Ok(CompactArgs::ModeReport);
+            }
+            if words.len() == 2 {
+                let Some(mode) = crate::config::CompactionMode::parse(words[1]) else {
+                    return Err(format!(
+                        "Unknown compaction mode '{}'. Available: reactive, proactive, semantic, model_driven (alias: fold).",
+                        words[1]
+                    ));
+                };
+                return Ok(CompactArgs::SetMode(mode));
+            }
+            return Err(
+                "Usage: /compact mode [reactive|proactive|semantic|model_driven|fold]".to_string(),
+            );
+        }
+    }
+
+    let mut request = ManualCompactRequest::default();
+    let mut focus: Vec<&str> = Vec::new();
+    for word in &words {
+        let lower = word.to_ascii_lowercase();
+        match lower.as_str() {
+            "--extractive" | "-e" | "extractive" => request.extractive = true,
+            "--consolidate" | "consolidate" => request.consolidate = true,
+            _ if word.starts_with("--") => {
+                return Err(format!(
+                    "Unknown /compact flag '{word}'. Use --extractive, --consolidate, or a focus phrase."
+                ));
+            }
+            _ => focus.push(word),
+        }
+    }
+    if !focus.is_empty() {
+        request.focus = Some(focus.join(" "));
+    }
+    if request.extractive && request.focus.is_some() {
+        return Err(
+            "--extractive folds mechanically; a focus phrase asks the model to write the summary. Use one or the other."
+                .to_string(),
+        );
+    }
+    Ok(CompactArgs::Fold(request))
+}
+
+/// One manual `/compact` invocation: folds, consolidates, reports or sets mode.
+pub async fn run_compact_command(
+    compaction: &Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+    provider: &Arc<dyn Provider>,
+    messages: &[Message],
+    args: &[String],
+    session_id: &str,
+) -> CompactOutcome {
+    match parse_compact_args(args) {
+        Err(error) => CompactOutcome::error(error),
+        Ok(CompactArgs::ModeReport) => compact_mode_report(compaction),
+        Ok(CompactArgs::SetMode(mode)) => compact_set_mode(compaction, mode),
+        Ok(CompactArgs::Fold(request)) => {
+            if request.consolidate {
+                run_manual_consolidate(compaction, provider, messages, &request, session_id).await
+            } else {
+                run_manual_fold(compaction, provider, messages, &request, session_id).await
+            }
+        }
+    }
+}
+
+/// `/autocompact` (plan 7.1): on/off/threshold control over the SweepGate knobs.
+pub fn run_autocompact_command(
+    compaction: &Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+    args: &[String],
+) -> CompactOutcome {
+    let words: Vec<&str> = args
+        .iter()
+        .map(|arg| arg.trim())
+        .filter(|arg| !arg.is_empty())
+        .collect();
+
+    let mut policy = crate::config::CompactionPolicy::default();
+    let mut error: Option<String> = None;
+    let mut changed = false;
+
+    if words.is_empty() {
+        // status
+    } else {
+        match words[0].to_ascii_lowercase().as_str() {
+            "status" | "show" => {}
+            "on" | "enable" => {
+                policy.sweep_enabled = Some(true);
+                changed = true;
+            }
+            "off" | "disable" => {
+                policy.sweep_enabled = Some(false);
+                changed = true;
+            }
+            "toggle" => {
+                // Filled in below once the current value is known.
+                changed = true;
+                policy.sweep_enabled = Some(true);
+            }
+            "threshold" | "target" | "pressure" => {
+                if words.len() != 2 {
+                    error = Some("Usage: /autocompact threshold <0.1-0.95>".to_string());
+                } else {
+                    match parse_fraction(words[1]) {
+                        Ok(value) if (0.05..=0.95).contains(&value) => {
+                            policy.sweep_target_usage = Some(value);
+                            changed = true;
+                        }
+                        Ok(_) => {
+                            error = Some(
+                                "Sweep threshold must be between 0.05 and 0.95 (a fraction of the usable window)."
+                                    .to_string(),
+                            );
+                        }
+                        Err(error_text) => error = Some(error_text),
+                    }
+                }
+            }
+            "cut" | "min-cut" => {
+                if words.len() != 2 {
+                    error = Some("Usage: /autocompact cut <0.05-0.9>".to_string());
+                } else {
+                    match parse_fraction(words[1]) {
+                        Ok(value) if (0.05..=0.90).contains(&value) => {
+                            policy.sweep_min_cut_fraction = Some(value);
+                            changed = true;
+                        }
+                        Ok(_) => {
+                            error = Some(
+                                "Minimum cut must be between 0.05 and 0.90 (fraction of the projected prompt)."
+                                    .to_string(),
+                            );
+                        }
+                        Err(error_text) => error = Some(error_text),
+                    }
+                }
+            }
+            "calls" | "cooldown" => {
+                if words.len() != 2 {
+                    error = Some("Usage: /autocompact calls <n>".to_string());
+                } else {
+                    match words[1].parse::<usize>() {
+                        Ok(value) if (1..=64).contains(&value) => {
+                            policy.sweep_max_calls_between = Some(value);
+                            changed = true;
+                        }
+                        _ => {
+                            error = Some(
+                                "Calls between sweeps must be a whole number from 1 to 64."
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+            other => {
+                error = Some(format!(
+                    "Unknown /autocompact option '{other}'. Usage: /autocompact [on|off|status|threshold <fraction>|cut <fraction>|calls <n>]"
+                ));
+            }
+        }
+    }
+
+    if let Some(error) = error {
+        return CompactOutcome::error(error);
+    }
+
+    let is_toggle = words
+        .first()
+        .map(|word| word.eq_ignore_ascii_case("toggle"))
+        .unwrap_or(false);
+
+    match compaction.try_write() {
+        Ok(mut manager) => {
+            if is_toggle {
+                let current = manager.compaction_config().sweep_enabled;
+                policy.sweep_enabled = Some(!current);
+            }
+            if !policy.is_empty() {
+                manager.apply_policy(&policy);
+            }
+            let data = compaction_policy_report(&manager);
+            let summary = policy_summary_text(manager.compaction_config());
+            let message = if changed || is_toggle {
+                format!("✓ autocompact updated\n{summary}")
+            } else {
+                summary
+            };
+            CompactOutcome::ok(data, message)
+        }
+        Err(_) => CompactOutcome::error("Compaction state is busy. Retry /autocompact in a moment."),
+    }
+}
+
+fn parse_fraction(word: &str) -> Result<f32, String> {
+    let trimmed = word.trim().trim_end_matches('%');
+    let value: f32 = trimmed
+        .parse()
+        .map_err(|_| format!("'{word}' is not a number. Use a fraction like 0.6 or a percent like 60%."))?;
+    if !value.is_finite() {
+        return Err(format!("'{word}' is not a finite number."));
+    }
+    if word.trim().ends_with('%') || value > 1.0 {
+        Ok(value / 100.0)
+    } else {
+        Ok(value)
+    }
+}
+
+/// Live `[compaction]` knobs the gate reads, reported by `/compact status`,
+/// `/autocompact` and `/context`.
+pub fn compaction_policy_report(
+    manager: &crate::compaction::CompactionManager,
+) -> serde_json::Value {
+    let cfg = manager.compaction_config();
+    serde_json::json!({
+        "command": "compact",
+        "mode": manager.mode().as_str(),
+        "standard_compaction": manager.standard_compaction_enabled(),
+        "sweep_enabled": cfg.sweep_enabled,
+        "sweep_target_usage": cfg.sweep_target_usage,
+        "sweep_min_cut_fraction": cfg.sweep_min_cut_fraction,
+        "sweep_max_calls_between": cfg.sweep_max_calls_between,
+        "fold_keep_recent": cfg.fold_keep_recent,
+        "fold_keep_candidate_recent": cfg.fold_keep_candidate_recent,
+        "fold_keep_tail_tokens": cfg.fold_keep_tail_tokens,
+        "auto_fold": cfg.auto_fold,
+        "auto_fold_pressure": cfg.auto_fold_pressure,
+        "aux_summarizer_model": cfg.aux_summarizer_model,
+    })
+}
+
+/// Human-readable sweep policy summary shared by `/autocompact` and `/compact status`.
+pub fn policy_summary_text(cfg: &crate::config::CompactionConfig) -> String {
+    format!(
+        "autocompact: {}\n\
+        sweep target: {:.0}% of the usable window\n\
+        minimum cut: {:.0}% of the projected prompt\n\
+        calls between sweeps: {}\n\
+        retention: {} verbatim messages, {} candidate window, {} tail tokens\n\
+        summarizer: {}",
+        if cfg.sweep_enabled { "on" } else { "off" },
+        cfg.sweep_target_usage * 100.0,
+        cfg.sweep_min_cut_fraction * 100.0,
+        cfg.sweep_max_calls_between,
+        cfg.fold_keep_recent,
+        cfg.fold_keep_candidate_recent,
+        cfg.fold_keep_tail_tokens,
+        cfg.aux_summarizer_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .unwrap_or("session model"),
+    )
+}
+
+/// Candidate ranges `/compact` may fold: oldest first, never inside the
+/// retention tail or a pending tool pair, never pinned, never an unfold hold.
+fn legal_manual_candidates(
+    manager: &crate::compaction::CompactionManager,
+) -> Vec<jcode_compaction_core::folding::FoldCandidate> {
+    let history = manager.history();
+    let pending_pair = crate::compaction::pending_pair_messages(history);
+    let protected_start = history.len().saturating_sub(pending_pair);
+    let overlaps = |a: (usize, usize), b: (usize, usize)| a.0 <= b.1 && b.0 <= a.1;
+    let pins = manager.pins();
+    let folds = manager.folds();
+    manager
+        .current_candidates(usize::MAX)
+        .into_iter()
+        .filter(|candidate| candidate.end < protected_start)
+        .filter(|candidate| {
+            !pins
+                .iter()
+                .any(|pin| overlaps((candidate.start, candidate.end), *pin))
+        })
+        .filter(|candidate| {
+            !folds.iter().any(|fold| {
+                fold.decompressed_at.is_some()
+                    && !fold.active
+                    && fold.superseded_by.is_none()
+                    && overlaps((candidate.start, candidate.end), (fold.start, fold.end))
+            })
+        })
+        .collect()
+}
+
+/// Why `/compact` found nothing to do, naming the actual blocker (plan 5.1).
+fn manual_nothing_reason(manager: &crate::compaction::CompactionManager) -> String {
+    let history = manager.history();
+    let pending_pair = crate::compaction::pending_pair_messages(history);
+    let protected_start = history.len().saturating_sub(pending_pair);
+    let all = manager.current_candidates(usize::MAX);
+    if !all.is_empty() && all.iter().all(|candidate| candidate.end >= protected_start) {
+        return "Nothing foldable: the only candidate ranges end in a pending tool call/result pair. Finish the turn first.".to_string();
+    }
+    manager.nothing_foldable_reason()
+}
+
+/// `/compact` fold path: fold the oldest legal candidates until the projected
+/// prompt reaches the sweep target (or nothing legal remains).
+async fn run_manual_fold(
+    compaction: &Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+    provider: &Arc<dyn Provider>,
+    messages: &[Message],
+    request: &ManualCompactRequest,
+    session_id: &str,
+) -> CompactOutcome {
+    let mode = match compaction.try_read() {
+        Ok(manager) => manager.mode(),
+        Err(_) => return CompactOutcome::error("Compaction state is busy. Retry /compact in a moment."),
+    };
+    if mode != crate::config::CompactionMode::ModelDriven {
+        return CompactOutcome::error(format!(
+            "Compaction mode is '{}'. Manual /compact folds ranges with the fold engine: run `/compact mode model_driven` first.",
+            mode.as_str()
+        ));
+    }
+
+    let context_window = provider.context_window();
+    let max_output_tokens = provider.max_output_tokens();
+    let mut folded: Vec<serde_json::Value> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let mut blocked_reason: Option<String> = None;
+    let mut failure: Option<String> = None;
+    let mut model_calls = 0usize;
+    let mut target_tokens = 0usize;
+    let mut usable_window = 0usize;
+
+    loop {
+        if folded.len() >= crate::compaction::MAX_SWEEP_RANGES {
+            break;
+        }
+
+        // Choose the next legal range under the lock.
+        let step = {
+            let mut manager = match compaction.try_write() {
+                Ok(manager) => manager,
+                Err(_) => {
+                    failure.get_or_insert_with(|| {
+                        "Compaction state is busy. Retry /compact in a moment.".to_string()
+                    });
+                    break;
+                }
+            };
+            manager.prepare_context_folds(messages);
+            usable_window = jcode_provider_core::usable_window(
+                manager.token_budget(),
+                context_window,
+                max_output_tokens,
+            );
+            target_tokens = (usable_window as f32
+                * manager.compaction_config().sweep_target_usage)
+                .round() as usize;
+            let projected = manager.context_snapshot_with(messages).effective_tokens() as usize;
+            if !folded.is_empty() && projected <= target_tokens {
+                break;
+            }
+            let Some(candidate) = legal_manual_candidates(&manager).into_iter().next() else {
+                if folded.is_empty() {
+                    blocked_reason = Some(manual_nothing_reason(&manager));
+                }
+                break;
+            };
+
+            // Kind rule (plan 4.3): tool-only ranges default to extractive,
+            // prose defaults to the model, a focus phrase always asks the model.
+            let kind = if request.extractive {
+                FoldKind::Extractive
+            } else if request.focus.is_some() {
+                FoldKind::Model
+            } else if candidate.text_chars == 0 {
+                FoldKind::Extractive
+            } else {
+                FoldKind::Model
+            };
+            if kind == FoldKind::Model && model_calls >= MAX_MANUAL_MODEL_FOLDS {
+                notes.push(format!(
+                    "Stopped after {MAX_MANUAL_MODEL_FOLDS} model summaries; run /compact again to continue."
+                ));
+                break;
+            }
+
+            let start_ref = message_ref(candidate.start);
+            let end_ref = message_ref(candidate.end);
+            let visible_chars = manager
+                .fold_preview(&start_ref, &end_ref)
+                .map(|(_, chars)| chars)
+                .unwrap_or(0);
+            let range: Vec<Message> = manager
+                .history()
+                .get(candidate.start..=candidate.end)
+                .map(|slice| slice.to_vec())
+                .unwrap_or_default();
+            let prompt_chars = fold_prompt_chars(&manager, usable_window);
+            (
+                candidate,
+                kind,
+                start_ref,
+                end_ref,
+                visible_chars,
+                range,
+                prompt_chars,
+            )
+        };
+
+        let (candidate, requested_kind, start_ref, end_ref, visible_chars, range, prompt_chars) =
+            step;
+        let mut kind = requested_kind;
+        let mut summary = String::new();
+
+        if kind == FoldKind::Model {
+            match summarize_range(provider, &range, prompt_chars, request.focus.as_deref()).await {
+                Ok(text) => {
+                    match jcode_compaction_core::fold_summary::validate_summary(&text, visible_chars)
+                    {
+                        Ok(()) => {
+                            summary = text;
+                            model_calls += 1;
+                        }
+                        Err(error) => {
+                            notes.push(format!(
+                                "Model summary for {start_ref}..{end_ref} rejected ({error}); folded it extractively instead."
+                            ));
+                            kind = FoldKind::Extractive;
+                        }
+                    }
+                }
+                Err(error) => {
+                    notes.push(format!(
+                        "Summarizer unavailable for {start_ref}..{end_ref} ({error}); folded it extractively instead."
+                    ));
+                    kind = FoldKind::Extractive;
+                }
+            }
+        }
+
+        let applied = {
+            let mut manager = match compaction.try_write() {
+                Ok(manager) => manager,
+                Err(_) => {
+                    failure.get_or_insert_with(|| {
+                        "Compaction state is busy. Retry /compact in a moment.".to_string()
+                    });
+                    break;
+                }
+            };
+            match manager.compress_context_with(&start_ref, &end_ref, kind, summary, false) {
+                Ok(id) => {
+                    let summary_chars = manager
+                        .folds()
+                        .iter()
+                        .find(|fold| fold.id == id)
+                        .map(|fold| fold.summary.chars().count())
+                        .unwrap_or(0);
+                    folded.push(serde_json::json!({
+                        "id": id,
+                        "ref": format!("f{id}"),
+                        "range": format!("{start_ref}..{end_ref}"),
+                        "start": candidate.start,
+                        "end": candidate.end,
+                        "messages": candidate.msgs(),
+                        "tokens": candidate.tokens,
+                        "kind": kind.as_str(),
+                        "chars_in": visible_chars,
+                        "summary_chars": summary_chars,
+                    }));
+                    true
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    false
+                }
+            }
+        };
+        if !applied {
+            break;
+        }
+    }
+
+    let after = match compaction.try_read() {
+        Ok(manager) => {
+            let snapshot = manager.context_snapshot_with(messages);
+            let boundary = manager.fold_boundary();
+            serde_json::json!({
+                "observed": snapshot.observed_tokens,
+                "estimated": snapshot.estimated_tokens,
+                "effective": snapshot.effective_tokens(),
+                "limit": snapshot.limit,
+                "source": snapshot.source.as_str(),
+                "folds": snapshot.active_folds,
+                "saved_chars": snapshot.folded_chars_saved,
+                "summary_chars": snapshot.summary_chars,
+                "compacted_count": snapshot.compacted_count,
+                "usable_window": usable_window,
+                "target_tokens": target_tokens,
+                "keep_messages": boundary.0,
+                "first_foldable": boundary.1,
+                "message_count": boundary.2,
+            })
+        }
+        Err(_) => serde_json::json!({ "usable_window": usable_window, "target_tokens": target_tokens }),
+    };
+
+    let success = failure.is_none() && !folded.is_empty();
+    let data = serde_json::json!({
+        "command": "compact",
+        "session_id": session_id,
+        "ok": success,
+        "folded": folded,
+        "fold_count": folded.len(),
+        "notes": notes,
+        "reason": blocked_reason,
+        "error": failure,
+        "context": after,
+    });
+
+    let mut lines: Vec<String> = Vec::new();
+    if !folded.is_empty() {
+        let header = if folded.len() == 1 {
+            "Folded 1 range".to_string()
+        } else {
+            format!("Folded {} ranges", folded.len())
+        };
+        lines.push(format!(
+            "✓ {header} (manual fold, sweep gate bypassed):"
+        ));
+        for entry in &folded {
+            let id = entry["id"].as_u64().unwrap_or_default();
+            let range = entry["range"].as_str().unwrap_or_default();
+            let kind = entry["kind"].as_str().unwrap_or_default();
+            let tokens = entry["tokens"].as_u64().unwrap_or_default() as usize;
+            let chars_in = entry["chars_in"].as_u64().unwrap_or_default();
+            let summary_chars = entry["summary_chars"].as_u64().unwrap_or_default();
+            lines.push(format!(
+                "  f{id} {range} · {kind} · {} → {summary_chars} chars (from {chars_in})",
+                jcode_compaction_core::folding::format_tokens(tokens)
+            ));
+        }
+        let before_tokens = after["estimated"].as_u64().unwrap_or_default();
+        let effective = after["effective"].as_u64().unwrap_or_default();
+        if usable_window > 0 {
+            lines.push(format!(
+                "Context now {} effective / {} estimated of {} usable window (target {})",
+                jcode_compaction_core::folding::format_tokens(effective as usize),
+                jcode_compaction_core::folding::format_tokens(before_tokens as usize),
+                jcode_compaction_core::folding::format_tokens(usable_window),
+                jcode_compaction_core::folding::format_tokens(target_tokens),
+            ));
+        }
+    }
+    for note in &notes {
+        lines.push(format!("• {note}"));
+    }
+    if let Some(reason) = &blocked_reason {
+        lines.push(reason.clone());
+    }
+    if let Some(error) = &failure {
+        lines.push(format!("⚠ Cannot compact: {error}"));
+    }
+    if lines.is_empty() {
+        lines.push("Nothing folded.".to_string());
+    }
+
+    let message = lines.join("\n");
+    if success {
+        CompactOutcome::ok(data, message)
+    } else {
+        CompactOutcome {
+            success: false,
+            data,
+            message,
+        }
+    }
+}
+
+/// `/compact consolidate` (plan 6.2): supersede the oldest contiguous group of
+/// active folds with one summary that cuts at least 30% of the visible range.
+async fn run_manual_consolidate(
+    compaction: &Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+    provider: &Arc<dyn Provider>,
+    messages: &[Message],
+    request: &ManualCompactRequest,
+    session_id: &str,
+) -> CompactOutcome {
+    let step = {
+        let mut manager = match compaction.try_write() {
+            Ok(manager) => manager,
+            Err(_) => {
+                return CompactOutcome::error("Compaction state is busy. Retry /compact in a moment.")
+            }
+        };
+        let mode = manager.mode();
+        if mode != crate::config::CompactionMode::ModelDriven {
+            return CompactOutcome::error(format!(
+                "Compaction mode is '{}'. Consolidation supersedes folds in the fold engine: run `/compact mode model_driven` first.",
+                mode.as_str()
+            ));
+        }
+        manager.prepare_context_folds(messages);
+
+        let mut active: Vec<jcode_compaction_core::folding::ContextFold> = manager
+            .folds()
+            .iter()
+            .filter(|fold| fold.active)
+            .cloned()
+            .collect();
+        active.sort_by_key(|fold| (fold.start, fold.id));
+        let Some(first) = active.first().cloned() else {
+            return CompactOutcome::error(
+                "Nothing to consolidate: there are no active folds yet. Fold some messages with /compact first.",
+            );
+        };
+        let mut group = vec![first];
+        let mut end = group[0].end;
+        for fold in active.iter().skip(1) {
+            if fold.start <= end.saturating_add(1) {
+                end = end.max(fold.end);
+                group.push(fold.clone());
+            } else {
+                break;
+            }
+        }
+        if group.len() < 2 {
+            return CompactOutcome::error(format!(
+                "Nothing to consolidate: only one active fold (f{} over {}..{}) is available. Folds merge once two active folds sit next to each other.",
+                group[0].id,
+                message_ref(group[0].start),
+                message_ref(group[0].end),
+            ));
+        }
+
+        let start_ref = message_ref(group[0].start);
+        let end_ref = message_ref(end);
+        let visible_chars = manager
+            .fold_preview(&start_ref, &end_ref)
+            .map(|(_, chars)| chars)
+            .unwrap_or(0);
+        let usable_window = jcode_provider_core::usable_window(
+            manager.token_budget(),
+            provider.context_window(),
+            provider.max_output_tokens(),
+        );
+        let prompt_chars = fold_prompt_chars(&manager, usable_window);
+        let folds_chars: usize = group.iter().map(|fold| fold.summary.chars().count()).sum();
+        (group, start_ref, end_ref, visible_chars, folds_chars, prompt_chars)
+    };
+
+    let (group, start_ref, end_ref, visible_chars, folds_chars, prompt_chars) = step;
+    let mut kind = if request.extractive {
+        FoldKind::Extractive
+    } else {
+        FoldKind::Model
+    };
+    let mut summary = String::new();
+    let mut notes: Vec<String> = Vec::new();
+
+    if kind == FoldKind::Model {
+        match summarize_consolidation(
+            provider,
+            &group,
+            folds_chars,
+            prompt_chars,
+            request.focus.as_deref(),
+        )
+        .await
+        {
+            Ok(text) => match jcode_compaction_core::fold_summary::validate_summary(&text, visible_chars)
+            {
+                Ok(()) => summary = text,
+                Err(error) => {
+                    notes.push(format!(
+                        "Model consolidation rejected ({error}); merged extractively instead."
+                    ));
+                    kind = FoldKind::Extractive;
+                }
+            },
+            Err(error) => {
+                notes.push(format!(
+                    "Summarizer unavailable ({error}); merged extractively instead."
+                ));
+                kind = FoldKind::Extractive;
+            }
+        }
+    }
+
+    let result = {
+        let mut manager = match compaction.try_write() {
+            Ok(manager) => manager,
+            Err(_) => {
+                return CompactOutcome::error("Compaction state is busy. Retry /compact in a moment.")
+            }
+        };
+        manager.supersede_folds(&start_ref, &end_ref, kind, summary)
+    };
+
+    let (data, message, success) = match result {
+        Ok(id) => {
+            let summary_chars = compaction
+                .try_read()
+                .ok()
+                .and_then(|manager| {
+                    manager
+                        .folds()
+                        .iter()
+                        .find(|fold| fold.id == id)
+                        .map(|fold| fold.summary.chars().count())
+                })
+                .unwrap_or(0);
+            let merged: Vec<u64> = group.iter().map(|fold| fold.id).collect();
+            let mut lines = vec![format!(
+                "✓ Consolidated {} folds ({}) into f{id} over {start_ref}..{end_ref}",
+                group.len(),
+                merged
+                    .iter()
+                    .map(|id| format!("f{id}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )];
+            lines.push(format!(
+                "  {kind} summary · {summary_chars} chars from {folds_chars} chars of fold summaries ({visible_chars} visible chars in range)",
+                kind = kind.as_str()
+            ));
+            lines.extend(notes.iter().map(|note| format!("• {note}")));
+            let data = serde_json::json!({
+                "command": "compact",
+                "session_id": session_id,
+                "ok": true,
+                "consolidated": {
+                    "id": id,
+                    "ref": format!("f{id}"),
+                    "range": format!("{start_ref}..{end_ref}"),
+                    "kind": kind.as_str(),
+                    "replaces": merged,
+                    "chars_in": visible_chars,
+                    "summary_chars": summary_chars,
+                },
+                "notes": notes,
+            });
+            (data, lines.join("\n"), true)
+        }
+        Err(error) => {
+            let mut lines = vec![format!("⚠ Cannot consolidate: {error}")];
+            lines.extend(notes.iter().map(|note| format!("• {note}")));
+            let data = serde_json::json!({
+                "command": "compact",
+                "session_id": session_id,
+                "ok": false,
+                "error": error,
+                "notes": notes,
+            });
+            (data, lines.join("\n"), false)
+        }
+    };
+
+    if success {
+        CompactOutcome::ok(data, message)
+    } else {
+        CompactOutcome {
+            success: false,
+            data,
+            message,
+        }
+    }
+}
+
+/// Prompt budget for one fold summary call, in characters.
+fn fold_prompt_chars(
+    manager: &crate::compaction::CompactionManager,
+    usable_window: usize,
+) -> usize {
+    let window = usable_window.max(8_000);
+    let summary_tokens = manager.compaction_config().fold_summary_token_limit(window);
+    let prompt_tokens = window
+        .saturating_sub(summary_tokens)
+        .clamp(2_000, MANUAL_FOLD_PROMPT_TOKEN_CAP);
+    prompt_tokens * crate::compaction::CHARS_PER_TOKEN
+}
+
+async fn summarize_range(
+    provider: &Arc<dyn Provider>,
+    range: &[Message],
+    prompt_chars: usize,
+    focus: Option<&str>,
+) -> Result<String, String> {
+    let focus = focus.map(str::trim).filter(|focus| !focus.is_empty());
+    let budget = prompt_chars.saturating_sub(
+        focus.map(|focus| focus.len() + 96).unwrap_or(0),
+    );
+    let mut prompt = jcode_compaction_core::folding::build_fold_summary_prompt(range, budget.max(1_000));
+    if let Some(focus) = focus {
+        prompt.push_str(&format!("\n\nFocus this summary on: {focus}"));
+    }
+    let (text, _usage) = provider
+        .complete_simple_with_usage(
+            &prompt,
+            jcode_compaction_core::folding::FOLD_SUMMARY_SYSTEM,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(text)
+}
+
+const CONSOLIDATE_INSTRUCTIONS: &str = "You are consolidating fold summaries from one coding-agent session into a single replacement summary of the whole range.\n\
+- Merge the summaries below and de-duplicate.\n\
+- Keep every decision, file path, identifier, command, error and unresolved TODO verbatim.\n\
+- Keep message references like m00042 that the summaries cite.\n\
+- The result must be at most 60% of the combined length of the summaries: a consolidation is only accepted when it cuts at least 30% of the visible range.\n\
+- Output only the summary.";
+
+async fn summarize_consolidation(
+    provider: &Arc<dyn Provider>,
+    group: &[jcode_compaction_core::folding::ContextFold],
+    folds_chars: usize,
+    prompt_chars: usize,
+    focus: Option<&str>,
+) -> Result<String, String> {
+    let focus = focus.map(str::trim).filter(|focus| !focus.is_empty());
+    let mut text = String::new();
+    for fold in group {
+        text.push_str(&format!(
+            "[f{} {}..{} · {} · {} chars]\n{}\n\n",
+            fold.id,
+            message_ref(fold.start),
+            message_ref(fold.end),
+            fold.kind.as_str(),
+            fold.summary.chars().count(),
+            fold.summary
+        ));
+    }
+    let budget = prompt_chars.saturating_sub(CONSOLIDATE_INSTRUCTIONS.len() + 64);
+    if text.len() > budget && budget > 0 {
+        text.truncate(budget);
+    }
+    let mut prompt = format!("{CONSOLIDATE_INSTRUCTIONS}\n\n---\n\n{text}");
+    if let Some(focus) = focus {
+        prompt.push_str(&format!("\n\nFocus this consolidation on: {focus}"));
+    }
+    let (text, _usage) = provider
+        .complete_simple_with_usage(
+            &prompt,
+            jcode_compaction_core::folding::FOLD_SUMMARY_SYSTEM,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    let _ = folds_chars;
+    Ok(text)
+}
+
+/// `/context` payload: the `recall(status)` JSON shape (plan 7.1) plus the
+/// live snapshot fields the 1.6 ContextState carries.
+pub fn context_snapshot_report(
+    manager: &crate::compaction::CompactionManager,
+    messages: &[Message],
+    context_window: usize,
+    max_output_tokens: u32,
+) -> serde_json::Value {
+    let snapshot = manager.context_snapshot_with(messages);
+    let len = messages.len();
+    let history_len = manager.history().len();
+    let usable = jcode_provider_core::usable_window(
+        manager.token_budget(),
+        context_window,
+        max_output_tokens,
+    );
+
+    let context = serde_json::json!({
+        "observed": snapshot.observed_tokens,
+        "estimated": snapshot.estimated_tokens,
+        "effective": snapshot.effective_tokens(),
+        "limit": snapshot.limit,
+        "source": snapshot.source.as_str(),
+        "revision": snapshot.revision,
+        "calibration": snapshot.calibration,
+        "folds": snapshot.active_folds,
+        "saved_chars": snapshot.folded_chars_saved,
+        "summary_chars": snapshot.summary_chars,
+        "compacted_count": snapshot.compacted_count,
+        "context_window": context_window,
+        "usable_window": usable,
+        "token_budget": manager.token_budget(),
+        "buckets": {
+            "system": snapshot.buckets.system,
+            "tools": snapshot.buckets.tools,
+            "user": snapshot.buckets.user,
+            "assistant": snapshot.buckets.assistant,
+            "tool_result": snapshot.buckets.tool_result,
+            "image": snapshot.buckets.image,
+            "reasoning": snapshot.buckets.reasoning,
+            "summaries": snapshot.buckets.summaries,
+        },
+    });
+
+    let folds = manager.folds();
+    let pins: Vec<serde_json::Value> = manager
+        .pins()
+        .iter()
+        .map(|&(start, end)| {
+            serde_json::json!({
+                "start": start,
+                "end": end,
+                "range": ref_range(start, end),
+            })
+        })
+        .collect();
+    let fold_values: Vec<serde_json::Value> = folds
+        .iter()
+        .map(|fold| {
+            let children: Vec<u64> = folds
+                .iter()
+                .filter(|other| other.superseded_by == Some(fold.id))
+                .map(|other| other.id)
+                .collect();
+            let chars = fold.summary.chars().count();
+            serde_json::json!({
+                "id": fold.id,
+                "ref": format!("f{}", fold.id),
+                "range": ref_range(fold.start, fold.end.min(len.saturating_sub(1))),
+                "start": fold.start,
+                "end": fold.end,
+                "active": fold.active,
+                "auto": fold.auto,
+                "kind": fold.kind.as_str(),
+                "parent": fold.superseded_by,
+                "children": children,
+                "summary_chars": chars,
+                "summary_tokens": chars / crate::compaction::CHARS_PER_TOKEN,
+            })
+        })
+        .collect();
+
+    let candidates: Vec<serde_json::Value> = manager
+        .current_candidates(CONTEXT_CANDIDATE_PREVIEW)
+        .iter()
+        .map(|candidate| {
+            serde_json::json!({
+                "start": candidate.start,
+                "end": candidate.end,
+                "range": ref_range(candidate.start, candidate.end),
+                "msgs": candidate.msgs(),
+                "tokens": candidate.tokens,
+                "tool_percent": candidate.tool_percent(),
+            })
+        })
+        .collect();
+
+    let (keep_messages, first_foldable, boundary_len) = manager.fold_boundary();
+    let turns = messages.iter().filter(|m| m.role == Role::User).count();
+    let last_fold = folds.iter().map(|fold| fold.id).max();
+
+    serde_json::json!({
+        "context": context,
+        "pins": pins,
+        "folds": fold_values,
+        "candidates": candidates,
+        "boundary": {
+            "keep_messages": keep_messages,
+            "keep_tail_tokens": manager.fold_keep_tail_tokens(),
+            "compacted_count": manager.compacted_count(),
+            "first_foldable": first_foldable,
+            "first_foldable_ref": message_ref(first_foldable),
+            "message_count": boundary_len,
+            "history_len": history_len,
+        },
+        "session": {
+            "turns": turns,
+            "messages": len,
+        },
+        "last_fold": last_fold,
+    })
+}
+
+/// `"m00040..m00092"` for an inclusive range, matching `recall(status)`.
+fn ref_range(start: usize, end: usize) -> String {
+    format!("{}..{}", message_ref(start), message_ref(end.max(start)))
+}
+
+/// Sync `/compact mode` / `/compact status` report shared by the server runtime
+/// command and the local TUI handler.
+pub fn compact_mode_report(
+    compaction: &Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+) -> CompactOutcome {
+    match compaction.try_read() {
+        Ok(manager) => {
+            let data = compaction_policy_report(&manager);
+            let message = format!(
+                "Compaction mode: {} (fold engine)\n{}",
+                manager.mode().as_str(),
+                policy_summary_text(manager.compaction_config()),
+            );
+            CompactOutcome::ok(data, message)
+        }
+        Err(_) => CompactOutcome::error("Compaction state is busy. Retry /compact in a moment."),
+    }
+}
+
+/// Sync `/compact mode <mode>` path shared by the server runtime command and the
+/// local TUI handler.
+pub fn compact_set_mode(
+    compaction: &Arc<tokio::sync::RwLock<crate::compaction::CompactionManager>>,
+    mode: crate::config::CompactionMode,
+) -> CompactOutcome {
+    match compaction.try_write() {
+        Ok(mut manager) => {
+            manager.set_mode(mode.clone());
+            let data = compaction_policy_report(&manager);
+            CompactOutcome::ok(
+                data,
+                format!(
+                    "✓ Compaction mode → {}\n{}",
+                    mode.as_str(),
+                    policy_summary_text(manager.compaction_config())
+                ),
+            )
+        }
+        Err(_) => CompactOutcome::error("Compaction state is busy. Retry /compact in a moment."),
+    }
+}
+
+/// Render the `/context` payload (plan 7.1 / 1.6) as readable text.
+///
+/// The payload is built once (server runtime command, or the local TUI from the
+/// same `context_snapshot_report`) and rendered here so the TUI never recomputes
+/// engine numbers of its own.
+pub fn render_context_report(data: &serde_json::Value) -> String {
+    let context = &data["context"];
+    let u64_of = |value: &serde_json::Value, key: &str| value[key].as_u64();
+
+    let mut out = String::new();
+    let source = context["source"].as_str().unwrap_or("estimated");
+    let calibration = context["calibration"].as_f64().unwrap_or(1.0);
+    out.push_str(&format!(
+        "Context Accounting (source: {}, calibration {:.2})\n",
+        source, calibration
+    ));
+    let effective = u64_of(context, "effective").unwrap_or(0);
+    let observed = u64_of(context, "observed");
+    let estimated = u64_of(context, "estimated").unwrap_or(0);
+    let observed_text = match observed {
+        Some(value) => format!("{} tokens", value),
+        None => "n/a".to_string(),
+    };
+    out.push_str(&format!(
+        "  effective      {} tokens (observed {}, estimated {})\n",
+        effective, observed_text, estimated
+    ));
+    let limit = u64_of(context, "limit").unwrap_or(0);
+    let window = u64_of(context, "context_window").unwrap_or(0);
+    let usable = u64_of(context, "usable_window").unwrap_or(0);
+    let budget = u64_of(context, "token_budget").unwrap_or(0);
+    out.push_str(&format!(
+        "  usable window  {} tokens (limit {}, model budget {}, context window {})\n",
+        usable, limit, budget, window
+    ));
+    out.push_str(&format!(
+        "  folds          {} active · {} chars saved · summary {} chars · compacted {}\n",
+        u64_of(context, "folds").unwrap_or(0),
+        u64_of(context, "saved_chars").unwrap_or(0),
+        u64_of(context, "summary_chars").unwrap_or(0),
+        u64_of(context, "compacted_count").unwrap_or(0),
+    ));
+    let buckets = &context["buckets"];
+    if buckets.is_object() {
+        let parts: Vec<String> = [
+            "system",
+            "tools",
+            "user",
+            "assistant",
+            "tool_result",
+            "image",
+            "reasoning",
+            "summaries",
+        ]
+        .iter()
+        .map(|name| format!("{} {}", name, u64_of(buckets, name).unwrap_or(0)))
+        .collect();
+        out.push_str(&format!("  buckets        {}\n", parts.join(" · ")));
+    }
+
+    if let Some(boundary) = data["boundary"].as_object() {
+        out.push_str(&format!(
+            "\nBoundary\n  keep {} recent messages · tail {} tokens · foldable from {} ({} messages in history)\n",
+            boundary
+                .get("keep_messages")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            boundary
+                .get("keep_tail_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            boundary
+                .get("first_foldable_ref")
+                .and_then(|v| v.as_str())
+                .unwrap_or("?"),
+            boundary
+                .get("history_len")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+        ));
+    }
+
+    if let Some(pins) = data["pins"].as_array()
+        && !pins.is_empty()
+    {
+        out.push_str(&format!("\nPins ({})\n", pins.len()));
+        for pin in pins {
+            out.push_str(&format!(
+                "  {}\n",
+                pin["range"].as_str().unwrap_or("?")
+            ));
+        }
+    }
+
+    if let Some(folds) = data["folds"].as_array() {
+        let active = folds
+            .iter()
+            .filter(|fold| fold["active"].as_bool().unwrap_or(false))
+            .count();
+        out.push_str(&format!(
+            "\nFold Tree ({} active / {} total)\n",
+            active,
+            folds.len()
+        ));
+        if folds.is_empty() {
+            out.push_str("  (none)\n");
+        }
+        let ids: Vec<u64> = folds
+            .iter()
+            .filter_map(|fold| fold["id"].as_u64())
+            .collect();
+        let parent_of = |id: u64| -> Option<u64> {
+            folds
+                .iter()
+                .find(|fold| fold["id"].as_u64() == Some(id))
+                .and_then(|fold| fold["parent"].as_u64())
+        };
+        let roots: Vec<u64> = ids
+            .iter()
+            .copied()
+            .filter(|id| match parent_of(*id) {
+                Some(parent) => !ids.contains(&parent),
+                None => true,
+            })
+            .collect();
+        let children_of = |id: u64| -> Vec<u64> {
+            ids.iter()
+                .copied()
+                .filter(|child| parent_of(*child) == Some(id))
+                .collect()
+        };
+        let mut lines: Vec<String> = Vec::new();
+        for root in roots {
+            render_fold_node(folds, root, 1, &children_of, &mut lines);
+        }
+        for line in lines {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+
+    if let Some(candidates) = data["candidates"].as_array() {
+        out.push_str(&format!("\nCandidates ({})\n", candidates.len()));
+        if candidates.is_empty() {
+            out.push_str("  (nothing foldable)\n");
+        }
+        for candidate in candidates {
+            out.push_str(&format!(
+                "  {}  {} msgs  {} tokens  {}% tool\n",
+                candidate["range"].as_str().unwrap_or("?"),
+                candidate["msgs"].as_u64().unwrap_or(0),
+                candidate["tokens"].as_u64().unwrap_or(0),
+                candidate["tool_percent"].as_u64().unwrap_or(0),
+            ));
+        }
+    }
+
+    if let Some(session) = data["session"].as_object() {
+        out.push_str(&format!(
+            "\nSession\n  {} turns · {} messages\n",
+            session.get("turns").and_then(|v| v.as_u64()).unwrap_or(0),
+            session.get("messages").and_then(|v| v.as_u64()).unwrap_or(0),
+        ));
+    }
+
+    if let Some(last_fold) = data["last_fold"].as_u64() {
+        let detail = data["folds"]
+            .as_array()
+            .and_then(|folds| {
+                folds
+                    .iter()
+                    .find(|fold| fold["id"].as_u64() == Some(last_fold))
+            })
+            .map(|fold| {
+                format!(
+                    " ({} {}, {})",
+                    fold["range"].as_str().unwrap_or("?"),
+                    fold["kind"].as_str().unwrap_or("?"),
+                    if fold["active"].as_bool().unwrap_or(false) {
+                        "active"
+                    } else {
+                        "superseded"
+                    }
+                )
+            })
+            .unwrap_or_default();
+        out.push_str(&format!("\nLast fold  f{}{}\n", last_fold, detail));
+    } else {
+        out.push_str("\nLast fold  none\n");
+    }
+
+    out.trim_end().to_string()
+}
+
+fn render_fold_node(
+    folds: &[serde_json::Value],
+    id: u64,
+    depth: usize,
+    children_of: &dyn Fn(u64) -> Vec<u64>,
+    lines: &mut Vec<String>,
+) {
+    let Some(fold) = folds
+        .iter()
+        .find(|fold| fold["id"].as_u64() == Some(id))
+    else {
+        return;
+    };
+    let indent = "  ".repeat(depth);
+    let status = if fold["active"].as_bool().unwrap_or(false) {
+        "active".to_string()
+    } else {
+        match fold["parent"].as_u64() {
+            Some(parent) => format!("superseded by f{}", parent),
+            None => "inactive".to_string(),
+        }
+    };
+    let origin = if fold["auto"].as_bool().unwrap_or(false) {
+        "auto"
+    } else {
+        "manual"
+    };
+    lines.push(format!(
+        "{}{} {} {} {} {} chars {}",
+        indent,
+        fold["ref"].as_str().unwrap_or("f?"),
+        fold["range"].as_str().unwrap_or("?"),
+        fold["kind"].as_str().unwrap_or("?"),
+        origin,
+        fold["summary_chars"].as_u64().unwrap_or(0),
+        status,
+    ));
+    for child in children_of(id) {
+        render_fold_node(folds, child, depth + 1, children_of, lines);
+    }
+}
+
+impl Agent {
     fn is_context_limit_error(error: &str) -> bool {
         let lower = error.to_lowercase();
         lower.contains("context length")
@@ -633,5 +1952,476 @@ pub(crate) fn context_state_server_event(
             reasoning: snapshot.buckets.reasoning,
             summaries: snapshot.buckets.summaries,
         },
+    }
+}
+
+#[cfg(test)]
+mod manual_compact_tests {
+    use super::*;
+    use crate::message::{Message, StreamEvent, ToolDefinition};
+    use crate::provider::{EventStream, Provider};
+    use async_trait::async_trait;
+    use std::sync::Mutex as StdMutex;
+    use tokio::sync::mpsc as tokio_mpsc;
+    use tokio::sync::RwLock;
+    use tokio_stream::wrappers::ReceiverStream;
+
+    const SUMMARY: &str = "Folded turns 0 through 17: the session recorded 18 user messages of repeated filler text, each about 500 characters, with no tool calls, no file edits, and no decisions. Total content removed is roughly 9,000 characters.";
+
+    struct SummaryProvider {
+        reply: Option<String>,
+        prompts: Arc<StdMutex<Vec<String>>>,
+    }
+
+    impl SummaryProvider {
+        fn replying(text: &str) -> Self {
+            Self {
+                reply: Some(text.to_string()),
+                prompts: Arc::new(StdMutex::new(Vec::new())),
+            }
+        }
+
+        fn failing() -> Self {
+            Self {
+                reply: None,
+                prompts: Arc::new(StdMutex::new(Vec::new())),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Provider for SummaryProvider {
+        async fn complete(
+            &self,
+            _messages: &[Message],
+            _tools: &[ToolDefinition],
+            _system: &str,
+            _resume_session_id: Option<&str>,
+        ) -> anyhow::Result<EventStream> {
+            let (_tx, rx) = tokio_mpsc::channel::<anyhow::Result<StreamEvent>>(1);
+            Ok(Box::pin(ReceiverStream::new(rx)))
+        }
+
+        fn name(&self) -> &str {
+            "summary-test"
+        }
+
+        fn fork(&self) -> Arc<dyn Provider> {
+            Arc::new(Self {
+                reply: self.reply.clone(),
+                prompts: Arc::new(StdMutex::new(self.prompts.lock().unwrap().clone())),
+            })
+        }
+
+        fn context_window(&self) -> usize {
+            200_000
+        }
+
+        fn max_output_tokens(&self) -> u32 {
+            8_192
+        }
+
+        async fn complete_simple_with_usage(
+            &self,
+            prompt: &str,
+            _system: &str,
+        ) -> anyhow::Result<(String, jcode_provider_core::SimpleCompletionUsage)> {
+            self.prompts.lock().unwrap().push(prompt.to_string());
+            match &self.reply {
+                Some(text) => Ok((text.clone(), Default::default())),
+                None => Err(anyhow::anyhow!("summarizer offline")),
+            }
+        }
+    }
+
+    fn manager() -> Arc<RwLock<crate::compaction::CompactionManager>> {
+        let mut manager = crate::compaction::CompactionManager::new();
+        manager.set_mode(crate::config::CompactionMode::ModelDriven);
+        manager.set_standard_compaction_enabled(false);
+        manager.apply_policy(&crate::config::CompactionPolicy {
+            sweep_enabled: Some(true),
+            sweep_target_usage: Some(0.95),
+            sweep_max_calls_between: Some(64),
+            ..Default::default()
+        });
+        manager.set_fold_keep_recent(2);
+        manager.set_fold_keep_candidate_recent(2);
+        manager.set_fold_keep_tail_tokens(0);
+        Arc::new(RwLock::new(manager))
+    }
+
+    fn filler_messages(count: usize) -> Vec<Message> {
+        (0..count)
+            .map(|index| {
+                let filler = "x".repeat(480);
+                Message::user(&format!("turn {index} filler {filler}"))
+            })
+            .collect()
+    }
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_compact_args_covers_every_variant() {
+        assert_eq!(
+            parse_compact_args(&[]).unwrap(),
+            CompactArgs::Fold(ManualCompactRequest::default())
+        );
+        assert_eq!(
+            parse_compact_args(&args(&["--extractive"])).unwrap(),
+            CompactArgs::Fold(ManualCompactRequest {
+                extractive: true,
+                consolidate: false,
+                focus: None,
+            })
+        );
+        assert_eq!(
+            parse_compact_args(&args(&["consolidate"])).unwrap(),
+            CompactArgs::Fold(ManualCompactRequest {
+                extractive: false,
+                consolidate: true,
+                focus: None,
+            })
+        );
+        assert_eq!(
+            parse_compact_args(&args(&["database", "migration"])).unwrap(),
+            CompactArgs::Fold(ManualCompactRequest {
+                extractive: false,
+                consolidate: false,
+                focus: Some("database migration".to_string()),
+            })
+        );
+        assert_eq!(parse_compact_args(&args(&["status"])).unwrap(), CompactArgs::ModeReport);
+        assert_eq!(parse_compact_args(&args(&["mode"])).unwrap(), CompactArgs::ModeReport);
+        assert_eq!(
+            parse_compact_args(&args(&["mode", "semantic"])).unwrap(),
+            CompactArgs::SetMode(crate::config::CompactionMode::Semantic)
+        );
+        assert!(parse_compact_args(&args(&["--extractive", "focus", "text"])).is_err());
+        assert!(parse_compact_args(&args(&["--bogus"])).is_err());
+        assert!(parse_compact_args(&args(&["mode", "nonsense"])).is_err());
+    }
+
+    #[tokio::test]
+    async fn manual_compact_folds_even_when_the_automatic_gate_defers() {
+        let compaction = manager();
+        let messages = filler_messages(20);
+        let provider: Arc<dyn Provider> = Arc::new(SummaryProvider::replying(SUMMARY));
+
+        let decision = {
+            let mut guard = compaction.write().await;
+            guard.sweep_gate(&messages, 200_000, 8_192, false)
+        };
+        assert!(
+            !decision.is_fold_now(),
+            "sweep gate should defer before the manual fold: {decision:?}"
+        );
+
+        let outcome = run_compact_command(&compaction, &provider, &messages, &[], "session-1").await;
+        assert!(outcome.success, "manual compact failed: {}", outcome.message);
+        assert_eq!(outcome.data["fold_count"], 1);
+        assert_eq!(outcome.data["folded"][0]["kind"], "model");
+        assert!(outcome.message.contains("sweep gate bypassed"));
+        assert!(outcome.message.contains("f1"));
+
+        let guard = compaction.read().await;
+        assert_eq!(guard.folds().len(), 1);
+        assert!(guard.folds()[0].active);
+        assert_eq!(guard.pins().len(), 0);
+        assert_eq!(guard.folds()[0].kind, FoldKind::Model);
+        assert_eq!(guard.folds()[0].summary, SUMMARY);
+        drop(guard);
+    }
+
+    #[tokio::test]
+    async fn manual_compact_focus_is_passed_to_the_model_summary() {
+        let compaction = manager();
+        let messages = filler_messages(20);
+        let provider = Arc::new(SummaryProvider::replying(SUMMARY));
+        let provider_dyn: Arc<dyn Provider> = provider.clone();
+
+        let outcome = run_compact_command(
+            &compaction,
+            &provider_dyn,
+            &messages,
+            &args(&["focus", "the", "database", "migration"]),
+            "session-1",
+        )
+        .await;
+        assert!(outcome.success, "focus compact failed: {}", outcome.message);
+        assert_eq!(outcome.data["folded"][0]["kind"], "model");
+        assert!(outcome.data["notes"].as_array().unwrap().is_empty());
+
+        let prompts = provider.prompts.lock().unwrap().clone();
+        assert_eq!(prompts.len(), 1);
+        assert!(
+            prompts[0].contains("Focus this summary on: focus the database migration"),
+            "focus missing from prompt: {}",
+            prompts[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_compact_explains_when_nothing_is_foldable() {
+        let compaction = manager();
+        let messages = filler_messages(2);
+        let provider: Arc<dyn Provider> = Arc::new(SummaryProvider::replying(SUMMARY));
+
+        let outcome = run_compact_command(&compaction, &provider, &messages, &[], "session-1").await;
+        assert!(!outcome.success);
+        assert!(
+            outcome.message.contains("Nothing foldable"),
+            "unexpected message: {}",
+            outcome.message
+        );
+        assert_eq!(outcome.data["fold_count"], 0);
+        assert!(outcome.data["reason"].is_string());
+        let guard = compaction.read().await;
+        assert!(guard.folds().is_empty());
+    }
+
+    #[tokio::test]
+    async fn manual_compact_extractive_flag_skips_the_model() {
+        let compaction = manager();
+        let messages = filler_messages(20);
+        let provider = Arc::new(SummaryProvider::failing());
+        let provider_dyn: Arc<dyn Provider> = provider.clone();
+
+        let outcome = run_compact_command(
+            &compaction,
+            &provider_dyn,
+            &messages,
+            &args(&["--extractive"]),
+            "session-1",
+        )
+        .await;
+        assert!(outcome.success, "extractive compact failed: {}", outcome.message);
+        assert_eq!(outcome.data["folded"][0]["kind"], "extractive");
+        assert!(outcome.data["notes"].as_array().unwrap().is_empty());
+        assert!(provider.prompts.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn manual_compact_falls_back_extractively_when_the_summarizer_fails() {
+        let compaction = manager();
+        let messages = filler_messages(20);
+        let provider: Arc<dyn Provider> = Arc::new(SummaryProvider::failing());
+
+        let outcome = run_compact_command(&compaction, &provider, &messages, &[], "session-1").await;
+        assert!(outcome.success, "fallback compact failed: {}", outcome.message);
+        assert_eq!(outcome.data["folded"][0]["kind"], "extractive");
+        let notes = outcome.data["notes"].as_array().unwrap();
+        assert!(
+            notes.iter().any(|note| note
+                .as_str()
+                .unwrap_or_default()
+                .contains("Summarizer unavailable")),
+            "expected fallback note, got {notes:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_consolidate_explains_when_there_are_no_active_folds() {
+        let compaction = manager();
+        let messages = filler_messages(20);
+        let provider: Arc<dyn Provider> = Arc::new(SummaryProvider::replying(SUMMARY));
+
+        let outcome = run_compact_command(
+            &compaction,
+            &provider,
+            &messages,
+            &args(&["consolidate"]),
+            "session-1",
+        )
+        .await;
+        assert!(!outcome.success);
+        assert!(
+            outcome.message.contains("Nothing to consolidate"),
+            "unexpected message: {}",
+            outcome.message
+        );
+        assert!(outcome.message.contains("no active folds"));
+    }
+
+    #[tokio::test]
+    async fn manual_consolidate_merges_two_adjacent_folds() {
+        let compaction = manager();
+        let messages = filler_messages(20);
+        let provider = Arc::new(SummaryProvider::replying(SUMMARY));
+        let provider_dyn: Arc<dyn Provider> = provider.clone();
+
+        {
+            let mut guard = compaction.write().await;
+            guard.prepare_context_folds(&messages);
+            guard
+                .compress_context_with("m00001", "m00008", FoldKind::Extractive, String::new(), false)
+                .expect("first fold");
+            guard
+                .compress_context_with("m00009", "m00016", FoldKind::Extractive, String::new(), false)
+                .expect("second fold");
+            assert_eq!(guard.folds().len(), 2);
+        }
+
+        let outcome = run_compact_command(
+            &compaction,
+            &provider_dyn,
+            &messages,
+            &args(&["consolidate"]),
+            "session-1",
+        )
+        .await;
+        assert!(outcome.success, "consolidate failed: {}", outcome.message);
+        assert_eq!(outcome.data["consolidated"]["replaces"], serde_json::json!([1, 2]));
+        assert!(outcome.message.contains("Consolidated 2 folds"));
+
+        let guard = compaction.read().await;
+        let active: Vec<_> = guard.folds().iter().filter(|fold| fold.active).collect();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].children.len(), 2);
+    }
+
+    #[test]
+    fn context_report_matches_the_recall_status_shape() {
+        let mut guard = crate::compaction::CompactionManager::new();
+        guard.set_mode(crate::config::CompactionMode::ModelDriven);
+        guard.set_fold_keep_recent(2);
+        guard.set_fold_keep_candidate_recent(2);
+        guard.set_fold_keep_tail_tokens(0);
+        let messages = filler_messages(40);
+        guard.prepare_context_folds(&messages);
+        guard
+            .compress_context_with("m00001", "m00008", FoldKind::Extractive, String::new(), false)
+            .expect("fold");
+
+        let report = context_snapshot_report(&guard, &messages, 200_000, 8_192);
+        let context = &report["context"];
+        for key in [
+            "observed",
+            "estimated",
+            "effective",
+            "limit",
+            "source",
+            "revision",
+            "calibration",
+            "folds",
+            "saved_chars",
+            "summary_chars",
+            "compacted_count",
+            "context_window",
+            "usable_window",
+            "token_budget",
+            "buckets",
+        ] {
+            assert!(context.get(key).is_some(), "context missing {key}: {report}");
+        }
+        assert_eq!(context["context_window"], 200_000u64);
+        assert!((context["usable_window"].as_u64().unwrap() as usize) > 0);
+        for bucket in [
+            "system",
+            "tools",
+            "user",
+            "assistant",
+            "tool_result",
+            "image",
+            "reasoning",
+            "summaries",
+        ] {
+            assert!(
+                context["buckets"].get(bucket).is_some(),
+                "buckets missing {bucket}"
+            );
+        }
+        assert_eq!(report["folds"].as_array().unwrap().len(), 1);
+        assert_eq!(report["folds"][0]["ref"], "f1");
+        assert!(report["folds"][0]["range"].is_string());
+        assert!(report["pins"].is_array());
+        assert!(!report["candidates"].as_array().unwrap().is_empty());
+        assert_eq!(report["boundary"]["keep_messages"], 2);
+        assert_eq!(report["boundary"]["message_count"], 40);
+        assert!(report["boundary"]["first_foldable_ref"].is_string());
+        assert_eq!(report["session"]["messages"], 40);
+        assert_eq!(report["last_fold"], 1);
+        assert!(report["session"]["turns"].is_u64());
+
+        let rendered = render_context_report(&report);
+        assert!(rendered.contains("Context Accounting"));
+        assert!(rendered.contains("Fold Tree"));
+        assert!(rendered.contains("f1"));
+        assert!(rendered.contains("Candidates"));
+    }
+
+    #[test]
+    fn autocompact_maps_options_onto_the_sweep_gate_knobs() {
+        let compaction = manager();
+
+        let off = run_autocompact_command(&compaction, &args(&["off"]));
+        assert!(off.success, "{}", off.message);
+        assert_eq!(off.data["sweep_enabled"], serde_json::json!(false));
+        assert!(off.message.contains("autocompact updated"));
+
+        let on = run_autocompact_command(&compaction, &args(&["on"]));
+        assert_eq!(on.data["sweep_enabled"], serde_json::json!(true));
+
+        let threshold = run_autocompact_command(&compaction, &args(&["threshold", "75%"]));
+        assert!(threshold.success, "{}", threshold.message);
+        assert!((threshold.data["sweep_target_usage"].as_f64().unwrap() - 0.75).abs() < 1e-6);
+
+        let cut = run_autocompact_command(&compaction, &args(&["cut", "0.4"]));
+        assert!(cut.success, "{}", cut.message);
+        assert!((cut.data["sweep_min_cut_fraction"].as_f64().unwrap() - 0.4).abs() < 1e-6);
+
+        let calls = run_autocompact_command(&compaction, &args(&["calls", "3"]));
+        assert!(calls.success, "{}", calls.message);
+        assert_eq!(calls.data["sweep_max_calls_between"], 3);
+
+        let configured = {
+            let guard = compaction.try_read().expect("manager readable");
+            guard.compaction_config().clone()
+        };
+        assert_eq!(configured.sweep_enabled, true);
+        assert!((configured.sweep_target_usage - 0.75).abs() < 1e-6);
+        assert_eq!(configured.sweep_max_calls_between, 3);
+
+        let status = run_autocompact_command(&compaction, &args(&["status"]));
+        assert!(status.success);
+        assert!(!status.message.contains("autocompact updated"));
+        assert!(status.message.contains("75%"));
+
+        let invalid = run_autocompact_command(&compaction, &args(&["cut", "2"]));
+        assert!(!invalid.success);
+        assert!(invalid.message.contains("0.05 and 0.90"));
+        let bad_calls = run_autocompact_command(&compaction, &args(&["calls", "0"]));
+        assert!(!bad_calls.success);
+        let unknown = run_autocompact_command(&compaction, &args(&["bogus"]));
+        assert!(!unknown.success);
+        assert!(unknown.message.contains("Unknown /autocompact option"));
+    }
+
+    #[tokio::test]
+    async fn compact_mode_paths_report_and_set_the_manager_mode() {
+        let compaction = manager();
+        let provider: Arc<dyn Provider> = Arc::new(SummaryProvider::replying(SUMMARY));
+        let messages = filler_messages(4);
+
+        let report =
+            run_compact_command(&compaction, &provider, &messages, &args(&["status"]), "s").await;
+        assert!(report.success);
+        assert!(report.message.contains("model_driven"));
+        assert!(report.message.contains("autocompact:"));
+
+        let set = run_compact_command(
+            &compaction,
+            &provider,
+            &messages,
+            &args(&["mode", "semantic"]),
+            "s",
+        )
+        .await;
+        assert!(set.success);
+        assert!(set.message.starts_with("✓ Compaction mode → semantic"));
+        let guard = compaction.read().await;
+        assert_eq!(guard.mode(), crate::config::CompactionMode::Semantic);
     }
 }

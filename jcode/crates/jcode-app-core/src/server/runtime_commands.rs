@@ -127,7 +127,26 @@ pub(super) async fn execute(
         }
         RuntimeCommand::Context => {
             status_only(args)?;
-            agent.runtime_context_snapshot().await
+            let mut data = agent.runtime_context_snapshot().await;
+            let messages = agent.provider_messages();
+            let report = agent.context_command_report(&messages);
+            if let (Some(object), Some(report)) = (data.as_object_mut(), report.as_object()) {
+                for (key, value) in report {
+                    object.insert(key.clone(), value.clone());
+                }
+            }
+            // `data` carries the structured snapshot (same shape as
+            // `recall(status)`); the message is the rendered text the TUI shows.
+            let message = crate::agent::compaction::render_context_report(&data);
+            return Ok((data, message));
+        }
+        RuntimeCommand::Compact => {
+            let outcome = agent.compact_command(args).await;
+            return Ok((outcome.data, outcome.message));
+        }
+        RuntimeCommand::Autocompact => {
+            let outcome = agent.autocompact_command(args);
+            return Ok((outcome.data, outcome.message));
         }
         RuntimeCommand::Info => {
             status_only(args)?;
@@ -475,6 +494,8 @@ mod tests {
             RuntimeCommand::Autojudge,
             RuntimeCommand::Transport,
             RuntimeCommand::Fast,
+            RuntimeCommand::Compact,
+            RuntimeCommand::Autocompact,
         ] {
             let (data, message) =
                 execute(&mut agent, command, &["status".into()], true, Value::Null)
@@ -493,6 +514,22 @@ mod tests {
             if command == RuntimeCommand::Context {
                 assert!(data.get("messages").is_some());
                 assert!(data["system_prompt"]["pending_memory_included"] == false);
+                assert!(data["context"]["usable_window"].is_u64(), "{data}");
+                assert!(data["context"]["context_window"].is_u64(), "{data}");
+                assert!(data["context"]["buckets"].is_object(), "{data}");
+                assert!(data["pins"].is_array(), "{data}");
+                assert!(data["folds"].is_array(), "{data}");
+                assert!(data["candidates"].is_array(), "{data}");
+                assert!(data["boundary"]["keep_messages"].is_u64(), "{data}");
+                assert!(data["session"]["messages"].is_u64(), "{data}");
+                assert!(data.get("last_fold").is_some());
+                assert!(message.contains("Context Accounting"));
+            }
+            if command == RuntimeCommand::Compact {
+                assert!(message.contains("Compaction mode:"), "{message}");
+            }
+            if command == RuntimeCommand::Autocompact {
+                assert!(data["sweep_enabled"].is_boolean(), "{data}");
             }
         }
         execute(

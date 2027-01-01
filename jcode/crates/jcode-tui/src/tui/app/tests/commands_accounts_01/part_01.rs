@@ -169,7 +169,8 @@ fn test_help_topic_shows_command_details() {
         .expect("missing help response");
     assert_eq!(msg.role, "system");
     assert!(msg.content.contains("/compact"));
-    assert!(msg.content.contains("background"));
+    assert!(msg.content.contains("/compact --extractive"));
+    assert!(msg.content.contains("/compact consolidate"));
     assert!(msg.content.contains("/compact mode"));
 }
 
@@ -1489,7 +1490,8 @@ fn test_compact_mode_command_updates_local_session_mode() {
 
     let last = app.display_messages().last().expect("missing response");
     assert_eq!(last.role, "system");
-    assert_eq!(last.content, "✓ Compaction mode → semantic");
+    assert!(last.content.starts_with("✓ Compaction mode → semantic"));
+    assert!(last.content.contains("autocompact: "));
 }
 
 #[test]

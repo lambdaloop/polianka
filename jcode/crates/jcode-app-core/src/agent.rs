@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod cache_monitor_tests;
-mod compaction;
+pub mod compaction;
 mod conversation_reset;
 mod environment;
 #[cfg(test)]

@@ -349,8 +349,12 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, area: Rect, scroll: usize, ap
     lines.push(Line::from(""));
     lines.push(help_entry("/clear", "Clear conversation and start fresh"));
     lines.push(help_entry(
-        "/compact",
-        "Summarize old messages to free context",
+        "/compact [--extractive|<focus>|consolidate]",
+        "Fold the oldest foldable range now (sweep gate bypassed)",
+    ));
+    lines.push(help_entry(
+        "/autocompact [on|off|threshold <0-1>|cut <0-1>|calls <n>]",
+        "Show or tune automatic context folding",
     ));
     lines.push(help_entry(
         "/rewind",

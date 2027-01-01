@@ -1180,67 +1180,51 @@ async fn oversized_openai_native_compaction_is_persisted_as_text_fallback() {
 }
 
 #[tokio::test]
-async fn messages_for_provider_applies_manual_compaction_in_native_auto_mode() {
+async fn compact_command_folds_oldest_range_and_resets_provider_session() {
     let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
     let registry = Registry::new(provider.clone()).await;
     let mut agent = Agent::new(provider, registry);
-    agent
-        .registry
-        .compaction()
-        .write()
-        .await
-        .set_standard_compaction_enabled(true);
-    // These tests cover the standard (reactive) compaction path, not folding.
-    agent
-        .registry
-        .compaction()
-        .write()
-        .await
-        .set_mode(crate::config::CompactionMode::Reactive);
-
-    for i in 0..30 {
+    {
+        let compaction = agent.registry.compaction();
+        let mut manager = compaction.write().await;
+        manager.set_standard_compaction_enabled(false);
+        manager.set_mode(crate::config::CompactionMode::ModelDriven);
+        manager.set_fold_keep_recent(2);
+        manager.set_fold_keep_candidate_recent(2);
+        manager.set_fold_keep_tail_tokens(0);
+    }
+    for i in 0..20 {
         agent.add_message(
             Role::User,
             vec![ContentBlock::Text {
-                text: format!("turn {i} {}", "x".repeat(120)),
+                text: format!("turn {i} {}", "x".repeat(500)),
                 cache_control: None,
             }],
         );
     }
-
     agent.provider_session_id = Some("stale-provider-session".to_string());
     agent.session.provider_session_id = Some("stale-provider-session".to_string());
 
-    let provider_messages = agent.provider_messages();
-    let (message, success) = agent.request_manual_compaction();
-    assert!(success, "manual compaction should start: {message}");
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut event = None;
-    let mut compacted_messages = Vec::new();
-    while Instant::now() < deadline {
-        let (messages, maybe_event) = agent.messages_for_provider();
-        if maybe_event.is_some() {
-            event = maybe_event;
-            compacted_messages = messages;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    let event = event.expect("manual compaction event should be applied");
-    assert_eq!(event.trigger, "manual");
-    assert!(agent.session.compaction.is_some());
+    let before = agent.provider_messages();
+    let outcome = agent.compact_command(&[]).await;
+    assert!(
+        outcome.success,
+        "manual /compact should fold: {}",
+        outcome.message
+    );
+    assert!(outcome.data["fold_count"].as_u64().unwrap_or(0) >= 1);
     assert!(agent.provider_session_id.is_none());
     assert!(agent.session.provider_session_id.is_none());
-    assert!(compacted_messages.len() < provider_messages.len());
-    match &compacted_messages[0].content[0] {
-        ContentBlock::Text { text, .. } => {
-            assert!(text.contains("Previous Conversation Summary"));
-            assert!(text.contains("manual summary from native-auto provider"));
-        }
-        other => panic!("expected text summary block, got {other:?}"),
-    }
+    assert!(agent.session.compaction.is_some());
+
+    let (messages, _) = agent.messages_for_provider();
+    assert!(messages.len() < before.len());
+    assert!(
+        messages
+            .iter()
+            .any(jcode_compaction_core::folding::is_fold_summary_message),
+        "provider view should carry the fold summary"
+    );
 }
 
 // ── InterruptSignal tests ────────────────────────────────────────────────
@@ -3366,7 +3350,7 @@ async fn resume_heals_stale_credential_route_after_credential_type_change() {
 mod additional_working_directory_moves_preserve_first_active_session_origin;
 
 #[tokio::test]
-async fn manual_compaction_disabled_replies_with_compress_hint() {
+async fn compact_command_explains_when_nothing_is_foldable() {
     let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
     let registry = Registry::new(provider.clone()).await;
     let mut agent = Agent::new(provider, registry);
@@ -3375,11 +3359,19 @@ async fn manual_compaction_disabled_replies_with_compress_hint() {
         .compaction()
         .write()
         .await
-        .set_standard_compaction_enabled(false);
-    let (message, success) = agent.request_manual_compaction();
-    assert!(!success);
-    assert_eq!(
-        message,
-        crate::compaction::STANDARD_COMPACTION_DISABLED_MESSAGE
+        .set_mode(crate::config::CompactionMode::ModelDriven);
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "short question".to_string(),
+            cache_control: None,
+        }],
+    );
+    let outcome = agent.compact_command(&[]).await;
+    assert!(!outcome.success);
+    assert!(
+        outcome.message.contains("Nothing foldable"),
+        "expected the reason, got: {}",
+        outcome.message
     );
 }

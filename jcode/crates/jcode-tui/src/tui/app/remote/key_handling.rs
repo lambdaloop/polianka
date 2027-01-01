@@ -7,6 +7,24 @@ mod runtime_commands;
 use runtime_commands::apply_remote_effort_direction;
 use runtime_commands::ssh_runtime_command;
 
+/// Session commands that always belong to the daemon, in every remote mode.
+///
+/// `/compact`, `/autocompact` and `/context` read or mutate the server-side
+/// compaction engine (plan 7.1), so the laptop never proxies them to a local
+/// manager that does not own the session.
+fn session_state_runtime_command(input: &str) -> Option<(&'static str, Vec<String>)> {
+    let mut words = input.split_whitespace();
+    let token = words.next()?;
+    let command = match token {
+        "/compact" => "compact",
+        "/autocompact" => "autocompact",
+        "/context" => "context",
+        _ => return None,
+    };
+    Some((command, words.map(str::to_string).collect()))
+}
+
+
 use super::*;
 use crate::tui::app as app_mod;
 use crate::tui::app::PendingRemoteRewindNotice;
@@ -250,6 +268,11 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
         if let Some((command, args)) = ssh_runtime_command(trimmed)
             && (crate::tui::is_ssh_remote() || command == "poke")
         {
+            remote.runtime_command(command, args).await?;
+            app.set_status_notice(format!("Requested remote {command}"));
+            return Ok(());
+        }
+        if let Some((command, args)) = session_state_runtime_command(trimmed) {
             remote.runtime_command(command, args).await?;
             app.set_status_notice(format!("Requested remote {command}"));
             return Ok(());
@@ -1459,38 +1482,6 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
                 )
                 .await?;
             }
-            return Ok(());
-        }
-
-        if trimmed == "/compact" {
-            app.push_display_message(DisplayMessage::system(
-                "Requesting compaction...".to_string(),
-            ));
-            remote.compact().await?;
-            return Ok(());
-        }
-
-        if trimmed == "/compact mode" || trimmed == "/compact mode status" {
-            let mode = app
-                .remote_compaction_mode
-                .clone()
-                .unwrap_or(crate::config::CompactionMode::Reactive);
-            app.push_display_message(DisplayMessage::system(format!(
-                        "Compaction mode: {}\nAvailable: reactive, proactive, semantic, model_driven (alias: fold)\nUse /compact mode <mode> to change it for this session.",
-                        mode.as_str()
-                    )));
-            return Ok(());
-        }
-
-        if let Some(mode_str) = trimmed.strip_prefix("/compact mode ") {
-            let mode_str = mode_str.trim();
-            let Some(mode) = crate::config::CompactionMode::parse(mode_str) else {
-                app.push_display_message(DisplayMessage::error(
-                    "Usage: /compact mode <reactive|proactive|semantic|model_driven|fold>".to_string(),
-                ));
-                return Ok(());
-            };
-            remote.set_compaction_mode(mode).await?;
             return Ok(());
         }
 
