@@ -1918,6 +1918,7 @@ include!("tests/cache_retention_routes.rs");
 include!("tests/cache_prompt_accounting.rs");
 include!("tests/context_revision_freshness.rs");
 include!("tests/context_telemetry.rs");
+include!("tests/forced_fold_turn.rs");
 
 #[path = "tests_additional_tests.rs"]
 mod additional_materialized_provider_messages_share_payload_and_detach_on_edit;

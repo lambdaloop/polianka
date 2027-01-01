@@ -114,6 +114,7 @@ impl Agent {
             };
             self.forced_fold_turn_revision = Some(manager.context_revision());
             self.request_options = jcode_provider_core::RequestOptions::forced_tool("fold");
+            manager.note_forced_fold_turn();
             logging::info(&format!(
                 "Forced fold turn: sweep gate would fold {} range(s); asking the model to call fold before the extractive fallback",
                 ranges.len()

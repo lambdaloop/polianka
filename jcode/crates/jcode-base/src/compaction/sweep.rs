@@ -856,6 +856,14 @@ impl CompactionManager {
         self.last_gate_report.take()
     }
 
+    /// Mark the last gate answer as answered by a forced `fold` turn instead of
+    /// an extractive commit (plan 7.2), so telemetry names the path that ran.
+    pub fn note_forced_fold_turn(&mut self) {
+        if let Some(report) = self.last_gate_report.as_mut() {
+            report.reason = "forced_fold_turn".to_string();
+        }
+    }
+
     /// Counters the sweep keeps: calls since the last commit and tokens added
     /// since the last fold or nudge.
     pub fn sweep_counters(&self) -> (u32, u64) {

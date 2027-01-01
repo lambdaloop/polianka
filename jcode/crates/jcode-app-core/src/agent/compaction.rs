@@ -320,7 +320,10 @@ impl CompactOutcome {
 /// gate is on, the window is not overflowing (hard overflow keeps the extractive
 /// fallback immediate), the model declined the last nudge, this trigger has not
 /// forced a turn yet, and the `fold` tool is exposed.
-pub(crate) fn forced_fold_turn_allowed(
+///
+/// Shared with the TUI-local sweep gate so both request paths force the same
+/// turn under the same conditions.
+pub fn forced_fold_turn_allowed(
     force_fold_turn: bool,
     overflow: bool,
     nudge_outstanding: bool,

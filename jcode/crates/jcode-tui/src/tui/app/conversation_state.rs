@@ -284,6 +284,11 @@ impl App {
                 crate::compaction::live_session::publish(&self.session.id, &compaction);
                 let event = manager.take_compaction_event();
                 let folded = crate::compaction::live_session::take_dirty(&self.session.id);
+                if folded {
+                    // A fold landed: the model acted on the offer, so the gate may
+                    // offer again and may no longer force a fold turn for it.
+                    self.fold_nudge_outstanding = false;
+                }
                 if event.is_some() || discarded_oversized_native || folded {
                     self.sync_session_compaction_state_from_manager(&manager);
                 }
@@ -341,6 +346,9 @@ impl App {
                 self.add_provider_message(message.clone());
                 messages.push(message);
             }
+            // The offer is outstanding until a fold lands: the sweep gate may
+            // force one `fold` turn only after the model declined it.
+            self.fold_nudge_outstanding = true;
         }
     }
 
@@ -364,6 +372,8 @@ impl App {
     pub(super) fn handle_compaction_event(&mut self, event: CompactionEvent) {
         self.commit_pending_streaming_assistant_message();
         self.invalidate_kv_cache_after_compaction();
+        // A fold landed, so the previous nudge offer is answered.
+        self.fold_nudge_outstanding = false;
         // Next telemetry row reports what changed since the previous request.
         self.context_telemetry.saved_this_turn = event.tokens_saved;
         self.context_telemetry.fold_kind = Some(event.trigger.clone());

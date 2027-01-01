@@ -1022,6 +1022,14 @@ pub struct App {
     // Latest fold-aware accounting snapshot published by the compaction engine
     // (remote: from `ServerEvent::ContextState`; local: read from the manager).
     context_state: Option<crate::compaction::ContextSnapshot>,
+    // Local sweep gate (plan 7.2): the last fold nudge was offered and no fold
+    // landed since, so the gate may force one `fold` tool turn.
+    fold_nudge_outstanding: bool,
+    // Context revision at which the gate forced a `fold` turn; one per trigger.
+    forced_fold_turn_revision: Option<u64>,
+    // Per-request transport options. Every assembly starts from defaults; the
+    // sweep gate sets a forced `fold` tool choice for one turn.
+    request_options: jcode_provider_core::RequestOptions,
     // Track last streaming activity for "stale" detection
     last_stream_activity: Option<Instant>,
     // Wall-clock time when the last assistant response was completed/pushed

@@ -42,9 +42,11 @@ impl PendingStreamingTools {
 }
 
 impl App {
-    /// Sweep gate (plan 5.1/5.2): commit a deterministic extractive fold when the
-    /// gate says a fold is due. Remote sessions run the gate on the server.
-    async fn apply_sweep_gate(&mut self) {
+    /// Sweep gate (plan 5.1/5.2/7.2): commit a deterministic extractive fold when
+    /// the gate says a fold is due, or ask the model for one forced `fold` turn
+    /// when it already declined the last nudge. Remote sessions run the gate on
+    /// the server.
+    pub(super) async fn apply_sweep_gate(&mut self, tools: &[ToolDefinition]) {
         if self.is_remote {
             return;
         }
@@ -82,6 +84,22 @@ impl App {
             Ok(manager) => manager,
             Err(_) => return,
         };
+        // Last resort (plan 7.2): when the gate would commit extractive folds
+        // and the model already declined the last nudge, force one `fold` turn
+        // instead. Hard overflow never waits for the model.
+        if self.should_force_fold_turn(&manager, &decision, tools) {
+            let crate::compaction::SweepDecision::FoldNow { ranges, .. } = &decision else {
+                return;
+            };
+            self.forced_fold_turn_revision = Some(manager.context_revision());
+            manager.note_forced_fold_turn();
+            self.request_options = jcode_provider_core::RequestOptions::forced_tool("fold");
+            crate::logging::info(&format!(
+                "TUI forced fold turn: sweep gate would fold {} range(s); asking the model to call fold before the extractive fallback",
+                ranges.len()
+            ));
+            return;
+        }
         match manager.commit_sweep(&decision) {
             Ok(folded) => crate::logging::info(&format!(
                 "TUI sweep fold committed: {} message(s) folded",
@@ -89,6 +107,28 @@ impl App {
             )),
             Err(err) => crate::logging::warn(&format!("TUI sweep fold failed: {}", err)),
         }
+    }
+
+    /// Whether to replace this assembly's extractive sweep with one forced
+    /// `fold` tool call: the config gate is on, the model already declined the
+    /// last nudge, the fold tool is exposed, the window is not overflowing, and
+    /// this trigger has not been forced yet (one forced turn per trigger).
+    fn should_force_fold_turn(
+        &self,
+        manager: &crate::compaction::CompactionManager,
+        decision: &crate::compaction::SweepDecision,
+        tools: &[ToolDefinition],
+    ) -> bool {
+        let crate::compaction::SweepDecision::FoldNow { overflow, .. } = decision else {
+            return false;
+        };
+        crate::agent::compaction::forced_fold_turn_allowed(
+            manager.compaction_config().force_fold_turn,
+            *overflow,
+            self.fold_nudge_outstanding,
+            self.forced_fold_turn_revision == Some(manager.context_revision()),
+            tools.iter().any(|tool| tool.name == "fold"),
+        )
     }
 
     /// Commit a `ConsolidateNow` decision. A group holding model-written
@@ -239,13 +279,16 @@ impl App {
                 return Ok(());
             }
 
-            self.apply_sweep_gate().await;
+            let tools = self.registry.definitions(None).await;
+            // Every request starts from plain transport defaults; the sweep gate
+            // below may ask for a forced fold turn (plan 7.2).
+            self.request_options = jcode_provider_core::RequestOptions::none();
+            self.apply_sweep_gate(&tools).await;
             let (mut provider_messages, compaction_event) = self.messages_for_provider();
             if let Some(event) = compaction_event {
                 self.handle_compaction_event(event);
             }
 
-            let tools = self.registry.definitions(None).await;
             self.auto_fold_context(&tools, &mut provider_messages).await;
             self.append_context_fold_nudge(&tools, &mut provider_messages);
             let memory_pending = self.build_memory_prompt_nonblocking(&provider_messages);
@@ -291,6 +334,7 @@ impl App {
             let session_id_clone = self.provider_session_id.clone();
             let static_part = split_prompt.static_part.clone();
             let dynamic_part = split_prompt.dynamic_part.clone();
+            let request_options = self.request_options.clone();
             self.begin_kv_cache_request(
                 &request_messages[..cache_signature_len],
                 &tools,
@@ -299,12 +343,13 @@ impl App {
             );
 
             // Make API call non-blocking - poll it in select! so we can handle input while waiting
-            let mut api_future = std::pin::pin!(provider.complete_split(
+            let mut api_future = std::pin::pin!(provider.complete_split_with_options(
                 &request_messages,
                 &tools,
                 &static_part,
                 &dynamic_part,
-                session_id_clone.as_deref()
+                session_id_clone.as_deref(),
+                &request_options
             ));
 
             let mut stream = loop {
