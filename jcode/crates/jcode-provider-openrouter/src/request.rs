@@ -42,6 +42,51 @@ fn orphan_tool_output_to_user_message(
     }))
 }
 
+/// Whether a stored reasoning detail declares which upstream field/model
+/// produced it. The Architect/OpenRouter exchange only replays reasoning in a
+/// field the upstream actually used, and responses carry that provenance in
+/// `source`. When source is present we can prefer the structured field instead
+/// of duplicating the text into assistant `content`.
+fn reasoning_detail_has_source(detail: &Value) -> bool {
+    let Some(source) = detail.get("source").and_then(Value::as_object) else {
+        return false;
+    };
+    let field = source
+        .get("field")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty());
+    let model = source
+        .get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty());
+    field && model
+}
+
+/// Opaque reasoning that cannot be represented as readable text, such as
+/// encrypted reasoning blocks. These never duplicate an inline `<think>`
+/// fallback, so they are kept even when readable reasoning is inlined.
+fn reasoning_detail_is_opaque(detail: &Value) -> bool {
+    let Some(object) = detail.as_object() else {
+        return false;
+    };
+    if object
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kind.contains("encrypted"))
+    {
+        return true;
+    }
+    let has_readable_text = object
+        .get("text")
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.trim().is_empty())
+        || object
+            .get("summary")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty());
+    !has_readable_text && (object.get("data").is_some() || object.get("signature").is_some())
+}
+
 /// Options controlling OpenAI-compatible chat request serialization.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ChatMessageOptions {
@@ -53,12 +98,12 @@ pub struct ChatMessageOptions {
     /// Replay stored structured `reasoning_details` verbatim (carrying upstream
     /// `source`, `signature`, or encrypted blocks for OpenRouter / Architect).
     pub replay_reasoning_details: bool,
-    /// Also inline readable reasoning in assistant `content` wrapped in
-    /// `<think>...</think>`. Architect upstream providers disagree on which
-    /// reasoning fields they preserve: some strip `reasoning_content`, some
-    /// strip unsourced `reasoning_details`, and plain assistant `content` is
-    /// preserved by every provider probed, so Architect requests carry the
-    /// reasoning in content as a transport-independent fallback.
+    /// Inline readable reasoning in assistant `content` wrapped in
+    /// `<think>...</think>` when stored `reasoning_details` do not declare a
+    /// replay `source`. Architect upstream providers disagree on which
+    /// reasoning fields they preserve: sourced `reasoning_details` are
+    /// replayed structurally, while unsourced details are stripped and only
+    /// plain assistant `content` reaches the model.
     pub inline_reasoning_fallback: bool,
     pub allow_image_input: bool,
 }
@@ -307,16 +352,27 @@ pub fn build_chat_messages_with_options(
 
                 let has_reasoning_content = !reasoning_content.is_empty();
                 let has_reasoning_details = !reasoning_details.is_empty();
+                let has_sourced_reasoning_details = replay_reasoning_details
+                    && has_reasoning_details
+                    && reasoning_details.iter().any(reasoning_detail_has_source);
+                // Prefer structured replay when the upstream told us where its
+                // reasoning came from. Only fall back to inlining `<think>`
+                // in `content` for reasoning whose details lack a source: the
+                // exchange strips those structured fields. This needs no
+                // probing; `reasoning_details[].source` comes from the API
+                // response itself.
+                let prefer_structured_reasoning = replay_reasoning && has_sourced_reasoning_details;
                 let mut effective_text_content = text_content;
-                // When the inline fallback is active (Architect), the readable
-                // reasoning travels in `content` as a <think> block. Do not
-                // repeat the same text in `reasoning_content` or
+                // When structured replay is unavailable, the readable reasoning
+                // travels in `content` as a <think> block. Do not repeat the
+                // same text in `reasoning_content` or readable
                 // `reasoning_details`: that triples the prompt cost and buys
-                // no compatibility. Keep encrypted-only details, and keep the
-                // tiny placeholder below for tool-call history that needs the
-                // field present.
-                let readable_reasoning_in_content =
-                    replay_reasoning && inline_reasoning_fallback && has_reasoning_content;
+                // no compatibility. Opaque/encrypted details are still kept
+                // because they carry no readable duplicate.
+                let readable_reasoning_in_content = replay_reasoning
+                    && inline_reasoning_fallback
+                    && has_reasoning_content
+                    && !prefer_structured_reasoning;
                 if readable_reasoning_in_content
                     && !effective_text_content.trim_start().starts_with("<think>")
                 {
@@ -345,12 +401,19 @@ pub fn build_chat_messages_with_options(
                     assistant_msg["reasoning_content"] = serde_json::json!(" ");
                 }
 
-                if replay_reasoning
-                    && replay_reasoning_details
-                    && has_reasoning_details
-                    && !readable_reasoning_in_content
-                {
-                    assistant_msg["reasoning_details"] = serde_json::json!(reasoning_details);
+                if replay_reasoning && replay_reasoning_details && has_reasoning_details {
+                    let details_to_replay: Vec<Value> = if readable_reasoning_in_content {
+                        reasoning_details
+                            .iter()
+                            .filter(|detail| reasoning_detail_is_opaque(detail))
+                            .cloned()
+                            .collect()
+                    } else {
+                        reasoning_details.clone()
+                    };
+                    if !details_to_replay.is_empty() {
+                        assistant_msg["reasoning_details"] = serde_json::json!(details_to_replay);
+                    }
                 }
 
                 let has_text_content = !effective_text_content.is_empty();
@@ -857,7 +920,7 @@ mod request_tests {
     }
 
     #[test]
-    fn inline_reasoning_fallback_sends_reasoning_only_once_in_content() {
+    fn sourced_reasoning_details_are_preferred_over_inline_fallback() {
         let details = vec![
             json!({
                 "index": 0,
@@ -914,17 +977,18 @@ mod request_tests {
             .find(|message| message["role"] == "assistant")
             .expect("assistant turn");
 
+        assert!(
+            assistant.get("content").is_none(),
+            "sourced details should not be duplicated into an inline think block: {assistant}"
+        );
         assert_eq!(
-            assistant["content"], "<think>\nprior thought\n</think>",
-            "Architect fallback must inline readable reasoning even when details are sourced: {assistant}"
+            assistant["reasoning_details"],
+            json!(details),
+            "sourced reasoning_details (including encrypted blocks) must replay structurally: {assistant}"
         );
-        assert!(
-            assistant.get("reasoning_details").is_none(),
-            "inlined reasoning must not also be replayed as reasoning_details: {assistant}"
-        );
-        assert!(
-            assistant.get("reasoning_content").is_none(),
-            "inlined reasoning must not also be replayed as reasoning_content: {assistant}"
+        assert_eq!(
+            assistant["reasoning_content"], "prior thought",
+            "readable reasoning should still be sent in reasoning_content alongside sourced details: {assistant}"
         );
     }
 
@@ -1055,6 +1119,77 @@ mod request_tests {
             .expect("assistant turn");
         assert_eq!(assistant["reasoning_details"], details);
         assert!(assistant.get("content").is_none());
+    }
+
+    #[test]
+    fn unsourced_inline_fallback_preserves_encrypted_reasoning_details() {
+        let encrypted = json!({
+            "index": 1,
+            "type": "reasoning.encrypted",
+            "data": "opaque",
+            "format": "openai-responses-v1"
+        });
+        let details = json!([
+            {
+                "index": 0,
+                "type": "reasoning.text",
+                "text": "unsourced prior thought"
+            },
+            encrypted.clone()
+        ]);
+        let messages = vec![
+            Message::user("first"),
+            Message {
+                role: Role::Assistant,
+                content: vec![
+                    ContentBlock::ProviderNative {
+                        provider: PROVIDER_NATIVE_OPENROUTER_REASONING.to_string(),
+                        item: json!({"type": "reasoning_details", "details": details}),
+                    },
+                    ContentBlock::Reasoning {
+                        text: "unsourced prior thought".to_string(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "call_1".to_string(),
+                        name: "read".to_string(),
+                        input: json!({"path": "a.txt"}),
+                        thought_signature: None,
+                    },
+                ]
+                .into(),
+                timestamp: None,
+                tool_duration_ms: None,
+            },
+            Message::tool_result("call_1", "file body", false),
+        ];
+        let api_messages = build_chat_messages_with_options(
+            &messages,
+            "",
+            ChatMessageOptions {
+                replay_reasoning: true,
+                synthesize_reasoning_content: false,
+                replay_reasoning_details: true,
+                inline_reasoning_fallback: true,
+                allow_image_input: false,
+            },
+        );
+        let assistant = api_messages
+            .iter()
+            .find(|message| message["role"] == "assistant")
+            .expect("assistant turn");
+        assert_eq!(
+            assistant["content"], "<think>\nunsourced prior thought\n</think>",
+            "unsourced readable reasoning still uses the inline fallback: {assistant}"
+        );
+        assert!(
+            assistant.get("reasoning_content").is_none(),
+            "inline fallback must not duplicate reasoning_content: {assistant}"
+        );
+        assert_eq!(
+            assistant["reasoning_details"],
+            json!([encrypted]),
+            "encrypted details must survive the inline fallback because they carry no readable duplicate: {assistant}"
+        );
     }
 }
 

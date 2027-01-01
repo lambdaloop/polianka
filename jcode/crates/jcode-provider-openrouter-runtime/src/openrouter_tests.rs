@@ -4657,7 +4657,7 @@ fn run_architect_capture(messages: Vec<Message>, session_id: &str) -> serde_json
 }
 
 #[test]
-fn architect_wire_request_replays_reasoning_once_in_content() {
+fn architect_wire_request_prefers_sourced_reasoning_details() {
     let _lock = ENV_LOCK.lock();
     let details = serde_json::json!([{
         "index": 0,
@@ -4680,17 +4680,17 @@ fn architect_wire_request_replays_reasoning_once_in_content() {
         body["exchange"]["session"]["sticky"],
         serde_json::json!(true)
     );
-    assert_eq!(
-        assistant["content"], "<think>\nprior thought\n</think>",
-        "Architect subproviders disagree on replayed reasoning fields, so the readable text is inlined: {assistant}"
-    );
-    assert_eq!(
-        assistant["reasoning_content"], " ",
-        "the reasoning_content field stays present for DeepSeek thinking tool history with only a placeholder: {assistant}"
-    );
     assert!(
-        assistant.get("reasoning_details").is_none(),
-        "the inlined reasoning must not be duplicated into reasoning_details: {assistant}"
+        assistant.get("content").is_none(),
+        "sourced reasoning_details must not also be inlined into content: {assistant}"
+    );
+    assert_eq!(
+        assistant["reasoning_content"], "prior thought",
+        "readable reasoning is sent alongside sourced details: {assistant}"
+    );
+    assert_eq!(
+        assistant["reasoning_details"], details,
+        "sourced details must replay structurally for Architect: {assistant}"
     );
 }
 
