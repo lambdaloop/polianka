@@ -326,7 +326,7 @@ fn resume_invocation_args_omits_blank_socket() {
 /// before the env lock is released, otherwise the restore lands while another
 /// test owns the lock and stomps its scoped home with ours.
 struct PinnedResumeTestHome {
-    home: EnvVarGuard,
+    _home: EnvVarGuard,
     _temp: tempfile::TempDir,
     _env_lock: std::sync::MutexGuard<'static, ()>,
 }
@@ -339,7 +339,7 @@ fn pinned_resume_test_home() -> PinnedResumeTestHome {
     std::fs::write(current.join("jcode"), b"#!/bin/sh\n").expect("write fake jcode binary");
     let home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
     PinnedResumeTestHome {
-        home,
+        _home: home,
         _temp: temp,
         _env_lock: env_lock,
     }
