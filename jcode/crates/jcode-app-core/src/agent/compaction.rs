@@ -618,9 +618,32 @@ pub fn run_autocompact_command(
                     }
                 }
             }
+            "soft" | "soft-limit" => {
+                match parse_token_ceiling(&words) {
+                    Ok(value) => {
+                        policy.sweep_soft_limit_tokens = Some(value);
+                        changed = true;
+                    }
+                    Err(error_text) => error = Some(error_text),
+                }
+            }
+            "hard" | "hard-limit" => match parse_token_ceiling(&words) {
+                Ok(value) => {
+                    policy.sweep_hard_limit_tokens = Some(value);
+                    changed = true;
+                }
+                Err(error_text) => error = Some(error_text),
+            },
+            "consolidate" | "consolidation" => match parse_token_ceiling(&words) {
+                Ok(value) => {
+                    policy.sweep_consolidate_summary_tokens = Some(value);
+                    changed = true;
+                }
+                Err(error_text) => error = Some(error_text),
+            },
             other => {
                 error = Some(format!(
-                    "Unknown /autocompact option '{other}'. Usage: /autocompact [on|off|status|threshold <fraction>|cut <fraction>|calls <n>]"
+                    "Unknown /autocompact option '{other}'. Usage: /autocompact [on|off|status|threshold <fraction>|cut <fraction>|calls <n>|soft <tokens>|hard <tokens>|consolidate <tokens>]"
                 ));
             }
         }
@@ -657,6 +680,22 @@ pub fn run_autocompact_command(
     }
 }
 
+fn parse_token_ceiling(words: &[&str]) -> Result<usize, String> {
+    if words.len() != 2 {
+        return Err(format!("Usage: /autocompact {} <tokens>", words[0]));
+    }
+    let raw = words[1].trim();
+    let parsed = raw
+        .parse::<usize>()
+        .map_err(|_| format!("'{}' is not a whole number of tokens. Use 0 to turn the ceiling off.", raw))?;
+    if parsed > 10_000_000 {
+        return Err(format!(
+            "Token ceilings must be at most 10000000; got {parsed}."
+        ));
+    }
+    Ok(parsed)
+}
+
 fn parse_fraction(word: &str) -> Result<f32, String> {
     let trimmed = word.trim().trim_end_matches('%');
     let value: f32 = trimmed
@@ -686,6 +725,9 @@ pub fn compaction_policy_report(
         "sweep_target_usage": cfg.sweep_target_usage,
         "sweep_min_cut_fraction": cfg.sweep_min_cut_fraction,
         "sweep_max_calls_between": cfg.sweep_max_calls_between,
+        "sweep_soft_limit_tokens": cfg.sweep_soft_limit_tokens,
+        "sweep_hard_limit_tokens": cfg.sweep_hard_limit_tokens,
+        "sweep_consolidate_summary_tokens": cfg.sweep_consolidate_summary_tokens,
         "fold_keep_recent": cfg.fold_keep_recent,
         "fold_keep_candidate_recent": cfg.fold_keep_candidate_recent,
         "fold_keep_tail_tokens": cfg.fold_keep_tail_tokens,
@@ -697,17 +739,30 @@ pub fn compaction_policy_report(
 
 /// Human-readable sweep policy summary shared by `/autocompact` and `/compact status`.
 pub fn policy_summary_text(cfg: &crate::config::CompactionConfig) -> String {
+    let ceiling = |tokens: usize| {
+        if tokens == 0 {
+            "off".to_string()
+        } else {
+            format!("{tokens} tokens")
+        }
+    };
     format!(
         "autocompact: {}\n\
         sweep target: {:.0}% of the usable window\n\
         minimum cut: {:.0}% of the projected prompt\n\
         calls between sweeps: {}\n\
+        soft ceiling: {}\n\
+        hard ceiling: {}\n\
+        consolidate summaries at: {}\n\
         retention: {} verbatim messages, {} candidate window, {} tail tokens\n\
         summarizer: {}",
         if cfg.sweep_enabled { "on" } else { "off" },
         cfg.sweep_target_usage * 100.0,
         cfg.sweep_min_cut_fraction * 100.0,
         cfg.sweep_max_calls_between,
+        ceiling(cfg.sweep_soft_limit_tokens),
+        ceiling(cfg.sweep_hard_limit_tokens),
+        ceiling(cfg.sweep_consolidate_summary_tokens),
         cfg.fold_keep_recent,
         cfg.fold_keep_candidate_recent,
         cfg.fold_keep_tail_tokens,
@@ -2643,6 +2698,21 @@ mod manual_compact_tests {
         assert!(calls.success, "{}", calls.message);
         assert_eq!(calls.data["sweep_max_calls_between"], 3);
 
+        let soft = run_autocompact_command(&compaction, &args(&["soft", "1000"]));
+        assert!(soft.success, "{}", soft.message);
+        assert_eq!(soft.data["sweep_soft_limit_tokens"], 1000);
+
+        let hard = run_autocompact_command(&compaction, &args(&["hard", "2000"]));
+        assert!(hard.success, "{}", hard.message);
+        assert_eq!(hard.data["sweep_hard_limit_tokens"], 2000);
+
+        let consolidate = run_autocompact_command(&compaction, &args(&["consolidate", "500"]));
+        assert!(consolidate.success, "{}", consolidate.message);
+        assert_eq!(consolidate.data["sweep_consolidate_summary_tokens"], 500);
+        assert!(consolidate.message.contains("soft ceiling: 1000 tokens"));
+        assert!(consolidate.message.contains("hard ceiling: 2000 tokens"));
+        assert!(consolidate.message.contains("consolidate summaries at: 500 tokens"));
+
         let configured = {
             let guard = compaction.try_read().expect("manager readable");
             guard.compaction_config().clone()
@@ -2650,17 +2720,37 @@ mod manual_compact_tests {
         assert_eq!(configured.sweep_enabled, true);
         assert!((configured.sweep_target_usage - 0.75).abs() < 1e-6);
         assert_eq!(configured.sweep_max_calls_between, 3);
+        assert_eq!(configured.sweep_soft_limit_tokens, 1000);
+        assert_eq!(configured.sweep_hard_limit_tokens, 2000);
+        assert_eq!(configured.sweep_consolidate_summary_tokens, 500);
 
         let status = run_autocompact_command(&compaction, &args(&["status"]));
         assert!(status.success);
         assert!(!status.message.contains("autocompact updated"));
         assert!(status.message.contains("75%"));
+        assert!(status.message.contains("soft ceiling: 1000 tokens"));
+        assert!(status.message.contains("hard ceiling: 2000 tokens"));
+        assert!(status.message.contains("consolidate summaries at: 500 tokens"));
+        assert_eq!(status.data["sweep_soft_limit_tokens"], 1000);
+        assert_eq!(status.data["sweep_hard_limit_tokens"], 2000);
+        assert_eq!(status.data["sweep_consolidate_summary_tokens"], 500);
+
+        let off_ceiling = run_autocompact_command(&compaction, &args(&["soft", "0"]));
+        assert!(off_ceiling.success, "{}", off_ceiling.message);
+        assert_eq!(off_ceiling.data["sweep_soft_limit_tokens"], 0);
+        assert!(off_ceiling.message.contains("soft ceiling: off"));
 
         let invalid = run_autocompact_command(&compaction, &args(&["cut", "2"]));
         assert!(!invalid.success);
         assert!(invalid.message.contains("0.05 and 0.90"));
         let bad_calls = run_autocompact_command(&compaction, &args(&["calls", "0"]));
         assert!(!bad_calls.success);
+        let bad_soft = run_autocompact_command(&compaction, &args(&["soft", "lots"]));
+        assert!(!bad_soft.success);
+        assert!(bad_soft.message.contains("not a whole number"));
+        let missing_hard = run_autocompact_command(&compaction, &args(&["hard"]));
+        assert!(!missing_hard.success);
+        assert!(missing_hard.message.contains("Usage: /autocompact hard <tokens>"));
         let unknown = run_autocompact_command(&compaction, &args(&["bogus"]));
         assert!(!unknown.success);
         assert!(unknown.message.contains("Unknown /autocompact option"));

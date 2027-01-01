@@ -898,6 +898,18 @@ impl App {
                     "/autocompact calls 1".into(),
                     "Calls to wait between automatic sweeps",
                 ),
+                (
+                    "/autocompact soft 100000".into(),
+                    "Soft prompt ceiling in tokens (0 = off)",
+                ),
+                (
+                    "/autocompact hard 200000".into(),
+                    "Hard prompt ceiling in tokens (0 = off)",
+                ),
+                (
+                    "/autocompact consolidate 20000".into(),
+                    "Consolidate fold summaries past this many tokens (0 = never)",
+                ),
             ];
             return self.rank_suggestions(input, suggestions);
         }

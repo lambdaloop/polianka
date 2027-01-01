@@ -353,7 +353,7 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, area: Rect, scroll: usize, ap
         "Fold the oldest foldable range now (sweep gate bypassed)",
     ));
     lines.push(help_entry(
-        "/autocompact [on|off|threshold <0-1>|cut <0-1>|calls <n>]",
+        "/autocompact [on|off|threshold <0-1>|cut <0-1>|calls <n>|soft <tokens>|hard <tokens>|consolidate <tokens>]",
         "Show or tune automatic context folding",
     ));
     lines.push(help_entry(
