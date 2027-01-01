@@ -134,3 +134,41 @@ fn context_telemetry_row_applies_declared_split_accounting() {
     );
     assert_eq!(row.observed_tokens, observed);
 }
+
+#[test]
+fn context_telemetry_row_carries_the_sweep_gate_decision() {
+    let _env_lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().expect("temp dir");
+    let _home = TelemetryHomeGuard::new(home.path());
+    let mut app = create_test_app();
+    app.context_limit = 200_000;
+
+    // The gate runs at request assembly; a one-message transcript defers with
+    // nothing to fold, and that decision lands in the telemetry row.
+    let messages = vec![Message::user("prompt")];
+    let decision = {
+        let compaction = app.registry.compaction();
+        let mut manager = compaction.try_write().expect("compaction manager writable");
+        manager.sweep_gate(&messages, 200_000, 8_192, true)
+    };
+    assert!(decision.is_defer(), "nothing foldable in a tiny transcript");
+
+    complete_test_request(&mut app, 1_000, 0, 0);
+
+    let rows = read_telemetry_rows(&app.session.id);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.gate.as_deref(), Some("defer"));
+    assert_eq!(row.reason.as_deref(), Some("nothing_foldable"));
+    assert!(row.projected.is_some(), "the gate projection travels with the row");
+    assert!(row.usable_window.unwrap_or(0) > 0);
+    assert_eq!(row.ranges, Some(0));
+    assert_eq!(row.overflow, Some(false));
+
+    // The report is consumed once: the next row carries no stale gate answer.
+    complete_test_request(&mut app, 1_000, 0, 0);
+    let rows = read_telemetry_rows(&app.session.id);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].gate, None);
+    assert_eq!(rows[1].reason, None);
+}

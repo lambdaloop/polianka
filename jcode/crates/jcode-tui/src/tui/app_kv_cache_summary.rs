@@ -235,9 +235,9 @@ impl App {
         let fold_numbers = self
             .registry
             .compaction()
-            .try_read()
+            .try_write()
             .ok()
-            .map(|manager| {
+            .map(|mut manager| {
                 let (folded, folds, summary_chars, budget) = manager.fold_telemetry_numbers();
                 (
                     folded,
@@ -245,19 +245,37 @@ impl App {
                     summary_chars,
                     budget,
                     manager.estimate_calibration(),
+                    // The gate report is consumed here so a row describes only
+                    // the request assembly that produced it (plan 5.1).
+                    manager.take_sweep_report(),
                 )
             });
-        let (folded_chars_saved, active_folds, summary_chars, budget, calibration) = fold_numbers
-            .map(|(folded, folds, summary_chars, budget, calibration)| {
-                (
-                    Some(folded),
-                    Some(folds),
-                    Some(summary_chars),
-                    Some(budget),
-                    Some(calibration),
+        let (folded_chars_saved, active_folds, summary_chars, budget, calibration, sweep_report) =
+            fold_numbers
+                .map(
+                    |(folded, folds, summary_chars, budget, calibration, sweep_report)| {
+                        (
+                            Some(folded),
+                            Some(folds),
+                            Some(summary_chars),
+                            Some(budget),
+                            Some(calibration),
+                            sweep_report,
+                        )
+                    },
                 )
-            })
-            .unwrap_or((None, None, None, None, None));
+                .unwrap_or((None, None, None, None, None, None));
+        let (gate, reason, projected, usable_window, ranges, overflow) = match sweep_report {
+            Some(report) => (
+                Some(report.gate.to_string()),
+                Some(report.reason),
+                Some(report.projected as u64),
+                Some(report.usable_window as u64),
+                Some(report.ranges as u32),
+                Some(report.overflow),
+            ),
+            None => (None, None, None, None, None, None),
+        };
         let row = crate::session_telemetry::ContextTelemetryRow {
             session,
             turn: request.turn_number as u64,
@@ -281,6 +299,12 @@ impl App {
             miss_reason,
             prefix_changed,
             fold_kind: self.context_telemetry.fold_kind.take(),
+            gate,
+            reason,
+            projected,
+            usable_window,
+            ranges,
+            overflow,
         };
         crate::session_telemetry::append_context_telemetry_row(&row);
     }

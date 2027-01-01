@@ -63,6 +63,26 @@ pub struct ContextTelemetryRow {
     /// Kind of fold that landed since the previous request, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fold_kind: Option<String>,
+    /// Sweep gate answer for the request assembly that produced this row:
+    /// `fold_now`, `defer` or `consolidate_now` (plan 5.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<String>,
+    /// Short gate reason label, e.g. `within_budget`, `cooldown`,
+    /// `hard_overflow`. Never message text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Projected prompt tokens the gate compared against the ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projected: Option<u64>,
+    /// Usable window the gate measured the projection against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usable_window: Option<u64>,
+    /// Ranges a `fold_now` decision named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranges: Option<u32>,
+    /// Whether the gate answered because the prompt overflowed the hard ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overflow: Option<bool>,
 }
 
 /// Whether a session id is safe to embed in a telemetry file name.
