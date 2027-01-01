@@ -101,6 +101,8 @@ fn contended_data() -> InfoWidgetData {
             active_messages: 6,
             summary_chars: 500,
             mode: "auto".to_string(),
+            fold_count: 2,
+            tokens_saved: 18_000,
         }),
         git_info: Some(GitInfo {
             branch: "master".to_string(),

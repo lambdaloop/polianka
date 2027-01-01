@@ -734,6 +734,10 @@ pub struct CompactionInfo {
     pub active_messages: usize,
     pub summary_chars: usize,
     pub mode: String,
+    /// Active folds the engine snapshot reports for the next request.
+    pub fold_count: usize,
+    /// Tokens the active folds removed from the next request.
+    pub tokens_saved: u64,
 }
 
 impl InfoWidgetData {
@@ -1745,19 +1749,35 @@ fn render_compaction_widget(data: &InfoWidgetData, inner: Rect) -> Framed {
     };
     let summary_tokens = (info.summary_chars / crate::compaction::CHARS_PER_TOKEN)
         .max(usize::from(info.summary_chars > 0));
-    let detail = format!(
-        "{} old · {} active",
-        info.compacted_messages, info.active_messages
-    );
-    let summary = format!(
+    let detail = if info.fold_count > 0 {
+        format!(
+            "{} old · {} active · {} fold{}",
+            info.compacted_messages,
+            info.active_messages,
+            info.fold_count,
+            if info.fold_count == 1 { "" } else { "s" }
+        )
+    } else {
+        format!(
+            "{} old · {} active",
+            info.compacted_messages, info.active_messages
+        )
+    };
+    let mut footer_parts = vec![format!(
         "~{} tok",
         crate::kv_cache_monitor::format_token_count(summary_tokens as u64)
-    );
-    let footer = if info.mode.trim().is_empty() {
-        summary
-    } else {
-        format!("{summary} · {}", info.mode.trim())
-    };
+    )];
+    if info.tokens_saved > 0 {
+        footer_parts.push(format!(
+            "saved ~{}",
+            crate::kv_cache_monitor::format_token_count(info.tokens_saved)
+        ));
+    }
+    let mode = info.mode.trim();
+    if !mode.is_empty() {
+        footer_parts.push(mode.to_string());
+    }
+    let footer = footer_parts.join(" · ");
     Framed::body(vec![Line::from(Span::styled(
         clip(&detail, inner.width as usize),
         Style::default().fg(rgb(180, 180, 190)),

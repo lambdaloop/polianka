@@ -115,7 +115,10 @@ impl std::str::FromStr for FoldKind {
 }
 
 /// System prompt for the fold summarizer. See [`fold_summary_system_prompt`].
-pub const FOLD_SUMMARY_SYSTEM: &str = r#"You write replacement summaries for consumed ranges of an agent's conversation context. Another agent continues the work from your summary alone: the original messages leave its context, though they stay restorable and searchable outside it. Write a dense, verifiable fact sheet, not a vague digest.
+pub const FOLD_SUMMARY_SYSTEM: &str = concat!(
+    r#"You write replacement summaries for consumed ranges of an agent's conversation context. Another agent continues the work from your summary alone: the original messages leave its context. "#,
+    crate::retention_sentence!(),
+    r#" Write a dense, verifiable fact sheet, not a vague digest.
 
 What must survive, verbatim where possible:
 - the user's goal, requirements, and constraints;
@@ -138,11 +141,15 @@ Worked example.
 Range: the user asks why the aarch64 build fails; the assistant runs `cargo build --target aarch64-unknown-linux-gnu` (m00041); it exits 101 with `error[E0308]: mismatched types` at src/sys.rs:42:9 (m00042); the assistant edits src/sys.rs (m00045) and the rerun exits 0 (m00047).
 Summary:
 "The user's goal is a passing `cargo build --target aarch64-unknown-linux-gnu` (m00041). The build first exited 101 with `error[E0308]: mismatched types` at src/sys.rs:42:9 (m00042). Decision: cast the buffer pointer in src/sys.rs:42 to `*const u8` (m00045). The same build then exited 0 (m00047). Open TODO: run the arm test suite."
-"#;
+"#,
+);
 
 /// Per-range instruction appended to the rendered range by
 /// [`build_fold_summary_prompt`].
-pub const FOLD_SUMMARY_INSTRUCTIONS: &str = "Summarise the range above so it can replace those messages in an ongoing agent session. The reader will not see the originals. Keep verbatim: the user's goal and requirements, decisions with their reasons, file paths with line numbers, signatures, exact errors and exit codes, test results, and open TODOs. Drop logs, duplicate reads and consumed exploration; name in one line what each dropped item covered. Use the same language as the range. Aim for at most 1,200 characters and never exceed 4,000. Quote a message ref such as m00041 only when it helps and only from the refs shown above. Never invent a fact: state what is unknown or truncated instead. Output only the summary, with no preamble.";
+pub const FOLD_SUMMARY_INSTRUCTIONS: &str = concat!(
+    "Summarise the range above so it can replace those messages in an ongoing agent session. The reader will not see the originals. Keep verbatim: the user's goal and requirements, decisions with their reasons, file paths with line numbers, signatures, exact errors and exit codes, test results, and open TODOs. Drop logs, duplicate reads and consumed exploration; name in one line what each dropped item covered. Use the same language as the range. Aim for at most 1,200 characters and never exceed 4,000. Quote a message ref such as m00041 only when it helps and only from the refs shown above. Never invent a fact: state what is unknown or truncated instead. Output only the summary, with no preamble. ",
+    crate::retention_sentence!(),
+);
 
 /// System prompt for the fold summarizer model.
 pub fn fold_summary_system_prompt() -> &'static str {
@@ -150,8 +157,11 @@ pub fn fold_summary_system_prompt() -> &'static str {
 }
 
 /// Marker appended when the rendered range is shortened to fit a prompt cap.
-const RANGE_TRUNCATION_MARKER: &str =
-    "\n... [range truncated to fit the prompt; originals remain restorable with fold(unfold=...) and readable with recall]\n";
+const RANGE_TRUNCATION_MARKER: &str = concat!(
+    "\n... [range truncated to fit the prompt. ",
+    crate::retention_sentence!(),
+    "]\n",
+);
 
 // ---------------------------------------------------------------------------
 // Language-neutral validation
@@ -1491,9 +1501,10 @@ pub fn render_fold_input_with_refs<F: Fn(usize) -> String>(
         "Summarising {range} ({} messages, {tool_calls} tool calls).\n",
         messages.len()
     ));
-    out.push_str(
-        "Originals are not lost: the messages below stay in the transcript, restorable with fold(unfold=...) and readable with recall. State what is truncated or unknown instead of guessing.\n\n",
-    );
+    out.push_str(&format!(
+        "Originals are not lost: the messages below stay in the transcript. {} State what is truncated or unknown instead of guessing.\n\n",
+        crate::voice::RETENTION_SENTENCE
+    ));
     out.push_str("## Messages\n\n");
 
     let mut last_tool_use: Option<(String, Value)> = None;

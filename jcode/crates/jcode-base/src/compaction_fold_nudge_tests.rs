@@ -715,6 +715,31 @@ fn extractive_fold_needs_no_summary_and_is_deterministic() {
 }
 
 #[test]
+fn fold_event_reports_pre_post_and_tokens_saved() {
+    use jcode_compaction_core::folding::FoldKind;
+    let messages = history(40, 2_000);
+    let mut m = manager(200_000);
+    m.prepare_context_folds(&messages);
+    m.seed_restored_messages_with(&messages);
+    m.compress_context_with(
+        "m00001",
+        "m00010",
+        FoldKind::Model,
+        "Folded summary keeps the build path and decisions.".into(),
+        false,
+    )
+    .expect("model fold");
+    let event = m.take_compaction_event().expect("fold event");
+    let pre = event.pre_tokens.expect("pre_tokens");
+    let post = event.post_tokens.expect("post_tokens");
+    assert!(pre > post, "pre {pre} must exceed post {post}");
+    assert!(post > 0, "post_tokens must stay non-zero");
+    assert_eq!(event.tokens_saved, Some(pre - post));
+    assert!(event.messages_compacted.unwrap_or(0) >= 10);
+    assert!(event.active_messages.unwrap_or(0) > 0);
+}
+
+#[test]
 fn supersede_needs_a_thirty_percent_cut_and_keeps_the_old_folds() {
     use jcode_compaction_core::folding::FoldKind;
     let messages = history(40, 2_000);

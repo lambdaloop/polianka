@@ -927,3 +927,20 @@ fn default_prompt_has_context_management_guidance() {
     assert!(DEFAULT_SYSTEM_PROMPT.contains("Keep your context lean"));
     assert!(DEFAULT_SYSTEM_PROMPT.contains("fold"));
 }
+
+#[test]
+fn default_prompt_keeps_the_shared_retention_sentence() {
+    let sentence = jcode_compaction_core::voice::RETENTION_SENTENCE;
+    assert_eq!(
+        DEFAULT_SYSTEM_PROMPT.matches(sentence).count(),
+        1,
+        "the model-visible system prompt must carry the shared retention sentence exactly once"
+    );
+    let lower = DEFAULT_SYSTEM_PROMPT.to_ascii_lowercase();
+    for legacy in ["compress", "decompress", "conversation_search"] {
+        assert!(
+            !lower.contains(legacy),
+            "the system prompt must not use the legacy word {legacy:?}"
+        );
+    }
+}

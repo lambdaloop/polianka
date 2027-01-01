@@ -854,13 +854,15 @@ pub fn render_nudge(candidates: &[FoldCandidate], growth_tokens: usize) -> Strin
         }
         if hidden > 0 {
             text.push_str(&format!(
-                "  and {} more foldable ranges; fold(status) lists them.\n",
+                "  and {} more foldable ranges; recall(action=\"status\") lists them.\n",
                 hidden
             ));
         }
     }
     text.push_str("Fold a range once you have extracted what you need from it: finished tool outputs, dead-end exploration, repeated reads, resolved threads, completed phases. Fold by need, not by percentage. Do not avoid tools to save context: fold consumed outputs instead. Keep content the current step is actively using, and keep recent work verbatim. If you are mid-debug and need it all, skip and fold at the next boundary. Several ranges can go in one fold call.\n");
-    text.push_str("When you fold, keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. Originals stay readable with recall and restorable with fold(unfold=...).</system-reminder>");
+    text.push_str("When you fold, keep verbatim: file paths with line numbers, signatures, exact errors, decisions with the reason, open TODOs and the user's goal. Drop logs, duplicate reads and consumed exploration; for each dropped item note in one line what it covered. ");
+    text.push_str(crate::voice::RETENTION_SENTENCE);
+    text.push_str("</system-reminder>");
     text
 }
 

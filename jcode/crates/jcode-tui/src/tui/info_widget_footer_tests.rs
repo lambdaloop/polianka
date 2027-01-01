@@ -76,6 +76,8 @@ fn metadata_footers_add_distinct_compact_facts() {
         active_messages: 4,
         summary_chars: 4_000,
         mode: "semantic".into(),
+        fold_count: 0,
+        tokens_saved: 0,
     });
     let framed = super::super::render_compaction_widget(&data, Rect::new(0, 0, 40, 6));
     let body = lines_text_concat(&framed.lines);

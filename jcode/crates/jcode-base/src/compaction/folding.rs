@@ -416,6 +416,7 @@ impl CompactionManager {
             auto,
         }];
         let policy = self.fold_policy();
+        let pre_tokens = self.token_estimate_with(&self.folding.history);
         let results = folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
@@ -426,7 +427,12 @@ impl CompactionManager {
             Some(FoldOpResult::Folded { id, .. }) => *id,
             _ => return Err("Fold produced no result".into()),
         };
-        self.fold_changed(if auto { "auto_fold" } else { "model_driven" });
+        let messages_compacted = self.fold_messages_replaced(&results);
+        self.fold_changed(
+            if auto { "auto_fold" } else { "model_driven" },
+            pre_tokens,
+            messages_compacted,
+        );
         Ok(id)
     }
 
@@ -456,13 +462,15 @@ impl CompactionManager {
             }
         }
         let policy = self.fold_policy();
+        let pre_tokens = self.token_estimate_with(&self.folding.history);
         let results = folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
             ops,
             &policy,
         )?;
-        self.fold_changed(trigger);
+        let messages_compacted = self.fold_messages_replaced(&results);
+        self.fold_changed(trigger, pre_tokens, messages_compacted);
         Ok(results)
     }
 
@@ -519,6 +527,7 @@ impl CompactionManager {
             auto: false,
         }];
         let policy = self.fold_policy();
+        let pre_tokens = self.token_estimate_with(&self.folding.history);
         let results = folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
@@ -529,7 +538,8 @@ impl CompactionManager {
             Some(FoldOpResult::Folded { id, .. }) => *id,
             _ => return Err("Supersede produced no result".into()),
         };
-        self.fold_changed("model_driven");
+        let messages_compacted = self.fold_messages_replaced(&results);
+        self.fold_changed("model_driven", pre_tokens, messages_compacted);
         Ok(id)
     }
 
@@ -753,6 +763,7 @@ impl CompactionManager {
         }
         let ops = [FoldOp::Decompress { fold_id }];
         let policy = self.fold_policy();
+        let pre_tokens = self.token_estimate_with(&self.folding.history);
         folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
@@ -773,7 +784,7 @@ impl CompactionManager {
             revision: self.context_revision,
             recorded_len: self.folding.history.len(),
         });
-        self.fold_changed("decompress");
+        self.fold_changed("decompress", pre_tokens, None);
         Ok(())
     }
 
@@ -830,7 +841,23 @@ impl CompactionManager {
         self.observed_revision = self.context_revision;
     }
 
-    fn fold_changed(&mut self, trigger: &str) {
+    /// Messages replaced by the folds a batch of operations created.
+    fn fold_messages_replaced(&self, results: &[folding::FoldOpResult]) -> Option<usize> {
+        let mut total = 0usize;
+        let mut any = false;
+        for result in results {
+            let folding::FoldOpResult::Folded { id, .. } = result else {
+                continue;
+            };
+            if let Some(fold) = self.folding.folds.iter().find(|f| f.id == *id) {
+                total += fold.end.saturating_sub(fold.start) + 1;
+                any = true;
+            }
+        }
+        any.then_some(total)
+    }
+
+    fn fold_changed(&mut self, trigger: &str, pre_tokens: usize, messages_compacted: Option<usize>) {
         self.observed_input_tokens = None;
         self.bump_context_revision();
         if trigger != "decompress" {
@@ -840,14 +867,16 @@ impl CompactionManager {
             self.folding.offered_ends.clear();
             self.folding.nudge_offer = None;
         }
+        let post_tokens = self.token_estimate_with(&self.folding.history);
+        let active_messages = self.folding.history.len().saturating_sub(self.compacted_count);
         self.last_compaction = Some(CompactionEvent {
             trigger: trigger.into(),
-            pre_tokens: None,
-            post_tokens: None,
-            tokens_saved: None,
+            pre_tokens: Some(pre_tokens as u64),
+            post_tokens: Some(post_tokens as u64),
+            tokens_saved: Some(pre_tokens.saturating_sub(post_tokens) as u64),
             duration_ms: Some(0),
             messages_dropped: None,
-            messages_compacted: None,
+            messages_compacted,
             summary_chars: Some(
                 self.folding
                     .folds
@@ -856,7 +885,7 @@ impl CompactionManager {
                     .map(|f| f.summary.len())
                     .sum(),
             ),
-            active_messages: None,
+            active_messages: Some(active_messages),
         });
     }
 
@@ -1269,6 +1298,7 @@ impl CompactionManager {
             auto: true,
         }];
         let policy = self.fold_policy();
+        let pre_tokens = self.token_estimate_with(&self.folding.history);
         let results = folding::apply_fold_op(
             &mut self.folding.folds,
             &self.folding.history,
@@ -1284,7 +1314,8 @@ impl CompactionManager {
         if let Some(usage) = usage {
             self.pending_usage.push(usage);
         }
-        self.fold_changed("auto_fold");
+        let messages_compacted = self.fold_messages_replaced(&results);
+        self.fold_changed("auto_fold", pre_tokens, messages_compacted);
         Ok(id)
     }
 

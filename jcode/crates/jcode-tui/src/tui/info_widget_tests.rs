@@ -1712,6 +1712,8 @@ fn widget_gallery() {
             active_messages: 36,
             summary_chars: 9_800,
             mode: "semantic".into(),
+            fold_count: 3,
+            tokens_saved: 35_000,
         }),
         usage_info: Some(UsageInfo {
             provider: UsageProvider::Anthropic,
@@ -1909,6 +1911,29 @@ fn widget_gallery() {
             println!();
         }
     }
+}
+
+#[test]
+fn compaction_widget_shows_fold_count_and_tokens_saved() {
+    let data = InfoWidgetData {
+        compaction_info: Some(super::CompactionInfo {
+            is_compacting: false,
+            compacted_messages: 0,
+            active_messages: 40,
+            summary_chars: 1_200,
+            mode: "auto".into(),
+            fold_count: 3,
+            tokens_saved: 35_000,
+        }),
+        ..Default::default()
+    };
+    let framed = super::render_compaction_widget(&data, Rect::new(0, 0, 40, 6));
+    let body = lines_text_concat(&framed.lines);
+    let footer = lines_text_concat(framed.footer.as_slice());
+    assert!(body.contains("3 folds"), "body: {body}");
+    assert!(footer.contains("~300 tok"), "footer: {footer}");
+    assert!(footer.contains("saved ~35K"), "footer: {footer}");
+    assert!(footer.contains("auto"), "footer: {footer}");
 }
 
 #[path = "info_widget_footer_tests.rs"]
