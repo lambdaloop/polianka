@@ -399,7 +399,30 @@ fn test_model_command_provider_suggestions_include_auto_for_normalized_bare_open
 #[test]
 fn test_remote_fallback_provider_suggestions_normalize_bare_openai_openrouter_routes() {
     with_temp_jcode_home(|| {
-        let prev_api_key = std::env::var_os("OPENROUTER_API_KEY");
+        // The native OpenRouter slot resolves its endpoint, key name, env file
+        // and feature flag from ambient runtime overrides. A host shell
+        // configured for a different OpenAI-compatible endpoint would
+        // otherwise decide whether OpenRouter routes exist at all, so clear
+        // those overrides and exercise the default OpenRouter configuration.
+        let tracked_env = [
+            "OPENROUTER_API_KEY",
+            "JCODE_OPENROUTER_API_BASE",
+            "JCODE_OPENROUTER_API_KEY_NAME",
+            "JCODE_OPENROUTER_ENV_FILE",
+            "JCODE_OPENROUTER_PROVIDER_FEATURES",
+            "JCODE_OPENROUTER_TRANSPORT_STATE",
+            "JCODE_OPENROUTER_CACHE_NAMESPACE",
+            "JCODE_OPENROUTER_MODEL_CATALOG",
+            "JCODE_OPENROUTER_AUTH_HEADER",
+            "JCODE_OPENROUTER_DYNAMIC_BEARER_PROVIDER",
+            "JCODE_OPENROUTER_ALLOW_NO_AUTH",
+            "JCODE_OPENROUTER_STATIC_MODELS",
+            "JCODE_OPENROUTER_MODEL",
+        ];
+        let _env_guard = EnvRestoreGuard::capture(tracked_env);
+        for key in tracked_env {
+            crate::env::remove_var(key);
+        }
         crate::env::set_var("OPENROUTER_API_KEY", "test-openrouter-key");
         crate::auth::AuthStatus::invalidate_cache();
 
@@ -415,11 +438,6 @@ fn test_remote_fallback_provider_suggestions_normalize_bare_openai_openrouter_ro
         assert!(commands.contains(&"/model openai/gpt-5.4@auto"));
         assert!(commands.contains(&"/model openai/gpt-5.4@OpenAI"));
 
-        if let Some(prev_api_key) = prev_api_key {
-            crate::env::set_var("OPENROUTER_API_KEY", prev_api_key);
-        } else {
-            crate::env::remove_var("OPENROUTER_API_KEY");
-        }
         crate::auth::AuthStatus::invalidate_cache();
     });
 }

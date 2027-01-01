@@ -46,9 +46,20 @@ fn test_finish_turn_does_not_duplicate_existing_poke_followup() {
     });
 }
 
+/// The OpenAI account store rejects group/other-writable homes, while
+/// `tempfile::tempdir()` inherits the process umask. Pin the temp home private
+/// so the test measures OAuth detection instead of the caller's umask.
+fn make_temp_jcode_home_private() {
+    let dir = crate::storage::jcode_dir().expect("jcode dir");
+    std::fs::create_dir_all(&dir).expect("create jcode dir");
+    crate::platform::set_directory_permissions_owner_only(&dir)
+        .expect("set owner-only jcode dir permissions");
+}
+
 #[test]
 fn test_review_prefers_openai_oauth_gpt_5_4_when_available() {
     with_temp_jcode_home(|| {
+        make_temp_jcode_home_private();
         let auth_path = crate::storage::jcode_dir()
             .expect("jcode dir")
             .join("openai-auth.json");
@@ -76,6 +87,66 @@ fn test_review_prefers_openai_oauth_gpt_5_4_when_available() {
                 "openai".to_string()
             ))
         );
+    });
+}
+
+#[test]
+fn test_review_override_accepts_id_token_only_openai_account() {
+    with_temp_jcode_home(|| {
+        make_temp_jcode_home_private();
+        let _env_guard = EnvRestoreGuard::capture([
+            "OPENAI_API_KEY",
+            "JCODE_OPENAI_AUTH_FILE",
+            "JCODE_ALLOW_CODEX_LEGACY_AUTH",
+        ]);
+        crate::env::remove_var("JCODE_OPENAI_AUTH_FILE");
+        crate::env::remove_var("JCODE_ALLOW_CODEX_LEGACY_AUTH");
+        crate::env::remove_var("OPENAI_API_KEY");
+        let auth_path = crate::storage::jcode_dir()
+            .expect("jcode dir")
+            .join("openai-auth.json");
+        std::fs::write(
+            &auth_path,
+            serde_json::json!({
+                "openai_accounts": [
+                    {
+                        "label": "review-id-token",
+                        "access_token": "at_test",
+                        "refresh_token": "",
+                        "id_token": "id_test",
+                        "account_id": "acct_test"
+                    }
+                ],
+                "active_openai_account": "review-id-token"
+            })
+            .to_string(),
+        )
+        .expect("write auth file");
+
+        assert_eq!(
+            super::commands::preferred_one_shot_review_override(),
+            Some((
+                super::commands::REVIEW_PREFERRED_MODEL.to_string(),
+                "openai".to_string()
+            ))
+        );
+    });
+}
+
+#[test]
+fn test_review_override_skips_api_key_only_openai_credentials() {
+    with_temp_jcode_home(|| {
+        make_temp_jcode_home_private();
+        let _env_guard = EnvRestoreGuard::capture([
+            "OPENAI_API_KEY",
+            "JCODE_OPENAI_AUTH_FILE",
+            "JCODE_ALLOW_CODEX_LEGACY_AUTH",
+        ]);
+        crate::env::remove_var("JCODE_OPENAI_AUTH_FILE");
+        crate::env::remove_var("JCODE_ALLOW_CODEX_LEGACY_AUTH");
+        crate::env::set_var("OPENAI_API_KEY", "sk-test-review-api-key");
+
+        assert_eq!(super::commands::preferred_one_shot_review_override(), None);
     });
 }
 
