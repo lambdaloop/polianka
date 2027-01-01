@@ -41,11 +41,17 @@ pub(super) fn compaction_server_event(
 
 pub(super) async fn poll_agent_compaction_completion(
     agent: Arc<Mutex<Agent>>,
-) -> Option<ServerEvent> {
+) -> Vec<ServerEvent> {
     let mut agent_guard = agent.lock().await;
-    let event = agent_guard.poll_compaction_completion_event();
-    let context_revision = agent_guard.context_revision_now();
-    event.map(|event| compaction_server_event(event, context_revision))
+    let mut events = Vec::new();
+    if let Some(event) = agent_guard.poll_compaction_completion_event() {
+        let context_revision = agent_guard.context_revision_now();
+        events.push(compaction_server_event(event, context_revision));
+    }
+    if let Some(state) = agent_guard.context_state_event() {
+        events.push(state);
+    }
+    events
 }
 
 pub(super) async fn refresh_session_control_handle(

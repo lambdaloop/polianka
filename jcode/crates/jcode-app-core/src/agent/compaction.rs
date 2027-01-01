@@ -529,6 +529,33 @@ impl Agent {
             .unwrap_or(0)
     }
 
+    /// Snapshot of the engine's context accounting for client UIs.
+    ///
+    /// Pure read of in-memory state: no disk IO, no mutation. Returns `None`
+    /// when the compaction manager lock is contended so callers can skip the
+    /// event rather than block a stream.
+    pub fn context_state_event(&self) -> Option<ServerEvent> {
+        let compaction = self.registry.compaction();
+        let manager = compaction.try_read().ok()?;
+        let messages = self.session.messages_for_provider_uncached();
+        let snapshot = manager.context_snapshot_with(&messages);
+        Some(context_state_server_event(
+            &self.session.id,
+            &snapshot,
+            self.provider_context_window() as u64,
+        ))
+    }
+
+    /// Publish the engine context snapshot to clients on `event_tx`.
+    pub(crate) fn send_context_state(
+        &self,
+        event_tx: &crate::stream_batching::BatchingSender,
+    ) {
+        if let Some(event) = self.context_state_event() {
+            let _ = event_tx.send(event);
+        }
+    }
+
     pub(super) fn update_compaction_usage_from_stream(
         &mut self,
         input_tokens: u64,
@@ -571,5 +598,40 @@ impl Agent {
         if let Ok(mut manager) = compaction.try_write() {
             manager.push_embedding_snapshot(text);
         };
+    }
+}
+
+/// Build the wire event that carries the engine's context snapshot.
+///
+/// Kept as a free function so attach-time and stream-time senders stamp the
+/// exact same payload shape.
+pub(crate) fn context_state_server_event(
+    session_id: &str,
+    snapshot: &crate::compaction::ContextSnapshot,
+    context_window: u64,
+) -> ServerEvent {
+    ServerEvent::ContextState {
+        session_id: session_id.to_string(),
+        revision: snapshot.revision,
+        observed_tokens: snapshot.observed_tokens,
+        estimated_tokens: snapshot.estimated_tokens,
+        source: snapshot.source.as_str().to_string(),
+        calibration: snapshot.calibration,
+        limit: snapshot.limit,
+        context_window,
+        compacted_count: snapshot.compacted_count,
+        active_folds: snapshot.active_folds,
+        folded_chars_saved: snapshot.folded_chars_saved,
+        summary_chars: snapshot.summary_chars,
+        buckets: crate::protocol::ContextStateBuckets {
+            system: snapshot.buckets.system,
+            tools: snapshot.buckets.tools,
+            user: snapshot.buckets.user,
+            assistant: snapshot.buckets.assistant,
+            tool_result: snapshot.buckets.tool_result,
+            image: snapshot.buckets.image,
+            reasoning: snapshot.buckets.reasoning,
+            summaries: snapshot.buckets.summaries,
+        },
     }
 }

@@ -55,6 +55,7 @@ impl Agent {
 
         self.auto_fold_context(&tools, &mut messages).await;
         self.append_context_fold_nudge(&tools, &mut messages);
+        self.send_context_state(event_tx);
         (tools, split_prompt, messages)
     }
 }

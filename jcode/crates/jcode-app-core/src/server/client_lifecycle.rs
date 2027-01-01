@@ -732,7 +732,7 @@ pub(super) async fn handle_client(
                         let agent = Arc::clone(&agent);
                         let tx = client_event_tx.clone();
                         tokio::spawn(async move {
-                            if let Some(event) = poll_agent_compaction_completion(agent).await {
+                            for event in poll_agent_compaction_completion(agent).await {
                                 let _ = tx.send(event);
                             }
                         });

@@ -711,6 +711,9 @@ pub struct InfoWidgetData {
     /// Actual API-reported context tokens (from last streaming response)
     /// When available, this is more accurate than the char-based estimate in context_info
     pub observed_context_tokens: Option<u64>,
+    /// Fold-aware context estimate from the compaction engine snapshot.
+    /// Preferred over the legacy `context_info` char walk when present.
+    pub estimated_context_tokens: Option<u64>,
     /// Session-level cache read ratio, when the active provider reports cache usage data.
     pub cache_hit_info: Option<CacheHitInfo>,
     /// Conversation compaction status, shown as a compact rounded status card.
@@ -1399,12 +1402,15 @@ fn overview_footer(data: &InfoWidgetData) -> String {
     if data.context_info_stale {
         return "context syncing".into();
     }
-    let used = data.observed_context_tokens.or_else(|| {
-        data.context_info
-            .as_ref()
-            .filter(|info| info.total_chars > 0)
-            .map(|info| info.estimated_tokens() as u64)
-    });
+    let used = data
+        .observed_context_tokens
+        .or(data.estimated_context_tokens)
+        .or_else(|| {
+            data.context_info
+                .as_ref()
+                .filter(|info| info.total_chars > 0)
+                .map(|info| info.estimated_tokens() as u64)
+        });
     match (used, data.context_limit) {
         (Some(used), Some(limit)) => {
             let left = (limit as u64).saturating_sub(used);

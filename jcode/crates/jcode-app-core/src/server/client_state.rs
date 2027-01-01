@@ -1113,6 +1113,12 @@ async fn send_history_with_guard(
         .is_none()
         .then(|| session_interrupted_by_reload(agent_guard.session_for_history()));
 
+    // Snapshot the engine's context accounting while the agent is still held,
+    // so the client receives it alongside the attach history frame.
+    let context_state_json = agent_guard
+        .context_state_event()
+        .map(|event| encode_event(&event));
+
     // Only snapshot preparation needs the agent. Never hold it across session
     // metadata locks or socket backpressure.
     drop(agent_guard);
@@ -1282,6 +1288,15 @@ async fn send_history_with_guard(
     }
     let result = writer_guard.write_all(json.as_bytes()).await;
     timing.result(&result);
+    if result.is_ok()
+        && let Some(context_state) = context_state_json.as_deref()
+    {
+        let sent = writer_guard.write_all(context_state.as_bytes()).await;
+        if sent.is_err() {
+            timing.result(&sent);
+        }
+        sent?;
+    }
     drop(writer_guard);
     // Release the serialized payload before any further work (logging below
     // only needs the captured length).

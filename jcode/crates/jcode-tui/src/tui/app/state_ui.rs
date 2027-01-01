@@ -2052,6 +2052,33 @@ pub(super) fn handle_info_command(app: &mut App, trimmed: &str) -> bool {
         if let Some((input, output)) = total_tokens {
             context_report.push_str(&format!("- session tokens: ↑{} ↓{}\n", input, output));
         }
+        if let Some(engine) = app.context_snapshot().engine {
+            let observed = engine
+                .observed_tokens
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "none".to_string());
+            context_report.push_str("\nContext Accounting\n");
+            context_report.push_str(&format!(
+                "- effective: {} tokens (source: {}, calibration {:.2})\n- observed tokens: {}\n- estimated tokens: {}\n- limit: {} tokens\n- folds: {} active, {} chars saved, {} chars in summaries\n- buckets (tokens): system {} / tools {} / user {} / assistant {} / tool result {} / image {} / reasoning {} / summaries {}\n",
+                engine.effective_tokens(),
+                engine.source.as_str(),
+                engine.calibration,
+                observed,
+                engine.estimated_tokens,
+                engine.limit,
+                engine.active_folds,
+                engine.folded_chars_saved,
+                engine.summary_chars,
+                engine.buckets.system,
+                engine.buckets.tools,
+                engine.buckets.user,
+                engine.buckets.assistant,
+                engine.buckets.tool_result,
+                engine.buckets.image,
+                engine.buckets.reasoning,
+                engine.buckets.summaries,
+            ));
+        }
         context_report.push_str("\nPrompt / Context Composition\n");
         context_report.push_str(&format!(
             "- total chars: {} (~{} tokens)\n",

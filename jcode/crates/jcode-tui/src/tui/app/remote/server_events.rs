@@ -3230,6 +3230,49 @@ fn handle_server_event_inner(
             });
             false
         }
+        ServerEvent::ContextState {
+            revision,
+            observed_tokens,
+            estimated_tokens,
+            source,
+            calibration,
+            limit,
+            compacted_count,
+            active_folds,
+            folded_chars_saved,
+            summary_chars,
+            buckets,
+            ..
+        } => {
+            app.note_context_shape_revision(revision);
+            app.context_state = Some(crate::compaction::ContextSnapshot {
+                observed_tokens,
+                estimated_tokens,
+                source: if source == "observed" {
+                    crate::compaction::ContextSource::Observed
+                } else {
+                    crate::compaction::ContextSource::Estimated
+                },
+                calibration,
+                buckets: crate::compaction::ContextBuckets {
+                    system: buckets.system,
+                    tools: buckets.tools,
+                    user: buckets.user,
+                    assistant: buckets.assistant,
+                    tool_result: buckets.tool_result,
+                    image: buckets.image,
+                    reasoning: buckets.reasoning,
+                    summaries: buckets.summaries,
+                },
+                folded_chars_saved,
+                active_folds,
+                compacted_count,
+                summary_chars,
+                revision,
+                limit,
+            });
+            false
+        }
         ServerEvent::SplitResponse {
             new_session_id,
             new_session_name,

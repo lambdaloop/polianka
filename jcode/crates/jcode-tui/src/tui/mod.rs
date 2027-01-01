@@ -2,11 +2,35 @@ pub mod account_picker;
 pub(crate) mod app;
 pub mod justrust_status;
 
+/// Display-side view of the context meter.
+///
+/// `engine` is the fold-aware accounting snapshot computed by the compaction
+/// engine (received over `ServerEvent::ContextState` in remote mode, or read
+/// straight from the live manager in local mode). `info` keeps the static
+/// prompt composition for the `/context` breakdown. The TUI no longer
+/// re-derives token counts by walking the transcript.
 #[derive(Clone)]
-pub struct ContextSnapshot {
+pub struct ContextDisplaySnapshot {
     pub info: Option<crate::prompt::ContextInfo>,
+    pub engine: Option<crate::compaction::ContextSnapshot>,
     pub revision: u64,
     pub fresh: bool,
+}
+
+impl ContextDisplaySnapshot {
+    /// Best available token estimate: the engine's fold-aware estimate, else
+    /// the legacy char-per-token composition estimate.
+    pub fn estimated_tokens(&self) -> Option<u64> {
+        self.engine
+            .as_ref()
+            .map(|engine| engine.estimated_tokens)
+            .or_else(|| {
+                self.info
+                    .as_ref()
+                    .filter(|info| info.total_chars > 0)
+                    .map(|info| info.estimated_tokens() as u64)
+            })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -987,10 +1011,11 @@ pub trait TuiState {
     /// Context info (what's loaded in context window - static + dynamic)
     fn context_info(&self) -> crate::prompt::ContextInfo;
     /// Authoritative, freshness-tagged context snapshot used by widgets.
-    fn context_snapshot(&self) -> ContextSnapshot {
+    fn context_snapshot(&self) -> ContextDisplaySnapshot {
         let info = self.context_info();
-        ContextSnapshot {
+        ContextDisplaySnapshot {
             info: (info.total_chars > 0).then_some(info),
+            engine: None,
             revision: 0,
             fresh: true,
         }

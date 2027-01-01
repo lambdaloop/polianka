@@ -7,6 +7,30 @@ fn is_zero_u64(value: &u64) -> bool {
     *value == 0
 }
 
+/// Char-bucket split of the next request, supplied by the compaction engine.
+///
+/// Values are tokens per bucket, already fold-aware: folded ranges are charged
+/// as their replacement summary, not their originals.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextStateBuckets {
+    #[serde(default)]
+    pub system: u64,
+    #[serde(default)]
+    pub tools: u64,
+    #[serde(default)]
+    pub user: u64,
+    #[serde(default)]
+    pub assistant: u64,
+    #[serde(default)]
+    pub tool_result: u64,
+    #[serde(default)]
+    pub image: u64,
+    #[serde(default)]
+    pub reasoning: u64,
+    #[serde(default)]
+    pub summaries: u64,
+}
+
 /// Auto-poke status for one session, shown in the client and sent on changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoPokeStatus {
@@ -293,6 +317,45 @@ pub enum ServerEvent {
     /// Batch tool progress update, including currently-running subcalls
     #[serde(rename = "batch_progress")]
     BatchProgress { progress: BatchProgress },
+
+    /// Authoritative context accounting for the next request, owned by the
+    /// compaction engine. Clients render these numbers directly instead of
+    /// re-deriving them from the transcript.
+    #[serde(rename = "context_state")]
+    ContextState {
+        session_id: String,
+        /// Context-shape revision this snapshot describes. A snapshot whose
+        /// revision is behind the client's is stale and must not be shown.
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        revision: u64,
+        /// Provider-reported prompt size, only present when it is fresh.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observed_tokens: Option<u64>,
+        /// Fold-aware estimate from the transcript.
+        estimated_tokens: u64,
+        /// `observed` when the observed count is fresh, else `estimated`.
+        #[serde(default)]
+        source: String,
+        /// EWMA calibration applied to the estimate.
+        #[serde(default)]
+        calibration: f32,
+        /// Compaction token budget for this session.
+        #[serde(default)]
+        limit: u64,
+        /// Model context window from the provider catalog.
+        #[serde(default)]
+        context_window: u64,
+        #[serde(default)]
+        compacted_count: usize,
+        #[serde(default)]
+        active_folds: u32,
+        #[serde(default)]
+        folded_chars_saved: u64,
+        #[serde(default)]
+        summary_chars: u64,
+        #[serde(default)]
+        buckets: ContextStateBuckets,
+    },
 
     /// Token usage update
     #[serde(rename = "tokens")]

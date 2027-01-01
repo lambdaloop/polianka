@@ -1249,6 +1249,7 @@ impl Agent {
                                 usage_cache_read,
                                 usage_cache_creation,
                             );
+                            self.send_context_state(&event_tx);
                         }
                     }
                     StreamEvent::ConnectionType { connection } => {
@@ -1771,6 +1772,7 @@ impl Agent {
                     active_messages: None,
                     context_revision,
                 });
+                self.send_context_state(&event_tx);
             }
 
             // If stop_reason indicates truncation (e.g. max_tokens), discard tool calls

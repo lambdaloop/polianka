@@ -1019,6 +1019,9 @@ pub struct App {
     context_revision: u64,
     // Per-turn context telemetry sidecar state (last fold kind + savings).
     context_telemetry: ContextTelemetryState,
+    // Latest fold-aware accounting snapshot published by the compaction engine
+    // (remote: from `ServerEvent::ContextState`; local: read from the manager).
+    context_state: Option<crate::compaction::ContextSnapshot>,
     // Track last streaming activity for "stale" detection
     last_stream_activity: Option<Instant>,
     // Wall-clock time when the last assistant response was completed/pushed

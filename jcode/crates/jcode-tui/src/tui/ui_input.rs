@@ -1602,6 +1602,8 @@ fn overscroll_context_usage(
 ) -> Option<OverscrollContext> {
     let (used_tokens, estimated) = if let Some(observed) = data.observed_context_tokens {
         (observed as usize, false)
+    } else if let Some(estimated) = data.estimated_context_tokens {
+        (estimated as usize, true)
     } else {
         let info = data.context_info.as_ref()?;
         if info.total_chars == 0 {

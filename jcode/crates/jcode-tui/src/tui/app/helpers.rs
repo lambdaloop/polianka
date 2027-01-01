@@ -229,19 +229,6 @@ pub(crate) fn clear_todos_cache_for_tests() {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct CachedContextSnapshot {
-    pub session_key: String,
-    pub is_remote: bool,
-    pub display_messages_version: u64,
-    pub context_revision: u64,
-    pub message_count: usize,
-    pub compaction_count: usize,
-    pub compaction_summary_chars: usize,
-    pub is_compacting: bool,
-    pub snapshot: crate::tui::ContextSnapshot,
-}
-
 pub(super) fn extract_bracketed_system_message(message: &str) -> Option<String> {
     let trimmed = message.trim();
     let body = trimmed.strip_prefix("[SYSTEM:")?.trim_start();
