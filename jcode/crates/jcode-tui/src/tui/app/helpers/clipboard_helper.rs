@@ -71,16 +71,21 @@ mod tests {
 
     #[test]
     fn helper_that_exits_successfully_counts_as_a_copy() {
+        // Other tests in this module swap PATH for stub helpers under the env
+        // lock, so spawning `cat` must not overlap with them.
+        let _lock = crate::storage::lock_test_env();
         assert!(copy_via_clipboard_helper("cat", &[], "hello"));
     }
 
     #[test]
     fn helper_that_exits_nonzero_falls_through() {
+        let _lock = crate::storage::lock_test_env();
         assert!(!copy_via_clipboard_helper("false", &[], "hello"));
     }
 
     #[test]
     fn missing_helper_binary_falls_through() {
+        let _lock = crate::storage::lock_test_env();
         assert!(!copy_via_clipboard_helper(
             "jcode-nonexistent-clipboard-helper",
             &[],
@@ -92,6 +97,9 @@ mod tests {
     /// and must not block the UI thread for its whole lifetime.
     #[test]
     fn long_lived_helper_counts_as_a_copy_without_blocking() {
+        // Other tests in this module swap PATH for stub helpers under the env
+        // lock, so spawning `sleep` must not overlap with them.
+        let _lock = crate::storage::lock_test_env();
         let start = std::time::Instant::now();
         assert!(copy_via_clipboard_helper("sleep", &["30"], "hello"));
         assert!(
